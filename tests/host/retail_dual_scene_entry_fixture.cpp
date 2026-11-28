@@ -46,13 +46,14 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool b_flight_world(Run mode){return mode==Run::time_b_flight||mode==Run::remote_b_flight;}
 constexpr bool area_geometry_world(Run mode){
-    return mode==Run::remote_area_geometry||mode==Run::remote_area_receivers||mode==Run::remote_launch_basis;
+    return mode==Run::remote_area_geometry||mode==Run::remote_area_receivers||mode==Run::remote_launch_basis||
+        mode==Run::remote_idle_pose;
 }
 constexpr bool remote_team_world(Run mode){
     return mode==Run::remote_area_policy||mode==Run::remote_area_cascade||
@@ -967,6 +968,10 @@ class Replay {
             std::printf("remote-area-body: %u %04X %u %u %08X %08X %08X\n",i,half(body+0x3E8),f(i,0x88),half(body+0x1C6),
                         word(body+0x20),word(body+0x24),word(body+0x28));
         }
+        if(mode==Run::remote_idle_pose){
+            at(stage)[0]=at(stage+8)[0]=1;
+            retail_remote_idle_pose::neutral_series(mod,ram,seeded_cpu(),owner,scene);
+        }
         if(mode!=Run::remote_area_policy){remote_area_policy_arm(receivers,free_views,true,mode);return;}
         const auto saved=ram;
         remote_area_policy_arm(receivers,free_views,false);
@@ -1002,7 +1007,8 @@ class Replay {
             const bool later=sibling&&n==6,fresh=n==1||later;
             store(pad+32,fresh?0x200:0);
             if(area_geometry_world(mode)&&fresh)
-                retail_remote_area_geometry::launch(mod,ram,seeded_cpu(),owner,later?child:bomb,n,mode==Run::remote_launch_basis);
+                retail_remote_area_geometry::launch(mod,ram,seeded_cpu(),owner,later?child:bomb,n,
+                    mode==Run::remote_launch_basis||mode==Run::remote_idle_pose,mode==Run::remote_idle_pose);
             CallObservation placement{factory};
             step(placement);
             if(placement.count!=unsigned(fresh)||(fresh&&(placement.caller!=0x801305E8||placement.arguments[0]!=owner||
@@ -2428,6 +2434,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-geometry"))mode=Run::remote_area_geometry;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-receivers"))mode=Run::remote_area_receivers;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-launch-basis"))mode=Run::remote_launch_basis;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-idle-pose"))mode=Run::remote_idle_pose;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

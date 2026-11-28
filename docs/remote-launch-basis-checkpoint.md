@@ -57,9 +57,9 @@ discarded samples of the same installed clip, not a runtime change.
 
 The last comparison agrees in X and within one binary32 step in Z;
 nearly all remaining error is vertical. This does **not** prove the
-original loop rule or explain the vertical remainder. Follow the
-original idle sample through its wrap and isolate the remaining
-translation before proposing a shared phase policy. Keep any initial
+original loop rule or explain the vertical remainder on its own.
+The [neutral idle follow-up](remote-idle-pose-checkpoint.md) traces
+the wrap and the grounded Y write separately. Keep any initial
 heading choice separate from aim and camera control.
 
 No gameplay, extracted package, or original receiver binding changed.

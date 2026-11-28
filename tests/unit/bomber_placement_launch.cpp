@@ -403,20 +403,33 @@ struct InstalledLaunchBasis {
         source_cursors={first,second};
     }
     unsigned sample_frame(unsigned clock)const{return clock%(u32(idle.end_frame)+1);}
-    BattleMvpPlacementLaunch sample(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
-                                    BattlePoint facing,unsigned sample)const{
+    CharacterLocalPose local_pose(unsigned sample)const{
         HsdBoneMotionSample motion;
         CharacterLocalPose local;
-        CharacterPoseFrame frame;
-        CharacterWorldPose world;
-        const auto& rig=scene.rig();
-        const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(facing.x,facing.z)));
         std::string error;
         if(!hsd_bone_motion_sample(idle,sample,&motion,&error)||
            !character_pose_scale_translations(motion,translation_percent))check(false,error.c_str());
         std::array<CharacterPoseLane,4> lanes;
         for(auto& lane:lanes)lane.current=&motion;
-        if(!character_pose_sample(rig,lanes,&local,&error)||!character_pose_initial_frame(rig,root,&frame,&error)||
+        if(!character_pose_sample(scene.rig(),lanes,&local,&error))check(false,error.c_str());
+        return local;
+    }
+    void idle_curve()const{
+        check(u32(idle.end_frame)==116,"the exact neutral idle clip end sample");
+        for(unsigned frame=0;frame<=u32(idle.end_frame);++frame){
+            const auto local=local_pose(frame);
+            std::printf("native-idle-local: %u %08X\n",frame,std::bit_cast<u32>(local.bones[1].translation[1]));
+        }
+    }
+    BattleMvpPlacementLaunch sample(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
+                                    BattlePoint facing,unsigned sample)const{
+        const auto local=local_pose(sample);
+        CharacterPoseFrame frame;
+        CharacterWorldPose world;
+        const auto& rig=scene.rig();
+        const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(facing.x,facing.z)));
+        std::string error;
+        if(!character_pose_initial_frame(rig,root,&frame,&error)||
            !character_pose_direct_world(rig,local,frame,&world,&error))check(false,error.c_str());
         BattleMvpPlacementLaunch out;
         check(native_borg_placement_launch_from_pose(rig,world,spec,&out),"evaluate the exact selected launch query operands");
@@ -449,7 +462,7 @@ struct InstalledLaunchBasis {
     }
 };
 
-void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false){
+void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
     constexpr std::array<unsigned,3> models{0x000A,0x0107,0x0807};
     const auto catalog=pc::scan_borg_packages(root);
@@ -494,6 +507,7 @@ void installed_area_receivers(const char* root,const char* art,bool inspect_basi
           !remote.projectiles[0].placement_terminal_area,"ordinary installed B without any area binding");
     std::optional<InstalledLaunchBasis> basis;
     if(inspect_basis)basis.emplace().load(packages[1]);
+    if(inspect_idle)basis->idle_curve();
     Files files;headless::Render back;RenderEngine render(back);
     NativeBattleMvpView view;NativeBattleMvp world;
     BattleMvpConfig c;
@@ -539,5 +553,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-remote-package"){installed_remote_package(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-area-receivers"){installed_area_receivers(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-launch-basis"){installed_area_receivers(argv[2],argv[3],true);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-idle-wrap"){installed_area_receivers(argv[2],argv[3],true,true);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }
