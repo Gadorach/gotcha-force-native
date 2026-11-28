@@ -2083,6 +2083,14 @@ landing publishes native standing height and native landing state, not the
 original offset-relative root, slide or recovery program. Unavailable pose
 or blocked contact leaves the proposed move uncommitted.
 
+`area-reaction-recovery=flat-program-v1|drag-clip|first|last|settle-clip|first|last|recovery-clip|first|last|idle-frame|ground-frame`
+optionally adds a [clip-driven landing slide and recovery](native-area-recovery-program-checkpoint.md)
+to that recipient. The exact nonlooping windows bind against the rig;
+their endpoints and the two recovery markers produce program events.
+The native engine checks contact before publishing a slide, and keeps
+input closed through the final sample. The row requires
+`area-reaction-landing` and cannot be combined with `ground-pose`.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

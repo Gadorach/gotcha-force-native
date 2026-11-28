@@ -40,7 +40,9 @@ The proposal requires a caller-selected flat plane and the supplied
 slide axis. It never chooses a surface, moves a live actor, changes
 gameplay grounding, advances a pose clock, or reopens input. The
 authored [pose-aware landing](native-area-pose-landing-checkpoint.md)
-still hands off to ordinary native landing. Roll or directional
+keeps its ordinary standing snap. An additional
+[clip-program opt-in](native-area-recovery-program-checkpoint.md) can
+consume the proposal after that snap. Roll or directional
 recovery branches, slopes and moving supports, and retail keys **19/20**
 are not enabled by this checkpoint.
 

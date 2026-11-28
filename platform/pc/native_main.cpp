@@ -2040,7 +2040,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-area-published","placement-area-closed","placement-area-retired","placement-area-hit","placement-area-receiver-refused",
         "placement-flight-stopped","placement-flight-floor-refused","placement-shape-changed",
         "placement-area-reaction-queued","placement-area-reaction-refused","placement-area-reaction-started",
-        "placement-area-reaction-handoff"};
+        "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
+        "placement-area-recovery-handoff"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2058,6 +2059,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         }
         bool area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const override{
             return view.package_area_landing_heights(query,out);
+        }
+        bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& query)const override{
+            return view.package_area_recovery_pose_ready(query);
         }
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};

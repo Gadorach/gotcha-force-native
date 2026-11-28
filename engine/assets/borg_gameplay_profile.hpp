@@ -490,6 +490,20 @@ struct BorgAreaReactionLanding {
     std::array<u8,2> feet{};
     f32 centre_allowance=0,foot_clearance=0,weight=0;
 };
+enum class BorgLandingProgramSlot:u8 {Drag,Settle,Recovery};
+struct BorgLandingClipWindow {BorgBattleClip clip;u16 first=0,last=0;};
+struct BorgAreaReactionRecovery {
+    std::array<BorgLandingClipWindow,3> windows{};
+    u16 idle_frame=0,ground_frame=0;
+};
+inline bool borg_area_reaction_recovery_valid(const BorgAreaReactionRecovery& p){
+    for(const auto& w:p.windows)
+        if(w.clip.group>=16||w.clip.choice>=128||w.first>=w.last||w.last>600)return false;
+    const auto& recovery=p.windows[unsigned(BorgLandingProgramSlot::Recovery)];
+    // Even at the fastest supported rate, neither marker shares an
+    // end visit. Same-frame idle and ground pose markers are allowed.
+    return recovery.first<p.idle_frame&&p.idle_frame<=p.ground_frame&&p.ground_frame+2u<=recovery.last;
+}
 struct BorgGameplayProfile {
     std::string variant,rig_prefix,pose_profile;
     u16 damage_model=0; // optional damage-row id; does not change the motion model
@@ -504,6 +518,7 @@ struct BorgGameplayProfile {
     std::vector<u16> damage_immunity; // at most 48 keys
     std::vector<BorgAreaReceiver> area_receivers;
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
+    std::optional<BorgAreaReactionRecovery> area_reaction_recovery;
     std::string impact_record_bank;
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     bool record_zero_body=false;
@@ -896,6 +911,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !finite(landing->centre_allowance,0,300)||!finite(landing->foot_clearance,0,300)||
            !finite(landing->weight,0,1))return false;
     }
+    if(p.area_reaction_recovery&&(!p.area_reaction_landing||p.ground_pose||
+                                 !borg_area_reaction_recovery_valid(*p.area_reaction_recovery)))return false;
     if(p.ground_pose){
         if(!p.opening_pose_supported()||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
            !borg_ground_pose_valid(*p.ground_pose,p.ground_legs)||
@@ -1638,6 +1655,19 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !scalar(a[6],0,1,&spec.weight))return fail("invalid or duplicate area reaction landing");
             spec.body_probe=u8(bones[0]);spec.feet={u8(bones[1]),u8(bones[2])};
             next.area_reaction_landing=spec;
+        }else if(key=="area-reaction-recovery"){
+            std::array<std::string_view,12> a;
+            BorgAreaReactionRecovery spec;
+            if(next.area_reaction_recovery||!split_fields(value,&a)||a[0]!="flat-program-v1")
+                return fail("invalid or duplicate area reaction recovery");
+            for(unsigned i=0;i<spec.windows.size();++i){
+                auto& w=spec.windows[i];
+                if(!clip(a[1+3*i],&w.clip)||!number(a[2+3*i],0,600,&w.first)||!number(a[3+3*i],0,600,&w.last))
+                    return fail("invalid area reaction recovery clip window");
+            }
+            if(!number(a[10],0,600,&spec.idle_frame)||!number(a[11],0,600,&spec.ground_frame)||
+               !borg_area_reaction_recovery_valid(spec))return fail("invalid area reaction recovery pose markers");
+            next.area_reaction_recovery=spec;
         }else if(key=="ground-pose"){
             std::array<std::string_view,4> a;
             BorgGroundPose spec;

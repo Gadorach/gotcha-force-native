@@ -36,15 +36,20 @@ def smoke(binary, packages):
         comparison = []
         flight_events = []
         target = root / "borgs/gg4e08-0807/gameplay.txt"
-        for mode in ("legacy", "flight", "retention", "pose-floor"):
+        target_base = target.read_bytes()
+        landing = b"area-reaction-landing=flat-pose-v1|12|16|19|0|0|0.05\n"
+        recovery = b"area-reaction-recovery=flat-program-v1|0:0|5|9|0:0|10|15|0:0|20|30|23|25\n"
+        args = [binary, "--battle-roster", roster, "--headless", "--no-audio",
+                "--demo-package-battle", "--trace-package-battle", "--frames"]
+        for mode in ("legacy", "flight", "retention", "pose-floor", "recovery"):
             reaction = b"placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n"
             retention = b"placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n"
-            if mode == "pose-floor":
-                with target.open("ab") as stream:
-                    stream.write(b"area-reaction-landing=flat-pose-v1|12|16|19|0|0|0.05\n")
+            use_landing = mode in ("pose-floor", "recovery")
+            target.write_bytes(target_base+(landing if use_landing else b"")+(recovery if mode == "recovery" else b""))
+            if mode == "recovery":
+                reaction = reaction.replace(b"|1|2|30\n", b"|0.25|2|40\n")
             gameplay.write_bytes(authored+(reaction if mode != "legacy" else b"")+(retention if mode == "retention" else b""))
-            proc = run([binary, "--battle-roster", roster, "--headless", "--no-audio",
-                        "--demo-package-battle", "--trace-package-battle", "--frames", "52"],
+            proc = run([*args, "70" if mode == "recovery" else "52"],
                        cwd=root, capture_output=True, text=True, timeout=45)
             assert proc.returncode == 0, proc.stderr
             events = [(int(t), event, int(obj), int(recipient), int(value)) for t, event, obj, recipient, value in re.findall(
@@ -58,14 +63,33 @@ def smoke(binary, packages):
                 assert len(matched) == 3, events
                 assert matched[:2] == [(tick, "placement-area-reaction-queued", obj, 1, 0),
                                        (tick+1, "placement-area-reaction-started", obj, 1, 0)], events
-                why = 8 if mode == "pose-floor" else 0
+                why = 8 if use_landing else 0
                 assert matched[2][0] > tick+2 and matched[2][1:] == ("placement-area-reaction-handoff", obj, 1, why), events
                 flight_events.append(matched)
             else:
                 assert not matched, events
+            program = [(int(t), event, int(frame), int(token), int(seat), int(value))
+                       for t, event, frame, token, seat, value in re.findall(
+                r"borg-api: round=0 tick=(\d+) actor=0 move=\S+ event=placement-area-recovery-([\w-]+)"
+                r" frame=(\d+) object=(\d+) recipient=(\d+) value=(\d+)", proc.stderr)]
+            if mode == "recovery":
+                handoff_tick = matched[-1][0]
+                assert all(row[3:5] == (obj, 1) for row in program), program
+                assert [(t-handoff_tick, frame, value) for t, kind, frame, _, _, value in program if kind == "phase"] == [
+                    (0, 5, 0), (1, 5, 1), (4, 9, 2), (5, 10, 3), (10, 15, 4), (11, 20, 5), (19, 30, 6)], program
+                assert [(t-handoff_tick, frame, value) for t, kind, frame, _, _, value in program if kind == "pose"] == [
+                    (13, 24, 1), (14, 25, 2)], program
+                assert not any(row[1] == "handoff" for row in program), program
+            else:
+                assert not program, program
             comparison.append([e for e in events if e not in matched])
         assert comparison[0] == comparison[1] == comparison[2], comparison
         assert flight_events[0] == flight_events[1], flight_events
+        for bad, reason in ((recovery.replace(b"|0:0|5|9|", b"|0:127|5|9|"), "exact clip required"),
+                            (recovery.replace(b"|20|30|", b"|20|600|"), "window exceeds the exact clip")):
+            target.write_bytes(target_base+landing+bad)
+            proc = run([*args, "1"], cwd=root, capture_output=True, text=True, timeout=45)
+            assert proc.returncode and reason in proc.stderr, proc.stderr
 
 
 if __name__ == "__main__":
@@ -74,4 +98,4 @@ if __name__ == "__main__":
     parser.add_argument("packages", type=Path)
     opts = parser.parse_args()
     smoke(opts.binary, opts.packages)
-    print("Area reaction: queued HP, next-tick launch, ordinary and pose-derived floor handoffs, retained pose PASS")
+    print("Area reaction: ordinary and pose-derived landing, retained pose, exact recovery windows and markers PASS")

@@ -21,6 +21,7 @@
 #include "engine/gameplay/native_battle_reaction.hpp"
 #include "engine/gameplay/battle_airborne_reaction.hpp"
 #include "engine/gameplay/battle_flat_landing.hpp"
+#include "engine/gameplay/battle_landing_program.hpp"
 #include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/native_placement_flight.hpp"
 #include "engine/gameplay/native_placement_shape.hpp"
@@ -38,6 +39,7 @@ enum class BattleMvpResult:u8 {Fighting,GRedWins,SasukeWins,Draw,ContinuationReq
 enum class BattleMvpRoundRule:u8 {Elimination,ForceExhaustion};
 enum class BattleAreaReactionRefusal:u8 {Receiver,Direction};
 enum class BattleAreaReactionHandoff:u8 {Floor,SpeedLimit,Stage,Contact,Displaced,Superseded,RoundEnded,Pose,PoseFloor};
+enum class BattleAreaRecoveryHandoff:u8 {Stage,Contact,Pose,Displaced,Superseded,RoundEnded,Program};
 struct BattleAreaPoseLease {
     u32 area=0,born=0,generation=0;
     bool operator==(const BattleAreaPoseLease&)const=default;
@@ -153,6 +155,7 @@ struct BattleMvpActor {
     u8 hit_history_index=0,hit_history_count=0;
     unsigned hit_history_total=0;
     u8 package_movement_cues=0;
+    std::optional<BattleLandingProgramSample> package_recovery_sample;
     u8 package_air_points_used=0;
     u16 package_flight_used=0;
     CharacterAirResourceState package_boost_meter{};
@@ -217,6 +220,22 @@ public:
     const BattleMvpVec& attempted()const{return attempted_;}
 };
 struct BattleMvpAreaLandingHeights {f32 bone_one_y=0,body_probe_y=0;std::array<f32,2> feet_y{};};
+// An exact clip/frame request for one contact-approved recovery candidate.
+// The view can refuse the binding; it cannot choose or advance the cursor.
+class BattleMvpAreaRecoveryQuery {
+    friend class NativeBattleMvp;
+    BattleMvpAreaRecoveryQuery(const NativeBattleMvp& world,unsigned seat,BattleLandingProgramSample sample):
+        world_(world),seat_(seat),sample_(sample){}
+    const NativeBattleMvp& world_;
+    unsigned seat_;
+    BattleLandingProgramSample sample_;
+public:
+    BattleMvpAreaRecoveryQuery(const BattleMvpAreaRecoveryQuery&)=delete;
+    BattleMvpAreaRecoveryQuery& operator=(const BattleMvpAreaRecoveryQuery&)=delete;
+    const NativeBattleMvp& world()const{return world_;}
+    unsigned seat()const{return seat_;}
+    BattleLandingProgramSample sample()const{return sample_;}
+};
 enum class BattleMvpAreaReceiverRefusal:u8 {None,NoProfile,Unavailable,InvalidPoints};
 class IBorgBattleOrigins {
 public:
@@ -226,6 +245,7 @@ public:
     virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
     virtual bool area_receivers(const BattleMvpAreaReceiverQuery&,std::span<BattleMvpAreaReceiverPoints>)const{return false;}
     virtual bool area_landing_heights(const BattleMvpAreaLandingQuery&,BattleMvpAreaLandingHeights*)const{return false;}
+    virtual bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery&)const{return false;}
 };
 struct BattleMvpAnchor {BattleMvpVec position{};u32 id=0,born=0;u8 return_stock=255;};
 struct BattleMvpAnchorPath {std::array<BattleMvpAnchor,kBorgBattleAnchors> points{};u8 count=0;};
@@ -696,7 +716,7 @@ class NativeBattleMvp {
 public:
     static constexpr unsigned tick_rate=60,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
-        if(active_area_receiver_query_||active_area_landing_query_||bound_pose_visiting_)return false;
+        if(active_area_receiver_query_||!bound_pose_publishable())return false;
         if(config.solo_model&&config.solo_model!=0x0615&&config.solo_model!=0x000a)return false;
         for(f32 v:{config.arena_half,config.actor_radius,config.actor_height,config.move_speed,config.jump_speed,config.gravity,config.step_height})if(!std::isfinite(v)||v<=0)return false;
         if(config.arena_half>10000||config.actor_radius*4>=config.arena_half||config.actor_height>1000||config.move_speed>config.actor_radius||config.jump_speed>50||config.gravity<.05f||config.gravity>10||config.step_height>config.actor_height||!config.health||config.health>10000)return false;
@@ -858,7 +878,7 @@ public:
     bool has_area_pose_retention()const{return area_pose_retention_;}
     bool ground_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return ground_pose_terrain_==&terrain;}
     bool area_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return area_reaction_terrain_==&terrain;}
-    bool bound_pose_publishable()const{return !bound_pose_visiting_&&!active_area_landing_query_;}
+    bool bound_pose_publishable()const{return !bound_pose_visiting_&&!active_area_landing_query_&&!active_area_recovery_query_;}
     // At birth this requests a capture at the exact hit-visit publication.
     // Later it can name only a started, still-owned above-floor reaction.
     std::optional<BattleAreaPoseLease> area_retained_pose(unsigned seat)const{
@@ -877,7 +897,7 @@ private:
                           const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
                           const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
                           BattleMvpLocalRosterInput local_input){
-        if(!ready_||active_placement_query_||active_area_receiver_query_||active_area_landing_query_||bound_pose_visiting_||
+        if(!ready_||active_placement_query_||active_area_receiver_query_||!bound_pose_publishable()||
            tick_==std::numeric_limits<u32>::max())return false;
         if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
         bound_pose_visiting_=has_ground_pose()||has_area_pose_retention();
@@ -2072,6 +2092,7 @@ private:
         for(auto& effect:impact_records_)if(effect.ticks)--effect.ticks;
         for(unsigned i=0;i<actor_count();++i){
             auto& actor=actors_[i];
+            actor.package_recovery_sample.reset();
             if(actor.reaction_ticks){
                 if(!--actor.reaction_ticks){actor.reaction_yaw=actor.reaction_pitch=0;}
                 else{actor.reaction_yaw*=.75f;actor.reaction_pitch*=.75f;}
@@ -2086,6 +2107,7 @@ private:
             actor.damage_tier.advance();
             if(pulled[i]){
                 finish_package_area_reaction(i,BattleAreaReactionHandoff::Displaced);
+                finish_package_area_recovery(i,BattleAreaRecoveryHandoff::Displaced);
                 continue; // one accepted movement for this actor visit
             }
             if(source_ready[i]){
@@ -2102,7 +2124,7 @@ private:
                 continue;
             }
             actor.source_ground_motion=false;
-            if(step_package_area_reaction(i,terrain,ground[i],origins)){
+            if(step_package_area_recovery(i,terrain,ground[i],origins)||step_package_area_reaction(i,terrain,ground[i],origins)){
                 package_interrupted[i]=true;
                 continue;
             }
@@ -2441,7 +2463,10 @@ private:
             for(unsigned i=0;i<actor_count();++i)if(actors_[i].health){if(actors_[i].team==0)team0=true;else if(actors_[i].team==1)team1=true;}
             result_=battle_mvp_round_result(config_.round_rule,team0,team1,ko_force_remaining_);
             if(result_!=BattleMvpResult::Fighting&&has_area_reaction())
-                for(unsigned i=0;i<actor_count();++i)finish_package_area_reaction(i,BattleAreaReactionHandoff::RoundEnded);
+                for(unsigned i=0;i<actor_count();++i){
+                    finish_package_area_reaction(i,BattleAreaReactionHandoff::RoundEnded);
+                    finish_package_area_recovery(i,BattleAreaRecoveryHandoff::RoundEnded);
+                }
             if(result_!=BattleMvpResult::Fighting&&!battle_mvp_result_refused(result_)){
                 for(unsigned i=0;i<actor_count();++i)if(const auto request=std::exchange(pull_requests_[i],{});request.object)
                     record_package(BorgBattleEventKind::PullCancelled,i,request.move,0,request.object,
@@ -2477,7 +2502,7 @@ public:
     unsigned target_count()const{return config_.solo()?1u:std::min(config_.declared_actors,kBattleMvpMaxActors);}
     unsigned actor_count()const{return !ready_?0u:target_count();}
     bool set_paused(bool paused){
-        if(!ready_||active_area_receiver_query_||active_area_landing_query_||retired_gameplay_count_)return false;
+        if(!ready_||active_area_receiver_query_||active_area_landing_query_||active_area_recovery_query_||retired_gameplay_count_)return false;
         if(paused!=paused_)for(auto& action:package_actions_)action.discard_input();
         paused_=paused;return true;
     }
@@ -2494,6 +2519,10 @@ public:
     }
     bool area_landing_query_current(const BattleMvpAreaLandingQuery& query)const{
         return &query.world()==this&&active_area_landing_query_==&query&&!paused_&&
+            result_==BattleMvpResult::Fighting&&actor_participating(query.seat());
+    }
+    bool area_recovery_query_current(const BattleMvpAreaRecoveryQuery& query)const{
+        return &query.world()==this&&active_area_recovery_query_==&query&&!paused_&&
             result_==BattleMvpResult::Fighting&&actor_participating(query.seat());
     }
     // One object/shape identity serves both the outgoing and receiving queries.
@@ -2648,6 +2677,13 @@ private:
         u8 retained_ticks=0;
         bool started=false;
     };
+    struct LiveAreaRecovery {
+        BattleLandingRecoveryState state;
+        BattleLandingProgramSample sample;
+        BattlePoint axis;
+        u32 area=0;
+        u8 owner=0,move=0;
+    };
     void queue_package_area_reaction(u8 owner,u8 move,u32 area,u8 recipient,const BattleMvpVec& centre,
                                      const BorgPlacementAreaReaction& spec){
         const auto& body=actors_[recipient];
@@ -2676,6 +2712,91 @@ private:
         if(const auto reaction=std::exchange(area_reactions_[seat],{});reaction)
             record_package(BorgBattleEventKind::PlacementAreaReactionHandoff,reaction->owner,reaction->move,
                            0,reaction->area,u16(why),u8(seat));
+    }
+    void finish_package_area_recovery(unsigned seat,BattleAreaRecoveryHandoff why){
+        actors_[seat].package_recovery_sample.reset();
+        if(const auto recovery=std::exchange(area_recoveries_[seat],{});recovery)
+            record_package(BorgBattleEventKind::PlacementAreaRecoveryHandoff,recovery->owner,recovery->move,
+                           recovery->sample.frame(),recovery->area,u16(why),u8(seat));
+    }
+    bool area_recovery_pose_ready(unsigned seat,BattleLandingProgramSample sample,const IBorgBattleOrigins* origins){
+        if(!origins)return false;
+        BattleMvpAreaRecoveryQuery query(*this,seat,sample);
+        struct Clear {const BattleMvpAreaRecoveryQuery*& active;~Clear(){active=nullptr;}} clear{active_area_recovery_query_};
+        active_area_recovery_query_=&query;
+        return origins->area_recovery_pose_ready(query)&&area_recovery_query_current(query);
+    }
+    void begin_package_area_recovery(unsigned seat,const LiveAreaReaction& flight,const BorgAreaReactionRecovery& spec,
+                                     const IBorgBattleOrigins* origins){
+        auto& body=actors_[seat];
+        BattleLandingProgramSample sample{BorgLandingProgramSlot::Drag,u16(2*spec.windows[0].first)};
+        if(!area_recovery_pose_ready(seat,sample,origins)){
+            record_package(BorgBattleEventKind::PlacementAreaRecoveryHandoff,flight.owner,flight.move,
+                           sample.frame(),flight.area,u16(BattleAreaRecoveryHandoff::Pose),u8(seat));
+            return;
+        }
+        // Flight already committed its native standing snap. The next
+        // visit can propose a slide, but does not re-land or reset resources.
+        BattleLandingRecoveryState seed;
+        seed.root=body.position;seed.planar_speed=flight.flight.planar_speed;
+        area_recoveries_[seat]=LiveAreaRecovery{seed,sample,flight.flight.movement_axis,flight.area,flight.owner,flight.move};
+        body.landing_ticks=0;
+        body.package_recovery_sample=sample;
+        record_package(BorgBattleEventKind::PlacementAreaRecoveryPhase,flight.owner,flight.move,
+                       sample.frame(),flight.area,u16(seed.phase),u8(seat));
+    }
+    static void publish_area_travel(BattleMvpActor& body,const NativeBorgContactResult& contact){
+        body.velocity=contact.actual_delta;body.movement_speed=std::hypot(body.velocity.x,body.velocity.z);
+        body.travel_distance+=body.movement_speed;
+        const auto denom=std::max(body.movement_speed,.0001f);
+        body.move_forward=(body.velocity.x*body.facing.x+body.velocity.z*body.facing.z)/denom;
+        body.move_right=(-body.velocity.x*body.facing.z+body.velocity.z*body.facing.x)/denom;
+    }
+    bool step_package_area_recovery(unsigned seat,const IBattleMvpTerrain* terrain,f32 selected_height,
+                                    const IBorgBattleOrigins* origins){
+        auto& stored=area_recoveries_[seat];
+        if(!stored)return false;
+        const auto& own=*stored;
+        auto& body=actors_[seat];
+        const auto handoff=[&](BattleAreaRecoveryHandoff why){
+            finish_package_area_recovery(seat,why);return false;
+        };
+        if(!body.grounded||body.position!=own.state.root||body.vertical_speed)
+            return handoff(BattleAreaRecoveryHandoff::Displaced);
+        NativeBorgStaticSurface start,last;
+        if(!terrain||!terrain->static_surface(body.position[0],body.position[2],body.position[1],&start)||
+           !std::isfinite(start.height)||start.height!=body.position[1]||start.height!=selected_height||
+           start.normal!=BattleMvpVec{0,1,0})return handoff(BattleAreaRecoveryHandoff::Stage);
+
+        BattleLandingProgramVisit program;
+        BattleLandingRecoveryState next;
+        if(!battle_landing_program_propose(*config_.packages[seat]->area_reaction_recovery,own.state,own.sample,&program)||
+           battle_landing_recovery_propose(own.state,{true,start.height,start.normal},own.axis,program.events,&next)!=
+               BattleLandingRecoveryResult::Proposal)return handoff(BattleAreaRecoveryHandoff::Program);
+        if(!terrain->static_surface(next.root[0],next.root[2],next.root[1],&last)||
+           last.height!=start.height||last.normal!=start.normal||
+           (last.triangle!=start.triangle&&!terrain->coplanar_crossing(start.triangle,last.triangle,body.position,next.root)))
+            return handoff(BattleAreaRecoveryHandoff::Stage);
+        const BattlePoint delta{next.root[0]-body.position[0],next.root[2]-body.position[2]};
+        NativeBorgContactResult contact;
+        if(!resolve_native_body_motion(seat,seat==0?1:0,delta,true,terrain,&contact)||
+           contact.terrain_blocked||contact.body_hit||contact.bounds_hit||contact.slid||!contact.grounded||contact.position!=next.root)
+            return handoff(BattleAreaRecoveryHandoff::Contact);
+        if(!area_recovery_pose_ready(seat,program.sample,origins))return handoff(BattleAreaRecoveryHandoff::Pose);
+
+        body.position=next.root;
+        publish_area_travel(body,contact);
+        body.action=BattleMvpAction::Land;body.package_recovery_sample=program.sample;
+        if(next.phase!=own.state.phase)
+            record_package(BorgBattleEventKind::PlacementAreaRecoveryPhase,own.owner,own.move,
+                           program.sample.frame(),own.area,u16(next.phase),u8(seat));
+        const u16 pose_events=u16(program.events.idle_lane_opened)|u16(program.events.ground_pose_selected)<<1;
+        if(pose_events)
+            record_package(BorgBattleEventKind::PlacementAreaRecoveryPose,own.owner,own.move,
+                           program.sample.frame(),own.area,pose_events,u8(seat));
+        if(next.phase==BattleLandingPhase::Complete)stored.reset(); // publish end frame, keep this visit's input closed
+        else{stored->state=next;stored->sample=program.sample;}
+        return true;
     }
     static void begin_native_landing(BattleMvpActor& actor,f32 height,const BorgGameplayProfile* profile){
         actor.position[1]=height;actor.vertical_speed=0;actor.grounded=true;
@@ -2760,11 +2881,7 @@ private:
         }
         own.flight=proposed;
         body.position=proposed.root;body.vertical_speed=proposed.vertical_speed;body.grounded=false;
-        body.velocity=contact.actual_delta;body.movement_speed=std::hypot(body.velocity.x,body.velocity.z);
-        body.travel_distance+=body.movement_speed;
-        const auto denom=std::max(body.movement_speed,.0001f);
-        body.move_forward=(body.velocity.x*body.facing.x+body.velocity.z*body.facing.z)/denom;
-        body.move_right=(-body.velocity.x*body.facing.z+body.velocity.z*body.facing.x)/denom;
+        publish_area_travel(body,contact);
         body.action=BattleMvpAction::Jump;
         if(land){
             // The pose-relative corrected root is evidence for the gate,
@@ -2772,7 +2889,9 @@ private:
             // and its resource/landing window; never run a second move.
             begin_native_landing(body,last.height,profile);
             body.action=BattleMvpAction::Land;
+            const auto landed=own;
             finish_package_area_reaction(seat,BattleAreaReactionHandoff::PoseFloor);
+            if(profile->area_reaction_recovery)begin_package_area_recovery(seat,landed,*profile->area_reaction_recovery,origins);
         }
         return true;
     }
@@ -5038,7 +5157,10 @@ private:
         auto& actor=actors_[target];
         const auto before=actor.health;
         actor.health-=std::min(actor.health,amount);actor.hit_flash=8;
-        if(actor.health<before)finish_package_area_reaction(target,BattleAreaReactionHandoff::Superseded);
+        if(actor.health<before){
+            finish_package_area_reaction(target,BattleAreaReactionHandoff::Superseded);
+            finish_package_area_recovery(target,BattleAreaRecoveryHandoff::Superseded);
+        }
         if(ko_force_remaining_&&before&&!actor.health){
             // HP owns the defeat edge; the victim owns the cost. Only the
             // explicit round selector can consume this ledger's zero crossing.
@@ -5154,9 +5276,11 @@ private:
     const BattleMvpPlacementQuery* active_placement_query_=nullptr;
     const BattleMvpAreaReceiverQuery* active_area_receiver_query_=nullptr;
     const BattleMvpAreaLandingQuery* active_area_landing_query_=nullptr;
+    const BattleMvpAreaRecoveryQuery* active_area_recovery_query_=nullptr;
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;
     std::array<std::optional<LiveAreaReaction>,kBattleMvpMaxActors> area_reactions_{};
+    std::array<std::optional<LiveAreaRecovery>,kBattleMvpMaxActors> area_recoveries_{};
     bool area_pose_retention_=false,bound_pose_visiting_=false;
     struct ChildRequest {BattleMvpVec position;BattlePoint aim;u32 parent;u8 owner,move,child;bool radial;ChildTrigger trigger;};
     // One carrier may contribute both terminal trigger families in one visit.

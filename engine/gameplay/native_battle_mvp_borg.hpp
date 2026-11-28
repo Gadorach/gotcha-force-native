@@ -204,6 +204,13 @@ public:
                package_locomotion_[7].end_frame<f32(profile->air_dash_start)))return fail("Borg gameplay: air dash clip or start refused");
             if((profile->takeoff_clip&&!load_package_clip(*profile->takeoff_clip,&package_locomotion_[8],error))||
                (profile->landing_clip&&!load_package_clip(*profile->landing_clip,&package_locomotion_[9],error)))return false;
+            if(const auto& recovery=profile->area_reaction_recovery;recovery)
+                for(unsigned i=0;i<package_recovery_clips_.size();++i){
+                    const auto& window=recovery->windows[i];
+                    if(!load_package_clip(window.clip,&package_recovery_clips_[i],error))return false;
+                    if(window.last>package_recovery_clips_[i].end_frame)
+                        return fail("Borg gameplay: area reaction recovery window exceeds the exact clip");
+                }
             // The authored movement component uses discrete raw clips; it
             // neither inherits a retail lane map nor looks up a retail ID.
             torso_=kHsdNoBone;
@@ -757,8 +764,10 @@ private:
         return character_pose_sample(scene_.rig(),lanes,out,error);
     }
     bool sample_body_local(const BattleMvpActor& actor,u32 tick,u32 clock,
-                           const std::optional<BattleAreaPoseLease>& retention,CharacterLocalPose* out,
-                           std::string* error)const{
+                            const std::optional<BattleAreaPoseLease>& retention,CharacterLocalPose* out,
+                            std::string* error)const{
+        if(const auto sample=actor.package_recovery_sample;sample)
+            return !retention&&sample_recovery_local(*sample,out,error);
         if(!retention||retention->born==tick)return sample_package_local(actor,clock,out,error);
         if(retained_area_!=retention||retained_local_.bones.empty()){
             if(error)*error="Borg gameplay: retained-local pose needs the exact hit-visit sample";
@@ -766,6 +775,16 @@ private:
         }
         *out=retained_local_;
         return true;
+    }
+    bool sample_recovery_local(BattleLandingProgramSample at,CharacterLocalPose* out,std::string* error)const{
+        const auto slot=unsigned(at.slot);
+        if(!package_profile_||!package_profile_->area_reaction_recovery||slot>=package_recovery_clips_.size())return false;
+        const auto& window=package_profile_->area_reaction_recovery->windows[slot];
+        if(at.half_frame<2*window.first||at.half_frame>2*window.last)return false;
+        HsdBoneMotionSample sample;
+        if(!sample_package_clip(package_recovery_clips_[slot],at.frame(),&sample,error))return false;
+        std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
+        return character_pose_sample(scene_.rig(),lanes,out,error);
     }
     bool compose_package_world(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterWorldPose* out,
                                const IBattleMvpTerrain* terrain,Mat4* actor_base=nullptr,bool retained=false)const{
@@ -786,7 +805,7 @@ private:
                              bool retained=false)const{
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(actor.facing.x,actor.facing.z)));
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
-           (!retained&&!apply_package_action(actor,&local,frame,error)))return false;
+           (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,&local,frame,error)))return false;
         apply_reaction_angles(actor,*frame);
         if(const auto& ground=package_profile_->ground_pose;ground){
             const auto inlet=ground_pose_inlet(tick);
@@ -976,6 +995,7 @@ private:
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
     std::array<HsdBoneMotionClip,10> package_locomotion_;
+    std::array<HsdBoneMotionClip,3> package_recovery_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_moves_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_followups_;
     std::array<std::vector<HsdBoneMotionClip>,kBorgBattleMoves> package_parts_;

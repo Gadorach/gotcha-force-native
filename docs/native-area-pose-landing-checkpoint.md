@@ -45,6 +45,10 @@ recovery-program playback are enabled. In particular, the source floor
 snap, landing slide, dynamic support, program completion and input
 readiness are not claimed to match this authored policy.
 
+A separate [authored recovery row](native-area-recovery-program-checkpoint.md)
+can now start a native slide and clip-driven recovery after this gate.
+Profiles without that row still use ordinary native landing.
+
 ## Verification
 
 Detached engine controls exercise a deferred crossing, missing and

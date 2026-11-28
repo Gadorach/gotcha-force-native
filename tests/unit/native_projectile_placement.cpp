@@ -39,6 +39,7 @@ const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
 const std::string area_retention="placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n";
 const std::string area_landing="area-reaction-landing=flat-pose-v1|12|16|19|0|0|1\n";
+const std::string area_recovery="area-reaction-recovery=flat-program-v1|0:0|5|9|0:1|10|15|0:2|20|30|23|25\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
 const std::string receiver_root="area-receiver-root-sphere=-16|0|10|20|10|50\n";
@@ -72,6 +73,17 @@ void parser(){
         BorgGameplayProfile unchanged=*parsed;
         check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.area_reaction_landing&&
               unchanged.projectiles[0].id=="parent","unsupported landing declarations are transactional");
+    }
+    check(profile(probe+area_recovery+area_landing)->area_reaction_recovery->idle_frame==23,
+          "recovery windows and markers bind independently of row order");
+    for(const auto& bad:{probe+area_recovery,probe+area_landing+area_recovery+area_recovery,
+                         probe+area_landing+changed(area_recovery,"|5|9","|9|9"),
+                         probe+area_landing+changed(area_recovery,"|23|25","|25|23"),
+                         probe+area_landing+changed(area_recovery,"|23|25","|23|29"),
+                         probe+area_landing+changed(area_recovery,"|20|30","|20|601")}){
+        BorgGameplayProfile unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.area_reaction_recovery,
+              "unbound, repeated, reversed, empty, or unbounded recovery is transactional");
     }
     check(parsed->projectiles[0].placement_hp==7&&!parsed->projectiles[0].hits_placements&&
           profile(probe+receive)->projectiles[0].hits_placements,"two explicit roles parsed independently");
@@ -1301,6 +1313,88 @@ void placement_area_pose_floor(PoseFloorCase mode){
     }
     check(false,"pose-floor visit did not finish in the bounded window");
 }
+enum class RecoveryCase {Clean,Wall,MissingPose,MissingEntry};
+void placement_area_recovery(RecoveryCase mode){
+    struct Plane final:IBattleMvpTerrain {
+        bool wall=false;
+        bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+        bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{*out={};return true;}
+        bool body_partition_sweep(BattlePoint,BattlePoint,f32,f32* portion)const override{*portion=wall?0.f:1.f;return true;}
+    } terrain;
+    struct Origins final:IBorgBattleOrigins {
+        bool refuse=false;
+        mutable unsigned visits=0;
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+        bool area_landing_heights(const BattleMvpAreaLandingQuery& q,BattleMvpAreaLandingHeights* out)const override{
+            const auto y=q.attempted()[1];
+            *out={y,y,{y,y}};return true;
+        }
+        bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& q)const override{
+            check(q.world().area_recovery_query_current(q)&&!q.world().bound_pose_publishable()&&q.seat()==1,
+                  "only the current contact-approved cursor may borrow the view");
+            ++visits;return !refuse;
+        }
+    } poses;
+    poses.refuse=mode==RecoveryCase::MissingEntry;
+    auto config=setup(paid+carrier+command+command_area+changed(area_reaction,"|1|2|30","|0.25|2|40"),
+                      probe+area_landing+area_recovery,225);
+    NativeBattleMvp world;
+    check(world.start(config,&terrain),"start authored area recovery round");
+    const auto tick=[&](BorgBattleInputs a={},BorgBattleInputs b={},GamePadState pad={}){
+        check(world.step_roster(std::array<GamePadState,2>{{{},pad}},std::array<BorgBattleInputs,2>{{a,b}},
+                                false,&terrain,{},nullptr,nullptr,&poses),"advance authored recovery round");
+    };
+    tick(press);tick();tick(command_press);tick();
+    for(unsigned n=0;n<40&&!event(world,Event::PlacementAreaReactionHandoff);++n)tick();
+    const auto* landed=event(world,Event::PlacementAreaReactionHandoff);
+    check(landed&&landed->value==u16(BattleAreaReactionHandoff::PoseFloor)&&world.hits()==1&&
+          world.actors()[1].grounded&&world.actors()[1].position[1]==0&&poses.visits==1,"flight hands off once after surviving HP");
+    if(mode==RecoveryCase::MissingEntry){
+        check(!event(world,Event::PlacementAreaRecoveryPhase)&&event(world,Event::PlacementAreaRecoveryHandoff)&&
+              world.actors()[1].landing_ticks==BattleMvpActor::landing_duration&&!world.actors()[1].package_recovery_sample,
+              "missing first clip sample leaves ordinary native landing intact");
+        return;
+    }
+    const auto initial=world.actors()[1];
+    const auto at=world.tick();
+    check(initial.package_recovery_sample==BattleLandingProgramSample{BorgLandingProgramSlot::Drag,10}&&!initial.landing_ticks&&
+          event(world,Event::PlacementAreaRecoveryPhase)&&world.set_paused(true),"bound landing opens at the first frame, not a timer");
+    tick();
+    check(world.tick()==at&&world.actors()[1].package_recovery_sample==initial.package_recovery_sample&&poses.visits==1&&
+          world.set_paused(false),"paused world cannot sample or consume recovery");
+    if(mode!=RecoveryCase::Clean){
+        terrain.wall=mode==RecoveryCase::Wall;poses.refuse=mode==RecoveryCase::MissingPose;
+        tick();
+        const auto* handoff=event(world,Event::PlacementAreaRecoveryHandoff);
+        check(handoff&&handoff->value==u16(terrain.wall?BattleAreaRecoveryHandoff::Contact:BattleAreaRecoveryHandoff::Pose)&&
+              !event(world,Event::PlacementAreaRecoveryPhase)&&!world.actors()[1].package_recovery_sample&&
+              poses.visits==(terrain.wall?1u:2u)&&(!terrain.wall||world.actors()[1].position==initial.position),
+              "contact and scoped pose refusal cannot publish a slide or advance its cursor");
+        return;
+    }
+    GamePadState steer;steer.stick_x=127;
+    const std::array<unsigned,6> change_at{1,4,5,10,11,19};
+    for(unsigned n=1;n<=19;++n){
+        const auto previous=world.actors()[1].position;
+        tick({},press,steer);
+        const auto& actor=world.actors()[1];
+        check(actor.grounded&&actor.position[1]==0&&actor.facing==initial.facing&&actor.action==BattleMvpAction::Land&&
+              actor.package_recovery_sample&&!event(world,Event::Started)&&world.hits()==1,
+              "active recovery owns motion, and refuses new input including on its completion visit");
+        check((n<=4)==(actor.position!=previous)&&(!actor.velocity.x||n<=4),"only the drag windows travel");
+        const auto* phase=event(world,Event::PlacementAreaRecoveryPhase);
+        const auto phase_at=std::find(change_at.begin(),change_at.end(),n);
+        check(bool(phase)==(phase_at!=change_at.end())&&(!phase||phase->value==unsigned(phase_at-change_at.begin()+1)),
+              "phase advances at clip completion, not the source visit schedule");
+        const auto* pose=event(world,Event::PlacementAreaRecoveryPose);
+        check(bool(pose)==(n==13||n==14)&&(!pose||pose->value==(n==13?1:2)),
+              "idle and ground pose markers remain separate from input admission");
+    }
+    check(world.actors()[1].package_recovery_sample->frame()==30,"completion still publishes the terminal clip frame");
+    tick({},press);
+    check(!world.actors()[1].package_recovery_sample&&event(world,Event::Started)&&!event(world,Event::PlacementAreaRecoveryPhase),
+          "only a fresh action on the following native visit is admitted");
+}
 void superseded_area_reaction(){
     struct Plane : IBattleMvpTerrain {
         bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
@@ -1383,4 +1477,6 @@ int main(){
     superseded_area_reaction();
     for(auto mode:{PoseFloorCase::Delayed,PoseFloorCase::Missing,PoseFloorCase::Invalid,PoseFloorCase::Wall,PoseFloorCase::ChangedFloor})
         placement_area_pose_floor(mode);
+    for(auto mode:{RecoveryCase::Clean,RecoveryCase::Wall,RecoveryCase::MissingPose,RecoveryCase::MissingEntry})
+        placement_area_recovery(mode);
 }

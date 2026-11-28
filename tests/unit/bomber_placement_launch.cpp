@@ -803,13 +803,16 @@ void installed_retained_pose(const char* root,const char* art){
     struct Trace {
         std::array<Frame,41> frames{};
         unsigned hit=0,handoff=0,first_query=0,landing_queries=0,landing_samples=0;
+        unsigned recovery_samples=0,recovery_denied=0;
         u16 handoff_why=0;
         BattleMvpVec attempted{};
     };
-    const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0){
+    const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0,bool recovery=false){
         Trace out;
         auto profile=std::make_shared<BorgGameplayProfile>(*pkg[0].definition);
         if(landing)profile->area_reaction_landing=BorgAreaReactionLanding{12,{16,19},0,0,1};
+        if(recovery)
+            profile->area_reaction_recovery=BorgAreaReactionRecovery{{{{{0,0},5,9},{{0,0},10,15},{{0,0},20,30}}},23,25};
         profile->area_receivers={{BorgAreaReceiverKind::Capsule,4,{3,0,-2},{1,24,2},14,2},
                                  {BorgAreaReceiverKind::Sphere,0,{0,80,0},{},14,2,3.f}};
         auto& p=profile->projectiles[0];
@@ -860,6 +863,14 @@ void installed_retained_pose(const char* root,const char* art){
                       !view.update(q.world(),&error),"exact current landing heights cannot advance or republish the view");
                 return true;
             }
+            bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& q)const override{
+                if(!view.package_area_recovery_pose_ready(q))return false;
+                std::string error;
+                ++trace.recovery_samples;
+                check(q.seat()==0&&view.package_area_recovery_pose_ready(q)&&!view.update(q.world(),&error),
+                      "the bound recovery sample is repeatable but cannot advance or republish its view");
+                return true;
+            }
         } origins(view,out);
         for(unsigned n=1;n<out.frames.size();++n){
             const std::array<BorgBattleInputs,2> input{{n==1?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:
@@ -871,14 +882,17 @@ void installed_retained_pose(const char* root,const char* art){
             for(const auto& e:world.package_events()){
                 if(e.kind==Event::PlacementAreaReactionQueued&&e.recipient==0)out.hit=n;
                 if(e.kind==Event::PlacementAreaReactionHandoff&&e.recipient==0){out.handoff=n;out.handoff_why=e.value;}
+                if(e.kind==Event::PlacementAreaRecoveryHandoff&&e.recipient==0&&e.value==u16(BattleAreaRecoveryHandoff::Pose))
+                    out.recovery_denied=n;
              }
             check(bool(world.area_retained_pose(0))==(ticks&&out.hit&&!out.handoff&&n-out.hit<=ticks),
                   "logical-pose lease owns its own length and ends on flight handoff");
              if(skip_capture&&n==out.hit)continue;
             if(n==skip_view_at)continue;
             if(out.handoff==n&&landing&&!skip_view_at)
-                check(actor.position==BattleMvpVec{out.attempted[0],0,out.attempted[2]}&&actor.action==BattleMvpAction::Land&&
-                      actor.landing_ticks==BattleMvpActor::landing_duration,"installed rig admits X/Z and snaps to native standing height");
+                 check(actor.position==BattleMvpVec{out.attempted[0],0,out.attempted[2]}&&actor.action==BattleMvpAction::Land&&
+                       actor.landing_ticks==(recovery?0u:BattleMvpActor::landing_duration)&&
+                       bool(actor.package_recovery_sample)==recovery,"installed rig admits X/Z and snaps to native standing height");
             if(skip_capture&&out.hit&&n==out.hit+1){
                 check(!actor.grounded&&actor.position!=out.frames[out.hit].position&&
                       !row.received&&!view.update(world,&error)&&error.find("consecutive")!=std::string::npos&&
@@ -951,6 +965,13 @@ void installed_retained_pose(const char* root,const char* art){
           stale.frames[stale.handoff].position!=stale.attempted,
           "a stale installed view cannot supply speculative landing geometry");
     std::puts("Native pose-floor landing: live/retained rig, stable sample, native snap and stale refusal PASS");
+    const auto program=run(0,false,true,0,true);
+    check(program.handoff==landed.handoff&&program.recovery_samples>5&&!program.recovery_denied,
+          "installed rig accepts the exact authored recovery samples after landing");
+    const auto stale_program=run(0,false,true,landed.handoff,true);
+    check(stale_program.handoff==landed.handoff&&stale_program.recovery_samples==1&&
+          stale_program.recovery_denied==landed.handoff+1,"a stale installed view cannot consume a recovery sample");
+    std::puts("Native recovery sample: exact bound rig, repeatable and stale refusal PASS");
 }
 
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,

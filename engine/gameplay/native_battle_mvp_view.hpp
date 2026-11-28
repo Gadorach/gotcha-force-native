@@ -633,6 +633,21 @@ public:
             borgs_[slot].package_area_landing_heights(world.actors()[seat],world.tick(),query.attempted(),
                                                      this,world.area_retained_pose(seat),out);
     }
+    bool package_area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& query)const{
+        const auto& world=query.world();
+        const auto seat=query.seat();
+        if(!ready_||!world.area_recovery_query_current(query)||!world.area_pose_terrain_is(*this)||
+           !world.owns_motion_scope(rendered_scope_)||!world.tick()||rendered_tick_!=world.tick()-1||
+           reserve_body_hidden(seat))return false;
+        const auto slot=model_slot(world,seat);
+        if(slot>=borgs_.size())return false;
+        const auto& borg=borgs_[slot];
+        const auto& actor=world.actors()[seat];
+        CharacterLocalPose sample;
+        return borg.ready_&&borg.presentation_ready_&&!borg.source_pose_active_&&borg.last_tick_+1u==world.tick()&&
+            actor.model==borg.model_id_&&!actor.source_ground_motion&&borg.package_profile_==world.config().packages[seat]&&
+            borg.sample_recovery_local(query.sample(),&sample,nullptr);
+    }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
     bool update_source(const NativeBattleMvp& world,const NativeBorgSourcePose& source,std::string* error){
         const SourcePoseView one{0,&source};

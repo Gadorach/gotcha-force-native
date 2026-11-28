@@ -407,9 +407,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches the selected handler visits and discarded controls with explicit
   program events. Idle-lane publication, pose mode and lower-state return
   are not interchangeable.
-- **Next:** qualify a bounded authored source of those program events and
-  a native contact-approved consumer. Do not copy the observed timing
-  into a recovery or input countdown.
+- **Landed:** [authored recovery clip windows](native-area-recovery-program-checkpoint.md)
+  supply those events to a native contact-approved slide. Clip end,
+  marker publication, and fresh input are separate; no recovered visit
+  counts are used as timers.
+- **Next:** return to the live release/receiver and outgoing pair/damage
+  joins needed for a broader normal-roster placement comparison.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
