@@ -1,0 +1,47 @@
+{
+  "installed_controls": [
+    {
+      "frozen_update": 145,
+      "gameplay_old_incumbent_still_bound": true,
+      "outgoing_handle_sampled_after_retirement": false,
+      "outgoing_model_binding_expired": true,
+      "outgoing_texture_count_returned": 10,
+      "reserve_body_still_detached": true,
+      "retired_presentation_seat": 0,
+      "successor_committed": false,
+      "surviving_model_binding_unchanged": true,
+      "surviving_seat": 1,
+      "survivor_drew_with_its_own_textures": true,
+      "survivor_texture_count_retained": 10,
+      "world_result": "continuation-required"
+    },
+    {
+      "frozen_update": 145,
+      "gameplay_old_incumbent_still_bound": true,
+      "outgoing_handle_sampled_after_retirement": false,
+      "outgoing_model_binding_expired": true,
+      "outgoing_texture_count_returned": 10,
+      "reserve_body_still_detached": true,
+      "retired_presentation_seat": 1,
+      "successor_committed": false,
+      "surviving_model_binding_unchanged": true,
+      "surviving_seat": 0,
+      "survivor_drew_with_its_own_textures": true,
+      "survivor_texture_count_retained": 10,
+      "world_result": "continuation-required"
+    }
+  ],
+  "kind": "gf-native-owned-body-release",
+  "partial_backend_delete_control": {
+    "complete_receipt_issued": false,
+    "old_body_draws_disabled": true,
+    "survivor_still_draws": true,
+    "world_remains_frozen": true
+  },
+  "prior_audit": {
+    "path": "docs/api-map/native-reserve-release-audit.json",
+    "sha256": "86cdce838da31d0566d27fbb8f1a4a0cb04d389f49ac10efb82997378c10c061"
+  },
+  "revision": 1,
+  "scope": "Normal Tau body only, two-seat native trial with a recording backend. No gameplay release, parts, audio, physical GPU or replacement claim."
+}

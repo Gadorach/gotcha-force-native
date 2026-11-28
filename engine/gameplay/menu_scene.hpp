@@ -237,6 +237,17 @@ public:
     unsigned upload_textures_shared(RenderEngine& render,u32 base){
         handles_.assign(scene_.textures.size(),0);unsigned n=0;for(unsigned i=0;i<scene_.textures.size();++i){const auto& t=scene_.textures[i];const u32 slot=scene_.source_texture_slots.empty()?i:scene_.source_texture_slots[i];const u32 id=slot>~u32(0)-base?0:base+slot;if(render.upload_texture_shared(id,{t.width,t.height,t.pixels().data(),t.wrap_s,t.wrap_t,t.linear})){handles_[i]=id;++n;}}return n;
     }
+    bool upload_textures_owned(RenderEngine& render,RenderOwnedTextureLease& lease){
+        if(!loaded_||!handles_.empty()||scene_.textures.empty()||scene_.textures.size()>2000)return false;
+        std::vector<TextureDesc> images;
+        images.reserve(scene_.textures.size());
+        for(const auto& t:scene_.textures)
+            images.push_back({t.width,t.height,t.pixels().data(),t.wrap_s,t.wrap_t,t.linear});
+        std::vector<u32> handles(images.size());
+        if(!render.upload_owned_textures(images,lease))return false;
+        for(unsigned i=0;i<handles.size();++i)handles[i]=render.owned_texture_handle(lease,i);
+        handles_=std::move(handles);return true;
+    }
     // Existing source-qualified menu roots only; does not select arbitrary mesh
     // fragments or change legacy full-room rendering. World roots enter C440;
     // selector and caption remain separate later source-policy layers.

@@ -45,17 +45,18 @@ BattleMvpConfig config(std::shared_ptr<const BorgGameplayProfile> attacker,
     return c;
 }
 
-void visit(NativeBattleMvp& world,bool press=false,const IBattleMvpTerrain* terrain=nullptr,bool held_old_pad=false){
+void visit(NativeBattleMvp& world,bool press=false,const IBattleMvpTerrain* terrain=nullptr,bool held_old_pad=false,
+           unsigned attacker=0){
     std::array<GamePadState,2> pads{};
     pads[1].r=held_old_pad;
     std::array<BorgBattleInputs,2> inputs{};
-    if(press)inputs[0].pressed=inputs[0].held=BorgBattleInputs::b;
+    if(press)inputs[attacker].pressed=inputs[attacker].held=BorgBattleInputs::b;
     check(world.step_roster(pads,inputs,false,terrain),"shared native combat visit");
 }
 
-void fight(NativeBattleMvp& world,const IBattleMvpTerrain* terrain=nullptr,bool held_old_pad=false){
+void fight(NativeBattleMvp& world,const IBattleMvpTerrain* terrain=nullptr,bool held_old_pad=false,unsigned attacker=0){
     for(unsigned n=1;n<=180&&world.result()==BattleMvpResult::Fighting;++n)
-        visit(world,n>=8&&(n-8)%32==0,terrain,held_old_pad);
+        visit(world,n>=8&&(n-8)%32==0,terrain,held_old_pad,attacker);
 }
 
 void refuse_and_freeze(){
@@ -153,17 +154,24 @@ public:
 
 class AuditRender final:public IRenderBackend {
 public:
-    std::set<u32> textures;
+    std::set<u32> textures,draw_textures,returned;
     unsigned releases=0;
+    u32 refuse_release=0;
     bool initialize(const RenderConfig&,IWindowBackend*,std::string*)override{return true;}
     void shutdown()override{textures.clear();}
     RenderCapabilities capabilities()const override{return {4096,false,false,"reserve audit"};}
     bool upload_texture(u32 handle,const TextureDesc&)override{textures.insert(handle);return true;}
-    bool release_texture(u32 handle)override{++releases;return bool(textures.erase(handle));}
+    bool release_texture(u32 handle)override{
+        ++releases;
+        if(handle==refuse_release||!textures.erase(handle))return false;
+        returned.insert(handle);return true;
+    }
     bool upload_vertices(const Vertex*,std::size_t)override{return true;}
     bool upload_matrix(u32,const f32*)override{return true;}
-    void begin_frame(const FrameDesc&)override{}
-    void submit(const DrawCall&)override{}
+    void begin_frame(const FrameDesc&)override{draw_textures.clear();}
+    void submit(const DrawCall& call)override{
+        if(call.texture){check(textures.contains(call.texture),"draw must use a resident texture");draw_textures.insert(call.texture);}
+    }
     void end_frame()override{}
     void present()override{}
 };
@@ -200,6 +208,8 @@ void release_audit(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
     const auto stored=render.shared_texture_receipt(12000);
     check(render.shared_texture_handle(stored)==12000&&backend.textures.contains(12000)&&
           !render.release_texture(12000)&&backend.releases==0,"shared cache cannot be released by the private texture operation");
+    check(!prep.retire_presentation(world,*view,render)&&!old.expired()&&!backend.releases,
+          "shared incumbent has no scoped retirement authority");
     AuditRender foreign_backend;RenderEngine foreign(foreign_backend);
     const u8 pixel[4]{255,255,255,255};
     check(foreign.upload_texture_shared(12000,{1,1,pixel})&&!prep.audit_presentation(world,*view,foreign),
@@ -239,7 +249,78 @@ void release_audit(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
         unsigned(gameplay->deferred_work),presented->retained_shared_body_textures);
 }
 
-void installed(const char* root,const char* art=nullptr){
+void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePackageFiles& bomber,const char* art,
+                   unsigned retired,bool fail_backend=false){
+    const auto c=config(tau.definition,tau.definition,180);
+    AuditFiles files;AuditRender backend;RenderEngine render(backend);
+    NativeBattleMvpView view;
+    const std::array visuals{tau.visuals(),tau.visuals()};
+    std::string error;
+    check(render.initialize({},nullptr,&error),"initialize temporary renderer");
+    if(!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error,"",BattleBodyTextures::OwnedTwoSeat))
+        check(false,error.c_str());
+    NativeBattleMvp world;
+    BattleReservePreparation prep;
+    check(world.start(c,&view)&&prep.declare(world,u8(retired),bomber.identity.id,bomber.definition)&&view.update(world,&error),
+          "start a two-seat Force trial with separate body owners");
+    const auto old=view.source_binding(retired),survivor=view.source_binding(1-retired);
+    std::vector<u32> bodies;
+    for(auto handle:backend.textures)if(!render.texture_is_shared(handle))bodies.push_back(handle);
+    check(bodies.size()==20&&!old.expired()&&!survivor.expired(),"two distinct complete ten-texture Tau sets");
+    const auto old_ids=std::span(bodies).subspan(retired*10,10),other_ids=std::span(bodies).subspan((1-retired)*10,10);
+    const auto stage_count=backend.textures.size()-bodies.size();
+    const auto draw=[&]{
+        render.begin_frame({});render.reset_arena();
+        check(view.draw(render,world,640,480,&error)>0&&render.end_frame(),"record the actual packaged view draws");
+    };
+    const auto used=[&](auto ids){return std::any_of(ids.begin(),ids.end(),[&](u32 id){return backend.draw_textures.contains(id);});};
+    draw();
+    check(view.package_body_draws(retired)>0&&view.package_body_draws(1-retired)>0&&used(old_ids)&&used(other_ids),
+          "each initial body samples its own set");
+    fight(world,&view,false,1-retired);
+    check(world.result()==BattleMvpResult::ContinuationRequired&&world.tick()==145&&view.update(world,&error),
+          "same frozen normal Tau KO boundary");
+    const auto body=bomber.visuals();
+    check(prep.prepare_body(world,bomber.identity.id,bomber.definition,body.model,body.prefix,body.pose,body.motions,&error),
+          "stage the detached successor without uploading it");
+    const auto audit=prep.audit_presentation(world,view,render);
+    check(audit&&audit->owned_body_textures==10&&!audit->retained_shared_body_textures&&audit->model_binding,
+          "retirement request resolves the incumbent lease, not the shared cache");
+    {
+        auto loan=old.lock();
+        check(loan&&!prep.retire_presentation(world,view,render)&&backend.releases==0,
+              "an external model borrower prevents retirement");
+    }
+    render.begin_frame({});
+    check(!prep.retire_presentation(world,view,render)&&backend.releases==0&&!old.expired()&&
+          render.end_frame(),"no texture deletes during an open frame");
+    if(fail_backend)backend.refuse_release=old_ids[1];
+    check(prep.retire_presentation(world,view,render,&error)!=fail_backend&&
+          prep.retired_presentation_textures(world,view,render)==(fail_backend?0u:10u)&&old.expired()&&
+          !prep.retire_presentation(world,view,render),"consume the old draw binding once; partial delete issues no receipt");
+    const auto returned=fail_backend?1u:10u;
+    check(backend.returned.size()==returned&&backend.releases==(fail_backend?2u:10u)&&
+          std::equal(backend.returned.begin(),backend.returned.end(),old_ids.begin())&&
+          backend.textures.size()==stage_count+20-returned&&
+          std::all_of(other_ids.begin(),other_ids.end(),[&](u32 id){return backend.textures.contains(id);}),
+          "return only incumbent texture handles; preserve stage and survivor");
+    check(view.update(world,&error)&&survivor.lock()==view.source_binding(1-retired).lock()&&
+          view.source_binding(retired).expired(),"survivor model binding is not rebuilt");
+    draw();
+    check(view.package_body_draws(1-retired)>0&&view.package_body_draws(retired)==0&&used(other_ids)&&!used(old_ids),
+          "survivor draws after the old body is unavailable");
+    visit(world,true,&view);
+    check(world.tick()==145&&world.config().packages[retired]==tau.definition&&world.actors()[retired].health==0&&
+          prep.body_prepared(world)&&prep.audit_gameplay(world)->incumbent_bound&&
+          world.ko_force_debits()[retired]->after==90,"presentation receipt is not gameplay retirement or new generation");
+    if(!fail_backend)
+        std::printf("owned-release: %u %u 10 10 1 0 continuation-required\n",retired,world.tick());
+    check(world.start(c,&view)&&!view.update(world,&error)&&!prep.retired_presentation_textures(world,view,render),
+          "a new round cannot use the partially retired view or its proof");
+    render.shutdown();
+}
+
+void installed(const char* root,const char* art=nullptr,bool owned=false){
     const auto catalogue=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles tau,bomber;
     std::string error;
@@ -248,6 +329,7 @@ void installed(const char* root,const char* art=nullptr){
     check(ok,error.c_str());
     check(tau.definition->health==60&&tau.definition->ko_force_cost==90&&bomber.definition->health==220,
           "actual normal Tau/Time Bomber package scope");
+    if(art&&owned){owned_release(tau,bomber,art,0);owned_release(tau,bomber,art,1);owned_release(tau,bomber,art,1,true);return;}
     if(art){release_audit(tau,bomber,art);return;}
     const auto c=config(tau.definition,tau.definition,180);
     NativeBattleMvp world;
@@ -281,7 +363,8 @@ void installed(const char* root,const char* art=nullptr){
 int main(int argc,char** argv){
     if(argc==3&&std::string_view(argv[1])=="--installed"){installed(argv[2]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--release-audit"){installed(argv[2],argv[3]);return 0;}
-    check(argc==1,"accepted options are --installed BORGS_ROOT or --release-audit BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--owned-release"){installed(argv[2],argv[3],true);return 0;}
+    check(argc==1,"accepted options are --installed BORGS_ROOT or --release-audit/--owned-release BORGS_ROOT ART_ROOT");
     refuse_and_freeze();
     retained_carrier(0);retained_carrier(1);
 }

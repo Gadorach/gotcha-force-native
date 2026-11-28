@@ -9,6 +9,8 @@
 #include <cmath>
 #include <unordered_map>
 #include <memory>
+#include <map>
+#include <span>
 
 #include "engine/core/backends.hpp"
 #include "engine/core/context.hpp"
@@ -31,6 +33,26 @@ private:
     std::weak_ptr<const u8> owner_;
     u64 revision_=0;
     u32 handle_=0;
+};
+// An exclusive owner, not a shareable cache key. Dropping the lease stops
+// new draws but does not implicitly call a backend or recycle its handles.
+class RenderOwnedTextureLease {
+public:
+    RenderOwnedTextureLease()=default;
+    RenderOwnedTextureLease(const RenderOwnedTextureLease&)=delete;
+    RenderOwnedTextureLease& operator=(const RenderOwnedTextureLease&)=delete;
+private:
+    friend class RenderEngine;
+    std::shared_ptr<const u8> owner_;
+    u32 base_=0;
+};
+class RenderOwnedTextureRelease {
+public:
+    unsigned count()const{return count_;}
+private:
+    friend class RenderEngine;
+    std::weak_ptr<const u8> renderer_;
+    unsigned count_=0;
 };
 
 // Portable render state, mirroring the semantics the game actually uses.
@@ -67,8 +89,13 @@ public:
     RenderEngine(const RenderEngine&)=delete;RenderEngine& operator=(const RenderEngine&)=delete;
 
     bool initialize(const RenderConfig& config, IWindowBackend* window, std::string* error) {
+        if(!owned_textures_.empty()){
+            if(error)*error="renderer has outstanding owned textures";
+            return false;
+        }
         if(frame_scope_){*frame_scope_=false;}frame_open_=false;
         if(!backend_.initialize(config,window,error))return false;
+        owned_release_scope_.reset();
         canvas_width_=config.width;canvas_height_=config.height;return true;
     }
     RenderCapabilities capabilities() const { return backend_.capabilities(); }
@@ -141,7 +168,7 @@ public:
         return backend_.upload_matrix(slot, matrix);
     }
     bool upload_texture(u32 handle, const TextureDesc& desc) {
-        if (!handle || !desc.width || !desc.height) return false;
+        if (!handle || owned_texture_namespace(handle) || !desc.width || !desc.height) return false;
         forget_shared_texture(handle);
         return backend_.upload_texture(handle, desc);
     }
@@ -161,7 +188,8 @@ public:
         return at!=shared_textures_.end()&&at->second.revision==receipt.revision_?receipt.handle_:0;
     }
     bool release_texture(u32 handle){
-        if(!handle||frame_open_||model_pass_active_||texture_is_shared(handle)||!backend_.release_texture(handle))return false;
+        if(!handle||owned_texture_namespace(handle)||frame_open_||model_pass_active_||texture_is_shared(handle)||
+           !backend_.release_texture(handle))return false;
         if(state_.texture==handle)state_.texture=0;
         return true;
     }
@@ -169,7 +197,7 @@ public:
     // images AND samplers; collisions refuse instead of overwriting another bank.
     bool upload_texture_shared(u32 handle,const TextureDesc& desc){
         auto failed=[&](){shared_upload_error_=true;return false;};
-        if(!handle||!desc.pixels||!desc.width||!desc.height||desc.width>4096||desc.height>4096||desc.wrap_s>2||desc.wrap_t>2)return failed();
+        if(!handle||owned_texture_namespace(handle)||!texture_desc_valid(desc))return failed();
         const u64 size=u64(desc.width)*desc.height*4;if(size>(64u<<20))return failed();
         auto found=shared_textures_.find(handle);
         if(found!=shared_textures_.end()){const auto& x=found->second;const bool equal=x.width==desc.width&&x.height==desc.height&&x.wrap_s==desc.wrap_s&&x.wrap_t==desc.wrap_t&&x.linear==desc.linear&&std::equal(x.pixels->begin(),x.pixels->end(),desc.pixels);return equal?true:failed();}
@@ -184,17 +212,81 @@ public:
     std::size_t shared_texture_resident_bytes()const{std::vector<const void*> seen;std::size_t bytes=0;for(const auto& [id,t]:shared_textures_){(void)id;if(std::find(seen.begin(),seen.end(),t.pixels.get())==seen.end()){seen.push_back(t.pixels.get());bytes+=t.pixels->size();}}return bytes;}
     bool shared_texture_upload_failed()const{return shared_upload_error_;}
     void clear_shared_texture_upload_error(){shared_upload_error_=false;}
+
+    // Publish a complete, bounded set in a namespace never used by legacy
+    // uploads or copies. A backend failure leaves no drawable partial set.
+    bool upload_owned_textures(std::span<const TextureDesc> images,RenderOwnedTextureLease& lease){
+        if(!texture_boundary()||lease.owner_||images.empty()||images.size()>2000||
+           owned_textures_.size()>=16||images.size()>owned_texture_end_-next_owned_texture_)return false;
+        std::size_t bytes=0;
+        for(const auto& desc:images){
+            if(!texture_desc_valid(desc))return false;
+            const auto size=std::size_t(desc.width)*desc.height*4;
+            if(size>(64u<<20)-bytes)return false;
+            bytes+=size;
+        }
+        if(bytes>(128u<<20)-owned_texture_bytes_)return false;
+        const auto base=next_owned_texture_;
+        auto owner=std::make_shared<const u8>(0);
+        const auto entry=owned_textures_.emplace(base,OwnedTextures{owner,unsigned(images.size()),0,0,bytes,false}).first;
+        lease.owner_=std::move(owner);lease.base_=base;
+        next_owned_texture_+=u32(images.size());owned_texture_bytes_+=bytes;
+        auto& set=entry->second;
+        for(const auto& desc:images){
+            const u32 handle=base+set.attempted++;
+            if(!backend_.upload_texture(handle,desc)){
+                // An attempted backend write may have partially succeeded.
+                release_owned_textures(lease);
+                return false;
+            }
+        }
+        set.drawable=true;return true;
+    }
+    u32 owned_texture_handle(const RenderOwnedTextureLease& lease,unsigned index)const{
+        const auto* set=owned_texture_set(lease);
+        return set&&set->drawable&&index<set->count?lease.base_+index:0;
+    }
+    bool owned_texture_release_ready(const RenderOwnedTextureLease& lease)const{
+        return texture_boundary()&&owned_texture_set(lease)!=nullptr;
+    }
+    bool release_owned_textures(RenderOwnedTextureLease& lease,RenderOwnedTextureRelease* receipt=nullptr){
+        if(!texture_boundary()||(receipt&&receipt->count_))return false;
+        const auto at=owned_textures_.find(lease.base_);
+        if(at==owned_textures_.end()||!lease.owner_||at->second.owner.lock()!=lease.owner_)return false;
+        if(receipt&&!owned_release_scope_)owned_release_scope_=std::make_shared<const u8>(0);
+        auto& set=at->second;
+        set.drawable=false;
+        if(state_.texture>=lease.base_&&state_.texture-lease.base_<set.count)state_.texture=0;
+        for(;set.released<set.attempted;++set.released)
+            if(!backend_.release_texture(lease.base_+set.released))return false;
+        if(receipt){
+            receipt->renderer_=owned_release_scope_;receipt->count_=set.attempted;
+        }
+        owned_texture_bytes_-=set.bytes;owned_textures_.erase(at);
+        lease.owner_.reset();lease.base_=0;
+        return true;
+    }
+    bool owns_texture_release(const RenderOwnedTextureRelease& receipt)const{
+        return receipt.count_&&owned_release_scope_&&receipt.renderer_.lock()==owned_release_scope_;
+    }
     // Mid-frame ordering barrier: preceding geometry must reach the framebuffer
     // BEFORE capture, while following draws sample the resulting owned texture.
     // A backend failure can follow emitted draws; no source atomicity/replay claim.
     bool copy_framebuffer(const FramebufferCopy& copy) {
-        if(!frame_open_||model_pass_active_||!framebuffer_copy_valid(copy)||!backend_.capabilities().supports_framebuffer_copy)return false;
+        if(!frame_open_||model_pass_active_||owned_texture_namespace(copy.texture)||
+           !framebuffer_copy_valid(copy)||!backend_.capabilities().supports_framebuffer_copy)return false;
         forget_shared_texture(copy.texture);
         if (!flush_pending_draws()) return false;
         if (!backend_.copy_framebuffer(copy)) { frame_failed_=true; return false; }
         return true;
     }
-    void shutdown() { if(frame_scope_)*frame_scope_=false;frame_open_=false;texture_receipt_owner_.reset();shared_textures_.clear();shared_texture_bytes_=0;backend_.shutdown(); }
+    void shutdown() {
+        if(frame_scope_)*frame_scope_=false;
+        frame_open_=false;texture_receipt_owner_.reset();shared_textures_.clear();shared_texture_bytes_=0;
+        owned_textures_.clear();owned_texture_bytes_=0;owned_release_scope_.reset();
+        if(owned_texture_namespace(state_.texture))state_.texture=0;
+        backend_.shutdown();
+    }
 
     // State changes are recorded, not applied immediately, so a backend can
     // reorder or merge work without changing observable ordering.
@@ -207,6 +299,7 @@ public:
     bool draw(Primitive primitive, u32 first_vertex, u32 vertex_count) {
         if(frame_failed_)return false;
         if(model_pass_active_&&!model_enqueue_){model_pass_failed_=true;return false;}
+        if(owned_texture_namespace(state_.texture)&&(!frame_open_||!drawable_owned_texture(state_.texture)))return false;
         if (vertex_count == 0 || first_vertex + vertex_count < first_vertex) return false;
         if (static_cast<std::size_t>(first_vertex) + vertex_count > arena_.size()) return false;
         if(!linear_fog_valid(state_.fog))return false;
@@ -296,6 +389,28 @@ public:
     std::size_t pending_packet_writes() const { return packet_writes_.size(); }
 
 private:
+    static constexpr u32 owned_texture_begin_=0x40000000,owned_texture_end_=0x40010000;
+    static bool owned_texture_namespace(u32 handle){return handle>=owned_texture_begin_&&handle<owned_texture_end_;}
+    static bool texture_desc_valid(const TextureDesc& desc){
+        return desc.pixels&&desc.width&&desc.height&&desc.width<=4096&&desc.height<=4096&&desc.wrap_s<=2&&desc.wrap_t<=2;
+    }
+    bool texture_boundary()const{return !frame_open_&&!model_pass_active_&&flushed_draws_==pending_.size();}
+    struct OwnedTextures {
+        std::weak_ptr<const u8> owner;
+        unsigned count=0,attempted=0,released=0;
+        std::size_t bytes=0;
+        bool drawable=false;
+    };
+    const OwnedTextures* owned_texture_set(const RenderOwnedTextureLease& lease)const{
+        const auto at=owned_textures_.find(lease.base_);
+        return at!=owned_textures_.end()&&lease.owner_&&at->second.owner.lock()==lease.owner_?&at->second:nullptr;
+    }
+    bool drawable_owned_texture(u32 handle)const{
+        auto at=owned_textures_.upper_bound(handle);
+        if(at==owned_textures_.begin())return false;
+        --at;
+        return at->second.drawable&&!at->second.owner.expired()&&handle-at->first<at->second.count;
+    }
     struct SharedTexture {u32 width=0,height=0;u8 wrap_s=0,wrap_t=0;bool linear=false;u64 hash=0,revision=0;std::shared_ptr<const std::vector<u8>> pixels;};
     void forget_shared_texture(u32 id){auto p=shared_textures_.find(id);if(p!=shared_textures_.end()){shared_texture_bytes_-=p->second.pixels->size();shared_textures_.erase(p);}}
     bool flush_pending_draws(){
@@ -325,6 +440,10 @@ private:
     std::unordered_map<u32,SharedTexture> shared_textures_;std::size_t shared_texture_bytes_=0;bool shared_upload_error_=false;
     mutable std::shared_ptr<const u8> texture_receipt_owner_;
     u64 next_texture_revision_=0;
+    std::map<u32,OwnedTextures> owned_textures_;
+    std::shared_ptr<const u8> owned_release_scope_;
+    std::size_t owned_texture_bytes_=0;
+    u32 next_owned_texture_=owned_texture_begin_;
 };
 
 } // namespace gf

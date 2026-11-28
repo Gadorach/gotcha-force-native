@@ -34,7 +34,7 @@ two-seat Force trial. It is not a live replacement API.
 | Declare | Before the first tick, pin the round, outgoing seat and exact parsed reserve definition. No new actor slot. |
 | Reach the refusal | Require `continuation-required`, a recorded KO on that seat, its old definition still bound, and nonzero Force on both teams. The surviving seat, a post-hoc declaration, a stale round or an exhaustion win does not authorize preparation. |
 | Prepare body | Accept only the declared normal grounded melee package and its bounded model, rig, pose and motion roles. Use the shared Borg loader on a detached object. A foreign definition, partial delivery or duplicate successful preparation is refused. No texture upload or pose publication. |
-| Release and commit | **Not implemented.** A future commit needs a same-seat old-owner return from gameplay and presentation, then a new actor generation bound to the complete successor. A prepared body is not that return or a generation advance. |
+| Release and commit | The [owned-body trial](owned-body-retirement-checkpoint.md) returns presentation only. Gameplay retirement and joint commit remain unimplemented. A prepared body is not an owner return or a generation advance. |
 | Resume | **Not implemented.** A new generation must have its own action/stock/history state and readiness. Input and receiving publication stay separate. Do not carry slot-indexed effects or input into the successor just because a physical seat number matches. |
 
 The installed native test uses the actual normal Tau and Time Bomber

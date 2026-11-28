@@ -203,10 +203,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   slot-indexed history, model binding and shared textures in place.
   It refuses foreign views and still detects carriers from either side.
   Dropping the whole view or renderer is not a per-seat release.
-- **Next:** add a scoped retirement boundary for a body-only texture
-  owner, followed by explicit invalidation of the old seat's gameplay
-  references. Keep the surviving fighter and round current. Do not publish
-  a successor without matching release receipts from both owners.
+- **Landed:** the [scoped body retirement trial](owned-body-retirement-checkpoint.md)
+  gives each body its own texture lease. Either defeated Tau's model and
+  textures can return without touching the surviving actor's draw
+  binding. An open frame, borrow or partial return cannot yield a receipt.
+- **Next:** add the separate gameplay retirement boundary for the frozen
+  seat. Invalidate old input and slot-indexed contact references while
+  preserving round accounting and survivor state. Refuse live carriers
+  and deferred work. Do not publish a successor without matching release
+  receipts from both owners.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

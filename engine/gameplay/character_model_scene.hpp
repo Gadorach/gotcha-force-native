@@ -315,6 +315,9 @@ public:
     }
     unsigned upload_textures(RenderEngine& render,u32 base=1){return loaded_?scene_.upload_textures(render,base):0;}
     unsigned upload_textures_shared(RenderEngine& render,u32 base){return loaded_?scene_.upload_textures_shared(render,base):0;}
+    bool upload_textures_owned(RenderEngine& render,RenderOwnedTextureLease& lease){
+        return loaded_&&scene_.upload_textures_owned(render,lease);
+    }
     // Presentation tally: how many skinned meshes resolve to a decoded texture,
     // how many are authored untextured stages, and how many name an index the
     // scene does not carry. Diagnostic only; it never changes a draw.

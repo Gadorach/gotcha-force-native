@@ -21,11 +21,11 @@ struct BattleReserveGameplayAudit {
 struct BattleReservePresentationAudit {
     bool model_binding=false,external_model_borrow=false;
     bool frame_open=false;
-    unsigned retained_shared_body_textures=0;
+    unsigned retained_shared_body_textures=0,owned_body_textures=0;
 };
 
-// One explicit reserve for a two-seat Force trial. This owns detached body
-// resources only. It cannot release, bind, or publish an active world seat.
+// One explicit reserve for a two-seat Force trial. The successor is detached;
+// only the outgoing body's scoped presentation can retire here.
 class BattleReservePreparation {
 public:
     BattleReservePreparation()=default;
@@ -38,7 +38,7 @@ public:
            world.actor_count()!=2||seat>=world.actor_count()||
            world.config().round_rule!=BattleMvpRoundRule::ForceExhaustion||!world.ko_force_remaining())
             return fail(error,"declare one exact reserve at an unopened two-seat Force round");
-        if(!borg_package_id_valid(id)||!profile||!body_scope(*profile)||
+        if(!borg_package_id_valid(id)||!profile||!NativeBattleMvpBorg::reserve_body_profile(*profile)||
            !borg_gameplay_profile_valid(*profile)||profile==world.config().packages[seat])
             return fail(error,"reserve needs its own normal grounded melee package");
         auto scope=world.presentation_scope();
@@ -144,18 +144,28 @@ public:
            !world.owns_motion_scope(view.rendered_scope_))return std::nullopt;
         const auto& incumbent=view.borgs_[seat_];
         if(incumbent.package_profile_!=outgoing_.lock()||!incumbent.package_profile_||
-           !body_scope(*incumbent.package_profile_)||!incumbent.package_profile_->part_slots.empty()||
+           !NativeBattleMvpBorg::reserve_body_profile(*incumbent.package_profile_)||!incumbent.package_profile_->part_slots.empty()||
            !incumbent.package_profile_->movement_fx.empty()||incumbent.package_profile_->trailing_chain)
             return std::nullopt;
         const auto base=view.package_body_texture_base(seat_);
         const auto textures=incumbent.scene_.asset().scene.textures.size();
         const auto& receipts=view.package_body_texture_receipts_[seat_];
-        if(!textures||textures!=receipts.size())return std::nullopt;
+        if(!textures||textures>2000)return std::nullopt;
         BattleReservePresentationAudit audit;
         audit.frame_open=render.frame_in_progress()||render.model_pass_active();
         auto binding=incumbent.render_binding();
         audit.model_binding=!binding.expired();
         audit.external_model_borrow=binding.use_count()>1;
+        if(view.owned_body_mode_){
+            const auto& owner=view.owned_body_textures_[seat_];
+            if(render.owned_texture_handle(owner,unsigned(textures)))return std::nullopt;
+            for(unsigned i=0;i<textures;++i){
+                if(!render.owned_texture_handle(owner,i))return std::nullopt;
+                ++audit.owned_body_textures;
+            }
+            return audit;
+        }
+        if(textures!=receipts.size())return std::nullopt;
         for(unsigned i=0;i<textures;++i){
             if(render.shared_texture_handle(receipts[i])!=base+i)return std::nullopt;
             ++audit.retained_shared_body_textures;
@@ -163,22 +173,37 @@ public:
         return audit;
     }
 
+    bool retire_presentation(const NativeBattleMvp& world,NativeBattleMvpView& view,RenderEngine& render,
+                             std::string* error=nullptr){
+        const auto audit=audit_presentation(world,view,render);
+        if(!body_prepared(world)||!audit||!audit->owned_body_textures||!audit->model_binding||
+           audit->external_model_borrow||audit->frame_open||view.retired_body_seat_!=255||
+           presentation_release_.count()||!render.owned_texture_release_ready(view.owned_body_textures_[seat_]))
+            return fail(error,"current unborrowed owned body at a closed frame required");
+        auto scope=std::make_shared<const u8>(0);
+        auto old_binding=view.borgs_[seat_].render_binding();
+        // Remove the old draw owner before the first backend delete. On a
+        // failed delete the view remains frozen; a partial return is not a receipt.
+        view.retired_body_seat_=seat_;view.retired_body_tick_=world.tick();view.retired_body_round_=round_;
+        view.borgs_[seat_]=NativeBattleMvpBorg{};
+        if(!old_binding.expired()||!render.release_owned_textures(view.owned_body_textures_[seat_],&presentation_release_))
+            return fail(error,"partial presentation retirement; no successor may bind");
+        view.body_retirement_scope_=std::move(scope);
+        presentation_retirement_scope_=view.body_retirement_scope_;
+        if(error)error->clear();
+        return true;
+    }
+    unsigned retired_presentation_textures(const NativeBattleMvp& world,const NativeBattleMvpView& view,
+                                           const RenderEngine& render)const{
+        return at_boundary(world)&&view.retired_body_world_matches(world)&&view.retired_body_seat_==seat_&&
+            view.body_retirement_scope_&&view.body_retirement_scope_==presentation_retirement_scope_.lock()&&
+            render.owns_texture_release(presentation_release_)?presentation_release_.count():0;
+    }
+
     u8 seat()const{return seat_;}
     std::string_view reserve_id()const{return reserve_id_;}
 
 private:
-    static bool body_scope(const BorgGameplayProfile& p){
-        // Whole-seat texture, effect and sound owners are not reserved here.
-        return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
-               !p.cruise&&!p.flight_ticks&&
-               p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
-               std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
-               std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
-                   return borg_battle_direct_melee(move)&&move.action_sound.empty()&&
-                          move.contact_impacts[0].empty()&&move.contact_impacts[1].empty()&&
-                          std::none_of(move.contact_sounds.begin(),move.contact_sounds.end(),[](const auto& cue){return bool(cue);});
-               });
-    }
     static bool fail(std::string* error,const char* reason){
         if(error)*error=std::string("battle reserve: ")+reason;
         return false;
@@ -187,6 +212,8 @@ private:
     std::weak_ptr<const BorgGameplayProfile> outgoing_;
     std::shared_ptr<const BorgGameplayProfile> reserve_;
     std::unique_ptr<NativeBattleMvpBorg> body_;
+    RenderOwnedTextureRelease presentation_release_;
+    std::weak_ptr<const u8> presentation_retirement_scope_;
     std::string reserve_id_;
     u8 seat_=255,team_=0;
     bool declared_=false;

@@ -17,6 +17,7 @@
 #include "engine/core/backends.hpp"
 namespace gf {
 enum class PracticeBackScreen {Close,OwnedCollection,ForceBrowser};
+enum class BattleBodyTextures {Shared,OwnedTwoSeat};
 struct BorgBattleVisualAssets {
     ByteView model,prefix,pose,motions;
     std::array<ByteView,kBorgBattleMoves> field_texture{};
@@ -162,7 +163,7 @@ public:
     void source_vertical_jump_controls(s16 resource,bool moving=false,bool air_dash=false,bool relaunch=false,bool dash_jump=false,bool landing_interrupt=false,bool surface=false,bool steep=false,bool fall_surface=false,bool recovery_surface=false,bool source_windup=false,bool active_surface=false,bool relaunch_surface=false,bool entry_surface=false,bool relaunch_floor=false){source_vertical_jump_=true;source_moving_jump_=moving;source_air_dash_=air_dash;source_relaunch_=relaunch;source_dash_jump_=dash_jump;source_landing_interrupt_=landing_interrupt;source_surface_=surface;source_steep_=steep;source_fall_surface_=fall_surface;source_recovery_surface_=recovery_surface;source_windup_surface_=source_windup;source_active_surface_=active_surface;source_relaunch_surface_=relaunch_surface;source_relaunch_entry_surface_=entry_surface;source_relaunch_floor_=relaunch_floor;source_resource_=resource;}
     bool load(IFileSystem& files,const std::string& directory,RenderEngine& render,std::string* error,
               const NativeGRedPracticeAssets* practice=nullptr){
-        clear_stage();
+        if(!clear_stage(error))return false;
         source_practice_package_=false;source_practice_owned_instance_=0;source_practice_force_slot_={};
         source_practice_frame_.reset();
         if(practice&&!practice->qualified()){if(error)*error="unqualified packaged practice view inputs";return false;}
@@ -183,8 +184,13 @@ public:
     }
     bool load_packages(IFileSystem& files,const std::string& directory,RenderEngine& render,
                        std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
-                       std::span<const BorgBattleVisualAssets> assets,std::string* error,const std::string& stage_collision={}){
-        clear_stage();
+                       std::span<const BorgBattleVisualAssets> assets,std::string* error,const std::string& stage_collision={},
+                       BattleBodyTextures body_textures=BattleBodyTextures::Shared){
+        if(body_textures==BattleBodyTextures::OwnedTwoSeat&&(ready_||!owned_body_scope(definitions,assets))){
+            if(error)*error="owned body textures: fresh two-seat grounded melee view without parts or effects required";
+            return false;
+        }
+        if(!clear_stage(error))return false;
         auto read=[&](const std::string& name,std::vector<u8>* out){
             u64 size=0;const auto path=directory+"/"+name;
             if(files.file_size(path,&size)&&size&&size<=(32u<<20)&&files.read(path,*out)&&out->size()==size)return true;
@@ -202,7 +208,7 @@ public:
             }
             if(!bind_stage_fades(render,{reinterpret_cast<const char*>(bytes.data()),bytes.size()},error))return false;
         }
-        return bind_package_borgs(render,definitions,assets,error);
+        return bind_package_borgs(render,definitions,assets,error,body_textures);
     }
     bool load_provisional_walk(IFileSystem& files,const std::string& directory,RenderEngine& render,
                                ByteView model,ByteView prefix,ByteView motions,
@@ -217,7 +223,7 @@ public:
             return false;
         }
         const bool replacing=provisional_walk_view_&&ready_;
-        if(!replacing)clear_stage();
+        if(!replacing&&!clear_stage(error))return false;
         auto read=[&](const std::string& name,std::vector<u8>* out){
             u64 size=0;const auto path=directory+"/"+name;
             if(files.file_size(path,&size)&&size&&size<=(32u<<20)&&files.read(path,*out)&&out->size()==size)return true;
@@ -260,7 +266,7 @@ public:
     bool bind_stage(const StagePackageSnapshot& stage,RenderEngine& render,std::string* error){
         const auto fail=[&](const char* reason){if(error)*error=reason;return false;};
         if(source_practice_)return fail("unsupported portable stage mode: source movement practice has its own stage");
-        clear_stage();
+        if(!clear_stage(error))return false;
         if(!stage.valid())return fail("malformed stage snapshot");
         const auto model=stage.asset(StageAsset::Model),floor=stage.asset(StageAsset::Floor);
         if(character_program_model_hash(floor)==source_floor_hash_||character_program_model_hash(model)==source_stage_hash_)
@@ -327,6 +333,7 @@ public:
     }
     bool load_packages(RenderEngine& render,std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
                        std::span<const BorgBattleVisualAssets> assets,std::string* error){
+        if(owned_body_mode_)return refuse_owned_view_rebind(error);
         ready_=false;
         if(!stage_manifest_){
             if(error)*error="exact portable stage binding required";
@@ -343,8 +350,23 @@ public:
         return bind_package_borgs(render,definitions,assets,error);
     }
 private:
+    static bool owned_body_scope(std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
+                                 std::span<const BorgBattleVisualAssets> assets){
+        return definitions.size()==2&&assets.size()==2&&std::all_of(definitions.begin(),definitions.end(),[](const auto& p){
+            return p&&NativeBattleMvpBorg::reserve_body_profile(*p)&&p->part_slots.empty()&&p->body_mounts.empty()&&
+                   p->movement_fx.empty()&&!p->walk_pulse&&!p->trailing_chain;
+        })&&std::all_of(assets.begin(),assets.end(),[](const auto& a){
+            return !a.impact_record_bank.size&&std::none_of(a.field_texture.begin(),a.field_texture.end(),
+                                                          [](ByteView bytes){return bytes.size!=0;});
+        });
+    }
+    static bool refuse_owned_view_rebind(std::string* error){
+        if(error)*error="owned body textures: rebind needs a fresh view";
+        return false;
+    }
     bool bind_package_borgs(RenderEngine& render,std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
-                            std::span<const BorgBattleVisualAssets> assets,std::string* error){
+                            std::span<const BorgBattleVisualAssets> assets,std::string* error,
+                            BattleBodyTextures body_textures=BattleBodyTextures::Shared){
         package_body_texture_receipts_={};
         projectile_records_={};
         impact_record_scenes_={};
@@ -368,6 +390,20 @@ private:
         if(definitions.size()!=assets.size()||definitions.empty()||definitions.size()>kBattleMvpMaxActors){
             if(error)*error="Borg Battle Test: package/visual count";
             return false;
+        }
+        if(body_textures==BattleBodyTextures::OwnedTwoSeat){
+            if(render.shared_texture_upload_failed())return false;
+            owned_body_mode_=true;
+            for(unsigned i=0;i<2;++i){
+                const auto& a=assets[i];
+                if(!borgs_[i].load_package(definitions[i],a.model,a.prefix,a.pose,a.motions,error)||
+                   !borgs_[i].scene_.upload_textures_owned(render,owned_body_textures_[i])){
+                    for(auto& owner:owned_body_textures_)render.release_owned_textures(owner);
+                    if(error&&error->empty())*error="owned body textures: upload refused";
+                    return false;
+                }
+            }
+            ready_=!render.shared_texture_upload_failed();return ready_;
         }
         for(unsigned i=0;i<definitions.size();++i){
             const auto& a=assets[i];
@@ -504,13 +540,19 @@ public:
         *out=below?selected:low;return true;
     }
     bool update(const NativeBattleMvp& world,std::string* error){
+        if(!retired_body_world_matches(world))return refuse_owned_view_rebind(error);
+        if(owned_body_mode_){
+            if(world.actor_count()!=2)return refuse_owned_view_rebind(error);
+            for(unsigned i=0;i<2;++i)if(i!=retired_body_seat_&&world.config().packages[i]!=borgs_[i].package_profile_)
+                return refuse_owned_view_rebind(error);
+        }
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_||!world.ready()||world.config().provisional_walk!=provisional_walk_view_||
            world.config().provisional_jump!=provisional_jump_view_||world.config().provisional_ground_dash!=provisional_dash_view_||
            world.config().provisional_air_dash!=provisional_air_dash_view_||world.config().provisional_glide!=provisional_glide_view_||
            bool(world.config().provisional_cruise)!=provisional_cruise_view_)return false;
         for(unsigned i=0;i<world.actor_count();++i)
-            if(!borgs_[model_slot(world,i)].update(world.actors()[i],world.tick(),error,this))return false;
+            if(i!=retired_body_seat_&&!borgs_[model_slot(world,i)].update(world.actors()[i],world.tick(),error,this))return false;
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         return true;
     }
@@ -540,6 +582,7 @@ public:
         return update_sources(world,std::span<const SourcePoseView>(&one,1),error);
     }
     bool update_sources(const NativeBattleMvp& world,std::span<const SourcePoseView> poses,std::string* error){
+        if(owned_body_mode_)return refuse_owned_view_rebind(error);
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_){if(error)*error="source view: not ready";return false;}
         if(source_publication_==std::numeric_limits<u64>::max()){if(error)*error="source view: publication exhausted";return false;}
@@ -727,7 +770,11 @@ public:
         impact_record_draws_=0;
         package_part_draws_={};
         package_body_draws_={};
-        if(!ready_||!world.ready()||width<=0||height<=0||viewer>=world.actor_count())return 0;
+        if(!ready_||!world.ready()||!retired_body_world_matches(world)||width<=0||height<=0||viewer>=world.actor_count())return 0;
+        if(owned_body_mode_){
+            if(world.actor_count()!=2||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_))return 0;
+            for(unsigned i=0;i<2;++i)if(i!=retired_body_seat_&&!render.owned_texture_handle(owned_body_textures_[i],0))return 0;
+        }
         if(!stage_fades_.empty()&&viewer>=stage_fades_.front().views.size()){
             if(error)*error="stage fade: viewport outside the two-view scope";
             return 0;
@@ -1509,7 +1556,13 @@ private:
         return read("stage.hsd",&stage)&&read("floor.stih",&floor)&&
             load_stage({stage.data(),stage.size()},{floor.data(),floor.size()},render,error);
     }
-    void clear_stage(){
+    bool retired_body_world_matches(const NativeBattleMvp& world)const{
+        return retired_body_seat_==255||(world.actor_count()==2&&world.result()==BattleMvpResult::ContinuationRequired&&
+            world.tick()==retired_body_tick_&&world.owns_motion_scope(retired_body_round_)&&
+            !world.actors()[retired_body_seat_].health);
+    }
+    bool clear_stage(std::string* error){
+        if(owned_body_mode_)return refuse_owned_view_rebind(error);
         ready_=false;provisional_walk_view_=provisional_jump_view_=provisional_dash_view_=provisional_air_dash_view_=provisional_glide_view_=provisional_cruise_view_=false;projectile_stage_ready_=false;projectile_source_stage_=false;
         package_body_texture_receipts_={};
         source_practice_frame_.reset();rendered_scope_.reset();
@@ -1518,6 +1571,7 @@ private:
         stage_fades_.clear();
         projectile_records_={};
         impact_record_scenes_={};
+        return true;
     }
     bool load_stage(ByteView stage,ByteView floor,RenderEngine& render,std::string* error){
         if(!floor_.load(floor,error)||!stage_bank_.load(stage,error,true))return false;
@@ -1628,6 +1682,12 @@ private:
     static constexpr u32 field_texture(unsigned owner,unsigned move){return 30200+owner*32+move;}
     static constexpr u32 package_body_texture_base(unsigned slot){return 10000+slot*2000;}
     std::array<std::vector<RenderSharedTextureReceipt>,kBattleMvpMaxActors> package_body_texture_receipts_{};
+    std::array<RenderOwnedTextureLease,2> owned_body_textures_{};
+    bool owned_body_mode_=false;
+    u8 retired_body_seat_=255;
+    u32 retired_body_tick_=0;
+    std::weak_ptr<const NativeBorgMotionScope> retired_body_round_;
+    std::shared_ptr<const u8> body_retirement_scope_;
     bool ink_ready_=false;
     static constexpr u32 source_floor_hash_=0x0d913901u,source_stage_hash_=0xbdf8e542u;
     static constexpr std::array<u32,2> source_grid_hashes_{0x01859c01u,0xfe083e8fu};

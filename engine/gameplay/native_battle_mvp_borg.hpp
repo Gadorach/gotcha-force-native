@@ -87,6 +87,18 @@ struct NativeGRedPracticeWorldMatrices {u32 tick=0;Mat4 key0,key7;};
 class NativeBattleMvpBorg {
     friend class BattleReservePreparation;
 public:
+    static bool reserve_body_profile(const BorgGameplayProfile& p){
+        // Whole-seat effect and sound owners are not reserved here.
+        return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
+               !p.cruise&&!p.flight_ticks&&
+               p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
+               std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
+               std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
+                   return borg_battle_direct_melee(move)&&move.action_sound.empty()&&
+                          move.contact_impacts[0].empty()&&move.contact_impacts[1].empty()&&
+                          std::none_of(move.contact_sounds.begin(),move.contact_sounds.end(),[](const auto& cue){return bool(cue);});
+               });
+    }
     bool load(u16 model,ByteView hsd,ByteView prefix,ByteView pose,ByteView motions,std::string* error){
         package_profile_.reset();provisional_walk_=provisional_jump_=provisional_dash_=provisional_air_dash_=provisional_glide_=provisional_cruise_=false;
         part_records_.clear();animated_parts_.clear();static_parts_.clear();active_parts_={};mount_turns_={};

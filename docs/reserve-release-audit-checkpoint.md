@@ -45,6 +45,10 @@ seat-scoped texture owner, per-generation reference invalidation,
 and release receipts for both gameplay and presentation. Release must
 leave the surviving seat and round intact.
 
+The [later owned-body trial](owned-body-retirement-checkpoint.md)
+proves the presentation return with an explicit lease; the default
+shared-texture case still cannot retire a single body.
+
 The 36-observation funded source receipt reproduced byte-for-byte on
 O0/O1/O2. The installed desktop headless smoke still verifies the
 unchanged accounting and explicit Force-result behavior.
