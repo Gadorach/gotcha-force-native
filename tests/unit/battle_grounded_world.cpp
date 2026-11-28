@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <iostream>
 #include "engine/gameplay/battle_actor_grounded_world.hpp"
+#include "engine/gameplay/borg_ground_pose.hpp"
 #include "tests/unit/battle_ground_pose_operands.hpp"
 #include "tests/unit/stage_ground_fixture.hpp"
 namespace {
@@ -54,7 +55,8 @@ void remote_leg_pose(){
         std::string error;
         if(!battle_ground_two_bone(p,ik,in,&chain,&error))check(false,error.c_str());
         Mat4 foot;
-        check(battle_ground_ik_detail::align_foot(ik,in.foot,battle_ground_ik_detail::point(chain.knee,foot_local),
+        check(battle_ground_ik_detail::align_foot(battle_ground_ik_detail::leg_math(p,ik),in.foot,
+                                                 battle_ground_ik_detail::point(chain.knee,foot_local),
                                                  normal,foot_primary,foot_hint,&foot),"terminal foot normal and current knee");
         const auto emit=[](f32 value){std::printf(" %08X",std::bit_cast<u32>(value));};
         std::printf("native-leg-chain: %u %u",visit,hip);
@@ -71,10 +73,57 @@ void remote_leg_pose(){
     std::cin>>std::ws;
     check(std::cin.eof()&&!std::cin.bad(),"leg pose probe has no trailing input");
 }
+void flat_pose_controls(){
+    using namespace gf;
+    struct Floor : IBattleMvpTerrain {
+        int mode=0;
+        mutable int reads=0;
+        bool height(f32,f32,f32,f32*)const override{return false;} // height-only is not the selected floor
+        bool static_surface(f32 x,f32,f32,NativeBorgStaticSurface* surface)const override{
+            ++reads;
+            if(mode==2&&x>0)return false;
+            *surface={mode==3&&x>0?7.f:6.f,mode==1?std::array<f32,3>{.1f,1,0}:std::array<f32,3>{0,1,0}};
+            return true;
+        }
+    } floor;
+    const auto r=rig();CharacterLocalPose local;
+    std::string error;
+    check(character_pose_initial_local(r,&local,&error),"native flat rig local rest");
+    const std::array<BorgGroundPoseLeg,2> legs{{{2,3,4,-2,3,1,2,3},{5,6,7,-2,3,1,2,3}}};
+    CharacterPoseFrame frame;
+    const std::array<f32,3> origin{0,6,0};
+    check(character_pose_initial_frame(r,mat4_translation(origin.data()),&frame,&error),"flat rig root");
+    const BorgGroundPose spec{1,10,3};
+    CharacterWorldPose fallback,posed;
+    check(character_pose_direct_world(r,local,frame,&fallback,&error),"plain matrix control");
+    f32 velocity=0;
+    check(borg_flat_ground_pose(spec,legs,r,local,frame,true,floor,0,&posed,&velocity,&error)&&
+          velocity==2&&posed.matrices[0].at(1,3)==6&&posed.matrices[1].at(1,3)==8,
+          "two-foot spring changes shared pose, not the actor root");
+    check(near(posed.matrices[4].at(1,3),7)&&near(posed.matrices[7].at(1,3),7),
+          "solved feet use the supplied coplanar targets");
+    const auto plain=[&](){
+        for(unsigned b=0;b<posed.matrices.size();++b)
+            if(!std::equal(posed.matrices[b].m,posed.matrices[b].m+16,fallback.matrices[b].m))return false;
+        return true;
+    };
+    const auto reads=floor.reads;
+    check(borg_flat_ground_pose(spec,legs,r,local,frame,false,floor,2,&posed,&velocity,&error)&&
+          velocity==0&&floor.reads==reads&&plain(),"air reset does not query or supply a floor");
+    for(int mode:{1,2,3}){
+        floor.mode=mode;
+        check(borg_flat_ground_pose(spec,legs,r,local,frame,true,floor,2,&posed,&velocity,&error)&&
+              velocity==0&&plain(),"non-flat, absent and different-plane foot selections deactivate the whole solve");
+    }
+    auto bad=legs;
+    std::swap(bad[1].knee,bad[1].foot);
+    check(borg_ground_pose_valid(spec,bad)&&!borg_ground_legs_bind(bad,r),"logical ids alone cannot bind a leg");
+}
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--remote-leg-pose"){remote_leg_pose();return 0;}
     check(argc==1,"expected no arguments or the declared leg pose probe");
+    flat_pose_controls();
     using namespace gf;const auto p=world_profile();const auto ik=ik_profile();std::string error;
     BattleTwoBoneInput in;in.declared=true;in.knee.at(1,3)=-3;in.foot.at(1,3)=-7;in.knee_local={0,-3,0};in.target={0,-5,0};in.primary_axis=-2;in.hint_axis=3;in.bend_axis=1;BattleTwoBoneOutput chain;
     check(battle_ground_two_bone(p,ik,in,&chain,&error)&&chain.evaluated&&near(chain.first_length,3)&&near(chain.second_length,4)&&near(chain.cosines[0],.6f)&&near(chain.cosines[1],0),"source length/cosine model for3-4-5 chain");

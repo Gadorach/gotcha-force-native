@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/gameplay/borg_trailing_chain.hpp"
+#include "engine/gameplay/borg_ground_pose.hpp"
 #include "engine/gameplay/native_battle_mvp.hpp"
 #include "engine/gameplay/native_borg_motion_map.hpp"
 #include "engine/gameplay/character_model_scene.hpp"
@@ -115,7 +116,7 @@ public:
     static bool reserve_body_profile(const BorgGameplayProfile& p){
         // Whole-seat effect and sound owners are not reserved here.
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
-               !p.cruise&&!p.flight_ticks&&p.area_receivers.empty()&&
+               !p.cruise&&!p.flight_ticks&&!p.ground_pose&&p.area_receivers.empty()&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
                std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
@@ -216,6 +217,8 @@ public:
             }
         }
         ready_=false; // only the complete package can publish, even after the legacy body bind
+        if(profile->ground_pose&&!borg_ground_legs_bind(profile->ground_legs,scene_.rig()))
+            return fail("Borg gameplay: ground legs must bind exact terminal rig chains under bone one");
         for(const auto& receiver:profile->area_receivers)
             if(receiver.bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: area receiver bone outside the bound rig");
@@ -377,6 +380,14 @@ public:
         *this=std::move(next);return true;
     }
     bool update(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain=nullptr){
+        if(package_profile_&&package_profile_->ground_pose){
+            if(error)*error="Borg gameplay: grounded pose requires a round-bound view";
+            return false;
+        }
+        return update_bound_pose(actor,tick,error,terrain);
+    }
+private:
+    bool update_bound_pose(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain){
         package_pose_held_=false;
         if(!ready_||actor.model!=model_id_||actor.source_ground_motion){presentation_ready_=false;if(error)*error="native Borg: accepted source pose required for source movement";return false;}
         if(package_profile_&&package_profile_->movement!=BorgBattleMovement::NormalGRed)return update_package(actor,tick,error,terrain);
@@ -456,6 +467,7 @@ public:
         displayed_=std::move(local);base_=base;upper_=upper;last_tick_=tick;last_position_=actor.position;last_facing_=actor.facing;last_aim_yaw_=actor.upper_body_yaw;last_reaction_yaw_=actor.reaction_yaw;last_reaction_pitch_=actor.reaction_pitch;
         source_pose_active_=false;source_frame_scope_.reset();presentation_ready_=true;return true;
     }
+public:
     bool animation_seed(const BattleMvpActor& actor,u32 tick,NativeBorgAnimationSeed* out)const{
         if(!out||!ready_||!presentation_ready_||!scene_.ready()||actor.source_ground_motion||actor.model!=0x615||model_id_!=0x615||
            tick!=last_tick_||actor.position!=last_position_||actor.facing!=last_facing_)return false;
@@ -465,6 +477,7 @@ public:
     void reset_control_test_pose(){
         presentation_ready_=false;source_pose_active_=false;package_pose_held_=false;source_frame_scope_.reset();
         active_parts_={};mount_turns_={};trailing_chain_={};
+        ground_inlet_=ground_velocity_=0;
         last_tick_=std::numeric_limits<u32>::max();
     }
     bool update_source_pose(const NativeBattleMvp& accepted,const NativeBorgSourcePose& source,std::string* error){
@@ -579,7 +592,8 @@ public:
 private:
     friend class NativeBattleMvpView;
     bool sample_release_world(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
-                              const CharacterLocalPose* accepted_movement,CharacterWorldPose* out)const{
+                               const CharacterLocalPose* accepted_movement,CharacterWorldPose* out,
+                               const IBattleMvpTerrain* terrain=nullptr)const{
         if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
            bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
         auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
@@ -587,22 +601,24 @@ private:
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
         else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr))return false;
-        return compose_package_world(candidate,local,out,nullptr);
+        return compose_package_world(candidate,tick,local,out,terrain);
     }
     bool package_placement_launch(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
-                                  const BorgBattlePlacementLaunch& spec,BattleMvpPlacementLaunch* out)const{
+                                  const BorgBattlePlacementLaunch& spec,BattleMvpPlacementLaunch* out,
+                                  const IBattleMvpTerrain* terrain)const{
         CharacterWorldPose world;
-        return out&&sample_release_world(actor,tick,move,frame,nullptr,&world)&&
+        return out&&sample_release_world(actor,tick,move,frame,nullptr,&world,terrain)&&
             native_borg_placement_launch_from_pose(scene_.rig(),world,spec,out);
     }
-    bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out)const{
+    bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out,
+                                const IBattleMvpTerrain* terrain)const{
         if(!ready_||!package_profile_||!presentation_ready_||source_pose_active_||actor.source_ground_motion||
            actor.model!=model_id_||tick!=last_tick_+1u||out.size()!=package_profile_->area_receivers.size())return false;
         CharacterLocalPose local;CharacterWorldPose world;
         // Use the live body sampler, not the last displayed sample, the
         // attack release's forced aim, or decorative bone transforms.
         if(!sample_package_local(actor,package_clock(actor,tick),&local,nullptr)||
-           !compose_package_world(actor,local,&world,nullptr))return false;
+           !compose_package_world(actor,tick,local,&world,terrain))return false;
         for(unsigned i=0;i<out.size();++i){
             const auto& spec=package_profile_->area_receivers[i];
             if(spec.bone>=world.matrices.size())return false;
@@ -701,16 +717,33 @@ private:
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
         return character_pose_sample(scene_.rig(),lanes,out,error);
     }
-    bool compose_package_world(const BattleMvpActor& actor,CharacterLocalPose& local,CharacterWorldPose* out,std::string* error)const{
+    bool compose_package_world(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterWorldPose* out,
+                               const IBattleMvpTerrain* terrain)const{
         CharacterPoseFrame frame;
-        return build_package_pose(actor,local,&frame,out,error);
+        f32 unused=0;
+        return build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr);
     }
-    bool build_package_pose(const BattleMvpActor& actor,CharacterLocalPose& local,CharacterPoseFrame* frame,
-                            CharacterWorldPose* out,std::string* error)const{
+    std::optional<f32> ground_pose_inlet(u32 tick)const{
+        if(!tick)return 0;
+        if(last_tick_==tick)return ground_inlet_;
+        if(last_tick_==tick-1)return ground_velocity_;
+        return {};
+    }
+    bool build_package_pose(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterPoseFrame* frame,
+                             CharacterWorldPose* out,f32* velocity,const IBattleMvpTerrain* terrain,std::string* error)const{
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(actor.facing.x,actor.facing.z)));
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
            !apply_package_action(actor,&local,frame,error))return false;
         apply_reaction_angles(actor,*frame);
+        if(const auto& ground=package_profile_->ground_pose;ground){
+            const auto inlet=ground_pose_inlet(tick);
+            if(!terrain||!inlet){
+                if(error)*error="Borg gameplay: grounded pose needs the current static floor and consecutive poses";
+                return false;
+            }
+            return borg_flat_ground_pose(*ground,package_profile_->ground_legs,scene_.rig(),local,*frame,
+                                         actor.grounded&&actor.health,*terrain,*inlet,out,velocity,error);
+        }
         return character_pose_direct_world(scene_.rig(),local,*frame,out,error);
     }
     bool present_package_pose(const BattleMvpActor& actor,u32 tick,const CharacterLocalPose& local,
@@ -828,7 +861,9 @@ private:
         const auto clock=package_clock(actor,tick);
         CharacterLocalPose local;
         CharacterPoseFrame frame;
-        if(!sample_package_local(actor,clock,&local,error)||!build_package_pose(actor,local,&frame,&world_,error))return false;
+        f32 velocity=0;
+        if(!sample_package_local(actor,clock,&local,error)||
+           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error))return false;
         if(hold){
             // Only presentation borrows the last sample. The current root,
             // reaction angles and independent part clocks stay live; world_
@@ -841,6 +876,11 @@ private:
             displayed_=std::move(local);
         }
         package_pose_held_=hold;
+        if(package_profile_->ground_pose){
+            // Same-tick republication uses the old inlet, not the new output.
+            ground_inlet_=*ground_pose_inlet(tick);
+            ground_velocity_=velocity;
+        }
         base_=role;clock_=clock;last_tick_=tick;last_position_=actor.position;last_facing_=actor.facing;last_aim_yaw_=actor.upper_body_yaw;last_reaction_yaw_=actor.reaction_yaw;last_reaction_pitch_=actor.reaction_pitch;
         source_pose_active_=false;source_frame_scope_.reset();presentation_ready_=true;return true;
     }
@@ -872,6 +912,7 @@ private:
           provisional_glide_=false,provisional_cruise_=false,provisional_animated_cruise_=false;
     std::weak_ptr<const NativeBorgSourcePoseScope> source_frame_scope_;
     bool package_pose_held_=false;
+    f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
     std::array<HsdBoneMotionClip,10> package_locomotion_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_moves_;

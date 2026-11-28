@@ -13,6 +13,12 @@ struct BattleTwoBoneOutput {
     Mat4 hip,knee;f32 first_length=0,second_length=0,target_distance=0,rotation_distance=0;
     std::array<f32,2> cosines{},sines{};SourceBasisTrace alignment;bool evaluated=false;
 };
+struct BattleLegMath {
+    f32 reach_limit,cross_threshold;
+    std::array<u8,9> axis_pairs;
+    std::array<u8,3> angle_axes;
+};
+inline constexpr BattleLegMath kFlatLegMathV1{.999f,std::bit_cast<f32>(0x2edbe6feu),{0,0,1,2,0,3,4,5,0},{120,121,122}};
 namespace battle_ground_ik_detail {
 using Vec=std::array<f32,3>;
 inline Vec position(const Mat4& m){return {m.at(0,3),m.at(1,3),m.at(2,3)};}
@@ -20,10 +26,13 @@ inline Vec point(const Mat4& m,const Vec& v){Vec p;mat4_transform_point(m,v.data
 inline void position(Mat4* m,const Vec& p){for(unsigned k=0;k<3;++k)m->at(k,3)=p[k];}
 // The old foot supplies its basis; its origin is obtained with the
 // solved knee. Surface selection happens independently at that origin.
-inline bool align_foot(const BattleGroundIkProfile& ik,Mat4 old,const Vec& origin,const Vec& normal,
+inline bool align_foot(const BattleLegMath& math,Mat4 old,const Vec& origin,const Vec& normal,
                        s8 primary,s8 hint,Mat4* out,SourceBasisTrace* trace=nullptr){
     position(&old,origin);
-    return source_basis_align(old,normal,primary,hint,ik.axis_pairs,bits_to_f32(ik.cross_threshold_bits),out,trace);
+    return source_basis_align(old,normal,primary,hint,math.axis_pairs,math.cross_threshold,out,trace);
+}
+inline BattleLegMath leg_math(const BattleGroundWorldProfile& p,const BattleGroundIkProfile& ik){
+    return {p.value(9),bits_to_f32(ik.cross_threshold_bits),ik.axis_pairs,ik.angle_axes};
 }
 inline bool rotation(u8 axis,f32 sine,f32 cosine,Mat4* out){
     if(!std::isfinite(sine)||!std::isfinite(cosine))return false;
@@ -37,26 +46,36 @@ inline bool local_matrix(const CharacterLocalPose& local,const CharacterPoseFram
 //47368: old adjacent-bone positions supply lengths; the NEW parent transforms
 //local root/knee translations. Only the two chain matrices are written. Host
 //bounded sqrt/f32/FMA model, not frsqrte/paired-single/FPSCR hardware parity.
-inline bool battle_ground_two_bone(const BattleGroundWorldProfile& p,const BattleGroundIkProfile& ik,const BattleTwoBoneInput& input,BattleTwoBoneOutput* out,std::string* error){
+inline bool battle_ground_two_bone_numeric(const BattleLegMath& math,const BattleTwoBoneInput& input,BattleTwoBoneOutput* out,std::string* error){
     if(out)*out={};
     auto fail=[&](const char* why){if(error)*error=std::string("battle two-bone: ")+why;return false;};
     using namespace battle_ground_ik_detail;using source_intersection_detail::sub;
-    if(!out||!battle_ground_world_profile_valid(p)||!battle_ground_ik_profile_valid(ik)||!input.declared)return fail("declared source profile/input required");
+    if(!out||!input.declared||!std::isfinite(math.reach_limit)||math.reach_limit<=0||math.reach_limit>1)
+        return fail("declared numeric input required");
     for(const auto* m:{&input.parent,&input.hip,&input.knee,&input.foot})if(!character_pose_detail::matrix(*m))return fail("source matrices domain");
     for(const auto* v:{&input.root_local,&input.knee_local,&input.target})if(!source_intersection_detail::valid(*v))return fail("local/target domain");
     const int bend=input.bend_axis;if(bend==0||bend< -3||bend>3)return fail("source signed bend-axis table extent");
     BattleTwoBoneOutput next;next.first_length=source_basis_detail::length(sub(position(input.hip),position(input.knee)));next.second_length=source_basis_detail::length(sub(position(input.knee),position(input.foot)));
     auto hip=input.hip;const Vec origin=point(input.parent,input.root_local);if(!source_intersection_detail::valid(origin))return fail("new root position domain");position(&hip,origin);const Vec direction=sub(input.target,origin);
-    if(!source_basis_align(hip,direction,input.primary_axis,input.hint_axis,ik.axis_pairs,bits_to_f32(ik.cross_threshold_bits),&hip,&next.alignment))return fail("source axis-basis domain");
-    next.target_distance=source_basis_detail::length(direction);const f32 cap=f32(p.value(9)*f32(next.first_length+next.second_length));next.rotation_distance=std::min(next.target_distance,cap);
+    if(!source_basis_align(hip,direction,input.primary_axis,input.hint_axis,math.axis_pairs,math.cross_threshold,&hip,&next.alignment))return fail("source axis-basis domain");
+    next.target_distance=source_basis_detail::length(direction);const f32 cap=f32(math.reach_limit*f32(next.first_length+next.second_length));next.rotation_distance=std::min(next.target_distance,cap);
     const f32 a=next.first_length,b=next.second_length,d=next.rotation_distance;if(!std::isfinite(a)||!std::isfinite(b)||!std::isfinite(d)||a<=0||b<=0||d<=0)return fail("source cosine division degeneracy, not a fabricated pose");
-    const f32 aa=f32(a*a),bb=f32(b*b),dd=f32(d*d),den0=f32(f32(p.value(5)*d)*a),den1=f32(f32(p.value(5)*a)*b);if(!std::isfinite(den0)||!std::isfinite(den1)||den0==0||den1==0)return fail("cosine denominator domain");
-    next.cosines[0]=std::clamp(f32(f32(f32(dd+aa)-bb)/den0),p.value(11),p.value(10));next.cosines[1]=std::clamp(f32(-f32(f32(aa+bb)-dd)/den1),p.value(11),p.value(10));
-    for(unsigned k=0;k<2;++k){const f32 squared=std::fma(-next.cosines[k],next.cosines[k],p.value(10));next.sines[k]=squared>0?f32(std::sqrt(f64(squared))):squared;}
+    const f32 aa=f32(a*a),bb=f32(b*b),dd=f32(d*d),den0=f32(f32(2.f*d)*a),den1=f32(f32(2.f*a)*b);if(!std::isfinite(den0)||!std::isfinite(den1)||den0==0||den1==0)return fail("cosine denominator domain");
+    next.cosines[0]=std::clamp(f32(f32(f32(dd+aa)-bb)/den0),-1.f,1.f);next.cosines[1]=std::clamp(f32(-f32(f32(aa+bb)-dd)/den1),-1.f,1.f);
+    for(unsigned k=0;k<2;++k){const f32 squared=std::fma(-next.cosines[k],next.cosines[k],1.f);next.sines[k]=squared>0?f32(std::sqrt(f64(squared))):squared;}
     if(bend<0)next.sines[1]=-next.sines[1];else next.sines[0]=-next.sines[0];
-    const u8 axis=ik.angle_axes[unsigned(std::abs(bend)-1)];Mat4 first_rotation,second_rotation;if(!rotation(axis,next.sines[0],next.cosines[0],&first_rotation)||!rotation(axis,next.sines[1],next.cosines[1],&second_rotation))return fail("sine/cosine rotation domain");
+    const u8 axis=math.angle_axes[unsigned(std::abs(bend)-1)];Mat4 first_rotation,second_rotation;if(!rotation(axis,next.sines[0],next.cosines[0],&first_rotation)||!rotation(axis,next.sines[1],next.cosines[1],&second_rotation))return fail("sine/cosine rotation domain");
     next.hip=mat4_multiply(hip,first_rotation);position(&second_rotation,input.knee_local);next.knee=mat4_multiply(next.hip,second_rotation);if(!character_pose_detail::matrix(next.hip)||!character_pose_detail::matrix(next.knee))return fail("computed chain domain");
     next.evaluated=true;*out=next;if(error)error->clear();return true;
+}
+inline bool battle_ground_two_bone(const BattleGroundWorldProfile& p,const BattleGroundIkProfile& ik,
+                                   const BattleTwoBoneInput& input,BattleTwoBoneOutput* out,std::string* error){
+    if(!battle_ground_world_profile_valid(p)||!battle_ground_ik_profile_valid(ik)){
+        if(out)*out={};
+        if(error)*error="battle two-bone: declared source profiles required";
+        return false;
+    }
+    return battle_ground_two_bone_numeric(battle_ground_ik_detail::leg_math(p,ik),input,out,error);
 }
 enum class BattleGroundedWorldOperation:u8 {Ordinary=0,TwoBone=1,Constraint=2};
 struct BattleGroundedWorldStep {BattleGroundedWorldOperation operation=BattleGroundedWorldOperation::Ordinary;u8 bone=0,parent=0,record=255;};
@@ -95,7 +114,7 @@ inline bool battle_actor_grounded_world(const BattleGroundWorldProfile& p,const 
             record=0;for(;record<next.contacts.constraints.size();++record)if(next.contacts.constraints[record].bone==current)break;
             if(record<next.contacts.constraints.size()){
                 auto& m=next.world.matrices[current];const Vec origin=point(next.world.matrices[parent],{local.bones[current].translation[0],local.bones[current].translation[1],local.bones[current].translation[2]});StartupActorInitialSetup dimensions;if(!startup_actor_dimensions(setup,ground.scalar_b4,&dimensions))return fail("constraint dimensions");
-                BattleGroundedConstraintTrace trace;trace.bone=current;if(!stage_ground_surface_normal({stage.grid(0),stage.grid(1),stage.grid(2)},stage.parameters(),ground.ground,origin,dimensions.field670,&trace.surface,error))return false;const auto& desc=next.contacts.constraints[record];if(!align_foot(ik,m,origin,trace.surface.normal,std::bit_cast<s8>(desc.axis4),std::bit_cast<s8>(desc.axis5),&m,&trace.alignment))return fail("constraint source basis domain");next.constraints.push_back(trace);next.steps.push_back({BattleGroundedWorldOperation::Constraint,current,parent,u8(record)});
+                BattleGroundedConstraintTrace trace;trace.bone=current;if(!stage_ground_surface_normal({stage.grid(0),stage.grid(1),stage.grid(2)},stage.parameters(),ground.ground,origin,dimensions.field670,&trace.surface,error))return false;const auto& desc=next.contacts.constraints[record];if(!align_foot(leg_math(p,ik),m,origin,trace.surface.normal,std::bit_cast<s8>(desc.axis4),std::bit_cast<s8>(desc.axis5),&m,&trace.alignment))return fail("constraint source basis domain");next.constraints.push_back(trace);next.steps.push_back({BattleGroundedWorldOperation::Constraint,current,parent,u8(record)});
             }else{
                 auto base=next.world.matrices[parent];if(current==1)base=mat4_multiply(base,character_pose_detail::angles(modifiers.bone1_look_angles,true));Mat4 local_matrix_value;const Vec* adjustment=current==1?&next.contacts.adjust1d54:nullptr;if(!local_matrix(local,modifiers,current,adjustment,&local_matrix_value))return fail("ordinary local matrix domain");const auto m=mat4_multiply(base,local_matrix_value);if(!character_pose_detail::matrix(m))return fail("ordinary second world domain");next.world.matrices[current]=m;next.steps.push_back({BattleGroundedWorldOperation::Ordinary,current,parent,255});
             }

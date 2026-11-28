@@ -546,12 +546,14 @@ public:
     }
     bool update(const NativeBattleMvp& world,std::string* error){
         if(!retired_body_world_matches(world))return refuse_owned_view_rebind(error);
+        if(!ground_pose_view_current(world,error))return false;
         if(!opening_idle_view_current(world,error))return false;
         if(owned_body_mode_){
             if(world.actor_count()!=2)return refuse_owned_view_rebind(error);
             for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&world.config().packages[i]!=borgs_[i].package_profile_)
                 return refuse_owned_view_rebind(error);
         }
+        const bool new_ground_round=world.has_ground_pose()&&!world.tick()&&!world.owns_motion_scope(rendered_scope_);
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_||!world.ready()||world.config().provisional_walk!=provisional_walk_view_||
            world.config().provisional_jump!=provisional_jump_view_||world.config().provisional_ground_dash!=provisional_dash_view_||
@@ -561,8 +563,10 @@ public:
             // A bound but hidden reserve can refresh its private pose after
             // invalidation. That is not a draw or a receiving publication.
             const bool staged=world.pending_reserve()&&world.pending_reserve()->seat==i;
-            if((!reserve_body_hidden(i)||staged)&&
-               !borgs_[model_slot(world,i)].update(world.actors()[i],world.tick(),error,this))return false;
+            auto& borg=borgs_[model_slot(world,i)];
+            if(new_ground_round&&borg.package_profile_&&borg.package_profile_->ground_pose)
+                borg.reset_control_test_pose();
+            if((!reserve_body_hidden(i)||staged)&&!borg.update_bound_pose(world.actors()[i],world.tick(),error,this))return false;
         }
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         return true;
@@ -598,7 +602,7 @@ public:
            world.tick()==0||rendered_tick_!=world.tick()-1||reserve_body_hidden(owner))return false;
         const auto slot=model_slot(world,owner);
         if(slot>=borgs_.size()||borgs_[slot].package_profile_!=world.config().packages[owner])return false;
-        return borgs_[slot].package_placement_launch(world.actors()[owner],world.tick(),query.move(),query.frame(),query.spec(),out);
+        return borgs_[slot].package_placement_launch(world.actors()[owner],world.tick(),query.move(),query.frame(),query.spec(),out,this);
     }
     bool package_area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out)const{
         const auto& world=query.world();
@@ -607,7 +611,7 @@ public:
            !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(target))return false;
         const auto slot=model_slot(world,target);
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[target]&&
-            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out);
+            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this);
     }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
     bool update_source(const NativeBattleMvp& world,const NativeBorgSourcePose& source,std::string* error){
@@ -616,6 +620,11 @@ public:
     }
     bool update_sources(const NativeBattleMvp& world,std::span<const SourcePoseView> poses,std::string* error){
         if(owned_body_mode_)return refuse_owned_view_rebind(error);
+        if(world.has_ground_pose()){
+            if(error)*error="Borg gameplay: grounded pose does not use borrowed source publication";
+            return false;
+        }
+        if(!ground_pose_view_current(world,error))return false;
         if(!opening_idle_view_current(world,error))return false;
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_){if(error)*error="source view: not ready";return false;}
@@ -808,6 +817,7 @@ public:
         package_part_draws_={};
         package_body_draws_={};
         if(!ready_||!world.ready()||!retired_body_world_matches(world)||width<=0||height<=0||viewer>=world.actor_count())return 0;
+        if(!ground_pose_view_current(world,error)||(world.has_ground_pose()&&!pose_current(world)))return 0;
         if(owned_body_mode_){
             if(world.actor_count()!=2||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_))return 0;
             for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&!render.owned_texture_handle(owned_body_textures_[i],0))return 0;
@@ -1308,6 +1318,7 @@ public:
     unsigned package_body_draws(unsigned actor)const{return actor<package_body_draws_.size()?package_body_draws_[actor]:0;}
     bool package_body_bounds(const NativeBattleMvp& world,unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{
         if(actor>=world.actor_count()||actor>=borgs_.size()||reserve_body_hidden(actor)||!retired_body_world_matches(world))return false;
+        if(!ground_pose_view_current(world,nullptr)||(world.has_ground_pose()&&!pose_current(world)))return false;
         return borgs_[model_slot(world,actor)].scene_.bounds(low,high);
     }
     std::array<unsigned,3> package_texture_tally(const NativeBattleMvp& world,unsigned actor)const{
@@ -1332,6 +1343,24 @@ public:
         return {};
     }
 private:
+    bool ground_pose_view_current(const NativeBattleMvp& world,std::string* error)const{
+        const auto fail=[&](){
+            if(error)*error="Borg gameplay: grounded pose needs a matching stage, rig, round and consecutive view";
+            return false;
+        };
+        for(unsigned i=0;i<world.actor_count();++i){
+            const auto slot=model_slot(world,i);
+            if(slot>=borgs_.size())return false;
+            const auto& expected=world.config().packages[i];
+            const auto& bound=borgs_[slot].package_profile_;
+            if(((expected&&expected->ground_pose)||(bound&&bound->ground_pose))&&expected!=bound)return fail();
+        }
+        if(!world.has_ground_pose())return true;
+        if(owned_body_mode_||!world.ground_pose_terrain_is(*this)||!world.ground_pose_publishable())return fail();
+        if(!world.tick()||(world.owns_motion_scope(rendered_scope_)&&
+           (rendered_tick_==world.tick()-1||rendered_tick_==world.tick())))return true;
+        return fail();
+    }
     bool opening_idle_view_current(const NativeBattleMvp& world,std::string* error)const{
         const auto& pose=world.config().opening_pose;
         if(!world.tick()||std::none_of(pose.begin(),pose.end(),[](const auto& row){return row.idle_frame.has_value();}))

@@ -69,6 +69,30 @@ void opening_pose(){
     invalid=c;invalid.opening_pose[0].idle_frame=kBattleOpeningIdleFrameMax+1;
     check(!world.start(invalid),"in-memory phase input uses the same budget");
 }
+void ground_pose_profile(){
+    const std::string base(player);
+    const std::string policy="ground-pose=flat-legs-v1|15.86|40|10\n";
+    const std::string leg="ground-leg=14|15|16|-2|3|1|2|3\n";
+    const auto good=parse(base+policy+leg+"ground-leg=17|18|19|-2|3|1|2|3\n");
+    check(good->ground_pose&&good->ground_pose->clearance==15.86f&&good->ground_legs.size()==2&&
+          good->ground_legs[0].primary==-2,"bounded ground pose and signed logical leg parameters");
+    BorgGameplayProfile out;
+    for(const auto& text:{base+leg,base+policy,base+policy+policy+leg,base+policy+leg+leg,
+                          base+policy+"ground-leg=14|17|14|-2|3|1|2|3\n",
+                          base+policy+"ground-leg=14|15|16|-2|2|1|2|3\n",
+                          base+policy+"ground-leg=14|15|16|-2|3|0|2|3\n",
+                          base+"ground-pose=flat-legs-v1|15|0|10\n"+leg,
+                          base+"ground-pose=other|15|40|10\n"+leg,
+                          std::string(target)+policy+leg}){
+        check(!borg_read_gameplay_profile(text,&out,nullptr),"invalid or unsupported ground leg profile refuses");
+    }
+    auto invalid=*good;
+    invalid.contact_pose_hold_receive=true;
+    check(!borg_gameplay_profile_valid(invalid),"held display and solved pose remain separate");
+    invalid=*good;
+    invalid.projectiles[0].socket=BorgBattleSocket{};
+    check(!borg_gameplay_profile_valid(invalid),"unscoped pose socket refuses the spring");
+}
 bool has(const NativeBattleMvp& world,BorgBattleEventKind k,unsigned actor=0){
     const auto events=world.package_events();
     return std::any_of(events.begin(),events.end(),[&](auto e){return e.kind==k&&e.actor==actor;});
@@ -3254,6 +3278,7 @@ release=toss|1|ball|1|ball
 }
 int main(){
     opening_pose();
+    ground_pose_profile();
     const std::string scoped=std::string(player)+"body-record=0\n";
     check(!parse(player)->record_zero_body&&parse(scoped)->record_zero_body,"record-zero is a declared authored body scope");
     BorgGameplayProfile invalid_scope;

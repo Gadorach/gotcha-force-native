@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/assets/battle_ko_force.hpp"
 #include "engine/assets/borg_trailing_chain.hpp"
+#include "engine/assets/borg_ground_pose.hpp"
 #include "engine/assets/borg_reflection_policy.hpp"
 #include "engine/assets/character_preview_mount.hpp"
 #include "engine/assets/borg_cruise_boost.hpp"
@@ -492,6 +493,8 @@ struct BorgGameplayProfile {
     std::vector<BorgZeroReflection> zero_reflections;
     u16 animated_translation_percent=100;
     std::optional<BorgTrailingChainSpec> trailing_chain;
+    std::optional<BorgGroundPose> ground_pose;
+    std::vector<BorgGroundPoseLeg> ground_legs;
     bool idle_authored_loop=false;
     bool idle_wrap_end_exclusive=false;
     bool walk_authored_loop=false;
@@ -857,6 +860,14 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.movement==BorgBattleMovement::Grounded&&(!finite(p.walk,.4f,16)||!finite(p.jump,2,24)||!finite(p.dash,p.walk,32)))return false;
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
+    if(p.ground_pose){
+        if(!p.opening_pose_supported()||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
+           !borg_ground_pose_valid(*p.ground_pose,p.ground_legs)||
+           std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){return a.socket.has_value();})||
+           std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){
+               return !m.part_spins.empty()||!m.part_motions.empty()||(m.field&&m.field->socket);
+           }))return false;
+    }else if(!p.ground_legs.empty())return false;
     if((p.body_immutable_highlight||p.body_diffuse_overwrite_pair)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if((!p.body_mounts.empty()&&!p.record_zero_body)||!character_preview_mounts_valid(p.body_mounts))return false;
     if((!p.zero_reflections.empty()&&!p.record_zero_body)||!borg_zero_reflections_valid(p.zero_reflections))return false;
@@ -1576,6 +1587,30 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="idle-wrap"){
             if(next.idle_wrap_end_exclusive||value!="end-exclusive")return fail("invalid or duplicate idle wrap policy");
             next.idle_wrap_end_exclusive=true;
+        }else if(key=="ground-pose"){
+            std::array<std::string_view,4> a;
+            BorgGroundPose spec;
+            if(next.ground_pose||!split_fields(value,&a)||a[0]!="flat-legs-v1"||
+               !scalar(a[1],0,300,&spec.clearance)||!scalar(a[2],.01f,300,&spec.max_drop)||
+               !scalar(a[3],0,300,&spec.query_band))return fail("invalid or duplicate ground pose");
+            next.ground_pose=spec;
+        }else if(key=="ground-leg"){
+            std::array<std::string_view,8> a;
+            std::array<u16,3> bones;
+            if(next.ground_legs.size()>=kBorgGroundPoseLegs||!split_fields(value,&a))
+                return fail("invalid ground leg row or extent");
+            for(unsigned i=0;i<bones.size();++i)if(!number(a[i],2,31,&bones[i]))return fail("invalid ground leg bone");
+            BorgGroundPoseLeg leg{u8(bones[0]),u8(bones[1]),u8(bones[2])};
+            const std::array<s8*,5> axes{&leg.primary,&leg.hint,&leg.bend,&leg.foot_primary,&leg.foot_hint};
+            for(unsigned i=0;i<axes.size();++i){
+                const auto word=a[i+3];int axis=0;
+                const auto r=std::from_chars(word.data(),word.data()+word.size(),axis);
+                if(r.ec!=std::errc{}||r.ptr!=word.data()+word.size()||!axis||axis< -3||axis>3)
+                    return fail("invalid signed ground leg axis");
+                *axes[i]=s8(axis);
+            }
+            if(!borg_ground_pose_leg_valid(leg))return fail("invalid ground leg chain or axes");
+            next.ground_legs.push_back(leg);
         }else if(key=="walk-loop"){
             if(next.walk_authored_loop||value!="authored-bit")return fail("invalid or duplicate walk loop policy");
             next.walk_authored_loop=true;

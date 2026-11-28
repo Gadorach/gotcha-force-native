@@ -281,6 +281,39 @@ integral last sample `E` on the loaded idle clip and loops through
 `0..E-1`, instead of the default `0..E`. It neither relaxes the
 clip loader nor changes other roles. An authored roster can separately
 [seed the initial idle sample](portable-content-v1.md#reusable-battle-test-rosters).
+
+`ground-pose=flat-legs-v1|clearance|max-drop|query-band` optionally
+adapts a normal animated grounded pose on static flat ground. Pair it
+with one to four distinct terminal leg chains:
+
+```text
+ground-pose=flat-legs-v1|15.86|40|10
+ground-leg=14|15|16|-2|3|1|2|3
+ground-leg=17|18|19|-2|3|1|2|3
+```
+
+Each `ground-leg` names logical hip, knee and foot bones, then the
+signed primary, hint and bend axes for the chain and primary and hint
+axes for its foot. `1/2/3` are X/Y/Z. Signs are meaningful. A chain and
+the exact rig must agree: the leg is a non-overlapping, terminal
+hip→knee→foot branch under bone one. `clearance`, `max-drop` and
+`query-band` are in world units (0–300, with `max-drop` at least 0.01).
+
+This adjusts the pose only; it cannot ground a Borg, move its gameplay
+root, or acquire support. The same static floor must be flat and
+coplanar with the grounded root at the queries that the solve uses.
+Air, defeat or an unavailable/incompatible selected floor clears the
+pose velocity and uses the ordinary pose for that tick. A numeric or
+rig failure refuses the solve rather than publishing part of it. The
+round owns the same stage provider for movement and pose sampling and
+must publish tick zero and consecutive poses. Preview queries do not
+write velocity; a same-tick view repeat reuses the original inlet.
+
+This scope does not combine with source movement, reserve handoffs,
+rigid ground offsets, trailing chains, pose holds, decorative bone
+motions/spins, or unscoped socket releases. It does not affect a profile
+that omits both rows. See the [native ground pose checkpoint](native-flat-ground-pose-checkpoint.md).
+
 An animated grounded package can declare `takeoff-clip=group:choice`,
 `landing-clip=group:choice`, `dash-back=group:choice`, `dash-left=group:choice`,
 `dash-right=group:choice`, and `air-dash=group:choice|start frame`.

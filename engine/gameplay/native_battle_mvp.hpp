@@ -669,7 +669,7 @@ class NativeBattleMvp {
 public:
     static constexpr unsigned tick_rate=60,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
-        if(active_area_receiver_query_)return false;
+        if(active_area_receiver_query_||ground_pose_visiting_)return false;
         if(config.solo_model&&config.solo_model!=0x0615&&config.solo_model!=0x000a)return false;
         for(f32 v:{config.arena_half,config.actor_radius,config.actor_height,config.move_speed,config.jump_speed,config.gravity,config.step_height})if(!std::isfinite(v)||v<=0)return false;
         if(config.arena_half>10000||config.actor_radius*4>=config.arena_half||config.actor_height>1000||config.move_speed>config.actor_radius||config.jump_speed>50||config.gravity<.05f||config.gravity>10||config.step_height>config.actor_height||!config.health||config.health>10000)return false;
@@ -683,6 +683,13 @@ public:
         if(!battle_mvp_damage_indices_valid(config,count)||!battle_mvp_ko_force_valid(config,count))return false;
         for(unsigned i=0;i<count;++i)if(bool(config.packages[i])!=package)return false;
         for(unsigned i=count;i<kBattleMvpMaxActors;++i)if(config.packages[i])return false;
+        const bool has_ground_pose=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&p->ground_pose.has_value();
+        });
+        if(has_ground_pose&&(!terrain||config.allow_multi_source||config.provisional_walk||
+           std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+               return p&&p->movement==BorgBattleMovement::NormalGRed;
+           })))return false;
         const bool has_opening_pose=std::any_of(config.opening_pose.begin(),config.opening_pose.end(),
                                                 [](const auto& pose){return pose.declared();});
         if(has_opening_pose){
@@ -718,6 +725,7 @@ public:
                 for(unsigned i=1;i<count;++i)if(config.packages[i]->movement!=BorgBattleMovement::Stationary)return false;
         }
         NativeBattleMvp next;next.config_=config;next.team_force_=config.team_force;
+        next.ground_pose_terrain_=has_ground_pose?terrain:nullptr;
         next.ko_force_remaining_=config.ko_force_pools;
         next.force_global1f_=config.force_global1f;
         for(unsigned team=0;team<2;++team)next.force_counter10a_[team]=config.team_ledger[team].counter10a;
@@ -809,6 +817,9 @@ public:
         return step_roster_impl(pads,package_input,opponent_ai,terrain,muzzles,player_frame,source_offer,
                                 origins,source_offers,local_input);
     }
+    bool has_ground_pose()const{return ground_pose_terrain_!=nullptr;}
+    bool ground_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return ground_pose_terrain_==&terrain;}
+    bool ground_pose_publishable()const{return !ground_pose_visiting_;}
 private:
     // The reserve trial calls this same scheduler after validating its
     // round, view, renderer and input. The unchecked entry is not public.
@@ -818,7 +829,11 @@ private:
                           const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
                           const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
                           BattleMvpLocalRosterInput local_input){
-        if(!ready_||active_placement_query_||active_area_receiver_query_||tick_==std::numeric_limits<u32>::max())return false;
+        if(!ready_||active_placement_query_||active_area_receiver_query_||ground_pose_visiting_||
+           tick_==std::numeric_limits<u32>::max())return false;
+        if(ground_pose_terrain_&&terrain!=ground_pose_terrain_)return false;
+        ground_pose_visiting_=has_ground_pose();
+        struct PoseVisit {bool& active;~PoseVisit(){active=false;}} pose_visit{ground_pose_visiting_};
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
         if(pads.size()<actor_count()||pads.size()>kBattleMvpMaxActors||package_input.size()<actor_count())return false;
@@ -4937,6 +4952,8 @@ private:
     std::array<BorgBattleEvent,max_projectiles*9+64> package_events_{};std::size_t package_event_count_=0;
     const BattleMvpPlacementQuery* active_placement_query_=nullptr;
     const BattleMvpAreaReceiverQuery* active_area_receiver_query_=nullptr;
+    const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
+    bool ground_pose_visiting_=false;
     struct ChildRequest {BattleMvpVec position;BattlePoint aim;u32 parent;u8 owner,move,child;bool radial;ChildTrigger trigger;};
     // One carrier may contribute both terminal trigger families in one visit.
     std::array<ChildRequest,2*max_projectiles> child_requests_{};

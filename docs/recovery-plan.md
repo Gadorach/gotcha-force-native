@@ -363,10 +363,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins both leg chains and foot constraints to exact paid matrices.
   The warmed installed probe reproduces the two knee capsule projections
   within 0.00005 units on supplied flat-floor operands.
-- **Next:** qualify velocity ownership and portable leg-pose declarations
-  separately from floor contact. Compare current receiver publication and
-  terminal overlap before binding keys 19/20; don't treat the warmed
-  diagnostic as an original startup rule.
+- **Landed:** the [native flat-ground pose opt-in](native-flat-ground-pose-checkpoint.md)
+  binds exact terminal leg rows and advances velocity once through
+  the round-bound view. Paid markers and authored current receivers
+  read the shared solve without owning its clock or grounding the body.
+- **Next:** compare current receiver world poses at the original
+  terminal visits, including Tau's special root, and separately join
+  terminal overlap and damage admission before binding keys 19/20.
+  The warmed comparison is not an original startup rule.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

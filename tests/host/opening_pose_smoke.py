@@ -31,7 +31,7 @@ def markers(executable, packages, art):
     report.done()
 
 
-def hosted(executable, packages):
+def hosted(executable, packages, ground_pose=False):
     with TemporaryDirectory(prefix="gf-opening-pose-",
                             dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         root = Path(scratch)
@@ -64,13 +64,27 @@ def hosted(executable, packages):
         assert releases[0] == releases[1] and len(releases[0]) == 1, releases
         refused = play("opening-pose=1|0|116\n", b"idle-wrap=end-exclusive\n")
         assert refused.returncode and "opening idle frame outside the initial bound idle period" in refused.stderr, refused.stderr
+        if ground_pose:
+            rows = (b"idle-wrap=end-exclusive\n"
+                    b"ground-pose=flat-legs-v1|15.86|40|10\n"
+                    b"ground-leg=14|15|16|-2|3|1|2|3\n"
+                    b"ground-leg=17|18|19|-2|3|1|2|3\n")
+            valid = play("opening-pose=1|0|9\n", rows)
+            assert valid.returncode == 0, valid.stderr
+            assert re.findall(r"borg-api: round=0 tick=(\d+) actor=0 move=set-bomb event=placement-pose-launch "
+                              r"frame=1 object=\d+ recipient=\d+ value=1025", valid.stderr) == releases[0], valid.stderr
+            failed = play("opening-pose=1|0|9\n", rows.replace(b"17|18|19", b"17|19|18"))
+            assert failed.returncode and "ground legs must bind exact terminal rig chains" in failed.stderr, failed.stderr
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     for arg in ("marker_test", "host", "packages", "art"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--ground-pose", action="store_true", help="also check the authored flat-leg package")
     opts = parser.parse_args()
     markers(opts.marker_test.resolve(strict=True), opts.packages.resolve(strict=True), opts.art.resolve(strict=True))
-    hosted(opts.host.resolve(strict=True), opts.packages.resolve(strict=True))
+    hosted(opts.host.resolve(strict=True), opts.packages.resolve(strict=True), opts.ground_pose)
     print("Opening pose: actual paired markers, idle seam, restart, reentry and roster admission PASS")
+    if opts.ground_pose:
+        print("Ground pose: authored package and foreign rig refusal PASS")

@@ -6,6 +6,7 @@
 #include "engine/gameplay/battle_actor_grounded_world.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
 #include "tests/unit/battle_ground_pose_operands.hpp"
+#include "tests/unit/stage_ground_fixture.hpp"
 
 namespace {
 using namespace gf;
@@ -50,12 +51,15 @@ void math(){
 
 class Files final:public IFileSystem {
 public:
+    std::vector<u8> test_floor;
     bool file_size(const std::string& name,u64* size)override{
+        if(size&&!test_floor.empty()&&name.ends_with("/floor.stih")){*size=test_floor.size();return true;}
         std::error_code e;
         if(!size||!std::filesystem::is_regular_file(std::filesystem::symlink_status(name,e))||e)return false;
         *size=std::filesystem::file_size(name,e);return !e;
     }
     bool read(const std::string& name,std::vector<u8>& bytes)override{
+        if(!test_floor.empty()&&name.ends_with("/floor.stih")){bytes=test_floor;return true;}
         u64 n=0;if(!file_size(name,&n)||!n||n>(32u<<20))return false;
         std::ifstream file(name,std::ios::binary);
         bytes.resize(std::size_t(n));return bool(file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(n)));
@@ -465,7 +469,8 @@ struct InstalledLaunchBasis {
             std::string error;
             if(!battle_ground_two_bone(p,ik,in,&chain,&error))check(false,error.c_str());
             Mat4 foot;
-            check(battle_ground_ik_detail::align_foot(ik,in.foot,battle_ground_ik_detail::point(chain.knee,translate(hip+2)),
+            check(battle_ground_ik_detail::align_foot(battle_ground_ik_detail::leg_math(p,ik),in.foot,
+                                                     battle_ground_ik_detail::point(chain.knee,translate(hip+2)),
                                                      {0,1,0},2,3,&foot),"installed constrained foot on supplied flat normal");
             unsigned bone=hip;
             for(const auto& m:{chain.hip,chain.knee,foot}){
@@ -611,6 +616,143 @@ void opening_pose_controls(NativeBattleMvp& world,NativeBattleMvpView& view,cons
     std::puts("package-opening-controls: seam restart reentry invalid-frame stale-view");
 }
 
+void installed_flat_pose(const char* root,const char* art){
+    const auto catalog=pc::scan_borg_packages(root);
+    std::array<pc::BorgBattlePackageFiles,3> files;
+    std::array<BorgBattleVisualAssets,3> visual;
+    constexpr std::array ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
+    std::string error;
+    BattleMvpConfig c;
+    c.declared_actors=3;c.teams_declared=true;c.teams={0,1,1};
+    c.spawn={BattlePoint{150,300},BattlePoint{450,300},BattlePoint{360,190}};
+    for(unsigned i=0;i<ids.size();++i){
+        if(!pc::load_borg_battle_package(root,catalog,ids[i],"normal",&files[i],&error))check(false,error.c_str());
+        visual[i]=files[i].visuals();c.packages[i]=files[i].definition;
+    }
+    auto opt=std::make_shared<BorgGameplayProfile>(*c.packages[1]);
+    opt->ground_pose=BorgGroundPose{15.86f,40,10};
+    opt->ground_legs={{14,15,16,-2,3,1,2,3},{17,18,19,-2,3,1,2,3}};
+    opt->idle_wrap_end_exclusive=true;
+    opt->area_receivers={{BorgAreaReceiverKind::Capsule,15,{0,-43,2},{0,5,-4},14,2},
+                         {BorgAreaReceiverKind::Capsule,18,{0,-43,2},{0,5,-4},14,2}};
+    auto& projectile=opt->projectiles[0];
+    projectile.lifetime=9;
+    projectile.placement_terminal_area=BorgPlacementTerminalArea{BorgPlacementAreaTrigger::Expiry,{0,3,32,0},4,1,0,0,{},true};
+    c.packages[1]=opt;c.opening_pose[1]={0,9};
+    check(borg_gameplay_profile_valid(*opt),"authored flat pose with unchanged paid launch descriptors");
+
+    NativeBattleMvpBorg unbound;
+    const auto body=visual[1];
+    auto bad=std::make_shared<BorgGameplayProfile>(*opt);
+    std::swap(bad->ground_legs[1].knee,bad->ground_legs[1].foot);
+    check(!unbound.load_package(bad,body.model,body.prefix,body.pose,body.motions,&error)&&
+          error.find("exact terminal")!=std::string::npos,"foreign leg topology refused at rig binding");
+    check(unbound.load_package(opt,body.model,body.prefix,body.pose,body.motions,&error)&&
+          !unbound.update({},0,&error)&&error.find("round-bound")!=std::string::npos,
+          "unscoped body update cannot seed pose velocity");
+
+    auto low=stage_ground_fixture::triangle(0),high=low;
+    for(auto& vertex:high.vertices){vertex[0]=-vertex[0];vertex[2]=-vertex[2];}
+    Files terrain;
+    terrain.test_floor=stage_ground_fixture::bytes({low,high});
+    headless::Render backend;RenderEngine render(backend);
+    NativeBattleMvpView view;
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(terrain,art,render,std::span(c.packages).first(3),visual,&error))
+        check(false,error.c_str());
+
+    struct Provider final:IBorgBattleOrigins {
+        NativeBattleMvpView& view;
+        explicit Provider(NativeBattleMvpView& v):view(v){}
+        mutable u32 launch_tick=0,receive_tick=0;
+        mutable unsigned launches=0,receives=0;
+        mutable BattleMvpPlacementLaunch launch{};
+        mutable std::array<BattleMvpAreaReceiverPoints,2> shapes{};
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+        bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
+            check(!view.update(q.world(),nullptr),"a paid query cannot commit a pose mid-step");
+            BattleMvpPlacementLaunch repeat{};
+            check(q.owner()==1&&view.package_placement_launch(q,&launch)&&view.package_placement_launch(q,&repeat)&&
+                  repeat.point==launch.point&&repeat.direction==launch.direction,"paid queries reuse one prior velocity");
+            ++launches;launch_tick=q.world().tick();*out=launch;return true;
+        }
+        bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
+            check(!view.update(q.world(),nullptr),"a receiving query cannot commit a pose mid-step");
+            auto repeat=shapes;
+            check(q.target()==1&&out.size()==shapes.size()&&view.package_area_receivers(q,shapes)&&
+                  view.package_area_receivers(q,repeat),"current authorized knee receiver queries");
+            for(unsigned i=0;i<shapes.size();++i)
+                check(shapes[i].first==repeat[i].first&&shapes[i].last==repeat[i].last,"receiving cannot advance the spring");
+            std::copy(shapes.begin(),shapes.end(),out.begin());++receives;receive_tick=q.world().tick();return true;
+        }
+    } provider(view);
+    NativeBattleMvp world,foreign;
+    constexpr std::array<GamePadState,3> pads{};
+    std::array<BorgBattleInputs,3> inputs{};
+    check(!world.start(c),"flat pose round requires an explicit stage provider");
+    check(world.start(c,&view)&&world.step_roster(pads,inputs,false,&view)&&!view.update(world,&error),
+          "view must observe the opted round's tick zero");
+    check(world.start(c,&view)&&view.update(world,&error)&&foreign.start(c,&view)&&
+          foreign.step_roster(pads,inputs,false,&view)&&!view.update(foreign,&error),"foreign round can't inherit the pose clock");
+    check(!world.step_roster(pads,inputs,false)&&world.tick()==0,"a different floor provider cannot advance the round");
+    check(!view.update_sources(world,{},&error),"ground pose isn't a borrowed source publication");
+    BattleMvpVec low0{},high0{};
+    check(view.package_body_bounds(world,1,&low0,&high0),"cold pose published");
+
+    InstalledLaunchBasis reference;
+    reference.load(files[1],false);
+    f32 velocity=0;
+    for(unsigned n=0;n<=133;++n){
+        if(n){
+            inputs[1]=(n==117||n==122)?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:BorgBattleInputs{};
+            check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider),"run the live flat pose round");
+        }
+        const auto& actor=world.actors()[1];
+        check(actor.grounded&&actor.position==BattleMvpVec{450,0,300},"pose never writes the actor root or support");
+        const auto& rig=reference.scene.rig();
+        const auto local=reference.local_pose((n+9)%116);
+        CharacterPoseFrame frame;CharacterWorldPose expected;
+        check(character_pose_initial_frame(rig,mat4_translation(actor.position.data()),&frame,&error)&&
+              borg_flat_ground_pose(*opt->ground_pose,opt->ground_legs,rig,local,frame,true,view,velocity,&expected,&velocity,&error),
+              "separate uncommitted numeric pose");
+        if(n&&provider.receive_tick==n){
+            for(unsigned i=0;i<opt->area_receivers.size();++i){
+                const auto& r=opt->area_receivers[i];const auto& knee=expected.matrices[r.bone];
+                check(provider.shapes[i].first==battle_ground_ik_detail::point(knee,r.first)&&
+                      provider.shapes[i].last==battle_ground_ik_detail::point(knee,r.last),"actual published receivers take solved knees");
+            }
+        }
+        if(n==118||n==123){
+            const auto& spec=n==118?*projectile.placement_launch:*projectile.placement_launch_even;
+            BattleMvpPlacementLaunch launch;
+            check(provider.launch_tick==n&&native_borg_placement_launch_from_pose(rig,expected,spec,&launch)&&
+                  provider.launch.point==launch.point&&provider.launch.direction==launch.direction,
+                  "live paid marker takes the same opt-in shared pose");
+            // Warm installed projections in the prior source-ground-spring receipt.
+            const auto projected=n==118?std::array{0x43CCD71Eu,0x43140C8Fu,0x4395926Eu}:
+                                        std::array{0x43F7AAFBu,0x43110960u,0x439B0DF6u};
+            check(std::bit_cast<std::array<u32,3>>(launch.point)==projected,
+                  "the actual paid point matches the qualified warmed projection");
+            std::printf("native-flat-pose-paid: %u",n-116);
+            for(const auto& triple:{launch.point,launch.direction})
+                for(f32 f:triple)std::printf(" %08X",std::bit_cast<u32>(f));
+            std::putchar('\n');
+        }
+        BattleMvpVec low1{},high1{},low2{},high2{};
+        check(view.update(world,&error)&&view.package_body_bounds(world,1,&low1,&high1)&&
+              view.update(world,&error)&&view.package_body_bounds(world,1,&low2,&high2)&&low1==low2&&high1==high2,
+              "same-tick republish is numerically stable");
+    }
+    check(provider.launches==2&&provider.receives>=4&&!world.hits(),"bounded receiver publication without a hit claim");
+    BattleMvpVec low1{},high1{};
+    check(world.start(c,&view)&&view.update(world,&error)&&view.package_body_bounds(world,1,&low1,&high1)&&
+          low0==low1&&high0==high1,"restart resets pose velocity and phase in the same view");
+    check(world.step_roster(pads,inputs,false,&view)&&world.step_roster(pads,inputs,false,&view)&&
+          !view.update(world,&error)&&!view.package_body_bounds(world,1,&low1,&high1),
+          "a missed publication cannot be skipped or exposed as current bounds");
+    render.shutdown();
+    std::puts("Native flat pose: scope repeat restart paid markers and live receivers PASS");
+}
+
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
                               bool opening_pose=false,bool inspect_feet=false,bool inspect_legs=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
@@ -723,5 +865,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-opening-pose"){installed_area_receivers(argv[2],argv[3],false,false,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-ground-spring"){installed_area_receivers(argv[2],argv[3],false,false,true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-leg-pose"){installed_area_receivers(argv[2],argv[3],false,false,true,true,true);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-flat-pose"){installed_flat_pose(argv[2],argv[3]);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }
