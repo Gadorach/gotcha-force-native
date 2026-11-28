@@ -207,11 +207,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   gives each body its own texture lease. Either defeated Tau's model and
   textures can return without touching the surviving actor's draw
   binding. An open frame, borrow or partial return cannot yield a receipt.
-- **Next:** add the separate gameplay retirement boundary for the frozen
-  seat. Invalidate old input and slot-indexed contact references while
-  preserving round accounting and survivor state. Refuse live carriers
-  and deferred work. Do not publish a successor without matching release
-  receipts from both owners.
+- **Landed:** the [gameplay retirement trial](gameplay-seat-retirement-checkpoint.md)
+  invalidates the old seat's input, contact and history references after
+  a complete presentation receipt. Both native seats can retire while
+  survivor state and the KO debit remain. Live work, foreign views and
+  partial texture return are refused; the reserve is still detached.
+- **Next:** bind one declared successor to the vacant seat using the
+  matching retirement receipts. Prove its new generation and fresh
+  action/stock state before readiness. Keep input and receiving publication
+  separate, preserve survivor state, and refuse unsupported parts, effects
+  or resource bindings rather than falling back.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

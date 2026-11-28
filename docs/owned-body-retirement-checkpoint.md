@@ -38,6 +38,10 @@ Force results, saves or default package play. Parts, effect and audio
 owners are outside this two-seat body-only trial. The viewport witness
 uses a recording backend, not hardware.
 
+The [later gameplay retirement trial](gameplay-seat-retirement-checkpoint.md)
+uses this receipt to unbind the old gameplay owner separately. It still
+does not commit or wake the reserve.
+
 The renderer, installed reserve and stage viewport tests passed under
 sanitizers, and both the new receipt and the earlier shared-owner audit
 reproduced byte-for-byte. The installed desktop Force smoke still passes

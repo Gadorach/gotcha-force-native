@@ -24,8 +24,12 @@ struct BattleReservePresentationAudit {
     unsigned retained_shared_body_textures=0,owned_body_textures=0;
 };
 
+struct BattleReserveGameplayRelease {
+    unsigned spent_windows_closed=0,history_edges_invalidated=0,journal_edges_removed=0;
+};
+
 // One explicit reserve for a two-seat Force trial. The successor is detached;
-// only the outgoing body's scoped presentation can retire here.
+// presentation and gameplay retirement do not activate the successor.
 class BattleReservePreparation {
 public:
     BattleReservePreparation()=default;
@@ -51,15 +55,8 @@ public:
     }
 
     bool at_boundary(const NativeBattleMvp& world)const{
-        if(!declared_||!world.owns_motion_scope(round_)||world.actor_count()!=2||
-           world.result()!=BattleMvpResult::ContinuationRequired||
-           world.config().packages[seat_]!=outgoing_.lock()||!world.ko_force_remaining())return false;
-        const auto& old=world.actors()[seat_];
-        const auto& debit=world.ko_force_debits()[seat_];
-        const auto& force=*world.ko_force_remaining();
-        return old.team==team_&&old.health==0&&old.action==BattleMvpAction::Defeated&&debit&&
-               debit->tick==world.tick()&&debit->team==team_&&debit->after==force[team_]&&
-               world.actors()[1-seat_].health&&force[0]&&force[1];
+        return frozen_ko_boundary(world)&&!world.retired_gameplay_seat_&&world.config().packages[seat_]&&
+            world.config().packages[seat_]==outgoing_.lock();
     }
 
     bool prepare_body(const NativeBattleMvp& world,std::string_view id,
@@ -80,7 +77,7 @@ public:
         return true;
     }
 
-    bool body_prepared(const NativeBattleMvp& world)const{return body_&&at_boundary(world);}
+    bool body_prepared(const NativeBattleMvp& world)const{return body_&&(at_boundary(world)||gameplay_return_current(world));}
 
     std::optional<BattleReserveGameplayAudit> audit_gameplay(const NativeBattleMvp& world)const{
         if(!at_boundary(world))return std::nullopt;
@@ -195,15 +192,111 @@ public:
     }
     unsigned retired_presentation_textures(const NativeBattleMvp& world,const NativeBattleMvpView& view,
                                            const RenderEngine& render)const{
-        return at_boundary(world)&&view.retired_body_world_matches(world)&&view.retired_body_seat_==seat_&&
+        return (at_boundary(world)||gameplay_return_current(world))&&
+            view.retired_body_world_matches(world)&&view.retired_body_seat_==seat_&&
             view.body_retirement_scope_&&view.body_retirement_scope_==presentation_retirement_scope_.lock()&&
             render.owns_texture_release(presentation_release_)?presentation_release_.count():0;
     }
 
+    // Only the already-stopped, two-seat melee trial retires here. Carrier,
+    // deferred effect, source motion or unspent contact custody must not be
+    // silently cancelled just to make a successor fit this physical seat.
+    bool retire_gameplay(NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
+                         std::string* error=nullptr){
+        const auto audit=audit_gameplay(world);
+        if(!audit)return fail(error,"current incumbent gameplay boundary required");
+        if(audit->retained_carriers||audit->deferred_work||audit->live_motion_authority||
+           audit->contact_windows!=audit->spent_melee_windows)
+            return fail(error,"live carrier, effect, motion or contact owner prevents gameplay retirement");
+        if(!body_prepared(world)||!retired_presentation_textures(world,view,render))
+            return fail(error,"matching complete presentation retirement is required");
+        for(const auto& p:std::span(world.config().packages).first(2))
+            if(!p||!NativeBattleMvpBorg::reserve_body_profile(*p))
+                return fail(error,"gameplay retirement supports grounded melee packages only");
+        auto scope=std::make_shared<const u8>(0);
+        const auto& old=world.actors_[seat_];
+        world.retired_gameplay_seat_=BattleMvpRetiredSeat{
+            seat_,team_,world.config_.packages[seat_]->health,world.tick(),
+            old.damage_taken,old.damage_credited,old.hits_taken,old.hits_dealt};
+        BattleMvpActor vacant;
+        vacant.team=team_;vacant.health=0;vacant.action=BattleMvpAction::Defeated;
+        vacant.position=old.position;vacant.facing=old.facing; // stopped view's spatial reference, not an active body
+        world.actors_[seat_]=std::move(vacant);
+        world.config_.packages[seat_].reset();
+        world.package_actions_[seat_]={};
+        world.previous_[seat_]={};
+        world.last_offers_[seat_]={};
+        world.last_receipts_[seat_]={};
+        world.motion_producers_[seat_].reset();
+        world.walk_pulse_distance_[seat_]=0;
+        world.walk_modifiers_[seat_]={};
+        world.pull_requests_[seat_]={};
+        world.guard_windows_[seat_]={};
+        world.emitters_[seat_]={};
+        world.rewinds_[seat_]={};
+        world.anchor_paths_[seat_]={};
+        world.pair_returns_[seat_]={};
+        world.remote_requests_[seat_]={};
+        world.fence_recoil_[seat_]={};
+        world.ink_[seat_]={};
+        world.accuracy_[seat_]={};
+        world.local_aim_[seat_]=255;
+        if(seat_>=world.config_.roster_local_players)world.cpu_aim_[seat_-world.config_.roster_local_players]=255;
+        for(auto& aim:world.local_aim_)if(aim==seat_)aim=255;
+        for(auto& aim:world.cpu_aim_)if(aim==seat_)aim=255;
+
+        // Keep survivor action/stock/HP and ring totals. A historical type
+        // can remain, but must never resolve to the next occupant by index.
+        auto& other=world.actors_[1-seat_];
+        unsigned history=0;
+        if(other.package_hit_chain_owner==seat_){
+            other.package_hit_chain_owner=255;other.package_hit_chain=0;++history;
+        }
+        for(auto& hit:other.hit_history)if(hit.type&&hit.slot==seat_){hit.slot=BattleMvpHitRecord::retired_slot;++history;}
+        if(world.last_attacker_==seat_)world.last_attacker_=255;
+        if(world.last_receiver_==seat_)world.last_receiver_=255;
+        world.melee_windows_[seat_]={};
+        if(world.melee_windows_[1-seat_].hit)world.melee_windows_[1-seat_]={};
+        world.fence_inside_[seat_]={};
+        for(auto& row:world.fence_inside_[1-seat_])row[seat_]=false;
+        // A completed tick's journal was already published. Do not mint an
+        // event on the same tick, re-credit a hit, or let an old edge become
+        // an event on the next occupant. Preserve unrelated entries in order.
+        auto& journal=world.package_events_;
+        const auto end=journal.begin()+world.package_event_count_;
+        const auto kept=std::remove_if(journal.begin(),end,[&](const auto& e){return e.actor==seat_||e.recipient==seat_;});
+        const auto dropped=unsigned(end-kept);
+        std::fill(kept,end,BorgBattleEvent{});
+        world.package_event_count_=std::size_t(kept-journal.begin());
+        gameplay_release_={audit->spent_melee_windows,history,dropped};
+        world.gameplay_retirement_scope_=std::move(scope);
+        gameplay_retirement_scope_=world.gameplay_retirement_scope_;
+        if(error)error->clear();
+        return true;
+    }
+
+    std::optional<BattleReserveGameplayRelease> retired_gameplay(const NativeBattleMvp& world)const{
+        return gameplay_return_current(world)?std::optional{gameplay_release_}:std::nullopt;
+    }
     u8 seat()const{return seat_;}
     std::string_view reserve_id()const{return reserve_id_;}
 
 private:
+    bool frozen_ko_boundary(const NativeBattleMvp& world)const{
+        if(!declared_||!world.owns_motion_scope(round_)||world.actor_count()!=2||
+           world.result()!=BattleMvpResult::ContinuationRequired||!world.ko_force_remaining())return false;
+        const auto& old=world.actors()[seat_];
+        const auto& debit=world.ko_force_debits()[seat_];
+        const auto& force=*world.ko_force_remaining();
+        return old.team==team_&&old.health==0&&old.action==BattleMvpAction::Defeated&&debit&&
+               debit->tick==world.tick()&&debit->team==team_&&debit->after==force[team_]&&
+               world.actors()[1-seat_].health&&force[0]&&force[1];
+    }
+    bool gameplay_return_current(const NativeBattleMvp& world)const{
+        return frozen_ko_boundary(world)&&world.retired_gameplay_seat_&&world.retired_gameplay_seat_->seat==seat_&&
+            world.retired_gameplay_seat_->tick==world.tick()&&!world.config().packages[seat_]&&
+            world.gameplay_retirement_scope_&&world.gameplay_retirement_scope_==gameplay_retirement_scope_.lock();
+    }
     static bool fail(std::string* error,const char* reason){
         if(error)*error=std::string("battle reserve: ")+reason;
         return false;
@@ -214,6 +307,8 @@ private:
     std::unique_ptr<NativeBattleMvpBorg> body_;
     RenderOwnedTextureRelease presentation_release_;
     std::weak_ptr<const u8> presentation_retirement_scope_;
+    BattleReserveGameplayRelease gameplay_release_;
+    std::weak_ptr<const u8> gameplay_retirement_scope_;
     std::string reserve_id_;
     u8 seat_=255,team_=0;
     bool declared_=false;

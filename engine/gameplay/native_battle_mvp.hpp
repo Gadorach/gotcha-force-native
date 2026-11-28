@@ -58,7 +58,11 @@ inline BattleMvpResult battle_mvp_round_result(BattleMvpRoundRule rule,bool livi
     return !living0?(!living1?BattleMvpResult::Draw:BattleMvpResult::SasukeWins):
                     (!living1?BattleMvpResult::GRedWins:BattleMvpResult::Fighting);
 }
-struct BattleMvpHitRecord {u16 type=0;u16 slot=0;bool operator==(const BattleMvpHitRecord&)const=default;};
+struct BattleMvpHitRecord {
+    static constexpr u16 retired_slot=0xffff;
+    u16 type=0,slot=0;
+    bool operator==(const BattleMvpHitRecord&)const=default;
+};
 struct BattleMvpDamageTier {
     // A zero gauge is a lazy full value: the next qualified hit uses its
     // receiver's authored capacity.
@@ -245,6 +249,13 @@ struct BattleMvpKoForceDebit {
     u8 source=255,team=0;
     u16 debited()const{return before-after;}
     bool exhausted()const{return before&&!after;}
+};
+// Round history only: this record owns no package, input or collision state.
+struct BattleMvpRetiredSeat {
+    u8 seat=255,team=0;
+    u16 maximum_health=0;
+    u32 tick=0;
+    unsigned damage_taken=0,damage_credited=0,hits_taken=0,hits_dealt=0;
 };
 struct BattleMvpConfig {
     static constexpr u8 max_impact_shape_slots=32;
@@ -679,7 +690,7 @@ public:
                       const IBorgBattleOrigins* origins=nullptr,
                       std::span<const NativeBorgMotionOffer* const> source_offers={},
                       BattleMvpLocalRosterInput local_input={}){
-        if(!ready_||tick_==std::numeric_limits<u32>::max())return false;
+        if(!ready_||retired_gameplay_seat_||tick_==std::numeric_limits<u32>::max())return false;
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
         if(pads.size()<actor_count()||pads.size()>kBattleMvpMaxActors||package_input.size()<actor_count())return false;
@@ -2239,24 +2250,29 @@ public:
         remember_pads(pads);return true;
     }
     void remember_pads(std::span<const GamePadState> pads){
+        if(retired_gameplay_seat_)return;
         for(unsigned i=0;i<kBattleMvpMaxActors;++i)previous_[i]=i<pads.size()?pads[i]:GamePadState{};
     }
     bool ready()const{return ready_;}bool paused()const{return paused_;}u32 tick()const{return tick_;}
     unsigned target_count()const{return config_.solo()?1u:std::min(config_.declared_actors,kBattleMvpMaxActors);}
     unsigned actor_count()const{return !ready_?0u:target_count();}
     bool set_paused(bool paused){
-        if(!ready_)return false;
+        if(!ready_||retired_gameplay_seat_)return false;
         if(paused!=paused_)for(auto& action:package_actions_)action.discard_input();
         paused_=paused;return true;
     }
     const auto& actors()const{return actors_;}const auto& projectiles()const{return projectiles_;}const auto& impacts()const{return impacts_;}
-    u8 target_of(unsigned actor)const{return actor<actor_count()?actor_target(actor):u8(255);}
+    u8 target_of(unsigned actor)const{
+        return actor<actor_count()&&(!retired_gameplay_seat_||actor!=retired_gameplay_seat_->seat)?
+            actor_target(actor):u8(255);
+    }
     u8 aim_target_of(unsigned actor)const{
         return actor<actor_count()&&actors_[actor].health?package_aim_target(actor):u8(255);
     }
     const auto& team_force()const{return team_force_;}const auto& team_tally()const{return team_tally_;}
     const auto& ko_force_remaining()const{return ko_force_remaining_;}
     const auto& ko_force_debits()const{return ko_force_debits_;} // indexed by the defeated seat
+    const auto& retired_gameplay_seat()const{return retired_gameplay_seat_;}
     const auto& force_counter10a()const{return force_counter10a_;}
     u8 last_attacker()const{return last_attacker_;}u8 last_receiver()const{return last_receiver_;}
     const auto& impact_records()const{return impact_records_;}
@@ -2278,7 +2294,11 @@ public:
     u32 shots_spawned()const{return shots_;}u32 hits()const{return hits_;}
     std::span<const BorgBattleEvent> package_events()const{return {package_events_.data(),package_event_count_};}
     const BorgBattleActionState& package_action(unsigned slot)const{return package_actions_.at(slot);}
-    unsigned maximum_health(unsigned slot)const{return config_.packages.at(slot)?config_.packages[slot]->health:config_.health;}
+    unsigned maximum_health(unsigned slot)const{
+        if(retired_gameplay_seat_&&slot==retired_gameplay_seat_->seat)return retired_gameplay_seat_->maximum_health;
+        return config_.packages.at(slot)?config_.packages[slot]->health:config_.health;
+    }
+    bool package_battle()const{return bool(config_.packages[0])||retired_gameplay_seat_.has_value();}
     bool observe_motion(NativeBorgMotionObservation* out)const{return observe_motion(0,out);}
     bool observe_motion(unsigned actor,NativeBorgMotionObservation* out)const{
         if(!out||actor>=actor_count()||!ready_||paused_||result_!=BattleMvpResult::Fighting||!motion_scope_||motion_scope_->owner_!=this||
@@ -4294,6 +4314,8 @@ private:
     std::array<u8,2> force_counter10a_{};bool force_global1f_=false;u8 last_attacker_=255,last_receiver_=255;
     std::optional<BattleKoForcePools> ko_force_remaining_;
     std::array<std::optional<BattleMvpKoForceDebit>,kBattleMvpMaxActors> ko_force_debits_{};
+    std::optional<BattleMvpRetiredSeat> retired_gameplay_seat_;
+    std::shared_ptr<const u8> gameplay_retirement_scope_;
     std::array<BattleMvpImpact,16> impacts_{};std::array<GamePadState,kBattleMvpMaxActors> previous_{};unsigned impact_cursor_=0;u32 tick_=0,next_id_=0,shots_=0,hits_=0;
     std::array<BattleMvpImpactRecord,16> impact_records_{};
     std::array<ImpactPattern<BorgImpactTrail>,8> impact_trails_{};

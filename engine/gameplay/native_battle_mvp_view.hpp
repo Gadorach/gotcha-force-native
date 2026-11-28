@@ -785,7 +785,7 @@ public:
            world.config().provisional_glide!=provisional_glide_view_||
            bool(world.config().provisional_cruise)!=provisional_cruise_view_||
            (provisional_walk_view_&&(rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_))))return 0;
-        const bool roster_view=shared_roster_view&&world.actor_count()>2&&bool(world.config().packages[0]);
+        const bool roster_view=shared_roster_view&&world.actor_count()>2&&world.package_battle();
         const unsigned locals=world.config().roster_local_players;
         if(!roster_view||(series&&!series->owns_round(world)))series=nullptr;
         const auto round_result=series&&series->ended()?series->outcome():world.result();
@@ -795,7 +795,7 @@ public:
             viewer==1?camera_for_actors(world.actors()[1],world.actors()[0],width,height):camera_for(world,width,height);
         camera.viewport_width=width;camera.viewport_height=height;
         if(provisional_walk_view_&&!viewer_camera&&!fit_walk_camera(camera,error))return 0;
-        if(!viewer_camera&&world.config().packages[0]&&world.actor_count()==2){
+        if(!viewer_camera&&world.package_battle()&&world.actor_count()==2){
             for(unsigned i=0;i<world.actor_count();++i)if(world.actors()[i].health){
                 BattleMvpVec bottom{},top{};
                 const auto& body=borgs_[model_slot(world,i)].scene_;
@@ -1140,14 +1140,16 @@ public:
                 " / SLOT "+std::to_string(source_practice_force_slot_[1])+" / PRACTICE ONLY";
             if(!source_practice_start_label_.empty())status+="\n"+source_practice_start_label_;
         }
-        const bool package=bool(world.config().packages[0]);
+        const bool package=world.package_battle();
         if(package){
-            const auto& moves=world.config().packages[viewer]->moves;
-            const bool has_x=std::any_of(moves.begin(),moves.end(),[](const auto& move){return move.button==BorgBattleButton::X;});
-            const bool has_b=std::any_of(moves.begin(),moves.end(),[](const auto& move){return move.button==BorgBattleButton::B;});
+            const auto& profile=world.config().packages[viewer];
+            const auto has_move=[&](BorgBattleButton button){
+                return profile&&std::any_of(profile->moves.begin(),profile->moves.end(),
+                                            [=](const auto& move){return move.button==button;});
+            };
             status=std::string("PACKAGE BATTLE TEST / TEST COMBAT\n")+
-                (has_b?"SPACE B":"B NOT IMPLEMENTED")+"   Q RESTART\n"+
-                (has_x?"E: X MOVE":"X NOT IMPLEMENTED");
+                (has_move(BorgBattleButton::B)?"SPACE B":"B NOT IMPLEMENTED")+"   Q RESTART\n"+
+                (has_move(BorgBattleButton::X)?"E: X MOVE":"X NOT IMPLEMENTED");
             if(world.config().local_aim_cycle){
                 status+="   Z TARGET";
                 if(locals==2)status+="\nP2: IJK/SEMI  U B  H JUMP  O X  . TARGET";
@@ -1183,8 +1185,7 @@ public:
             // profile health, so the bar cannot imply a shared scale.
             const auto health_bars=[&](unsigned actor){
                 const auto& a=world.actors()[actor];
-                const auto& profile=world.config().packages[actor];
-                const unsigned maximum=profile?profile->health:0;
+                const unsigned maximum=world.maximum_health(actor);
                 constexpr unsigned cells=20;
                 const unsigned filled=battle_health_cells(u32(a.health),u32(maximum),cells);
                 std::string bar(cells,'-');

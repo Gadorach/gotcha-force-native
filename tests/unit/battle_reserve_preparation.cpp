@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <tuple>
+#include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/battle_reserve_preparation.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
 
@@ -11,7 +13,7 @@ void check(bool ok,const char* why){
     if(!ok){std::fprintf(stderr,"reserve preparation: %s\n",why);std::abort();}
 }
 
-std::shared_ptr<const BorgGameplayProfile> profile(unsigned hp,bool carrier=false){
+std::shared_ptr<const BorgGameplayProfile> profile(unsigned hp,bool carrier=false,bool field=false){
     const std::string rules="GFBORG-GAMEPLAY 1\nvariant=normal\nhealth="+std::to_string(hp)+R"(
 ko-force-cost=90
 movement=grounded-v1|5|13|15
@@ -28,6 +30,9 @@ melee=opening-slash|9|14|88|38|52|44|12
 )"+(carrier?std::string(R"(projectile=late|bullet|1|2|0|0|0|6|120|7|ignore-floor
 move=late|x|20|grounded|3|1:1
 release=late|1|none|0|late
+)"):field?std::string(R"(move=late|x|20|grounded|3|1:1
+field=late|1|sphere|40|40|40|120|300|60|95|50|160|80
+field-shot-pull=late|enemies|10
 )"):std::string{});
     auto parsed=std::make_shared<BorgGameplayProfile>();
     std::string error;
@@ -48,7 +53,7 @@ BattleMvpConfig config(std::shared_ptr<const BorgGameplayProfile> attacker,
 void visit(NativeBattleMvp& world,bool press=false,const IBattleMvpTerrain* terrain=nullptr,bool held_old_pad=false,
            unsigned attacker=0){
     std::array<GamePadState,2> pads{};
-    pads[1].r=held_old_pad;
+    pads[1-attacker].r=held_old_pad;
     std::array<BorgBattleInputs,2> inputs{};
     if(press)inputs[attacker].pressed=inputs[attacker].held=BorgBattleInputs::b;
     check(world.step_roster(pads,inputs,false,terrain),"shared native combat visit");
@@ -103,8 +108,8 @@ void refuse_and_freeze(){
     check(world.start(default_rule)&&!late.declare(world,1,"test:reserve",reserve),"accounting-only mode has no reserve capability");
 }
 
-void retained_carrier(unsigned owner){
-    auto c=config(profile(60,owner==0),profile(1,owner==1),180);
+void retained_work(unsigned owner,bool field=false){
+    auto c=config(profile(60,owner==0&&!field,owner==0&&field),profile(1,owner==1&&!field,owner==1&&field),180);
     c.spawn[1]={0,146}; // Both bodies are inside melee reach, outside an early carrier overlap.
     NativeBattleMvp world;
     BattleReservePreparation prep;
@@ -118,7 +123,8 @@ void retained_carrier(unsigned owner){
         check(world.step_roster(pads,move,false),"launch then ordinary KO");
     }
     const auto audit=prep.audit_gameplay(world);
-    if(!audit||!audit->incumbent_bound||audit->retained_carriers!=1||!audit->historical_ko_debit||
+    if(!audit||!audit->incumbent_bound||audit->retained_carriers!=unsigned(!field)||audit->deferred_work!=field||
+       !audit->historical_ko_debit||
        audit->contact_windows!=1||audit->spent_melee_windows!=1){
         std::fprintf(stderr,"owner=%u tick=%u result=%s shots=%u carriers=%u melee=%u\n",owner,world.tick(),
             battle_mvp_result_name(world.result()),world.shots_spawned(),audit?audit->retained_carriers:0,
@@ -126,11 +132,20 @@ void retained_carrier(unsigned owner){
         check(false,"the frozen boundary retains a real carrier and spent strike");
     }
     check(std::count_if(world.projectiles().begin(),world.projectiles().end(),
-                       [&](const auto& shot){return shot.active&&shot.owner==owner;})==1,"carrier has exact old or surviving owner");
+                       [&](const auto& shot){return shot.active&&shot.owner==owner;})==unsigned(!field)&&
+          std::count_if(world.fields().begin(),world.fields().end(),
+                       [&](const auto& area){return area.id&&area.owner==owner;})==unsigned(field),
+          "live work has exact old or surviving owner");
+    auto view=std::make_unique<NativeBattleMvpView>();
+    headless::Render backend;RenderEngine render(backend);
+    std::string error;
+    check(!prep.retire_gameplay(world,*view,render,&error)&&error.find("live carrier, effect")!=std::string::npos&&
+          !world.retired_gameplay_seat()&&world.config().packages[1]==c.packages[1],
+          "live work refuses before any ownership mutation or presentation check");
     const auto tick=world.tick();
     visit(world);
-    check(world.tick()==tick&&prep.audit_gameplay(world)->retained_carriers==1,
-          "an idle pad cannot drain a frozen carrier");
+    check(world.tick()==tick&&prep.audit_gameplay(world)->retained_carriers==unsigned(!field)&&
+          prep.audit_gameplay(world)->deferred_work==field,"an idle pad cannot drain frozen work");
 }
 
 class AuditFiles final:public IFileSystem {
@@ -250,7 +265,7 @@ void release_audit(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
 }
 
 void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePackageFiles& bomber,const char* art,
-                   unsigned retired,bool fail_backend=false){
+                   unsigned retired,bool fail_backend=false,bool gameplay_release=false){
     const auto c=config(tau.definition,tau.definition,180);
     AuditFiles files;AuditRender backend;RenderEngine render(backend);
     NativeBattleMvpView view;
@@ -277,7 +292,7 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
     draw();
     check(view.package_body_draws(retired)>0&&view.package_body_draws(1-retired)>0&&used(old_ids)&&used(other_ids),
           "each initial body samples its own set");
-    fight(world,&view,false,1-retired);
+    fight(world,&view,gameplay_release,1-retired);
     check(world.result()==BattleMvpResult::ContinuationRequired&&world.tick()==145&&view.update(world,&error),
           "same frozen normal Tau KO boundary");
     const auto body=bomber.visuals();
@@ -286,6 +301,10 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
     const auto audit=prep.audit_presentation(world,view,render);
     check(audit&&audit->owned_body_textures==10&&!audit->retained_shared_body_textures&&audit->model_binding,
           "retirement request resolves the incumbent lease, not the shared cache");
+    if(gameplay_release)
+        check(!prep.retire_gameplay(world,view,render,&error)&&error.find("presentation retirement")!=std::string::npos&&
+              !world.retired_gameplay_seat()&&world.config().packages[retired]==tau.definition,
+              "body preparation and positive Force cannot substitute for a presentation receipt");
     {
         auto loan=old.lock();
         check(loan&&!prep.retire_presentation(world,view,render)&&backend.releases==0,
@@ -309,18 +328,77 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
     draw();
     check(view.package_body_draws(1-retired)>0&&view.package_body_draws(retired)==0&&used(other_ids)&&!used(old_ids),
           "survivor draws after the old body is unavailable");
-    visit(world,true,&view);
+    if(!gameplay_release)visit(world,true,&view);
     check(world.tick()==145&&world.config().packages[retired]==tau.definition&&world.actors()[retired].health==0&&
           prep.body_prepared(world)&&prep.audit_gameplay(world)->incumbent_bound&&
           world.ko_force_debits()[retired]->after==90,"presentation receipt is not gameplay retirement or new generation");
-    if(!fail_backend)
+    if(gameplay_release&&fail_backend){
+        check(!prep.retire_gameplay(world,view,render,&error)&&!world.retired_gameplay_seat()&&
+              error.find("presentation retirement")!=std::string::npos,"partial texture return cannot release gameplay");
+    }else if(gameplay_release){
+        const auto other=1-retired;
+        const auto frozen=world.presentation_scope();
+        const auto& debit=*world.ko_force_debits()[retired];
+        const auto before=*world.ko_force_remaining();
+        const auto tally=world.team_tally();
+        const auto hits=world.hits();
+        const auto survivor_snapshot=[&]{
+            const auto& a=world.actors()[other];const auto& action=world.package_action(other);
+            return std::tuple{a.position,a.facing.x,a.facing.z,a.velocity.x,a.velocity.z,a.action,a.health,
+                a.package_move,a.package_frame,a.package_action_born,a.damage_credited,a.damage_taken,a.hits_dealt,
+                a.hits_taken,a.hit_history_index,a.hit_history_count,a.hit_history_total,action.move,action.frame,action.cycle};
+        };
+        const auto owner=survivor_snapshot();
+        check(world.package_action(other).move!=BorgBattleActionState::none,"survivor owns a real action at the boundary");
+        auto history=world.actors()[other].hit_history;
+        for(auto& entry:history)if(entry.type&&entry.slot==retired)entry.slot=BattleMvpHitRecord::retired_slot;
+        const auto event_fields=[](const BorgBattleEvent& e){return std::tuple{e.kind,e.tick,e.object,e.actor,e.move,e.recipient,e.frame,e.value};};
+        using EventFields=decltype(event_fields(BorgBattleEvent{}));
+        std::vector<EventFields> survivor_events,after_events;
+        for(const auto& e:world.package_events())
+            if(e.actor!=retired&&e.recipient!=retired)survivor_events.push_back(event_fields(e));
+        check(!survivor_events.empty()&&prep.audit_gameplay(world)->retiring_input_or_action,
+              "keep unrelated events and retire the old held pad");
+        auto foreign=std::make_unique<NativeBattleMvpView>();
+        check(!prep.retire_gameplay(world,*foreign,render)&&world.config().packages[retired]==tau.definition,
+              "a different view cannot spend a receipt");
+        check(prep.retire_gameplay(world,view,render,&error),"retire only the frozen incumbent gameplay");
+        const auto receipt=prep.retired_gameplay(world);
+        const auto& archived=world.retired_gameplay_seat();
+        check(receipt&&receipt->spent_windows_closed==1&&receipt->history_edges_invalidated==5&&
+              receipt->journal_edges_removed==1&&archived&&archived->seat==retired&&archived->team==retired&&
+              archived->maximum_health==60&&archived->damage_taken==60&&archived->hits_taken==5,
+              "seal exact invalidations while archiving outgoing combat totals");
+        for(const auto& e:world.package_events())after_events.push_back(event_fields(e));
+        check(survivor_snapshot()==owner&&world.actors()[other].hit_history==history&&after_events==survivor_events&&
+              world.config().packages[other]==tau.definition&&world.team_tally()==tally&&world.hits()==hits&&
+              *world.ko_force_remaining()==before&&debit.cost==90&&debit.after==90&&debit.tick==145,
+              "retain survivor state, unrelated journal events and round accounting");
+        check(!world.config().packages[retired]&&world.maximum_health(retired)==60&&world.target_of(retired)==255&&
+              world.package_action(retired).move==BorgBattleActionState::none&&world.actor_count()==2&&
+              world.owns_motion_scope(frozen)&&!prep.at_boundary(world)&&!prep.audit_gameplay(world)&&
+              !prep.retire_gameplay(world,view,render)&&prep.retired_presentation_textures(world,view,render)==10&&
+              prep.body_prepared(world),"vacant seat is a round-local tombstone and both receipts remain valid");
+        std::array<GamePadState,2> pads{};std::array<BorgBattleInputs,2> inputs{};
+        pads[0].y=true;inputs[retired].pressed=BorgBattleInputs::b;
+        check(!world.step_roster(pads,inputs,false,&view)&&!world.set_paused(true)&&world.tick()==145&&
+              world.result()==BattleMvpResult::ContinuationRequired&&view.update(world,&error),
+              "old pad and restart edges cannot resume the vacancy");
+        draw();
+        check(view.package_body_draws(other)>0&&view.package_body_draws(retired)==0&&used(other_ids)&&!used(old_ids),
+              "gameplay detachment preserves survivor draw with both seat orientations");
+        std::printf("gameplay-release: %u %u %u %u %u %u %u %u continuation-required\n",retired,world.tick(),
+            receipt->spent_windows_closed,receipt->history_edges_invalidated,receipt->journal_edges_removed,
+            unsigned(debit.after),archived->damage_taken,world.actor_count());
+    }else if(!fail_backend)
         std::printf("owned-release: %u %u 10 10 1 0 continuation-required\n",retired,world.tick());
-    check(world.start(c,&view)&&!view.update(world,&error)&&!prep.retired_presentation_textures(world,view,render),
+    check(world.start(c,&view)&&!view.update(world,&error)&&!prep.retired_presentation_textures(world,view,render)&&
+          !prep.retired_gameplay(world)&&!world.retired_gameplay_seat(),
           "a new round cannot use the partially retired view or its proof");
     render.shutdown();
 }
 
-void installed(const char* root,const char* art=nullptr,bool owned=false){
+void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false){
     const auto catalogue=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles tau,bomber;
     std::string error;
@@ -329,7 +407,12 @@ void installed(const char* root,const char* art=nullptr,bool owned=false){
     check(ok,error.c_str());
     check(tau.definition->health==60&&tau.definition->ko_force_cost==90&&bomber.definition->health==220,
           "actual normal Tau/Time Bomber package scope");
-    if(art&&owned){owned_release(tau,bomber,art,0);owned_release(tau,bomber,art,1);owned_release(tau,bomber,art,1,true);return;}
+    if(art&&owned){
+        owned_release(tau,bomber,art,0,false,gameplay);
+        owned_release(tau,bomber,art,1,false,gameplay);
+        owned_release(tau,bomber,art,1,true,gameplay);
+        return;
+    }
     if(art){release_audit(tau,bomber,art);return;}
     const auto c=config(tau.definition,tau.definition,180);
     NativeBattleMvp world;
@@ -364,7 +447,8 @@ int main(int argc,char** argv){
     if(argc==3&&std::string_view(argv[1])=="--installed"){installed(argv[2]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--release-audit"){installed(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--owned-release"){installed(argv[2],argv[3],true);return 0;}
-    check(argc==1,"accepted options are --installed BORGS_ROOT or --release-audit/--owned-release BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--gameplay-release"){installed(argv[2],argv[3],true,true);return 0;}
+    check(argc==1,"accepted options: --installed BORGS_ROOT or --release-audit/--owned-release/--gameplay-release BORGS_ROOT ART_ROOT");
     refuse_and_freeze();
-    retained_carrier(0);retained_carrier(1);
+    retained_work(0);retained_work(1);retained_work(0,true);
 }

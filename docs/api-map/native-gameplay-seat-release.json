@@ -1,0 +1,56 @@
+{
+  "installed_controls": [
+    {
+      "both_retirement_receipts_current": true,
+      "force_after_ko": 90,
+      "frozen_update": 145,
+      "journal_edges_removed": 1,
+      "numeric_history_edges_invalidated": 5,
+      "old_gameplay_definition_unbound": true,
+      "outgoing_damage_archived": 60,
+      "physical_seats": 2,
+      "reserve_body_still_detached": true,
+      "retired_seat": 0,
+      "spent_windows_closed": 1,
+      "successor_committed": false,
+      "survivor_action_and_damage_preserved": true,
+      "survivor_drew_with_its_original_texture_owner": true,
+      "survivor_seat": 1,
+      "unrelated_journal_events_preserved": true,
+      "world_result": "continuation-required"
+    },
+    {
+      "both_retirement_receipts_current": true,
+      "force_after_ko": 90,
+      "frozen_update": 145,
+      "journal_edges_removed": 1,
+      "numeric_history_edges_invalidated": 5,
+      "old_gameplay_definition_unbound": true,
+      "outgoing_damage_archived": 60,
+      "physical_seats": 2,
+      "reserve_body_still_detached": true,
+      "retired_seat": 1,
+      "spent_windows_closed": 1,
+      "successor_committed": false,
+      "survivor_action_and_damage_preserved": true,
+      "survivor_drew_with_its_original_texture_owner": true,
+      "survivor_seat": 0,
+      "unrelated_journal_events_preserved": true,
+      "world_result": "continuation-required"
+    }
+  ],
+  "kind": "gf-native-gameplay-seat-release",
+  "ownership_refusals": [
+    "live carrier from either seat",
+    "live field",
+    "missing presentation receipt",
+    "foreign view",
+    "partial texture return"
+  ],
+  "prior_presentation_receipt": {
+    "path": "docs/api-map/native-owned-body-release.json",
+    "sha256": "f73fef64ff45bbaa8aaebd6d0b98a7bac28b8f141be1c8795c0fa5e5649eb3dc"
+  },
+  "revision": 1,
+  "scope": "Two normal Tau seats, one predeclared Time Bomber body, recording renderer. No replacement, resumed tick, or hardware claim."
+}
