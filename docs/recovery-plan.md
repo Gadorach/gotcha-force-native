@@ -315,11 +315,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   explains the second area's no-hit window with original capsule misses.
   Moving only the published centre in a discarded fork admits a hit from
   the same token, with the earlier body hit still in history.
-- **Next:** qualify shared current-pose sphere/capsule body receivers for
-  portable area contact. Keep the broad bound separate from the narrow
-  shape; prove both a broad-pass/narrow-miss and accepted contact.
-  Leave keys 19/20 unbound while native areas still use the authored
-  proxy and exact receiver publication/placement geometry is unmatched.
+- **Landed:** the [authored current-pose area receivers](native-placement-area-receiver-checkpoint.md)
+  separate padded broad bounds from sphere/capsule narrow geometry
+  without changing proxy defaults or retail packages.
+- **Next:** qualify exact normal area receiver descriptors against
+  their loaded current-pose centres, endpoints and core radii. Match
+  those and the release/area placement geometry before binding keys
+  19/20; don't infer overlap from an actor root or broad radius.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

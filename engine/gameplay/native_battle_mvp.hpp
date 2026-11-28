@@ -18,6 +18,7 @@
 #include "engine/gameplay/native_borg_movement.hpp"
 #include "engine/gameplay/native_borg_contact.hpp"
 #include "engine/gameplay/native_battle_reaction.hpp"
+#include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/projectile_ballistics.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
@@ -171,12 +172,30 @@ public:
     u16 frame()const{return frame_;}
     const BorgBattlePlacementLaunch& spec()const{return spec_;}
 };
+// Borrowed during one pre-area publication. The provider supplies positions
+// only; authored shape kinds, radius and damage stay engine-owned.
+class BattleMvpAreaReceiverQuery {
+    friend class NativeBattleMvp;
+    BattleMvpAreaReceiverQuery(const NativeBattleMvp& world,unsigned target,std::span<const BorgAreaReceiver> specs):
+        world_(world),target_(target),specs_(specs){}
+    const NativeBattleMvp& world_;
+    unsigned target_;
+    std::span<const BorgAreaReceiver> specs_;
+public:
+    BattleMvpAreaReceiverQuery(const BattleMvpAreaReceiverQuery&)=delete;
+    BattleMvpAreaReceiverQuery& operator=(const BattleMvpAreaReceiverQuery&)=delete;
+    const NativeBattleMvp& world()const{return world_;}
+    unsigned target()const{return target_;}
+    std::span<const BorgAreaReceiver> specs()const{return specs_;}
+};
+enum class BattleMvpAreaReceiverRefusal:u8 {None,NoProfile,Unavailable,InvalidPoints};
 class IBorgBattleOrigins {
 public:
     virtual ~IBorgBattleOrigins()=default;
     virtual bool socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
     virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
+    virtual bool area_receivers(const BattleMvpAreaReceiverQuery&,std::span<BattleMvpAreaReceiverPoints>)const{return false;}
 };
 struct BattleMvpAnchor {BattleMvpVec position{};u32 id=0,born=0;u8 return_stock=255;};
 struct BattleMvpAnchorPath {std::array<BattleMvpAnchor,kBorgBattleAnchors> points{};u8 count=0;};
@@ -246,6 +265,7 @@ struct BattleMvpProjectile {
     BorgPlacementAreaClock placement_area_clock{};
     u16 placement_area_tail_left=0,placement_area_owned_damage=0;
     BorgPlacementAreaFriendly placement_area_friendly{};
+    bool placement_area_pose_receivers=false;
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
     bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
     bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
@@ -639,6 +659,7 @@ class NativeBattleMvp {
 public:
     static constexpr unsigned tick_rate=60,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
+        if(active_area_receiver_query_)return false;
         if(config.solo_model&&config.solo_model!=0x0615&&config.solo_model!=0x000a)return false;
         for(f32 v:{config.arena_half,config.actor_radius,config.actor_height,config.move_speed,config.jump_speed,config.gravity,config.step_height})if(!std::isfinite(v)||v<=0)return false;
         if(config.arena_half>10000||config.actor_radius*4>=config.arena_half||config.actor_height>1000||config.move_speed>config.actor_radius||config.jump_speed>50||config.gravity<.05f||config.gravity>10||config.step_height>config.actor_height||!config.health||config.health>10000)return false;
@@ -757,7 +778,7 @@ private:
                           const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
                           const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
                           BattleMvpLocalRosterInput local_input){
-        if(!ready_||active_placement_query_||tick_==std::numeric_limits<u32>::max())return false;
+        if(!ready_||active_placement_query_||active_area_receiver_query_||tick_==std::numeric_limits<u32>::max())return false;
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
         if(pads.size()<actor_count()||pads.size()>kBattleMvpMaxActors||package_input.size()<actor_count())return false;
@@ -2292,7 +2313,7 @@ private:
                 const auto request=std::exchange(remote_requests_[i],{});
                 record_package(BorgBattleEventKind::Detonation,i,request.move,request.marker.frame,0,0);
             }
-            flush_package_children();step_package_placement_areas();step_package_impact_hazards();step_package_impact_trails();
+            flush_package_children();step_package_placement_areas(origins);step_package_impact_hazards();step_package_impact_trails();
             recycle_package_impact_shapes();
         }
         if(!solo){
@@ -2345,7 +2366,7 @@ public:
     unsigned target_count()const{return config_.solo()?1u:std::min(config_.declared_actors,kBattleMvpMaxActors);}
     unsigned actor_count()const{return !ready_?0u:target_count();}
     bool set_paused(bool paused){
-        if(!ready_||retired_gameplay_count_)return false;
+        if(!ready_||active_area_receiver_query_||retired_gameplay_count_)return false;
         if(paused!=paused_)for(auto& action:package_actions_)action.discard_input();
         paused_=paused;return true;
     }
@@ -2355,6 +2376,10 @@ public:
         return &query.world()==this&&active_placement_query_==&query&&!paused_&&result_==BattleMvpResult::Fighting&&
             actor_participating(owner)&&actors_[owner].grounded&&
             package_actions_[owner].move==query.move()&&package_actions_[owner].frame==query.frame();
+    }
+    bool area_receiver_query_current(const BattleMvpAreaReceiverQuery& query)const{
+        return &query.world()==this&&active_area_receiver_query_==&query&&!paused_&&
+            result_==BattleMvpResult::Fighting&&actor_participating(query.target());
     }
     // One object/shape identity serves both the outgoing and receiving queries.
     std::optional<BattleMvpPlacementShape> placement_shape(u32 object)const{
@@ -3880,6 +3905,7 @@ private:
         area.package_damage=spec.damage;area.placement_area_tail_left=spec.retire_delay;area.placement_area_parent=parent.id;
         area.placement_area_owned_damage=spec.owned_placement_damage;
         area.placement_area_friendly=spec.friendly;
+        area.placement_area_pose_receivers=spec.pose_receivers;
         ++shots_;
         record_package(BorgBattleEventKind::PlacementAreaAllocated,area.owner,area.package_move,0,area.id,0);
         // The parent is still published here; neither its carrier cell nor
@@ -3926,8 +3952,46 @@ private:
                                                                     PackageRetirement::OwnerEnded);
         }
     }
-    void step_package_placement_areas(){
+    struct PoseAreaBody {
+        std::array<BattleMvpAreaReceiverShape,kBorgAreaReceivers> shapes{};
+        u8 count=0;
+        BattleMvpAreaReceiverRefusal refusal=BattleMvpAreaReceiverRefusal::NoProfile;
+    };
+    using PoseAreaReceivers=std::array<PoseAreaBody,kBattleMvpMaxActors>;
+    void publish_package_area_receivers(const IBorgBattleOrigins* origins,PoseAreaReceivers& published){
+        for(unsigned i=0;i<actor_count();++i){
+            const auto& specs=config_.packages[i]->area_receivers;
+            if(!actor_participating(i)||specs.empty())continue;
+            auto& body=published[i];
+            body.refusal=BattleMvpAreaReceiverRefusal::Unavailable;
+            if(!origins||actors_[i].source_ground_motion)continue;
+            std::array<BattleMvpAreaReceiverPoints,kBorgAreaReceivers> points;
+            const f32 nan=std::numeric_limits<f32>::quiet_NaN();
+            for(auto& p:points)p={{nan,nan,nan},{nan,nan,nan}};
+            const auto sample=std::span(points).first(specs.size());
+            {
+                const BattleMvpAreaReceiverQuery query(*this,i,specs);
+                struct Clear {const BattleMvpAreaReceiverQuery*& active;~Clear(){active=nullptr;}} clear{active_area_receiver_query_};
+                active_area_receiver_query_=&query;
+                if(!origins->area_receivers(query,sample)||!area_receiver_query_current(query))continue;
+            }
+            body.refusal=BattleMvpAreaReceiverRefusal::InvalidPoints;
+            for(unsigned j=0;j<specs.size();++j){
+                const auto shape=battle_mvp_area_receiver_shape(specs[j],points[j]);
+                if(!shape)break;
+                body.shapes[body.count++]=*shape;
+            }
+            if(body.count==specs.size())body.refusal=BattleMvpAreaReceiverRefusal::None;
+            else body.count=0; // no partial body publication
+        }
+    }
+    void step_package_placement_areas(const IBorgBattleOrigins* origins){
         using Phase=BattlePlacementAreaPhase;
+        std::optional<PoseAreaReceivers> receivers;
+        if(std::any_of(projectiles_.begin(),projectiles_.end(),[&](const auto& area){
+            return area.placement_area_pose_receivers&&area.born_tick!=tick_&&area.life&&
+                (area.placement_area==Phase::Bound||area.placement_area==Phase::Published)&&actor_participating(area.owner);
+        }))publish_package_area_receivers(origins,receivers.emplace());
         for(auto& area:projectiles_)if(area.placement_area!=Phase::None&&area.born_tick!=tick_){
             const bool tail=area.placement_area==Phase::Tail;
             const bool owner_live=actor_participating(area.owner);
@@ -3949,7 +4013,8 @@ private:
                 }
                 area.package_radius=area.placement_area_clock.advance();
                 step_package_expanding_area(area.position,area.owner,area.package_move,area.id,area.package_damage,
-                                            area.package_radius,0,area.package_hit_recipients,area.placement_area_friendly);
+                                            area.package_radius,0,area.package_hit_recipients,area.placement_area_friendly,
+                                            area.placement_area_pose_receivers?&*receivers:nullptr);
                 if(actor_participating(area.owner))hit_owned_placements_from_area(area);
                 --area.life;
             }
@@ -3965,6 +4030,11 @@ private:
         patch.id=++next_id_;patch.born=tick_;*slot=patch;
         record_package(BorgBattleEventKind::ImpactHazardPlaced,patch.owner,patch.move,0,patch.id,patch.remaining);
     }
+    void accept_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,u8 target,DamageRoleScope scope){
+        const auto& position=actors_[target].position;
+        if(!try_package_guard(target,owner,BorgBattleAttackKind::Blast,{centre[0]-position[0],centre[2]-position[2]},id))
+            accept_package_hit(owner,target,move,0,id,damage,centre,{},scope);
+    }
     bool resolve_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
                                       f32 radius,u16 height,u8 target,DamageRoleScope scope=DamageRoleScope::Unbound){
         if(target>=actor_count()||!actors_[target].health)return false;
@@ -3975,12 +4045,12 @@ private:
         const f32 y=std::max({0.f,centre[1]-actor_high,actor_low-(centre[1]+height)});
         const f32 r=radius+inset,squared=x*x+y*y+z*z;
         if(!(height?squared<r*r:squared<=r*r))return false;
-        if(!try_package_guard(target,owner,BorgBattleAttackKind::Blast,{x,z},id))
-            accept_package_hit(owner,target,move,0,id,damage,centre,{},scope);
+        accept_package_area_contact(centre,owner,move,id,damage,target,scope);
         return true;
     }
     void step_package_expanding_area(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
-                                     f32 radius,u16 height,u8& contacted,BorgPlacementAreaFriendly friendly={}){
+                                     f32 radius,u16 height,u8& contacted,BorgPlacementAreaFriendly friendly={},
+                                     const PoseAreaReceivers* receivers=nullptr){
         for(u8 target=0;target<actor_count();++target){
             const u8 bit=u8(1u<<target);
             if((contacted&bit)||!actors_[target].health)continue;
@@ -3988,7 +4058,19 @@ private:
             const u16 base=target==owner?friendly.self_damage:same_team?friendly.ally_damage:damage;
             if((same_team&&(!base||!actor_participating(target)))||!package_hit_relation(owner,target,same_team))continue;
             const auto scope=same_team?DamageRoleScope::FriendlyPlacementArea:DamageRoleScope::Unbound;
-            if(resolve_package_area_contact(centre,owner,move,id,base,radius,height,target,scope))contacted|=bit;
+            if(!receivers){
+                if(resolve_package_area_contact(centre,owner,move,id,base,radius,height,target,scope))contacted|=bit;
+            }else if(actor_participating(target)){
+                const auto& body=(*receivers)[target];
+                if(body.refusal!=BattleMvpAreaReceiverRefusal::None){
+                    record_package(BorgBattleEventKind::PlacementAreaReceiverRefused,owner,move,0,id,u16(body.refusal),target);
+                    continue;
+                }
+                if(std::any_of(body.shapes.begin(),body.shapes.begin()+body.count,
+                               [&](const auto& shape){return shape.overlaps(centre,radius);})){
+                    accept_package_area_contact(centre,owner,move,id,base,target,scope);contacted|=bit;
+                }
+            }
         }
     }
     void step_package_impact_hazards(){
@@ -4757,6 +4839,7 @@ private:
     std::array<FenceRecoil,kBattleMvpMaxActors> fence_recoil_{};
     std::array<BorgBattleEvent,max_projectiles*9+64> package_events_{};std::size_t package_event_count_=0;
     const BattleMvpPlacementQuery* active_placement_query_=nullptr;
+    const BattleMvpAreaReceiverQuery* active_area_receiver_query_=nullptr;
     struct ChildRequest {BattleMvpVec position;BattlePoint aim;u32 parent;u8 owner,move,child;bool radial;ChildTrigger trigger;};
     // One carrier may contribute both terminal trigger families in one visit.
     std::array<ChildRequest,2*max_projectiles> child_requests_{};

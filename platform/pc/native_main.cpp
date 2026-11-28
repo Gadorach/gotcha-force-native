@@ -2030,7 +2030,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused",
         "placement-cooldown-armed","placement-cooldown-refused","placement-command","placement-command-refused",
         "placement-area-requested","placement-area-allocated","placement-area-bound","placement-area-refused",
-        "placement-area-published","placement-area-closed","placement-area-retired","placement-area-hit"};
+        "placement-area-published","placement-area-closed","placement-area-retired","placement-area-hit","placement-area-receiver-refused"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2042,6 +2042,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         }
         bool placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const override{
             return view.package_placement_launch(query,out);
+        }
+        bool area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out)const override{
+            return view.package_area_receivers(query,out);
         }
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};

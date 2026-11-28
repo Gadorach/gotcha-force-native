@@ -35,6 +35,9 @@ const std::string area_tail="placement-terminal-area-tail=parent|33\n";
 const std::string area_owned_hit="placement-terminal-area-hit=parent|owned|4\n";
 const std::string combo_area="placement-terminal-area=parent|command-or-area-destroyed|108|76|200|2|11\n";
 const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
+const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
+const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
+const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -194,6 +197,31 @@ void parser(){
     canary=*with_friendly;
     canary.projectiles[0].placement_terminal_area->friendly.self_damage=10001;
     check(!borg_gameplay_profile_valid(canary),"in-memory friendly row must respect the same damage budget");
+    const auto pose_receivers=profile(paid+carrier+area_pose+receiver_capsule+expiry_area+receiver_sphere);
+    check(pose_receivers->projectiles[0].placement_terminal_area->pose_receivers&&
+          pose_receivers->area_receivers.size()==2&&pose_receivers->area_receivers[0].bone==2&&
+          pose_receivers->area_receivers[0].kind==BorgAreaReceiverKind::Capsule&&
+          pose_receivers->area_receivers[1].first==BattleMvpVec{0,10,20}&&
+          pose_receivers->area_receivers[1].radius==10&&pose_receivers->area_receivers[1].broad_padding==50&&
+          !profile(paid+carrier+expiry_area+receiver_capsule)->projectiles[0].placement_terminal_area->pose_receivers,
+          "a terminal query and its receiver layout are independently authored");
+    for(const auto& bad:{paid+carrier+area_pose,paid+carrier+expiry_area+area_pose+area_pose,
+                        paid+carrier+expiry_area+changed(area_pose,"pose-v1","pose-v2"),
+                        paid+carrier+expiry_area+changed(area_pose,"parent","missing"),
+                        probe+changed(receiver_sphere,"=1|","=32|"),
+                        probe+changed(receiver_sphere,"|10|20","|nan|20"),
+                        probe+changed(receiver_sphere,"|10|50","|0|50"),
+                        probe+changed(receiver_sphere,"|10|50","|10|1001"),
+                        probe+changed(receiver_capsule,"|-30|","|30|"),
+                        changed(probe,"variant=normal","variant=edited")+receiver_sphere}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"unsupported area receiver binding must refuse");
+    }
+    auto oversized=probe;
+    for(unsigned i=0;i<=kBorgAreaReceivers;++i)oversized+=receiver_sphere;
+    check(!borg_read_gameplay_profile(oversized,&canary,nullptr),"receiver rows cannot exceed the fixed budget");
+    canary=*pose_receivers;
+    canary.area_receivers[0].last=canary.area_receivers[0].first;
+    check(!borg_gameplay_profile_valid(canary),"programmatic degenerate capsule refused");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -928,6 +956,89 @@ void area_body_ko(){
     check(world.tick()==ended&&world.hits()==3&&world.ko_force_remaining()==BattleKoForcePools{40,100},
           "ended rounds do not repeat either KO debit");
 }
+
+void pose_receiver_geometry(){
+    const auto body=profile(probe+receiver_capsule+receiver_sphere);
+    const auto capsule=battle_mvp_area_receiver_shape(body->area_receivers[0],{{-30,0,0},{30,0,0}});
+    const auto sphere=battle_mvp_area_receiver_shape(body->area_receivers[1],{{0,0,0}});
+    check(capsule&&sphere&&capsule->broad_overlap({0,25,0},5)&&sphere->broad_overlap({0,25,0},5)&&
+          !capsule->overlaps({0,25,0},5)&&!sphere->overlaps({0,25,0},5)&&!capsule->broad_overlap({0,0,100},5),
+          "broad overlap is not narrow capsule or sphere contact");
+    check(capsule->overlaps({10,15,0},5)&&capsule->overlaps({45,0,0},5)&&
+          !capsule->overlaps({45.01f,0,0},5)&&!capsule->overlaps({0,15.01f,0},5)&&
+          sphere->overlaps({0,15,0},5)&&!sphere->overlaps({0,15.01f,0},5),
+          "narrow contact is inclusive at the capsule side, end cap and sphere");
+    auto spec=body->area_receivers[0];
+    const f32 nan=std::numeric_limits<f32>::quiet_NaN();
+    check(!battle_mvp_area_receiver_shape(spec,{{1,2,3},{1,2,3}})&&
+          !battle_mvp_area_receiver_shape(spec,{{1,2,3},{1,nan,3}}),
+          "collapsed or nonfinite world capsules cannot publish");
+}
+
+struct AreaReceiverOrigins final:IBorgBattleOrigins {
+    enum Mode {Miss,Hit,Refused,Incomplete,Collapsed};
+    Mode mode=Miss;
+    const NativeBattleMvp foreign{};
+    mutable unsigned calls=0;
+    mutable u32 seen_tick=0;
+    bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+    bool area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out)const override{
+        const auto& world=query.world();
+        check(world.area_receiver_query_current(query)&&!foreign.area_receiver_query_current(query)&&query.target()==1&&
+              out.size()==2&&query.specs().data()==world.config().packages[1]->area_receivers.data()&&seen_tick!=world.tick(),
+              "only a current receiver query supplies one complete sample per visit");
+        seen_tick=world.tick();++calls;
+        if(mode==Refused)return false;
+        const auto& pos=world.projectiles()[1].position;
+        out[0].first={pos[0]-30,pos[1]+(mode==Miss?220.f:120.f),pos[2]};
+        out[0].last=out[0].first;
+        if(mode!=Collapsed)out[0].last[0]+=60;
+        if(mode!=Incomplete)out[1].first={pos[0],out[0].first[1],pos[2]};
+        return true;
+    }
+};
+void placement_area_pose_receivers(bool opt_in,bool has_rows,bool has_provider,AreaReceiverOrigins::Mode mode){
+    using Refusal=BattleMvpAreaReceiverRefusal;
+    const auto rules=paid+carrier+command+changed(command_area,"|108|76|200|2|11","|184|16|200|3|11")+(opt_in?area_pose:"");
+    const auto target=probe+(has_rows?receiver_capsule+receiver_sphere:"");
+    NativeBattleMvp world;
+    AreaReceiverOrigins origins;origins.mode=mode;
+    check(world.start(setup(rules,target)),"start with independently declared pose receive shapes");
+    const auto tick=[&](BorgBattleInputs a={}){
+        check(world.step({},false,nullptr,nullptr,nullptr,nullptr,{a,{}},has_provider?&origins:nullptr),"advance pose area tick");
+    };
+    tick(press);tick();tick(command_press);
+    const auto parent=world.projectiles()[0].id,area=world.projectiles()[1].id;
+    check(!origins.calls&&world.projectiles()[1].placement_area==AreaPhase::Bound&&!world.hits(),
+          "binding does not sample or hit receivers before publication");
+    tick();
+    const auto* refused=event(world,Event::PlacementAreaReceiverRefused,area);
+    auto reason=Refusal::None;
+    if(opt_in){
+        if(!has_rows)reason=Refusal::NoProfile;
+        else if(!has_provider||mode==AreaReceiverOrigins::Refused)reason=Refusal::Unavailable;
+        else if(mode==AreaReceiverOrigins::Incomplete||mode==AreaReceiverOrigins::Collapsed)reason=Refusal::InvalidPoints;
+    }
+    check((refused?refused->value:0)==u16(reason)&&(!refused||refused->recipient==1)&&
+          origins.calls==unsigned(opt_in&&has_rows&&has_provider),
+          "a missing, invalid or partial pose refuses without using the legacy proxy");
+    const bool hit=!opt_in||(mode==AreaReceiverOrigins::Hit&&reason==Refusal::None);
+    check(world.hits()==unsigned(hit)&&world.actors()[1].health==(hit?89u:100u)&&
+          event(world,Event::StockReturned,parent)&&world.package_action(0).stocks[0].current==2&&
+          world.projectiles()[1].package_radius==200.f&&world.projectiles()[1].placement_area_published(),
+          "separate receiver outcome leaves the parent return and area radius/life unchanged");
+    // Keep the very same area radius and token; only the published sample moves.
+    if(opt_in&&reason==Refusal::None&&mode==AreaReceiverOrigins::Miss){
+        origins.mode=AreaReceiverOrigins::Hit;
+        tick();
+        check(world.hits()==1&&world.actors()[1].health==89&&event(world,Event::Hit,area)&&
+              world.projectiles()[1].package_radius==200.f&&origins.calls==2,
+              "fresh points can hit where the previous broad-pass/narrow-miss did not");
+        tick();
+        check(world.hits()==1&&!event(world,Event::Hit,area)&&origins.calls==3,
+              "multiple overlapping shapes and repeated visits debit body HP just once");
+    }
+}
 }
 
 int main(){
@@ -955,4 +1066,14 @@ int main(){
     area_body_recipients(false,false);area_body_recipients(true,false);area_body_recipients(false,true);
     area_body_recipients(true,true);area_body_recipients(true,true,true);area_body_recipients(true,true,false,true);
     area_body_ko();
+    pose_receiver_geometry();
+    using Mode=AreaReceiverOrigins;
+    placement_area_pose_receivers(false,true,true,Mode::Miss);
+    placement_area_pose_receivers(true,true,true,Mode::Miss);
+    placement_area_pose_receivers(true,true,true,Mode::Hit);
+    placement_area_pose_receivers(true,false,true,Mode::Hit);
+    placement_area_pose_receivers(true,true,false,Mode::Hit);
+    placement_area_pose_receivers(true,true,true,Mode::Refused);
+    placement_area_pose_receivers(true,true,true,Mode::Incomplete);
+    placement_area_pose_receivers(true,true,true,Mode::Collapsed);
 }

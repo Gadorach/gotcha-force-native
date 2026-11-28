@@ -125,6 +125,23 @@ inline bool borg_placement_area_clock_valid(const BorgPlacementAreaClock& clock)
 }
 inline constexpr u16 kBorgPlacementAreaTailMax=120;
 inline constexpr u16 kBorgPlacementHpMax=1000;
+inline constexpr unsigned kBorgAreaReceivers=12;
+enum class BorgAreaReceiverKind:u8 {Sphere,Capsule};
+struct BorgAreaReceiver {
+    BorgAreaReceiverKind kind=BorgAreaReceiverKind::Sphere;
+    u8 bone=0;
+    std::array<f32,3> first{},last{}; // one bone; last is unused for a sphere
+    f32 radius=0,broad_padding=0; // world units, independent of bone scale
+};
+inline bool borg_area_receiver_valid(const BorgAreaReceiver& shape){
+    const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
+    if(shape.bone>=32||!finite(shape.radius,.01f,1000)||!finite(shape.broad_padding,0,1000))return false;
+    for(f32 n:shape.first)if(!finite(n,-500,500))return false;
+    if(shape.kind==BorgAreaReceiverKind::Sphere)return shape.last==std::array<f32,3>{};
+    if(shape.kind!=BorgAreaReceiverKind::Capsule)return false;
+    for(f32 n:shape.last)if(!finite(n,-500,500))return false;
+    return shape.first!=shape.last;
+}
 struct BorgPlacementAreaFriendly {
     u16 self_damage=0,ally_damage=0;
     bool enabled()const{return self_damage||ally_damage;}
@@ -135,6 +152,7 @@ struct BorgPlacementTerminalArea {
     u16 queries=0,damage=0,retire_delay=0; // 0: default next-visit retirement
     u16 owned_placement_damage=0;
     BorgPlacementAreaFriendly friendly{};
+    bool pose_receivers=false; // no fallback to the authored body proxy
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
@@ -452,6 +470,7 @@ struct BorgGameplayProfile {
     u16 damage_target_mask=0;
     bool damage_target_mask_declared=false;
     std::vector<u16> damage_immunity; // at most 48 keys
+    std::vector<BorgAreaReceiver> area_receivers;
     std::string impact_record_bank;
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     bool record_zero_body=false;
@@ -790,6 +809,9 @@ template<class Rows> unsigned index(const Rows& rows,std::string_view id){
 inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     const auto clip=[](BorgBattleClip c){return c.group<16&&c.choice<128;};
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
+    if(p.area_receivers.size()>kBorgAreaReceivers||(!p.area_receivers.empty()&&
+       (p.variant!="normal"||p.movement==BorgBattleMovement::NormalGRed||
+        !std::all_of(p.area_receivers.begin(),p.area_receivers.end(),borg_area_receiver_valid))))return false;
     if(!p.damage_matchup_group.empty()&&
        (!borg_gameplay_detail::id(p.damage_matchup_group)||(!p.damage_credit.declared&&!p.damage_receive.declared)))return false;
     if(p.damage_matchup_from.size()>kBorgDamageMatchupRows||
@@ -1409,6 +1431,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementAreaHitRef> placement_area_hits;
     struct PlacementAreaFriendlyRef {unsigned line;std::string projectile;BorgPlacementAreaFriendly friendly;};
     std::vector<PlacementAreaFriendlyRef> placement_area_friendly;
+    struct PlacementAreaBodyRef {unsigned line;std::string projectile;};
+    std::vector<PlacementAreaBodyRef> placement_area_bodies;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -2117,6 +2141,29 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],0,10000,&friendly.self_damage)||!number(a[2],0,10000,&friendly.ally_damage)||!friendly.enabled())
                 return fail("invalid placement-terminal-area-friendly binding");
             placement_area_friendly.push_back({line,std::string(a[0]),friendly});
+        }else if(key=="placement-terminal-area-body"){
+            std::array<std::string_view,2> a;
+            if(placement_area_bodies.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="pose-v1")
+                return fail("invalid placement-terminal-area-body binding");
+            placement_area_bodies.push_back({line,std::string(a[0])});
+        }else if(key=="area-receiver-sphere"||key=="area-receiver-capsule"){
+            std::array<std::string_view,6> sphere;
+            std::array<std::string_view,9> capsule;
+            const bool segment=key=="area-receiver-capsule";
+            if(next.area_receivers.size()>=kBorgAreaReceivers||
+               !(segment?split_fields(value,&capsule):split_fields(value,&sphere)))return fail("invalid area receiver extent");
+            const auto* a=segment?capsule.data():sphere.data();
+            BorgAreaReceiver shape;u16 bone=0;
+            if(!number(a[0],0,31,&bone))return fail("invalid area receiver bone");
+            shape.bone=u8(bone);
+            for(unsigned i=0;i<3;++i)
+                if(!scalar(a[i+1],-500,500,&shape.first[i])||
+                   (segment&&!scalar(a[i+4],-500,500,&shape.last[i])))return fail("invalid area receiver point");
+            if(segment)shape.kind=BorgAreaReceiverKind::Capsule;
+            const unsigned radius=segment?7:4;
+            if(!scalar(a[radius],.01f,1000,&shape.radius)||!scalar(a[radius+1],0,1000,&shape.broad_padding)||
+               !borg_area_receiver_valid(shape))return fail("invalid area receiver geometry");
+            next.area_receivers.push_back(shape);
         }else if(key=="placement-launch"||key=="placement-launch-even"){
             std::array<std::string_view,7> a;BorgBattlePlacementLaunch spec;
             u16 point=0,direction=0;
@@ -3226,6 +3273,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
            next.projectiles[pi].placement_terminal_area->friendly.enabled())
             return fail("placement-terminal-area-friendly needs one declared area");
         next.projectiles[pi].placement_terminal_area->friendly=ref.friendly;
+    }
+    for(const auto& ref:placement_area_bodies){
+        line=ref.line;const auto pi=index(next.projectiles,ref.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_terminal_area||
+           next.projectiles[pi].placement_terminal_area->pose_receivers)
+            return fail("placement-terminal-area-body needs one declared area");
+        next.projectiles[pi].placement_terminal_area->pose_receivers=true;
     }
     for(const auto& g:guards){
         line=g.line;const auto mi=index(next.moves,g.move);

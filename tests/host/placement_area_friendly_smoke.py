@@ -7,7 +7,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 
-def smoke(binary, packages, art):
+def smoke(binary, packages, art, pose_receivers=False):
     binary, packages, art = (p.resolve(strict=True) for p in (binary, packages, art))
     with TemporaryDirectory(prefix="gf-area-friendly-",
                             dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
@@ -25,10 +25,23 @@ def smoke(binary, packages, art):
                "--battle-borg", "gg4e08:0106", "--borg-variant", "normal",
                "--against-borg", "gg4e08:0807", "--against-variant", "normal",
                "--package-battle-distance", "900", "--demo-package-battle", "--trace-package-battle", "--frames", "28")
+        friendly = b"placement-terminal-area-friendly=parent|4|0\n"
+        cases = ((b"", False, False), (friendly, True, False))
+        if pose_receivers:
+            # Tau is present but far away. Give it a real receiver so only
+            # the deliberately missing self profile reports a refusal.
+            foe = root / "borgs/gg4e08-0807/gameplay.txt"
+            foe.write_bytes(foe.read_bytes() + b"area-receiver-sphere=0|0|0|0|20|0\n")
+            query = friendly + b"placement-terminal-area-body=parent|pose-v1\n"
+            cases = (
+                (friendly, True, False), (query, False, True),
+                (query + b"area-receiver-capsule=0|-50|430|0|50|430|0|10|900\n", False, False),
+                (query + b"area-receiver-capsule=0|0|-60|0|0|150|0|65|0\n", True, False),
+                (query + b"area-receiver-sphere=0|0|0|0|110|0\n", True, False),
+            )
         controls = []
-        for enabled in (False, True):
-            row = b"placement-terminal-area-friendly=parent|4|0\n" if enabled else b""
-            profile.write_bytes(base + row)
+        for rows, hit, refused in cases:
+            profile.write_bytes(base + rows)
             p = run(cmd, cwd=root, capture_output=True, text=True, timeout=30)
             assert p.returncode == 0, p.stderr
             events = [(int(t), kind, int(obj), int(recipient), int(value))
@@ -39,17 +52,24 @@ def smoke(binary, packages, art):
             assert len(published) == 1, events
             tick, area = published[0]
             hits = [(t, obj, receiver, value) for t, kind, obj, receiver, value in events if kind == "hit"]
-            assert hits == ([(tick, area, 0, 4)] if enabled else []), events
+            assert hits == ([(tick, area, 0, 4)] if hit else []), events
+            refusals = [(t, obj, receiver, value) for t, kind, obj, receiver, value in events
+                        if kind == "placement-area-receiver-refused"]
+            assert refusals == ([(tick, area, 0, 1), (tick + 1, area, 0, 1)] if refused else []), events
             assert not [e for e in events if e[1] in ("placement-area-hit", "blast-triggered")], events
-            assert f"shots=2 hits={int(enabled)}" in p.stderr, p.stderr
-            controls.append([e for e in events if e[1] != "hit"])
-        assert controls[0] == controls[1], controls
+            assert f"shots=2 hits={int(hit)}" in p.stderr, p.stderr
+            controls.append([e for e in events if e[1] not in ("hit", "placement-area-receiver-refused")])
+        assert all(trace == controls[0] for trace in controls), controls
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     for name in ("binary", "packages", "art"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--pose-receivers", action="store_true")
     opts = parser.parse_args()
-    smoke(opts.binary, opts.packages, opts.art)
-    print("Authored Time self-area: four received HP on first publication, no placement hit or return change PASS")
+    smoke(opts.binary, opts.packages, opts.art, opts.pose_receivers)
+    if opts.pose_receivers:
+        print("Authored Time self-area: current-rig sphere/capsule hits, broad miss and missing receiver refusal PASS")
+    else:
+        print("Authored Time self-area: four received HP on first publication, no placement hit or return change PASS")

@@ -30,12 +30,11 @@ visits, not display frames.
 
 ## Native boundary
 
-No gameplay or extraction changes. Keys **19/20** stay unbound: the
-native authored area queries a simplified body proxy, not the loaded
-scene's current sphere/capsule descriptors. Do not add a special
-second-area exclusion. The next shared step is to qualify a portable
-current-pose receiver contract and test broad-pass/narrow-miss alongside
-real contact before attempting an exact package binding.
+This replay made no gameplay or extraction changes. The later
+[authored pose receiver contract](native-placement-area-receiver-checkpoint.md)
+can query declared spheres and capsules but does not bind the loaded
+scene's descriptors. Keys **19/20** stay unbound. Do not add a special
+second-area exclusion.
 
 The receipt matched across O0/O1/O2 recomp modules and an ASan/UBSan
 fixture. It validates the **251** previous coordinator visits as well as

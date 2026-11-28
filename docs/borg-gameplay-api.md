@@ -1916,6 +1916,37 @@ The existing victim-owned KO Force rule still applies where
 explicitly configured. Placement HP still uses its own declaration;
 direct hits and legacy area defaults are unchanged.
 
+#### Current-pose body receivers
+
+`placement-terminal-area-body=parent|pose-v1` opts a declared terminal
+area into [current-pose body receivers](native-placement-area-receiver-checkpoint.md)
+instead of the default body proxy. Add these rows to each receiving
+package, independently of its own moves:
+
+```text
+area-receiver-sphere=bone|x|y|z|radius|broad padding
+area-receiver-capsule=bone|ax|ay|az|bx|by|bz|radius|broad padding
+```
+
+Only normal packages without source-owned G-Red movement may declare
+receivers. At most 12 rows; bone index 0–31 must bind the actual rig,
+bone-local coordinates are within ±500, core radius is 0.01–1000,
+and extra broad padding is 0–1000. Both capsule endpoints are on the
+same bone and must stay distinct. Radii and padding are world units:
+bone transforms affect points, not radii.
+
+Each visit samples the current body pose once before the terminal-area
+pass. Broad overlap uses a padded bounding sphere. Narrow contact is
+inclusive and uses only the core sphere or capsule, never the padding.
+A body still gets at most one hit or block per area; team, pair, guard and
+damage rules remain in force. No receiver declaration (**1**), no current
+pose (**2**) or an invalid point set (**3**) reports
+`placement-area-receiver-refused` (area in `object`, target in
+`recipient`). Refusal skips that body's query only, without retrying
+in the same visit or falling back to the proxy. The next visit can
+publish fresh points. Other attacks, placement HP and stock are
+unaffected by the declaration.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

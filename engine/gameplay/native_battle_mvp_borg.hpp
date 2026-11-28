@@ -115,7 +115,7 @@ public:
     static bool reserve_body_profile(const BorgGameplayProfile& p){
         // Whole-seat effect and sound owners are not reserved here.
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
-               !p.cruise&&!p.flight_ticks&&
+               !p.cruise&&!p.flight_ticks&&p.area_receivers.empty()&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
                std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
@@ -211,6 +211,9 @@ public:
             }
         }
         ready_=false; // only the complete package can publish, even after the legacy body bind
+        for(const auto& receiver:profile->area_receivers)
+            if(receiver.bone>=scene_.rig().binding.bones.size())
+                return fail("Borg gameplay: area receiver bone outside the bound rig");
         if(std::any_of(profile->moves.begin(),profile->moves.end(),[](const auto& move){return !move.static_pose;})&&
            (!(scene_.rig().lane_mask&1u)||scene_.rig().cuts[0]==scene_.rig().cuts[1]))
             return fail("Borg gameplay: action clips require a bound upper lane");
@@ -586,6 +589,24 @@ private:
         CharacterWorldPose world;
         return out&&sample_release_world(actor,tick,move,frame,nullptr,&world)&&
             native_borg_placement_launch_from_pose(scene_.rig(),world,spec,out);
+    }
+    bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out)const{
+        if(!ready_||!package_profile_||!presentation_ready_||source_pose_active_||actor.source_ground_motion||
+           actor.model!=model_id_||tick!=last_tick_+1u||out.size()!=package_profile_->area_receivers.size())return false;
+        CharacterLocalPose local;CharacterWorldPose world;
+        // Use the live body sampler, not the last displayed sample, the
+        // attack release's forced aim, or decorative bone transforms.
+        if(!sample_package_local(actor,package_clock(actor,tick),&local,nullptr)||
+           !compose_package_world(actor,local,&world,nullptr))return false;
+        for(unsigned i=0;i<out.size();++i){
+            const auto& spec=package_profile_->area_receivers[i];
+            if(spec.bone>=world.matrices.size())return false;
+            const auto& matrix=world.matrices[spec.bone];
+            mat4_transform_point(matrix,spec.first.data(),out[i].first.data());
+            if(spec.kind==BorgAreaReceiverKind::Capsule)
+                mat4_transform_point(matrix,spec.last.data(),out[i].last.data());
+        }
+        return true;
     }
     bool load_package_clip(BorgBattleClip choice,HsdBoneMotionClip* out,std::string* error,
                            HsdBoneMotionLoadMode mode=HsdBoneMotionLoadMode::Strict)const{
