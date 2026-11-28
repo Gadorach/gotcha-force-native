@@ -411,10 +411,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   supply those events to a native contact-approved slide. Clip end,
   marker publication, and fresh input are separate; no recovered visit
   counts are used as timers.
-- **Next:** return to the live release/receiver and outgoing pair/damage
-  joins needed for a broader normal-roster placement comparison.
-  Keep live publication, pair admission and ordered damage separate
-  before binding keys 19/20. These projections are not reaction replays.
+- **Landed:** the [loaded key-20 damage join](remote-area-damage-checkpoint.md)
+  connects selected descriptors to the ordered amount inputs and the HP
+  leaf. The sibling uses linked defense without body credit; a live-HP
+  fork separates requested damage, credit, and actual removal.
+- **Next:** qualify a portable consumer for the selected outgoing amount
+  inputs and return to the live release/receiver pose joins. Keep
+  publication, pair admission, ordered damage, and HP writes separate
+  before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

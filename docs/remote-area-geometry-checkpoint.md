@@ -64,6 +64,9 @@ checks the stop and early bob separately for Time and Remote.
 The [receiver binding follow-up](remote-receiver-binding-checkpoint.md)
 joins normal joint identities but finds different installed Remote
 launch points and directions on the authored clocks.
+The [damage follow-up](remote-area-damage-checkpoint.md) joins the
+selected receivers to the ordered amount inputs and HP writer without
+changing publication or admission.
 
 The same receipt reproduced across O0/O1/O2 recomp modules and
 an ASan/UBSan fixture. The prior narrow replay reproduced byte-for-byte.
