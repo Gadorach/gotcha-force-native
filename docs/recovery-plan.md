@@ -284,11 +284,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   opts authored X into first-published-parent order and the existing
   closure/return lifecycle, without spending stock or requesting a
   child. The loaded Remote package is used as a B-only control.
-- **Next:** qualify a separate extracted normal Remote command opt-in
-  that explicitly closes without a child, or qualify the reusable
-  terminal child contract before binding original key 20. Keep those
-  policies distinct; folded-in area damage, slowed visits and pose
-  parity are not implied by the command.
+- **Landed:** the [normal Remote X close-only opt-in](remote-bomber-x-close-package-checkpoint.md)
+  adds one command row on top of the exact B package. The B-only
+  extraction and Time Bomber's placement and reserve are unchanged.
+- **Next:** qualify a reusable terminal child contract before binding
+  original keys 19 or 20. Keep child admission and first publication
+  separate from parent shape closure and return; keep authored
+  contact, original damage, slowed visits and pose parity distinct.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

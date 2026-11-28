@@ -31,7 +31,10 @@ only at unit rate; there is no original slowdown binding. The later
 [loaded X receipt](remote-x-sequence-checkpoint.md) verifies original
 command and return order without changing this package.
 The [native command test](native-placement-command-checkpoint.md)
-adds X only to a disposable authored copy.
+first added X to a disposable authored copy. The later
+[`--remote-bomber-x-close-test`](remote-bomber-x-close-package-checkpoint.md)
+adds it to an extraction only when explicitly requested, without
+requesting a terminal area.
 
 Both matched 206-package extractions, one with Time placement and one
 with the Time reserve, changed only Remote's manifest, catalogue,

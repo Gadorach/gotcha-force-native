@@ -33,7 +33,9 @@ inferring original priority. It also refuses airborne and interrupted
 owners; their original command behavior is not established here.
 No CPU command planning was added. Legacy `detonate` rules and
 package defaults are unchanged. The extracted Remote package
-still has B only.
+still has B only by default. The
+[separate X extraction opt-in](remote-bomber-x-close-package-checkpoint.md)
+uses this command without enabling the original child.
 
 The ASan/UBSan controls verified old-first selection after slot
 reuse, no cross-owner selection, refusal to select an opening

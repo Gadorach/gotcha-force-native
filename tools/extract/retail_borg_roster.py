@@ -1602,7 +1602,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,
                  projectile_contact_tail_test=False,sasuke_air_points_test=False,blue_striker_boost_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
-                  remote_bomber_placement_test=False):
+                  remote_bomber_placement_test=False,remote_bomber_x_close_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -1636,6 +1636,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--time-bomber-reserve-test requires --ko-force-cost-test")
     if time_bomber_placement_test and time_bomber_reserve_test:
         raise ValueError("--time-bomber-placement-test conflicts with --time-bomber-reserve-test")
+    if remote_bomber_x_close_test and not remote_bomber_placement_test:
+        raise ValueError("--remote-bomber-x-close-test requires --remote-bomber-placement-test")
     if (time_bomber_placement_test or remote_bomber_placement_test) and not (source_pace and action_clips):
         flag="--time-bomber-placement-test" if time_bomber_placement_test else "--remote-bomber-placement-test"
         raise ValueError(f"{flag} requires --source-pace and --action-clips")
@@ -1703,7 +1705,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     time_bomber_reserve_source=time_bomber_reserve.qualify(dol) if time_bomber_reserve_test else None
     bomber_placements={}
     if placement_scopes:
-        bomber_placements={scope.borg:bomber_placement.qualify(dol,scope) for scope in placement_scopes}
+        bomber_placements={scope.borg:bomber_placement.qualify(
+            dol,scope,x_close_test=remote_bomber_x_close_test and scope==bomber_placement.REMOTE) for scope in placement_scopes}
     ninja_bomb_source=ninja_bomb.qualify(dol) if ninja_bomb_test else None
     contact_roles = None
     if contact_scale_test:
@@ -2148,6 +2151,8 @@ def main():
                          help="use the scoped normal Time Bomber B placement instead of melee; requires --source-pace and --action-clips")
     parser.add_argument("--remote-bomber-placement-test", action="store_true",
                          help="use the scoped normal Remote Bomber B placement instead of melee; requires --source-pace and --action-clips")
+    parser.add_argument("--remote-bomber-x-close-test", action="store_true",
+                         help="enable normal Remote Bomber X closure without a child or area; requires --remote-bomber-placement-test")
     parser.add_argument("--contact-scale-test", action="store_true",
                          help="use the authored paired settings-7/rank-0 damage snapshot in Battle Test packages")
     parser.add_argument("--contact-index-test", action="store_true",
@@ -2195,7 +2200,8 @@ def main():
                                                 ko_force_cost_test=args.ko_force_cost_test,
                                                  time_bomber_reserve_test=args.time_bomber_reserve_test,
                                                   time_bomber_placement_test=args.time_bomber_placement_test,
-                                                  remote_bomber_placement_test=args.remote_bomber_placement_test)
+                                                  remote_bomber_placement_test=args.remote_bomber_placement_test,
+                                                  remote_bomber_x_close_test=args.remote_bomber_x_close_test)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"retail roster extraction: {exc}\n")
     print(f"GG4E08: {normal} normal asset packages, {previews} preview declarations (not runtime-validated)")

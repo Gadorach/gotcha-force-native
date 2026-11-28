@@ -1479,7 +1479,10 @@ reserve opt-in, and binds no terminal area.
 [normal Remote Bomber B placement](remote-bomber-placement-package-checkpoint.md)
 with both post-debit launch pairs. It has the same extraction
 prerequisites and can accompany either Time Bomber opt-in. It does
-not bind X, terminal areas, or non-normal variants.
+not bind X, terminal areas, or non-normal variants on its own.
+`--remote-bomber-x-close-test` requires that Remote placement flag
+and adds a [separate close-only command](remote-bomber-x-close-package-checkpoint.md)
+without requesting a terminal area.
 
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),

@@ -31,6 +31,8 @@ class BomberPlacementTest(unittest.TestCase):
     def test_extractor_rejects_missing_inputs_conflict_and_overwrite(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, "--remote-bomber-x-close-test requires --remote-bomber-placement-test"):
+                convert(None, None, None, root/"out", remote_bomber_x_close_test=True)
             with self.assertRaisesRegex(ValueError, "requires --source-pace and --action-clips"):
                 convert(None, None, None, root/"out", time_bomber_placement_test=True)
             with self.assertRaisesRegex(ValueError, "--remote-bomber-placement-test requires --source-pace and --action-clips"):
@@ -49,7 +51,21 @@ class BomberPlacementTest(unittest.TestCase):
                     convert(None, None, None, root/"out", role_clips=True, source_pace=True, action_clips=True,
                             basic_melee=True, ko_force_cost_test=True, time_bomber_reserve_test=True,
                             remote_bomber_placement_test=True)
+                with self.assertRaisesRegex(ValueError, "requires normal Remote Bomber in the catalogue"):
+                    convert(None, None, None, root/"x", role_clips=True, source_pace=True, action_clips=True,
+                            remote_bomber_placement_test=True, remote_bomber_x_close_test=True)
             self.assertFalse(list(root.iterdir()))
+
+    def test_remote_command_receipt_is_pinned_and_time_has_no_command_scope(self):
+        self.assertEqual(sha256((MAPS / placement.REMOTE_X_RECEIPT).read_bytes()).hexdigest(), placement.REMOTE_X_SHA256)
+        placement.verify_remote_x_close()
+        with self.assertRaisesRegex(ValueError, "exact normal Remote Bomber"):
+            placement.qualify(None, placement.TIME, x_close_test=True)
+        receipt = json.loads((MAPS / placement.REMOTE_X_RECEIPT).read_bytes())
+        receipt["cases"][2]["visits"][1]["retirement_writer"] = None
+        with patch.object(placement.s, "read_metadata", return_value=receipt):
+            with self.assertRaisesRegex(ValueError, "return schedule changed"):
+                placement.verify_remote_x_close()
 
     @unittest.skipUnless(os.environ.get("GF_RETAIL_ROOT"), "requires a local qualified DOL")
     def test_qualified_recipe_uses_exact_inputs(self):
@@ -65,6 +81,24 @@ class BomberPlacementTest(unittest.TestCase):
         for key in ("source_slowdown", "terminal_area", "x"):
             self.assertFalse(receipt["native_policy"][key])
         self.assertFalse(receipt["retail_behavior_verified"])
+
+    @unittest.skipUnless(os.environ.get("GF_RETAIL_ROOT"), "requires a local qualified DOL")
+    def test_qualified_remote_command_is_close_only_and_does_not_change_b(self):
+        dol = Path(os.environ["GF_RETAIL_ROOT"]) / "sys/main.dol"
+        s = placement.s
+        image = s.DolImage(s.read_bounded(dol, 8 << 20), s.SOURCE_SHA256)
+        original = placement.qualify(image, placement.REMOTE)
+        enabled = placement.qualify(image, placement.REMOTE, x_close_test=True)
+        for key in ("launch", "launch_even", "source_stock", "source_parent", "source_factory", "installed_role_sha256"):
+            self.assertEqual(enabled[key], original[key])
+        self.assertNotIn(placement.REMOTE_X_RECEIPT, original["source_receipts"])
+        self.assertFalse(original["native_policy"]["x"])
+        self.assertEqual(enabled["source_receipts"][placement.REMOTE_X_RECEIPT], placement.REMOTE_X_SHA256)
+        self.assertTrue(enabled["native_policy"]["x"])
+        self.assertEqual(enabled["native_policy"]["x_close_only"], placement.X_CLOSE_POLICY)
+        self.assertEqual(enabled["native_policy"]["x_close_only"]["terminal_child"], "not requested")
+        self.assertFalse(enabled["native_policy"]["terminal_area"])
+        self.assertFalse(enabled["retail_behavior_verified"])
 
     @unittest.skipUnless(os.environ.get("GF_RETAIL_ROOT"), "requires a local qualified DOL")
     def test_remote_qualified_recipe_is_b_only_and_keys_both_parities(self):

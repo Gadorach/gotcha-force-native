@@ -11,6 +11,8 @@ s = binding.s
 POSE_SHA256 = "6fee44117a0728830d2a7691ee0bf95da910b755d84153ca7c47059b9faf28eb"
 PARENT_SHA256 = "2934423345d6d87e948edd1336fef00869c5c3bfec5a25678381a0c858c28a28"
 SEQUENCE = "gg4e08-bomber-b-sequence.json"
+REMOTE_X_RECEIPT = "gg4e08-remote-x-sequence.json"
+REMOTE_X_SHA256 = "2ee8ea50a5c99b99ab5fe63938053aa27192d557acdcc225b2d4e7160cda92d9"
 RECEIPTS = {
     "gg4e08-bomber-pose-binding.json": POSE_SHA256,
     binding.PRIOR: binding.PRIOR_SHA256,
@@ -20,6 +22,12 @@ RECEIPTS = {
 }
 HANDS = [(7, 1), (11, 2)]
 FRESH_GATE_VISITS = 5
+X_CLOSE_ROW = "placement-command=x|placement-stock|parent|first-placed-v1"
+X_CLOSE_POLICY = {
+    "button": "fresh grounded x", "selector": "oldest published owned parent",
+    "stock_debit": 0, "shape_close_delay": 0, "stock_return_delay": 1, "carrier_return_delay": 2,
+    "terminal_child": "not requested",
+}
 
 
 @dataclass(frozen=True)
@@ -79,7 +87,48 @@ REMOTE = Scope("Remote Bomber", placement.REMOTE, (220, 8, 8, 2, 0, 0, 0, 1, 0),
 SCOPES = {scope.borg: scope for scope in (TIME, REMOTE)}
 
 
-def qualify(image, scope):
+def verify_remote_x_close():
+    """Qualify the parent closure only; child allocation and damage are not bound."""
+    report = s.read_metadata(s.MAPS / REMOTE_X_RECEIPT, REMOTE_X_SHA256)
+    _, member, digest, _ = REMOTE.source
+    if ((report["kind"], report["source_dol_sha256"], report["source_afs_sha256"]) !=
+            ("gf-retail-remote-x-sequence", s.SOURCE_SHA256, s.AFS_SHA256)
+            or (report["variant"], report["afs_member"], report["member_sha256"]) != ("normal", member, digest)
+            or (report["actors_by_seat"], report["owner_seat"]) != (["gg4e08:000a", REMOTE.borg], 1)
+            or report["parent"] != {"type": 41, "key": 3, "stock_channel": 0, "owner_latch_field": "6F7"}):
+        raise ValueError("Remote X source or paying parent differs from the placement profile")
+    cases = {c["case"]: c for c in report["cases"]}
+    cap = cases["x-at-full-stock"]["visits"][0]
+    writer = {"caller": "800E0E7C", "channel": 0, "seat": 1}
+    if (not cap["fresh_x"] or cap["stock_before"] != 8 or cap["stock_after_world"] != 8
+            or cap["owner_latch_at_actor_pass_end"] or cap["area_request"] or cap["retirement_writer"]):
+        raise ValueError("Remote X full-stock refusal changed")
+    for name in ("admitted", "admitted-reversed-cells", "no-area-cell-then-new-press",
+                 "no-area-descriptor-pair", "no-area-shape"):
+        case = cases[name]
+        first, returned, released = case["visits"][:3]
+        request = first["area_request"] or {}
+        if (case["b_stock_after_debit"] != [7, 6] or case["b_factory_poses"] != [12, 11]
+                or not first["fresh_x"] or not first["owner_latch_at_actor_pass_end"]
+                or (first["stock_before"], first["stock_after_actor_pass"], first["stock_after_world"]) != (6, 6, 6)
+                or first["b_counter_at_actor_pass_end_bits"] != "40800000" or first["retirement_writer"]
+                or (request.get("caller"), request.get("key"), request.get("selected_parent_in_placement_order"),
+                    request.get("owner_latch_at_request")) != ("800E0AAC", 20, 1, False)
+                or any(v["fresh_x"] or not v["held_x"] or v["area_request"] or v["stock_after_world"] != 7
+                       for v in (returned, released))
+                or [v["parent_phase_by_placement_order"] for v in (first, returned, released)] != [[2, 1], [3, 1], [None, 1]]
+                or returned["retirement_writer"] != writer or released["retirement_writer"]):
+            raise ValueError("Remote X first-parent selection or return schedule changed")
+    _, fresh, second_return, cell_release = cases["no-area-cell-then-new-press"]["visits"][3:]
+    if (not fresh["fresh_x"] or (fresh["area_request"] or {}).get("selected_parent_in_placement_order") != 2
+            or fresh["stock_after_world"] != 7 or second_return["stock_after_world"] != 8
+            or second_return["retirement_writer"] != writer or cell_release["parent_phase_by_placement_order"] != [None, None]):
+        raise ValueError("Remote X follow-up did not retain the sibling's custody")
+
+
+def qualify(image, scope, *, x_close_test=False):
+    if x_close_test and scope != REMOTE:
+        raise ValueError("X close-only is qualified for exact normal Remote Bomber only")
     model, member, digest, _ = scope.source
     borg = scope.borg
     _, capacity, key, base_token, lifetime, record, _, site = placement.SCOPE[model]
@@ -160,14 +209,27 @@ def qualify(image, scope):
         source["launch_even"] = scope.even.profile()
     if scope.body_material:
         source["native_policy"]["body_material"] = scope.body_material
+    if x_close_test:
+        verify_remote_x_close()
+        source["source_receipts"][REMOTE_X_RECEIPT] = REMOTE_X_SHA256
+        source["scope"] = ("normal grounded B placement and X parent closure only; "
+                           "not retail release timing, pose, trajectory or terminal combat")
+        source["native_policy"]["x"] = True
+        source["native_policy"]["x_close_only"] = dict(X_CLOSE_POLICY)
     return source
 
 
 def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, joints, parts, mounts,
                 candidates, pace, level, clips, timing, source, scope):
+    native = source.get("native_policy", {}) if source else {}
+    enabled = native.get("x") is True
+    receipts = RECEIPTS | {REMOTE_X_RECEIPT: REMOTE_X_SHA256} if enabled else RECEIPTS
     if (model, member, digest) != scope.source[:3] or not source or (
-            source.get("source_receipts") != RECEIPTS or source.get("borg") != scope.borg
-            or source.get("member_sha256") != digest or source["native_policy"]["input_cooldown_visits"] != FRESH_GATE_VISITS):
+            source.get("source_receipts") != receipts or source.get("borg") != scope.borg
+            or (source.get("variant"), source.get("afs_member"), source.get("member_sha256")) != ("normal", member, digest)
+            or native.get("input_cooldown_visits") != FRESH_GATE_VISITS or native.get("terminal_area") is not False
+            or (enabled and (scope != REMOTE or native.get("x_close_only") != X_CLOSE_POLICY))
+            or (not enabled and (native.get("x") is not False or "x_close_only" in native))):
         raise ValueError(f"{scope.name} placement requires the exact normal source")
     pose = whole_body_pose(joints)
     blobs = {"rig_prefix": prefix, "model": body, "pose_profile": pose}
@@ -203,4 +265,6 @@ def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, join
         f"placement-cooldown=set-bomb|{source['native_policy']['input_cooldown_visits']}",
         "release=set-bomb|1|placement-stock|1|parent",
     ]
+    if enabled:
+        lines.append(X_CLOSE_ROW)
     return ("\n".join(lines)+"\n").encode("ascii"), pose, source
