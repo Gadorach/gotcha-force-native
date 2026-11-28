@@ -1462,6 +1462,10 @@ The [loaded Bomber B placement receipt](bomber-b-placement-checkpoint.md)
 is separate from these close-B package rows. It verifies the source
 channel-0 debit and carrier or shape refusal for both Bombers; the
 extractor does not bind the placement move yet.
+The [context and origin check](bomber-b-context-checkpoint.md) finds
+placement at both tested separations, with close B disabled in the
+installed normal configs. The authored rows above are not that
+original input route.
 
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),

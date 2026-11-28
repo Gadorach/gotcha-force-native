@@ -40,8 +40,9 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement};
-constexpr bool placement_world(Run mode){return mode==Run::time_placement||mode==Run::remote_placement;}
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context};
+constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context;}
+constexpr bool placement_world(Run mode){return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode);}
 constexpr bool queued_world(Run mode){return mode==Run::world_ko||mode==Run::funded_handoff;}
 constexpr bool moving_world(Run mode){
     return mode==Run::moving_receiver||queued_world(mode)||mode==Run::match_end||
@@ -68,11 +69,13 @@ u32 sample_tier(const CPUState& cpu){
 class Replay {
     const Module& mod;
     std::vector<u8> ram;
+    std::array<u32,8> gqr{};
     bool melee=false;
     bool emperor=false;
     bool hover=false;
     bool remote=false;
     unsigned ally=0;
+    bool near_context=false;
     u8* at(u32 a){return contact::at(ram,a);}
     u32 word(u32 a){return be32(at(a));}
     u16 half(u32 a){return contact::half(ram,a);}
@@ -80,8 +83,11 @@ class Replay {
     unsigned f(unsigned seat,u32 offset){return byte(fighter(seat)+offset);}
     void store(u32 a,u32 x){put32(at(a),x);}
     void store16(u32 a,u16 x){put16(at(a),x);}
+    CPUState seeded_cpu()const{
+        CPUState cpu{};std::copy(gqr.begin(),gqr.end(),std::begin(cpu.gqr));return cpu;
+    }
     void call(u32 entry,u32 arg=0){
-        CPUState cpu{};cpu.gpr[3]=arg;
+        auto cpu=seeded_cpu();cpu.gpr[3]=arg;
         mod.run(cpu,ram,entry,4096);
     }
     void stage_grid(){
@@ -122,7 +128,7 @@ class Replay {
         const auto hit=basis+0x700000+0x2000*seat+0x3C00;
         const auto motion=basis+0x480000+0x6C000*seat-0x4400;
         const auto view=basis+0x270000+0x58000*seat-0x4400;
-        CPUState request{};request.gpr[3]=seat;
+        auto request=seeded_cpu();request.gpr[3]=seat;
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
         const auto& expected=hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
         if(request.lr!=0x8004124C||request.gpr[3]!=(seat==2?melee_members[0]:expected[seat])||request.gpr[4]!=outputs||
@@ -134,7 +140,7 @@ class Replay {
         std::memcpy(at(hit),a.hit.data(),a.hit.size());
         if(!a.motion.empty())std::memcpy(at(motion),a.motion.data(),a.motion.size());
         std::memcpy(at(view),a.view.data(),a.view.size());
-        CPUState ready{};ready.gpr[3]=seat;ready.gpr[4]=0;
+        auto ready=seeded_cpu();ready.gpr[3]=seat;ready.gpr[4]=0;
         mod.run(ready,ram,0x800412C4,4096);
         if(word(view_owner)!=0x81064000+32*seat||word(0x803C4D94+4*seat)!=data||
            word(scene+128+4*seat)!=hit||word(0x803C4D7C+4*seat)!=motion||word(0x803BB4A0+4*seat)!=view){
@@ -162,7 +168,7 @@ class Replay {
         std::memcpy(at(common_hits),area.collision.data(),area.collision.size());
         store(scene+152,common_hits);
     }
-    void setup(const std::array<Assets,2>& assets,const AreaAssets* area){
+    void setup(const std::array<Assets,2>& assets,const AreaAssets* area,bool context){
         store(0x8043B5A0-31852,scene);store(scheduler::mode_ptr,mode);
         store(0x8043B5A0-31824,0x81079000);
         const unsigned count=ally?3:2;
@@ -174,6 +180,11 @@ class Replay {
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
             store(scene+60*i+0x114,300);store(scene+60*i+0x118,300);
+            if(context){
+                at(scene+28)[0]=2; // original explicit start-placement path
+                put_float(at(scene+5636+12*i),i?(near_context?178.f:450.f):150.f);
+                put_float(at(scene+5644+12*i),300.f);
+            }
         }
         if(ally){
             at(scene+204)[0]=u8(ally!=1);
@@ -185,7 +196,7 @@ class Replay {
                f(i,0x3E4)!=i||f(i,0x3E5)!=(1u<<i)||f(i,0x3E7)!=i||f(i,0x743))
                 fail("original physical actor initialization changed");
             if(i<count){
-                put_float(at(fighter(i)+0x20),i?(melee?226.f:450.f):150.f);
+                put_float(at(fighter(i)+0x20),i?(near_context?178.f:melee?226.f:450.f):150.f);
                 put_float(at(fighter(i)+0x24),100.f);
                 put_float(at(fighter(i)+0x28),i==2?retail_world_team_pair::receiver_z:300.f);
             }
@@ -402,6 +413,129 @@ class Replay {
                     model,delay,path,visit,unsigned(held),calls.count,stock,active,phase,published,receivers,
                     byte(bomb+0x13),half(bomb+0x152),view_record,descriptor_offset,
                     half(contact::free_count+6),half(contact::free_count+8));
+            }
+        }
+    }
+    void world_b_context(unsigned opening){
+        constexpr u32 selector=0x80069DD0,owner_hook=0x801304B8,close=0x80131598;
+        constexpr u32 initialize=0x800E075C,before_countdown_random=0x800055FC;
+        const u32 owner=fighter(1),other=fighter(0),site=remote?0x801305E8:0x80130580;
+        const unsigned model=remote?0x0107:0x0106,cap=remote?8:10,key=remote?3:2;
+        const auto inlet=ram;
+        const auto slot=[owner](unsigned j){return owner+0x8D4+j*48;};
+        const auto bits=[](std::vector<u8>& state,u32 a){return be32(contact::at(state,a));};
+        const auto value=[&](std::vector<u8>& state,u32 a){return std::bit_cast<float>(bits(state,a));};
+        const auto config=word(owner+0x4B0),contexts=word(owner+0x4EC);
+        if(opening!=174||config!=(remote?0x80336060u:0x80335F48u)||
+           contexts!=(remote?0x80336310u:0x80336328u)||byte(config+0xB8)!=1||byte(config+0xB9)!=255||
+           value(ram,owner+0x20)-value(ram,other+0x20)!=(near_context?28.f:300.f)||
+           word(owner+0x28)!=word(other+0x28)||
+           half(owner+0x774)!=cap||word(owner+0x694)||half(contact::receiver_count)!=18)
+            fail("context trial did not enter a loaded ordinary Bomber with its installed B modes");
+        std::printf("b-context-open: %04X %u %u %08X %08X %08X %08X %08X %08X %08X\n",
+            model,unsigned(near_context),opening,config,contexts,word(other+0x20),word(owner+0x20),
+            word(other+0x28),word(owner+0x28),gqr[5]);
+        const unsigned paths=near_context?1:remote?5:4;
+        for(unsigned path=0;path<paths;++path){
+            ram=inlet;
+            at(stage)[0]=1;at(stage+8)[0]=1;
+            const unsigned count=path==3?0:cap-unsigned(path==4);
+            if(path==3||path==4){
+                store16(owner+0x774,u16(count));store16(owner+0x776,u16(count));
+            }
+            if(path==1||path==2)put_float(at(owner+0x694),float(path));
+            store(pad+32,0x200);
+            at(bomb+2)[0]=3;
+            store(contact::free_head+12,bomb);store(contact::free_tail+12,bomb);store16(contact::free_count+6,1);
+            const bool fired=path!=2&&path!=3;
+            const unsigned pose=remote?(path==4?11:12):10;
+
+            {
+                auto fork=ram;
+                auto cpu=seeded_cpu();CallObservation probes{selector};
+                probes.sample=[](const CPUState& cpu){
+                    return u32(cpu.ram[fighter(1)+0x585-GC_RAM_BASE]);
+                };
+                const auto cut=mod.run_to_or_return(cpu,fork,scheduler::dispatch,{body_pass_end,close},&probes,1u<<20);
+                if(cut!=body_pass_end||cpu.lr!=0x80029490||probes.count>8||bits(fork,owner+0x5BC)!=0x200)
+                    fail("fresh B left the scoped actor pass or executed the close callback");
+                unsigned families=0,n=0;
+                for(unsigned j=0;j<probes.count;++j)if(probes.first_arguments[j]==owner){
+                    if(probes.samples[j]>7||n==2)fail("unexpected Bomber B selector group");
+                    families=(families<<4)|(probes.samples[j]+1);++n;
+                }
+                std::printf("b-context-select: %04X %u %u %u %02X %u %u %u %08X\n",
+                    model,unsigned(near_context),path,n,families,
+                    contact::at(fork,owner+0x580)[0],contact::at(fork,owner+0x581)[0],
+                    contact::half(fork,owner+0x774),bits(fork,owner+0x694));
+            }
+            {
+                auto fork=ram;
+                auto cpu=seeded_cpu();CallObservation hook{owner_hook};
+                hook.sample=[](const CPUState& cpu){
+                    return be32(cpu.ram+(fighter(1)+0x694-GC_RAM_BASE));
+                };
+                const auto cut=mod.run_to_or_return(cpu,fork,scheduler::dispatch,{factory,body_pass_end},&hook,1u<<20);
+                if(cut!=(fired?factory:body_pass_end)||hook.count!=1||hook.arguments[0]!=owner||
+                   contact::half(fork,owner+0x774)!=count-unsigned(fired)||
+                   (fired&&(cpu.lr!=site+4||cpu.gpr[3]!=owner||cpu.gpr[4]!=key||cpu.gpr[5]!=pose)))
+                    fail("loaded Bomber context selected an unexpected payment or placement");
+                std::printf("b-context-gate: %04X %u %u %u %08X %u %u %u %u\n",
+                    model,unsigned(near_context),path,count,hook.samples[0],unsigned(fired),
+                    contact::half(fork,owner+0x774),fired?key:0,fired?pose:0);
+            }
+            if(!fired)continue;
+            auto visit=seeded_cpu();
+            const auto start=mod.run_to_or_return(visit,ram,scheduler::dispatch,{initialize,0x80036E24,0x80264290},nullptr,1u<<20);
+            if(start!=initialize||visit.gpr[3]!=bomb||word(bomb_bucket)!=bomb||!byte(bomb)||byte(bomb+0x18))
+                fail("placement did not reach the actual initialized-bucket inlet");
+            std::array<u32,3> unset_origin{},unset_direction{};
+            const bool angle_control=!remote&&!near_context&&!path;
+            if(angle_control){
+                auto fork=ram;
+                auto zero=visit;zero.gqr[5]=0;
+                if(mod.run_to_or_return(zero,fork,initialize,{before_countdown_random},nullptr,65536)!=before_countdown_random||
+                   zero.lr!=0x800E096C)fail("zero GQR diagnostic left the initializer");
+                for(unsigned i=0;i<3;++i){
+                    unset_origin[i]=bits(fork,bomb+0x20+4*i);unset_direction[i]=bits(fork,bomb+0x38+4*i);
+                }
+            }
+            // Isolate the initializer with the exact allocated owner and
+            // pose bytes. Observe before its first RNG call and before any
+            // flight or world collision, not a resumed caller stack.
+            CPUState cpu=visit; // retain the inlet's quantization and FP state
+            const auto cut=mod.run_to_or_return(cpu,ram,initialize,{before_countdown_random},nullptr,65536);
+            const unsigned origin_slot=pose==12?4:8,velocity_slot=1;
+            if(cut!=before_countdown_random||cpu.lr!=0x800E096C||cpu.gpr[28]!=bomb||cpu.gpr[31]!=owner||
+               cpu.gqr[5]!=0x00070007||
+               byte(bomb+0x13)!=pose||byte(bomb+0x89)!=origin_slot||word(bomb+0x90)!=owner||
+               half(owner+0x774)!=count-1||half(bomb+0x152)!=(remote?600:180))
+                fail("Bomber origin did not precede the carrier's terminal and contact state");
+            float direction_norm=0,basis_norm=0,dot=0;
+            for(unsigned i=0;i<3;++i){
+                const auto row=slot(origin_slot)+16*i;
+                double evaluated=value(ram,row+12);
+                for(unsigned j=0;j<3;++j)evaluated+=double(value(ram,row+4*j))*value(ram,bomb+0x64+4*j);
+                if(std::abs(evaluated-value(ram,bomb+0x20+4*i))>.0001)
+                    fail("placed carrier did not use the live owner matrix and its declared local point");
+                const auto expected=value(ram,slot(velocity_slot)+16*i)*(pose==12?-1.f:1.f);
+                const auto direction=value(ram,bomb+0x38+4*i);
+                direction_norm+=direction*direction;basis_norm+=expected*expected;dot+=expected*direction;
+            }
+            if(std::abs(direction_norm-1.f)>.0001f||dot<=0||std::abs(dot*dot-basis_norm)>.0001f){
+                std::fprintf(stderr,"direction model=%04X pose=%u norm=%g basis=%g dot=%g vector=%g,%g,%g\n",model,pose,
+                    double(direction_norm),double(basis_norm),double(dot),double(value(ram,bomb+0x38)),
+                    double(value(ram,bomb+0x3C)),double(value(ram,bomb+0x40)));
+                fail("placed carrier direction did not follow the separate yaw-adjusted basis");
+            }
+            std::printf("b-context-origin: %04X %u %u %u %u %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X\n",
+                model,unsigned(near_context),path,origin_slot,velocity_slot,word(bomb+0x64),word(bomb+0x68),word(bomb+0x6C),
+                word(bomb+0x20),word(bomb+0x24),word(bomb+0x28),word(bomb+0x38),word(bomb+0x3C),word(bomb+0x40),word(bomb+0x44));
+            if(angle_control){
+                if(unset_origin!=std::array{word(bomb+0x20),word(bomb+0x24),word(bomb+0x28)}||
+                   unset_direction==std::array{word(bomb+0x38),word(bomb+0x3C),word(bomb+0x40)})
+                    fail("unset angle format control did not separate origin and direction");
+                std::printf("b-context-unset-gqr: %08X %08X %08X\n",unset_direction[0],unset_direction[1],unset_direction[2]);
             }
         }
     }
@@ -1374,10 +1508,21 @@ class Replay {
         else retail_world_moving_receiver::observe(mod,ram,opening);
     }
 public:
-    Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,Run mode,unsigned team_ally=0):
+    Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,Run mode,unsigned team_ally=0,bool near=false):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
-        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(mode==Run::remote_placement),ally(team_ally){
-        setup(assets,area);
+        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(mode==Run::remote_placement||mode==Run::remote_context),
+        ally(team_ally),near_context(near){
+        if(context_world(mode)){
+            // The original boot initializes the signed-angle format.
+            // Keep its registers, not its unrelated arena/console state.
+            auto scratch=original;
+            CPUState boot{};
+            const auto cut=mod.run_to_or_return(boot,scratch,0x8002A3E4,{0x8002A51C,0x80200318},nullptr,4096);
+            if((cut!=0x8002A51C&&cut!=0x80200318)||boot.gqr[5]!=0x00070007)
+                fail("Bomber context source GQR setup");
+            std::copy(std::begin(boot.gqr),std::end(boot.gqr),gqr.begin());
+        }
+        setup(assets,area,context_world(mode));
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
         if(moving_world(mode)){
@@ -1398,13 +1543,14 @@ public:
                 at(scene+0xD2)[0]=u8(visit>=2&&visit<2+delay?2:0);
                 const unsigned before=f(0,0x743)+2*f(1,0x743);
                 if(world&&visit==opens+1){
+                    if(context_world(mode)){world_b_context(opens);return;}
                     if(placement_world(mode))world_placement(delay,opens);
                     else if(mode==Run::bomb)world_bomb(delay);
                     else world_area(delay,mode);
                     break;
                 }
                 if(!world&&visit>=opens)pulse(delay,visit,visit>opens);
-                CPUState cpu{};CallObservation actors_called{present_body};
+                auto cpu=seeded_cpu();CallObservation actors_called{present_body};
                 const auto stop=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},&actors_called,1u<<20);
                 if(stop==0x80264290)
                     std::fprintf(stderr,"dual scene SDK assertion delay=%u visit=%u caller=%08X line=%u\n",
@@ -1472,12 +1618,15 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-funded-handoff"))mode=Run::funded_handoff;
     if(argc==4&&!std::strcmp(argv[3],"--world-time-b-placement"))mode=Run::time_placement;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-placement"))mode=Run::remote_placement;
+    if(argc==4&&!std::strcmp(argv[3],"--world-time-b-context"))mode=Run::time_context;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-context"))mode=Run::remote_context;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
+    const bool remote=mode==Run::remote_placement||mode==Run::remote_context;
     const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!placement_world(mode);
     std::array<Assets,2> assets{};
     const auto read=[](auto& field){
@@ -1486,9 +1635,9 @@ int main(int argc,char** argv){
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
         a.motion.resize(hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
-                        (mode==Run::remote_placement?remote_motion_sizes:motion_sizes)[i]);
+                        (remote?remote_motion_sizes:motion_sizes)[i]);
         a.view.resize(hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
-                       (mode==Run::remote_placement?remote_view_sizes:view_sizes)[i]);
+                       (remote?remote_view_sizes:view_sizes)[i]);
         read(a.spec);read(a.hit);read(a.motion);read(a.view);
     }
     AreaAssets common{};
@@ -1504,6 +1653,8 @@ int main(int argc,char** argv){
     const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
     if(mode==Run::team_pair){
         for(unsigned ally:{1u,2u})Replay(mod,original,assets,nullptr,mode,ally).observe(mode,&grids,nullptr);
+    }else if(context_world(mode)){
+        for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0)
         .observe(mode,(emperor||hover||moving)?&grids:nullptr,next.get());
 }

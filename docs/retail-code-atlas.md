@@ -1814,6 +1814,9 @@ The [loaded B placement follow-up](bomber-b-placement-checkpoint.md)
 joins the first fresh B and capacity refusals for both normal Bombers
 through the original coordinator, without substituting a supplied
 processed input.
+The [context and origin follow-up](bomber-b-context-checkpoint.md)
+isolates the signed-angle initializer from flight and tests the paid
+owner hook at two separations.
 
 Compile [`retail_type41_bucket_fixture.cpp`](../tests/host/retail_type41_bucket_fixture.cpp)
 with the [phase fixture](#shared-action-gate) flags:

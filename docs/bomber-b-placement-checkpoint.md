@@ -53,6 +53,11 @@ implements the two observed refusal schedules. Keep the scoped
 authored close-B moves rather than substituting placement for their
 context or claiming an exact carrier from a visual proxy.
 
+The [context and origin follow-up](bomber-b-context-checkpoint.md) tests
+open normal B at two separations and isolates the initializer with
+the original signed-angle register. This earlier receipt is not a
+substitute for that direction check.
+
 ## Reproduce
 
 Build [`retail_dual_scene_entry_fixture.cpp`](../tests/host/retail_dual_scene_entry_fixture.cpp)

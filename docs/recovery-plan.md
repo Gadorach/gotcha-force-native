@@ -247,9 +247,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   uses one shape allocation for both contact roles. It distinguishes
   no-carrier and no-shape refunds and requires explicit permission for
   incoming shots. Existing paid-release and close-B defaults are unchanged.
-- **Next:** qualify the normal Bomber attack-context split and launch
-  origin before binding placement to an extracted package. Keep that
-  binding separate from terminal areas, alternate poses and remote input.
+- **Landed:** the [normal Bomber B context and origin](bomber-b-context-checkpoint.md)
+  compares near and far loaded starts, confirms the close row is disabled
+  in both installed normal configs, and observes the cooldown and stock
+  guards. The point uses owner matrix slot 4 or 8; direction uses slot 1
+  with a signed boot-initialized yaw.
+- **Next:** prove how those SDK pose slots map to portable package
+  bindings, then qualify a scoped placement release without borrowing
+  an authored close-B or terminal area. Keep remote input separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
