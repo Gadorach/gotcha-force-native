@@ -58,6 +58,8 @@ as did the headless area, Remote X and legacy controls. Python:
 No extracted package uses the new row. Retail keys **19/20** remain
 unbound until the exact normal receiver and loaded release/terminal
 geometry can be matched. Do not use a broad-only proxy to bridge that gap.
+The [normal receiver binding comparison](remote-receiver-binding-checkpoint.md)
+identifies the sampled slots and measures the remaining release gap.
 
 ## Reproduce
 

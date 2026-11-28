@@ -337,10 +337,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   the broad midpoint separate from the terminal root. Native direct
   shots query frozen receiving geometry; owned-area hits use current
   publication. This does not bind original outgoing damage.
-- **Next:** qualify the exact receiver descriptor policy and current
-  native release/receiving poses against the loaded area witnesses.
-  Keep pose identity, overlap and HP independent; leave keys 19/20
-  unbound until there is a scoped match rather than a broader proxy.
+- **Landed:** the [Remote receiver binding check](remote-receiver-binding-checkpoint.md)
+  joins the exact normal rigs, separates Tau's special root from bone
+  zero, and records relation refusal independently of publication.
+  Installed Remote picks the right bones but has different live
+  launch points and axes.
+- **Next:** isolate release heading and sampling phase on the actual
+  paid marker, then match current receiver poses and terminal overlap
+  separately. Leave keys 19/20 unbound while those differences remain.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

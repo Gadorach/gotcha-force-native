@@ -6,6 +6,7 @@
 #include "retail_remote_area_pair.hpp"
 #include "retail_remote_area_geometry.hpp"
 #include "retail_bomber_flight.hpp"
+#include "retail_loaded_rig_binding.hpp"
 #include "retail_world_body_exit.hpp"
 #include "retail_world_match_end.hpp"
 #include "retail_world_team_pair.hpp"
@@ -45,14 +46,15 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool b_flight_world(Run mode){return mode==Run::time_b_flight||mode==Run::remote_b_flight;}
+constexpr bool area_geometry_world(Run mode){return mode==Run::remote_area_geometry||mode==Run::remote_area_receivers;}
 constexpr bool remote_team_world(Run mode){
     return mode==Run::remote_area_policy||mode==Run::remote_area_cascade||
-        mode==Run::remote_area_narrow||mode==Run::remote_area_geometry;
+        mode==Run::remote_area_narrow||area_geometry_world(mode);
 }
 constexpr bool remote_world(Run mode){
     return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||
@@ -445,59 +447,13 @@ class Replay {
         }
     }
     void source_b_pose_binding(unsigned model,unsigned path,unsigned origin_slot,const CPUState& inlet){
-        constexpr u32 owner=fighter(1),bones=20,ctx=0x803BB4C0+3120;
+        constexpr u32 owner=fighter(1),bones=retail_loaded_rig_binding::bones;
         constexpr std::array<unsigned,3> focal{1,4,8};
-        struct Link {u32 joint,offset;unsigned preorder;};
-        std::array<Link,bones> bound{};
-        const auto runtime=[](u32 a){return a>=archive::payload&&a<=archive::arena+0x100000-0x84&&!(a&3);};
-        auto lookup=seeded_cpu();lookup.gpr[3]=owner;
-        mod.run(lookup,ram,0x80006F98);
-        if(lookup.gpr[3]!=ctx||word(owner+0x1DB4)!=ctx+0x608||byte(owner+0x1D90)!=bones||word(owner+0x720)||
-           byte(owner+0x59A))fail("Bomber pose bind needs the normal style-zero view of the paying actor");
-        const auto header=word(ctx+0x600),wrapper=word(ctx+0x604),outer=word(ctx+0x708);
-        const u32 expected_wrapper=basis+0x270000+0x58000-0x4400;
-        if(header!=0x81064020||wrapper!=expected_wrapper||word(header+20)!=wrapper+256||
-           outer<0x81066000||outer>=0x81066000+44*64||word(outer+20)){
-            std::fprintf(stderr,"Bomber view model=%04X header=%08X wrapper=%08X expected=%08X outer=%08X "
-                         "header-source=%08X outer-key=%08X\n",model,header,wrapper,expected_wrapper,outer,
-                         header?word(header+20):0,outer?word(outer+20):0);
-            fail("Bomber pose bind crossed the normal record-zero archive owner");
-        }
-        const auto prefix=word(wrapper),links=word(wrapper+4),order=word(wrapper+8);
-        if(prefix!=256||links<12||links>prefix-bones*4||order<12||order>prefix-bones)
-            fail("Bomber wrapper bone table extent");
-        const auto block=wrapper+prefix+32,extent=word(wrapper+prefix+4),symbol=word(header+16);
-        const auto source=[&](u32 a){return a>=block&&a-block<=extent&&extent-(a-block)>=4&&!(a&3);};
-        if(extent<64||extent>(256u<<10)||!source(symbol))fail("Bomber scene symbol extent");
-        const auto records=word(symbol);
-        if(!source(records)||!source(word(records)))fail("Bomber model record-zero extent");
-        const auto descriptor=word(word(records)),root=word(outer+12);
-        unsigned n=0;
-        const auto walk=[&](auto&& self,u32 desc,u32 joint,u32 sdk_parent,unsigned parent)->void{
-            if(!desc||!joint){
-                if(desc||joint)fail("paired Bomber descriptor and live JObj topology changed");
-                return;
-            }
-            if(n>=bones||!source(desc)||extent-(desc-block)<64||!runtime(joint)||word(joint+12)!=sdk_parent)
-                fail("Bomber descriptor/JObj walk extent or parent");
-            const unsigned ordinal=n++,slot=byte(wrapper+order+ordinal);
-            if(slot>=bones||bound[slot].joint||word(ctx+0x608+4*slot)!=joint)
-                fail("Bomber wrapper ordinal does not select the actual logical JObj");
-            const auto table=owner+0x1994+4*slot;
-            if(std::memcmp(at(table),at(wrapper+links+4*slot),3)||byte(table+2)!=parent||byte(table+3)!=slot)
-                fail("loaded Bomber actor did not retain the exact logical link row");
-            bound[slot]={joint,desc-block,ordinal};
-            self(self,word(desc+8),word(joint+16),joint,slot);
-            self(self,word(desc+12),word(joint+8),sdk_parent,parent);
-        };
-        walk(walk,descriptor,root,0,255);
-        if(n!=bones||bound[0].joint!=root)fail("Bomber pose bind did not cover the normal record-zero body");
-        for(unsigned i=0;i<bones;++i){
-            const auto table=owner+0x1994+4*i;
-            const auto live=[&](unsigned k){return k==255?0:bound.at(k).joint;};
-            if(word(bound[i].joint+16)!=live(byte(table))||word(bound[i].joint+8)!=live(byte(table+1)))
-                fail("Bomber logical links do not point to the live normal hierarchy");
-        }
+        const auto rig=retail_loaded_rig_binding::observe(mod,ram,seeded_cpu(),owner,1);
+        const auto outer=rig.outer;
+        const auto& bound=rig.slots;
+        if(outer>=0x81066000+44*64||word(owner+0x720)||byte(owner+0x59A))
+            fail("Bomber pose bind needs the normal style-zero view of the paying actor");
         for(bool tag:{false,true}){
             auto fork=ram;
             if(tag)for(unsigned slot:focal)
@@ -517,7 +473,7 @@ class Replay {
             }
         }
         std::printf("b-pose-map: %04X %u %u %u %08X %u %u %u\n",model,unsigned(near_context),path,
-                    origin_slot,descriptor-block,bones,bones,unsigned(focal.size()));
+                     origin_slot,rig.root_offset,bones,bones,unsigned(focal.size()));
         for(unsigned slot:focal){
             const auto table=owner+0x1994+4*slot;
             const auto bind=bound[slot];
@@ -1043,7 +999,7 @@ class Replay {
         for(unsigned n=1;n<=6;++n){
             const bool later=sibling&&n==6,fresh=n==1||later;
             store(pad+32,fresh?0x200:0);
-            if(mode==Run::remote_area_geometry&&fresh)
+            if(area_geometry_world(mode)&&fresh)
                 retail_remote_area_geometry::launch(mod,ram,seeded_cpu(),owner,later?child:bomb,n);
             CallObservation placement{factory};
             step(placement);
@@ -1053,7 +1009,7 @@ class Replay {
                 fail("Remote area team changed the natural paid placement prelude");
             for(unsigned i=0;i<3;++i)if(half(fighter(i)+0x1C6)!=health[i]||half(fighter(i)+0x20C))
                 fail("Remote team area had an unrelated parent hit before X");
-            if(mode==Run::remote_area_geometry){
+            if(area_geometry_world(mode)){
                 retail_remote_area_geometry::parent(ram,bomb,n,1);
                 if(later)retail_remote_area_geometry::parent(ram,child,n,2);
             }
@@ -1111,8 +1067,8 @@ class Replay {
                 auto inlet=seeded_cpu();
                 if(pair.empty()||mod.run_to_or_return(inlet,pair,scheduler::dispatch,{contact::pair_pass,0x80264290},nullptr,1u<<20)!=contact::pair_pass)
                     fail("Remote area hit did not come from the source pair pass");
-                if(mode==Run::remote_area_geometry&&(n==2||n==3))
-                    retail_remote_area_geometry::probe(mod,pair,inlet,n,area_shape,child_shape);
+                if(area_geometry_world(mode)&&(n==2||n==3))
+                    retail_remote_area_geometry::probe(mod,pair,inlet,n,area_shape,child_shape,mode==Run::remote_area_receivers);
                 bool struck_sibling=false;
                 for(unsigned j=0;j<hits.count;++j){
                     const auto body=hits.first_arguments[j],loss=hits.second_arguments[j];
@@ -1145,7 +1101,7 @@ class Replay {
                             fail("Remote key-20 HP writer used a different collision row or owner");
                 }
                 if(struck_sibling){
-                    if(mode==Run::remote_area_geometry)retail_remote_area_geometry::parent(ram,child,6+n,2);
+                    if(area_geometry_world(mode))retail_remote_area_geometry::parent(ram,child,6+n,2);
                     if(mode!=Run::remote_area_policy)probe_remote_area_cascade(n,receivers,free_views,mode);
                     return;
                 }
@@ -1296,8 +1252,8 @@ class Replay {
                     if(n<7||n>22||mod.run_to_or_return(inlet,pair,scheduler::dispatch,{contact::pair_pass,0x80264290},
                                                         nullptr,1u<<20)!=contact::pair_pass)
                         fail("Remote narrow proof did not reach its scheduled ordinary pair inlet");
-                    if(mode==Run::remote_area_geometry&&arm==0&&(n==8||n==19))
-                        retail_remote_area_geometry::probe(mod,pair,inlet,n,n==8?next_shape:bomb_shape);
+                    if(area_geometry_world(mode)&&arm==0&&(n==8||n==19))
+                        retail_remote_area_geometry::probe(mod,pair,inlet,n,n==8?next_shape:bomb_shape,0,mode==Run::remote_area_receivers);
                     retail_remote_area_pair::probe(mod,std::move(pair),inlet,next_shape,bomb_shape,arm,n);
                 }
                 if(n==19&&bound){
@@ -2468,6 +2424,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-cascade"))mode=Run::remote_area_cascade;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-narrow"))mode=Run::remote_area_narrow;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-geometry"))mode=Run::remote_area_geometry;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-receivers"))mode=Run::remote_area_receivers;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

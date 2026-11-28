@@ -61,6 +61,9 @@ does not yet carry the original descriptor flags, special root binding
 or strict capsule tangency. The native B proxy still uses constant
 speed. The [loaded flight follow-up](bomber-flight-checkpoint.md)
 checks the stop and early bob separately for Time and Remote.
+The [receiver binding follow-up](remote-receiver-binding-checkpoint.md)
+joins normal joint identities but finds different installed Remote
+launch points and directions on the authored clocks.
 
 The same receipt reproduced across O0/O1/O2 recomp modules and
 an ASan/UBSan fixture. The prior narrow replay reproduced byte-for-byte.

@@ -369,6 +369,83 @@ void installed_time_package(const char* root,const char* art){
     render.shutdown();
     std::puts("Installed Time Bomber B: held and empty-stock controls, authored expiry without area, and no-shape return PASS");
 }
+
+void installed_area_receivers(const char* root,const char* art){
+    constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
+    constexpr std::array<unsigned,3> models{0x000A,0x0107,0x0807};
+    const auto catalog=pc::scan_borg_packages(root);
+    std::array<pc::BorgBattlePackageFiles,3> packages;
+    std::array<BorgBattleVisualAssets,3> visuals;
+    std::string error;
+    for(unsigned i=0;i<ids.size();++i){
+        const auto* item=catalog.find(ids[i]);
+        check(item&&item->manifest.model=="visual/body.hsd","normal record-zero model asset");
+        if(!pc::load_borg_battle_package(root,catalog,ids[i],"normal",&packages[i],&error))check(false,error.c_str());
+        visuals[i]=packages[i].visuals();
+        const auto& p=*packages[i].definition;
+        check(p.record_zero_body&&p.body_mounts.empty()&&p.area_receivers.empty()&&
+              p.movement==BorgBattleMovement::Grounded&&p.rig_prefix=="visual/body.prefix"&&p.pose_profile=="visual/body.pose",
+              "no root, receiver layout or mixed assembly was installed by the observation");
+    }
+    for(unsigned i=0;i<ids.size();++i){
+        const auto material=packages[i].definition->body_immutable_highlight?HsdStaticMaterialPolicy::ImmutableHighlight:
+                                                                               HsdStaticMaterialPolicy::Legacy;
+        CharacterModelScene scene;
+        if(!scene.load_record_zero(visuals[i].model,visuals[i].prefix,visuals[i].pose,&error,material))check(false,error.c_str());
+        const auto& rig=scene.rig();
+        check(rig.binding.bones.size()==20&&rig.binding.preorder_slots.size()==20,"normal logical binding extent");
+        CharacterPoseRig rejected;
+        check(!character_pose_rig_load(visuals[(i+1)%3].pose,rig.binding,&rejected,&error),
+              "an unrelated 20-slot pose is not an equivalent receiver basis");
+        std::printf("package-receiver-rig: %04X %08X %zu\n",models[i],rig.binding.root_offset,rig.binding.bones.size());
+        for(unsigned j=0;j<rig.binding.bones.size();++j){
+            const auto& order=rig.binding.preorder_slots;
+            const auto ordinal=std::find(order.begin(),order.end(),j)-order.begin();
+            const auto& bone=rig.binding.bones[j];
+            std::printf("package-receiver-joint: %04X %u %u %08X %u %u %u\n",models[i],j,unsigned(ordinal),
+                        bone.joint_offset,unsigned(bone.child),unsigned(bone.next),unsigned(bone.parent));
+        }
+    }
+    // Separate sampling comparison: same declared roots and pad edges,
+    // but the installed native locomotion/move clocks remain untouched.
+    const auto& remote=*packages[1].definition;
+    check(remote.stocks.size()==1&&remote.stocks[0].capacity==8&&remote.moves.size()==1&&
+          remote.moves[0].id=="set-bomb"&&remote.moves[0].static_pose&&remote.projectiles.size()==1&&
+          remote.projectiles[0].placement_launch&&remote.projectiles[0].placement_launch_even&&
+          !remote.projectiles[0].placement_terminal_area,"ordinary installed B without any area binding");
+    Files files;headless::Render back;RenderEngine render(back);
+    NativeBattleMvpView view;NativeBattleMvp world;
+    BattleMvpConfig c;
+    c.declared_actors=3;c.teams_declared=true;c.teams={0,1,1};
+    c.spawn={BattlePoint{150,300},BattlePoint{450,300},BattlePoint{360,190}};
+    for(unsigned i=0;i<3;++i)c.packages[i]=packages[i].definition;
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(3),visuals,&error)||
+       !world.start(c)||!view.update(world,&error))check(false,error.c_str());
+    PoseProvider provider(view);
+    constexpr auto b=BorgBattleInputs::b;
+    const std::array<GamePadState,3> pads{};
+    for(unsigned n=1;n<=7;++n){
+        std::array<BorgBattleInputs,3> input{};
+        if(n==1||n==6)input[1]={b,b,0};
+        const auto old=provider.accepted;
+        if(!world.step_roster(pads,input,false,nullptr,{},nullptr,nullptr,&provider)||!view.update(world,&error))
+            check(false,error.c_str());
+        if(n==2||n==7){
+            const unsigned expecting=n==2?7:6,slot=n==2?4:8;
+            check(provider.accepted==old+1&&world.package_action(1).stocks[0].current==s16(expecting)&&
+                  world.shots_spawned()==(n==2?1u:2u)&&world.hits()==0,"two actual installed marker queries, no contact");
+            const auto event=std::find_if(world.package_events().begin(),world.package_events().end(),[](const auto& e){
+                return e.kind==Event::PlacementPoseLaunch&&e.actor==1;
+            });
+            check(event!=world.package_events().end()&&event->value==((slot<<8)|1),"correct signed-parity marker");
+            std::printf("package-receiver-launch: %u %u %u %u",n,expecting,slot,1u);
+            for(const auto& triple:{provider.sample.point,provider.sample.direction})
+                for(f32 value:triple)std::printf(" %08X",std::bit_cast<u32>(value));
+            std::putchar('\n');
+        }else check(provider.accepted==old,"no off-marker B release");
+    }
+    render.shutdown();
+}
 }
 
 int main(int argc,char** argv){
@@ -376,5 +453,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed"){installed(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-time-package"){installed_time_package(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-remote-package"){installed_remote_package(argv[2],argv[3]);return 0;}
-    check(argc==1,"expected --installed, --installed-time-package, or --installed-remote-package with BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--installed-area-receivers"){installed_area_receivers(argv[2],argv[3]);return 0;}
+    check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }
