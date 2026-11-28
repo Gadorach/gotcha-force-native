@@ -237,7 +237,9 @@ seat's model and textures in a recording view without retiring that actor
 from gameplay. Ordinary shared-texture views do not opt in.
 The [separate gameplay retirement trial](gameplay-seat-retirement-checkpoint.md)
 requires that presentation receipt and leaves a frozen vacancy. Neither
-receipt activates a reserve.
+receipt activates a reserve. The [pending reserve trial](pending-reserve-checkpoint.md)
+uses both to bind a new generation, but still refuses input and receiving
+queries. It is not a desktop gameplay option.
 In a preset, `damage-indices=7,7:0,0,0:0,0,1` stores the same selection
 for both direct and browser launches. Supply one source, not both.
 Explicit rosters do not combine with the mirrored `--demo-roster-battle`,

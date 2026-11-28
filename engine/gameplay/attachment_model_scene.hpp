@@ -39,6 +39,7 @@ private:
     std::shared_ptr<const Storage> storage_;
 };
 class AttachmentModelScene {
+    friend class NativeBattleMvpBorg;
 public:
     bool load(ByteView bank,u16 record,std::string* error){
         published_mode_=empty_static_=false;published_world_={};origins_.clear();visible_.clear();

@@ -475,6 +475,21 @@ public:
         for(auto& pair:animated_parts_)pair.second.scene.upload_textures_shared(render,base);
         for(auto& pair:static_parts_)pair.second.upload_textures_shared(render,base);
     }
+    // Admission helper for one pending normal reserve. Static hierarchy
+    // parts, animated/material parts and effect owners need their own
+    // declared lease and are not treated as ordinary rigid records.
+    bool upload_pending_reserve_textures(RenderEngine& render,RenderOwnedTextureLease& lease){
+        if(!ready_||!package_profile_||!reserve_body_profile(*package_profile_)||
+           !package_profile_->body_mounts.empty()||!package_profile_->movement_fx.empty()||package_profile_->walk_pulse||
+           package_profile_->trailing_chain||!animated_parts_.empty()||!static_parts_.empty()||
+           !package_profile_->part_materials.empty()||!package_profile_->static_part_hierarchies.empty())return false;
+        std::vector<MenuScene*> scenes{&scene_.scene_};
+        for(auto& [record,part]:part_records_){
+            (void)record;
+            scenes.push_back(&part.scene_);
+        }
+        return MenuScene::upload_texture_group_owned(render,lease,scenes);
+    }
     unsigned draw(RenderEngine& render,const Camera& camera,unsigned* parts_issued=nullptr,unsigned* body_issued=nullptr){
         if(!ready_||!presentation_ready_||(source_pose_active_&&source_frame_scope_.expired()))return 0;
         const auto count=scene_.draw(render,camera);

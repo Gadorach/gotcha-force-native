@@ -212,11 +212,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   a complete presentation receipt. Both native seats can retire while
   survivor state and the KO debit remain. Live work, foreign views and
   partial texture return are refused; the reserve is still detached.
-- **Next:** bind one declared successor to the vacant seat using the
-  matching retirement receipts. Prove its new generation and fresh
-  action/stock state before readiness. Keep input and receiving publication
-  separate, preserve survivor state, and refuse unsupported parts, effects
-  or resource bindings rather than falling back.
+- **Landed:** the [pending reserve trial](pending-reserve-checkpoint.md) binds
+  exact normal Time Bomber using both retirement receipts. It advances
+  only the vacant seat's generation and installs fresh HP, stock and
+  rigid-part resources without debiting Force. The survivor is preserved;
+  failed upload leaves a vacancy, and neither readiness gate opens.
+- **Next:** qualify readiness as separate publications on that bound
+  generation. Require fresh input rather than inheriting a held pad;
+  compare the first legal input with the first receiving-query admission.
+  Keep the round frozen unless the requested capabilities are present,
+  and do not treat original visit counts as a native startup timer.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

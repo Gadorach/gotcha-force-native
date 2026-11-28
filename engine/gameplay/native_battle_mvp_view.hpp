@@ -564,7 +564,7 @@ public:
     }
     bool source_seed(const NativeBattleMvp& world,NativeBorgAnimationSeed* out)const{return source_seed(0,world,out);}
     bool source_seed(unsigned actor,const NativeBattleMvp& world,NativeBorgAnimationSeed* out)const{
-        if(!ready_||actor>=world.actor_count()||!world.ready()||!out||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_)||
+        if(!ready_||actor>=world.actor_count()||actor==retired_body_seat_||!world.ready()||!out||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_)||
            !borgs_[model_slot(world,actor)].animation_seed(world.actors()[actor],world.tick(),out))return false;
         out->stage_hash=stage_bank_.hash();out->floor_hash=floor_hash_;out->world_scope=rendered_scope_;return true;
     }
@@ -574,7 +574,8 @@ public:
     }
     bool package_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                         const BorgBattleSocket& spec,const CharacterLocalPose* source_local,BattleMvpVec* out)const{
-        return ready_&&owner<borgs_.size()&&borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out);
+        return ready_&&owner<borgs_.size()&&owner!=retired_body_seat_&&
+            borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out);
     }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
     bool update_source(const NativeBattleMvp& world,const NativeBorgSourcePose& source,std::string* error){
@@ -614,7 +615,9 @@ public:
         return ready_&&!world.config().packages[0]&&rendered_tick_==world.tick()&&world.owns_motion_scope(rendered_scope_)&&
             borgs_[0].observe_source_world_matrices(world,out);
     }
-    bool actor_bounds(unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{return actor<borgs_.size()&&borgs_[actor].bounds(low,high);}
+    bool actor_bounds(unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{
+        return actor<borgs_.size()&&actor!=retired_body_seat_&&borgs_[actor].bounds(low,high);
+    }
     static Camera camera_for_actors(const BattleMvpActor& player,const BattleMvpActor& target,s32 width,s32 height){
         Camera camera;const auto line=native_borg_direction({player.position[0],player.position[2]},{target.position[0],target.position[2]});
         camera.eye[0]=player.position[0]-line.x*650+line.z*220;camera.eye[1]=player.position[1]+340;camera.eye[2]=player.position[2]-line.z*650-line.x*220;
@@ -715,7 +718,7 @@ public:
         // A restart can publish another pose for the same tick. Check the
         // world scope as well as the tick before using any rendered geometry.
         if(ready_&&rendered_tick_==world.tick()&&world.owns_motion_scope(rendered_scope_)){
-            for(unsigned i=0;i<world.actor_count();++i)if(world.actors()[i].health){
+            for(unsigned i=0;i<world.actor_count();++i)if(world.actor_participating(i)){
                 RosterBodyBounds bounds{};
                 if(!package_body_bounds(world,i,&bounds.low,&bounds.high))continue;
                 bool valid=true;
@@ -796,7 +799,7 @@ public:
         camera.viewport_width=width;camera.viewport_height=height;
         if(provisional_walk_view_&&!viewer_camera&&!fit_walk_camera(camera,error))return 0;
         if(!viewer_camera&&world.package_battle()&&world.actor_count()==2){
-            for(unsigned i=0;i<world.actor_count();++i)if(world.actors()[i].health){
+            for(unsigned i=0;i<world.actor_count();++i)if(world.actor_participating(i)){
                 BattleMvpVec bottom{},top{};
                 const auto& body=borgs_[model_slot(world,i)].scene_;
                 if(body.bounds(&bottom,&top)&&!camera_dolly_to_fit_bounds(camera,bottom,top,true)){
@@ -825,7 +828,7 @@ public:
             }else if(roster_view){
                 bool near=false;
                 for(unsigned i=0;i<locals;++i)
-                    near|=world.actors()[i].health&&stage_view_fade_near(spec,world.actors()[i].position);
+                    near|=world.actor_participating(i)&&stage_view_fade_near(spec,world.actors()[i].position);
                 fade.update_gate(spec,near,world.tick());
             }else fade.update(spec,world.actors()[viewer].position,world.tick());
             replace_default|=spec.normal==2;
@@ -845,7 +848,7 @@ public:
                 else draws+=(obstacle.profile.normal==2?stage_[1]:obstacle.normal).draw(render,camera);
             }
             for(unsigned i=0;i<world.actor_count();++i)
-                if(world.actors()[i].health)actor_draws+=borgs_[model_slot(world,i)].draw(render,camera,&package_part_draws_[i],&package_body_draws_[i]);
+                if(world.actor_participating(i))actor_draws+=borgs_[model_slot(world,i)].draw(render,camera,&package_part_draws_[i],&package_body_draws_[i]);
             if(!render.end_model_pass()){if(error)*error="native MVP model pass failed";return 0;}
         }
         draws+=actor_draws;
@@ -853,7 +856,7 @@ public:
         for(unsigned i=0;i<world.actor_count();++i){
             const auto& profile=world.config().packages[i];
             const auto& body=borgs_[model_slot(world,i)].scene_;
-            if(world.actors()[i].health&&profile&&!profile->zero_reflections.empty()&&!body.error().empty()){
+            if(world.actor_participating(i)&&profile&&!profile->zero_reflections.empty()&&!body.error().empty()){
                 if(error)*error=body.error();
                 return 0;
             }
@@ -1031,7 +1034,7 @@ public:
             draws+=render.draw(Primitive::Triangles,first,u32(geometry_.size()))?1:0;
             render.state().texture=0;geometry_.clear();
         }
-        if(!roster_view)for(unsigned i=0;i<2;++i){const f32 x=i?f32(width)-310:24;ScreenDraw::textured_quad(geometry_,x,24,x+286,42,0,0,0,1,1,{35,35,45,230});ScreenDraw::textured_quad(geometry_,x,24,x+286*f32(world.actors()[i].health)/world.maximum_health(i),42,0,0,0,1,1,i?Tint{100,170,255,255}:Tint{255,100,70,255});}
+        if(!roster_view)for(unsigned i=0;i<2;++i){const f32 x=i?f32(width)-310:24;ScreenDraw::textured_quad(geometry_,x,24,x+286,42,0,0,0,1,1,{35,35,45,230});ScreenDraw::textured_quad(geometry_,x,24,x+286*f32(world.actor_participating(i)?world.actors()[i].health:0u)/world.maximum_health(i),42,0,0,0,1,1,i?Tint{100,170,255,255}:Tint{255,100,70,255});}
         const auto practice=practice_readout(world);
         if(practice&&width>=200&&height>=190){
             const auto meter=practice->meter;
@@ -1158,7 +1161,8 @@ public:
         }
         if(battle_mvp_result_refused(round_result)){
             status+=round_result==BattleMvpResult::ContinuationRequired?
-                "\nREPLACEMENT REQUIRED - NOT SUPPORTED":"\nBOTH FORCES EXHAUSTED - RESULT NOT SUPPORTED";
+                (world.pending_reserve()?"\nRESERVE BOUND - NOT READY":"\nREPLACEMENT REQUIRED - NOT SUPPORTED"):
+                "\nBOTH FORCES EXHAUSTED - RESULT NOT SUPPORTED";
             status+="\nQ RESTART";
         }else if(round_result!=BattleMvpResult::Fighting){
             if(world.config().round_rule==BattleMvpRoundRule::ForceExhaustion)status+="\nFORCE EXHAUSTED";
@@ -1184,6 +1188,8 @@ public:
             // A 20-cell bar per actor. The maximum comes from that actor's own
             // profile health, so the bar cannot imply a shared scale.
             const auto health_bars=[&](unsigned actor){
+                if(world.pending_reserve()&&world.pending_reserve()->seat==actor)
+                    return "P"+std::to_string(actor+1)+" [ENTRY PENDING]";
                 const auto& a=world.actors()[actor];
                 const unsigned maximum=world.maximum_health(actor);
                 constexpr unsigned cells=20;
@@ -1560,7 +1566,9 @@ private:
     bool retired_body_world_matches(const NativeBattleMvp& world)const{
         return retired_body_seat_==255||(world.actor_count()==2&&world.result()==BattleMvpResult::ContinuationRequired&&
             world.tick()==retired_body_tick_&&world.owns_motion_scope(retired_body_round_)&&
-            !world.actors()[retired_body_seat_].health);
+            (!world.actors()[retired_body_seat_].health||
+             (world.pending_reserve()&&world.pending_reserve()->seat==retired_body_seat_&&
+              world.pending_reserve()->tick==retired_body_tick_)));
     }
     bool clear_stage(std::string* error){
         if(owned_body_mode_)return refuse_owned_view_rebind(error);

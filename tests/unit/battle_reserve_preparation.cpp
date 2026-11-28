@@ -170,12 +170,14 @@ public:
 class AuditRender final:public IRenderBackend {
 public:
     std::set<u32> textures,draw_textures,returned;
-    unsigned releases=0;
+    unsigned releases=0,uploads=0,refuse_upload=0;
     u32 refuse_release=0;
     bool initialize(const RenderConfig&,IWindowBackend*,std::string*)override{return true;}
     void shutdown()override{textures.clear();}
     RenderCapabilities capabilities()const override{return {4096,false,false,"reserve audit"};}
-    bool upload_texture(u32 handle,const TextureDesc&)override{textures.insert(handle);return true;}
+    bool upload_texture(u32 handle,const TextureDesc&)override{
+        textures.insert(handle);return ++uploads!=refuse_upload;
+    }
     bool release_texture(u32 handle)override{
         ++releases;
         if(handle==refuse_release||!textures.erase(handle))return false;
@@ -264,8 +266,11 @@ void release_audit(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
         unsigned(gameplay->deferred_work),presented->retained_shared_body_textures);
 }
 
+enum class PendingCase {None,Bind,UploadRefused};
+
 void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePackageFiles& bomber,const char* art,
-                   unsigned retired,bool fail_backend=false,bool gameplay_release=false){
+                   unsigned retired,bool fail_backend=false,bool gameplay_release=false,
+                   PendingCase pending_case=PendingCase::None){
     const auto c=config(tau.definition,tau.definition,180);
     AuditFiles files;AuditRender backend;RenderEngine render(backend);
     NativeBattleMvpView view;
@@ -305,6 +310,9 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
         check(!prep.retire_gameplay(world,view,render,&error)&&error.find("presentation retirement")!=std::string::npos&&
               !world.retired_gameplay_seat()&&world.config().packages[retired]==tau.definition,
               "body preparation and positive Force cannot substitute for a presentation receipt");
+    if(pending_case!=PendingCase::None)
+        check(!prep.bind_pending_reserve(world,view,render)&&world.actor_generation(retired)==1,
+              "prepared assets cannot bind over an incumbent");
     {
         auto loan=old.lock();
         check(loan&&!prep.retire_presentation(world,view,render)&&backend.releases==0,
@@ -387,18 +395,77 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
         draw();
         check(view.package_body_draws(other)>0&&view.package_body_draws(retired)==0&&used(other_ids)&&!used(old_ids),
               "gameplay detachment preserves survivor draw with both seat orientations");
-        std::printf("gameplay-release: %u %u %u %u %u %u %u %u continuation-required\n",retired,world.tick(),
-            receipt->spent_windows_closed,receipt->history_edges_invalidated,receipt->journal_edges_removed,
-            unsigned(debit.after),archived->damage_taken,world.actor_count());
+        if(pending_case==PendingCase::None){
+            std::printf("gameplay-release: %u %u %u %u %u %u %u %u continuation-required\n",retired,world.tick(),
+                receipt->spent_windows_closed,receipt->history_edges_invalidated,receipt->journal_edges_removed,
+                unsigned(debit.after),archived->damage_taken,world.actor_count());
+        }else{
+            const auto prior_textures=backend.textures;
+            check(!prep.bind_pending_reserve(world,*foreign,render)&&world.actor_generation(retired)==1,
+                  "matching view is required even after both retirements");
+            render.begin_frame({});
+            check(!prep.bind_pending_reserve(world,view,render)&&backend.textures==prior_textures&&
+                  !world.pending_reserve()&&render.end_frame(),"an open frame cannot publish a pending body");
+            if(pending_case==PendingCase::UploadRefused){
+                backend.refuse_upload=backend.uploads+2;
+                check(!prep.bind_pending_reserve(world,view,render,&error)&&
+                      error.find("texture group")!=std::string::npos&&!prep.pending_binding(world,view,render)&&
+                      !world.pending_reserve()&&world.actor_generation(retired)==1&&
+                      !world.config().packages[retired]&&backend.textures==prior_textures&&
+                      prep.retired_gameplay(world)&&prep.retired_presentation_textures(world,view,render)==10&&
+                      !prep.bind_pending_reserve(world,view,render),
+                      "a partial upload returns the attempted handles without installing or retrying a generation");
+                draw();
+                check(view.package_body_draws(other)>0&&view.source_binding(retired).expired(),"failed delivery keeps the survivor view");
+            }else{
+                if(!prep.bind_pending_reserve(world,view,render,&error))check(false,error.c_str());
+                const auto bound=prep.pending_binding(world,view,render);
+                const auto& entry=world.actors()[retired];
+                const auto& action=world.package_action(retired);
+                check(bound&&bound->entry.generation==2&&bound->entry.seat==retired&&bound->entry.tick==145&&
+                      bound->rigid_parts==2&&bound->textures>0&&world.actor_generation(other)==1&&
+                      world.config().packages[retired]==bomber.definition&&world.actor_count()==2&&
+                      world.maximum_health(retired)==220&&entry.health==220&&entry.team==retired&&
+                      !entry.damage_taken&&!entry.damage_credited&&!entry.hit_history_index&&!entry.package_damage_serial&&
+                      action.move==BorgBattleActionState::none&&!action.armed&&!action.frame&&
+                      action.stocks[0]==WeaponStockState{10,10,0,0}&&action.stocks[1]==WeaponStockState{3,3,0,0},
+                      "new binding uses a fresh incarnation, HP, stock and rigid-part pose");
+                check(!prep.body_prepared(world)&&!prep.retired_gameplay(world)&&!prep.retired_presentation_textures(world,view,render)&&
+                      !prep.bind_pending_reserve(world,view,render)&&world.owns_motion_scope(frozen)&&
+                      *world.ko_force_remaining()==before&&archived->damage_taken==60&&debit.after==90&&
+                      world.team_tally()==tally&&survivor_snapshot()==owner&&
+                      world.actors()[other].hit_history==history,
+                      "binding is one-shot and does not spend Force or alter the survivor and retired accounting");
+                BattleMvpVec low{},high{};
+                check(!world.actor_participating(retired)&&world.actor_participating(other)&&
+                      world.target_of(other)==255&&world.aim_target_of(other)==255&&
+                      world.target_of(retired)==255&&!view.actor_bounds(retired,&low,&high),
+                      "fresh HP and bound parts do not admit a receiving target");
+                check(!world.step_roster(pads,inputs,false,&view)&&world.tick()==145&&
+                      world.result()==BattleMvpResult::ContinuationRequired&&view.update(world,&error),
+                      "held input and restart edge still cannot sample the pending generation");
+                draw();
+                check(view.package_body_draws(other)>0&&used(other_ids)&&!used(old_ids)&&
+                      view.package_body_draws(retired)==0&&view.package_part_draws(retired)==0&&
+                      !view.source_binding(retired).expired()&&survivor.lock()==view.source_binding(other).lock()&&
+                      backend.textures.size()==prior_textures.size()+bound->textures&&
+                      std::all_of(backend.draw_textures.begin(),backend.draw_textures.end(),
+                                  [&](u32 handle){return prior_textures.contains(handle);}),
+                      "owned successor resources are retained but undisplayed; survivor keeps its own draws");
+                std::printf("pending-reserve: %u 145 2 220 10 3 220 90 %u 2 0 0 continuation-required\n",
+                            retired,bound->textures);
+            }
+        }
     }else if(!fail_backend)
         std::printf("owned-release: %u %u 10 10 1 0 continuation-required\n",retired,world.tick());
     check(world.start(c,&view)&&!view.update(world,&error)&&!prep.retired_presentation_textures(world,view,render)&&
-          !prep.retired_gameplay(world)&&!world.retired_gameplay_seat(),
+          !prep.retired_gameplay(world)&&!world.retired_gameplay_seat()&&!prep.pending_binding(world,view,render)&&
+          !world.pending_reserve()&&world.actor_generation(retired)==1,
           "a new round cannot use the partially retired view or its proof");
     render.shutdown();
 }
 
-void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false){
+void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false,bool pending=false){
     const auto catalogue=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles tau,bomber;
     std::string error;
@@ -407,6 +474,14 @@ void installed(const char* root,const char* art=nullptr,bool owned=false,bool ga
     check(ok,error.c_str());
     check(tau.definition->health==60&&tau.definition->ko_force_cost==90&&bomber.definition->health==220,
           "actual normal Tau/Time Bomber package scope");
+    if(art&&pending){
+        check(bomber.definition->ko_force_cost==220&&bomber.definition->stocks.size()==2,
+              "generate the opt-in Time Bomber reserve package first");
+        owned_release(tau,bomber,art,0,false,true,PendingCase::Bind);
+        owned_release(tau,bomber,art,1,false,true,PendingCase::Bind);
+        owned_release(tau,bomber,art,1,false,true,PendingCase::UploadRefused);
+        return;
+    }
     if(art&&owned){
         owned_release(tau,bomber,art,0,false,gameplay);
         owned_release(tau,bomber,art,1,false,gameplay);
@@ -448,7 +523,8 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--release-audit"){installed(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--owned-release"){installed(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--gameplay-release"){installed(argv[2],argv[3],true,true);return 0;}
-    check(argc==1,"accepted options: --installed BORGS_ROOT or --release-audit/--owned-release/--gameplay-release BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--pending-reserve"){installed(argv[2],argv[3],true,true,true);return 0;}
+    check(argc==1,"accepted options: --installed BORGS_ROOT or --release-audit/--owned-release/--gameplay-release/--pending-reserve BORGS_ROOT ART_ROOT");
     refuse_and_freeze();
     retained_work(0);retained_work(1);retained_work(0,true);
 }

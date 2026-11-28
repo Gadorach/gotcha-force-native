@@ -77,6 +77,7 @@ struct CharacterModelRenderState {
 };
 struct CharacterTextureScroll {u8 bone=0,axis=0;f32 offset=0;};
 class CharacterModelScene {
+    friend class NativeBattleMvpBorg;
 public:
     enum class Inspection { Strict, ProvisionalWalk };
     bool load(ByteView archive,ByteView prefix,ByteView profile,std::string* error,

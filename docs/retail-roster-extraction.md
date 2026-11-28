@@ -1268,6 +1268,14 @@ and loaded KO receipt. This declaration has no effect unless a
 standalone session explicitly supplies both team pools; no attack or
 round rule changes. See [the opt-in Battle Test](ko-force-accounting-checkpoint.md).
 
+#### Normal Time Bomber reserve entry
+
+`--time-bomber-reserve-test` requires `--ko-force-cost-test`. It adds only
+the verified KO cost and dormant **10 / 3** entry stocks to the exact
+normal Time Bomber (`0106/0`) melee package. Neither stock has a bound
+release, so this does not port the bombs or refill schedule. See the
+[pending reserve trial](pending-reserve-checkpoint.md).
+
 #### Machine Red projectile speed ramp test
 
 Add `--projectile-speed-ramp-test` to a fresh `--basic-shot-test`

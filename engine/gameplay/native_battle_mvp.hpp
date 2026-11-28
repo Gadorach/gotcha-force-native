@@ -257,6 +257,11 @@ struct BattleMvpRetiredSeat {
     u32 tick=0;
     unsigned damage_taken=0,damage_credited=0,hits_taken=0,hits_dealt=0;
 };
+// A bound package incarnation that the stopped world cannot yet sample.
+struct BattleMvpPendingReserve {
+    u8 seat=255;
+    u32 generation=0,tick=0;
+};
 struct BattleMvpConfig {
     static constexpr u8 max_impact_shape_slots=32;
     f32 arena_half=1800,actor_radius=42,actor_height=100,move_speed=5,jump_speed=13,gravity=.55f,step_height=45;
@@ -632,19 +637,14 @@ public:
             f32 clearance=0;
             if(!native_borg_partition_portion(terrain,p,{},config.actor_radius,&clearance)||clearance<1)return false;
             if(!std::isfinite(config.spawn_query_y[i])||std::abs(config.spawn_query_y[i])>20000)return false;
-            auto& actor=next.actors_[i];actor.model=package?
-                (config.packages[i]->movement==BorgBattleMovement::NormalGRed?0x0615:0):
-                config.solo()?config.solo_model:i?0x000a:0x0615;
-            actor.damage_model=package&&config.packages[i]->damage_model_declared?
-                config.packages[i]->damage_model:actor.model;
-            if(package){
-                actor.damage_kind=config.packages[i]->damage_kind;
-                actor.damage_attack_key=config.packages[i]->damage_attack_key;
-                actor.damage_target_mask=config.packages[i]->damage_target_mask;
-                actor.damage_immunity=config.packages[i]->damage_immunity;
+            auto& actor=next.actors_[i];
+            if(package)seed_package_actor(actor,*config.packages[i]);
+            else{
+                actor.model=config.solo()?config.solo_model:i?0x000a:0x0615;
+                actor.damage_model=actor.model;actor.health=config.health;
             }
             actor.team=config.teams_declared?config.teams[i]:u8(i%2);
-            actor.position={p.x,0,p.z};actor.health=package?config.packages[i]->health:config.health;
+            actor.position={p.x,0,p.z};next.actor_generations_[i]=1;
             if(!floor(terrain,p.x,p.z,config.spawn_query_y[i],&actor.position[1]))return false;
             const auto& cruise=package?config.packages[i]->cruise:config.provisional_cruise;
             if(cruise){
@@ -2267,12 +2267,17 @@ public:
             actor_target(actor):u8(255);
     }
     u8 aim_target_of(unsigned actor)const{
-        return actor<actor_count()&&actors_[actor].health?package_aim_target(actor):u8(255);
+        return actor_participating(actor)?package_aim_target(actor):u8(255);
     }
     const auto& team_force()const{return team_force_;}const auto& team_tally()const{return team_tally_;}
     const auto& ko_force_remaining()const{return ko_force_remaining_;}
     const auto& ko_force_debits()const{return ko_force_debits_;} // indexed by the defeated seat
     const auto& retired_gameplay_seat()const{return retired_gameplay_seat_;}
+    const auto& pending_reserve()const{return pending_reserve_;}
+    u32 actor_generation(unsigned slot)const{return slot<actor_count()?actor_generations_[slot]:0;}
+    bool actor_participating(unsigned slot)const{
+        return slot<actor_count()&&actors_[slot].health&&(!pending_reserve_||pending_reserve_->seat!=slot);
+    }
     const auto& force_counter10a()const{return force_counter10a_;}
     u8 last_attacker()const{return last_attacker_;}u8 last_receiver()const{return last_receiver_;}
     const auto& impact_records()const{return impact_records_;}
@@ -2295,7 +2300,8 @@ public:
     std::span<const BorgBattleEvent> package_events()const{return {package_events_.data(),package_event_count_};}
     const BorgBattleActionState& package_action(unsigned slot)const{return package_actions_.at(slot);}
     unsigned maximum_health(unsigned slot)const{
-        if(retired_gameplay_seat_&&slot==retired_gameplay_seat_->seat)return retired_gameplay_seat_->maximum_health;
+        if(retired_gameplay_seat_&&slot==retired_gameplay_seat_->seat&&!config_.packages[slot])
+            return retired_gameplay_seat_->maximum_health;
         return config_.packages.at(slot)?config_.packages[slot]->health:config_.health;
     }
     bool package_battle()const{return bool(config_.packages[0])||retired_gameplay_seat_.has_value();}
@@ -2352,6 +2358,15 @@ public:
             receipt.grounded_==actors_[actor].grounded&&receipt.vertical_speed_==actors_[actor].vertical_speed;
     }
 private:
+    static void seed_package_actor(BattleMvpActor& actor,const BorgGameplayProfile& package){
+        actor.model=package.movement==BorgBattleMovement::NormalGRed?0x0615:0;
+        actor.damage_model=package.damage_model_declared?package.damage_model:actor.model;
+        actor.damage_kind=package.damage_kind;
+        actor.damage_attack_key=package.damage_attack_key;
+        actor.damage_target_mask=package.damage_target_mask;
+        actor.damage_immunity=package.damage_immunity;
+        actor.health=package.health;
+    }
     bool resolve_native_body_motion(unsigned owner,unsigned legacy_peer,BattlePoint delta,bool grounded,
                                     const IBattleMvpTerrain* terrain,NativeBorgContactResult* out)const{
         const auto& actor=actors_[owner];const auto& other=actors_[legacy_peer];
@@ -4172,9 +4187,11 @@ private:
     static void unit(f32& x,f32& z,bool always){const f32 length=std::sqrt(x*x+z*z);if(length>0&&(always||length>1)){x/=length;z/=length;}}
     static bool floor(const IBattleMvpTerrain* terrain,f32 x,f32 z,f32 current,f32* out){if(!terrain){*out=0;return true;}return terrain->height(x,z,current,out)&&std::isfinite(*out)&&std::abs(*out)<=20000;}
     u8 actor_target(unsigned owner)const{
+        if(pending_reserve_&&pending_reserve_->seat==owner)return 255;
         const auto& self=actors_[owner];u8 best=255;f32 best_squared=std::numeric_limits<f32>::max();
         for(unsigned i=0;i<target_count();++i){
-            if(i==owner||!actors_[i].health||actors_[i].team==self.team)continue;
+            if(i==owner||!actors_[i].health||actors_[i].team==self.team||
+               (pending_reserve_&&pending_reserve_->seat==i))continue;
             const f32 dx=actors_[i].position[0]-self.position[0],dz=actors_[i].position[2]-self.position[2];
             const f32 squared=dx*dx+dz*dz;
             if(squared<=best_squared){best_squared=squared;best=u8(i);}
@@ -4182,7 +4199,7 @@ private:
         return best;
     }
     bool aim_eligible(unsigned owner,u8 candidate)const{
-        return candidate<actor_count()&&actors_[candidate].health&&actors_[candidate].team!=actors_[owner].team;
+        return actor_participating(candidate)&&actors_[candidate].team!=actors_[owner].team;
     }
     u8 package_aim_target(unsigned owner)const{
         const unsigned locals=config_.roster_local_players;
@@ -4316,6 +4333,8 @@ private:
     std::array<std::optional<BattleMvpKoForceDebit>,kBattleMvpMaxActors> ko_force_debits_{};
     std::optional<BattleMvpRetiredSeat> retired_gameplay_seat_;
     std::shared_ptr<const u8> gameplay_retirement_scope_;
+    std::optional<BattleMvpPendingReserve> pending_reserve_;
+    std::array<u32,kBattleMvpMaxActors> actor_generations_{};
     std::array<BattleMvpImpact,16> impacts_{};std::array<GamePadState,kBattleMvpMaxActors> previous_{};unsigned impact_cursor_=0;u32 tick_=0,next_id_=0,shots_=0,hits_=0;
     std::array<BattleMvpImpactRecord,16> impact_records_{};
     std::array<ImpactPattern<BorgImpactTrail>,8> impact_trails_{};

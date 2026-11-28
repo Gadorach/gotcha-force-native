@@ -238,15 +238,32 @@ public:
         handles_.assign(scene_.textures.size(),0);unsigned n=0;for(unsigned i=0;i<scene_.textures.size();++i){const auto& t=scene_.textures[i];const u32 slot=scene_.source_texture_slots.empty()?i:scene_.source_texture_slots[i];const u32 id=slot>~u32(0)-base?0:base+slot;if(render.upload_texture_shared(id,{t.width,t.height,t.pixels().data(),t.wrap_s,t.wrap_t,t.linear})){handles_[i]=id;++n;}}return n;
     }
     bool upload_textures_owned(RenderEngine& render,RenderOwnedTextureLease& lease){
-        if(!loaded_||!handles_.empty()||scene_.textures.empty()||scene_.textures.size()>2000)return false;
+        const std::array<MenuScene*,1> scenes{this};
+        return upload_texture_group_owned(render,lease,scenes);
+    }
+    // A body and its bound rigid parts can share one exclusive lease
+    // without sharing numeric handles or weakening any scene's loader.
+    static bool upload_texture_group_owned(RenderEngine& render,RenderOwnedTextureLease& lease,
+                                            std::span<MenuScene* const> scenes){
+        if(scenes.empty()||scenes.size()>16)return false;
         std::vector<TextureDesc> images;
-        images.reserve(scene_.textures.size());
-        for(const auto& t:scene_.textures)
-            images.push_back({t.width,t.height,t.pixels().data(),t.wrap_s,t.wrap_t,t.linear});
-        std::vector<u32> handles(images.size());
+        std::vector<std::vector<u32>> handles;
+        for(unsigned i=0;i<scenes.size();++i){
+            const auto* member=scenes[i];
+            if(!member||!member->loaded_||!member->handles_.empty()||
+               std::find(scenes.begin(),scenes.begin()+i,member)!=scenes.begin()+i||
+               member->scene_.textures.size()>2000-images.size())return false;
+            handles.emplace_back(member->scene_.textures.size());
+            for(const auto& t:member->scene_.textures)
+                images.push_back({t.width,t.height,t.pixels().data(),t.wrap_s,t.wrap_t,t.linear});
+        }
         if(!render.upload_owned_textures(images,lease))return false;
-        for(unsigned i=0;i<handles.size();++i)handles[i]=render.owned_texture_handle(lease,i);
-        handles_=std::move(handles);return true;
+        unsigned offset=0;
+        for(unsigned i=0;i<scenes.size();++i){
+            for(auto& handle:handles[i])handle=render.owned_texture_handle(lease,offset++);
+            scenes[i]->handles_=std::move(handles[i]);
+        }
+        return true;
     }
     // Existing source-qualified menu roots only; does not select arbitrary mesh
     // fragments or change legacy full-room rendering. World roots enter C440;

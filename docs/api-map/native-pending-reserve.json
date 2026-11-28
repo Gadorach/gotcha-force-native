@@ -1,0 +1,72 @@
+{
+  "installed_controls": [
+    {
+      "bound_rigid_parts": 2,
+      "dormant_stock": [
+        10,
+        3
+      ],
+      "frozen_update": 145,
+      "future_ko_cost": 220,
+      "incoming": "gg4e08:0106/normal",
+      "incoming_body_drawn": false,
+      "incoming_hp": 220,
+      "incoming_owned_textures": 99,
+      "input_admitted": false,
+      "new_generation": 2,
+      "old_generation": 1,
+      "outgoing": "gg4e08:0807/normal",
+      "receiving_target_admitted": false,
+      "remaining_force": 90,
+      "retirement_receipts_consumed": true,
+      "seat": 0,
+      "survivor_draw_binding_unchanged": true,
+      "survivor_seat": 1,
+      "survivor_state_preserved": true,
+      "world_result": "continuation-required"
+    },
+    {
+      "bound_rigid_parts": 2,
+      "dormant_stock": [
+        10,
+        3
+      ],
+      "frozen_update": 145,
+      "future_ko_cost": 220,
+      "incoming": "gg4e08:0106/normal",
+      "incoming_body_drawn": false,
+      "incoming_hp": 220,
+      "incoming_owned_textures": 99,
+      "input_admitted": false,
+      "new_generation": 2,
+      "old_generation": 1,
+      "outgoing": "gg4e08:0807/normal",
+      "receiving_target_admitted": false,
+      "remaining_force": 90,
+      "retirement_receipts_consumed": true,
+      "seat": 1,
+      "survivor_draw_binding_unchanged": true,
+      "survivor_seat": 0,
+      "survivor_state_preserved": true,
+      "world_result": "continuation-required"
+    }
+  ],
+  "kind": "gf-native-pending-reserve",
+  "partial_upload": {
+    "attempted_handles_returned": true,
+    "seat_remained_vacant": true,
+    "upload_not_replayed": true
+  },
+  "prior_receipts": {
+    "docs/api-map/gg4e08-world-funded-handoff.json": "3c0fdde847ed1fd66784b0d28f45193b7723011f462d195707570a6655e5c521",
+    "docs/api-map/native-gameplay-seat-release.json": "54b7b69a704d0fa5fca8a093980dfd66100bed20e5e2ed707c07fa7c7535e6b4"
+  },
+  "refusals": [
+    "incumbent still bound",
+    "foreign view",
+    "open frame",
+    "partial upload"
+  ],
+  "revision": 1,
+  "scope": "Native two-seat grounded melee trial with recording renderer; no active reserve, input, collider or hardware claim."
+}

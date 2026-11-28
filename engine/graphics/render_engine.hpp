@@ -246,6 +246,10 @@ public:
         const auto* set=owned_texture_set(lease);
         return set&&set->drawable&&index<set->count?lease.base_+index:0;
     }
+    unsigned owned_texture_count(const RenderOwnedTextureLease& lease)const{
+        const auto* set=owned_texture_set(lease);
+        return set&&set->drawable?set->count:0;
+    }
     bool owned_texture_release_ready(const RenderOwnedTextureLease& lease)const{
         return texture_boundary()&&owned_texture_set(lease)!=nullptr;
     }

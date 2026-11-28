@@ -74,6 +74,7 @@ from tools.analyze import retail_projectile_contact_tail as projectile_contact_t
 from tools.analyze import retail_sasuke_air_point_policy as sasuke_air_point_policy
 from tools.analyze import retail_blue_striker_boost as blue_striker_boost
 from tools.analyze import retail_ko_force_cost as ko_force_cost
+from tools.analyze import retail_time_bomber_reserve as time_bomber_reserve
 from tools.analyze import retail_projectile_speed_ramp as projectile_speed_ramp
 from tools.analyze import retail_ninja_bomb_test as ninja_bomb
 
@@ -906,7 +907,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             contact_power_test=False,contact_ladders=None,contact_tiers=None,contact_tier_reset_test=False,
              contact_audio=None,contact_visuals=None,contact_indices=None,contact_floor=None,contact_pause=False,
                continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,
-                 sasuke_air_source=None,blue_striker_boost_source=None,ko_force_source=None):
+                 sasuke_air_source=None,blue_striker_boost_source=None,ko_force_source=None,time_bomber_reserve_source=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1553,6 +1554,9 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if ko_force_source is not None and row.model==ko_force_cost.MODEL:
         files["gameplay.txt"]=ko_force_cost.bind(row.model,member_index,member_digest,files.get("gameplay.txt",b""),
                                                  battle_receipt,ko_force_source)
+    if time_bomber_reserve_source is not None and row.model==time_bomber_reserve.MODEL:
+        files["gameplay.txt"]=time_bomber_reserve.bind(row.model,member_index,member_digest,files.get("gameplay.txt",b""),
+                                                       battle_receipt,time_bomber_reserve_source)
     files["source-index.json"] = json_line(summary)
     files["borg.manifest"] = manifest.encode("ascii")  # publish last
     return files, summary
@@ -1578,7 +1582,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
               contact_art_test=False,contact_index_test=False,contact_floor_test=False,contact_pause_test=False,
                projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,
                  projectile_contact_tail_test=False,sasuke_air_points_test=False,blue_striker_boost_test=False,
-                 ko_force_cost_test=False):
+                 ko_force_cost_test=False,time_bomber_reserve_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -1608,6 +1612,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--basic-melee-test requires --source-pace and --action-clips")
     if ko_force_cost_test and not basic_melee:
         raise ValueError("--ko-force-cost-test requires --basic-melee-test")
+    if time_bomber_reserve_test and not ko_force_cost_test:
+        raise ValueError("--time-bomber-reserve-test requires --ko-force-cost-test")
     if shot_audio_decoder is not None and not basic_shot:
         raise ValueError("--basic-shot-audio requires --basic-shot-test")
     if dragon_impact_audio and shot_audio_decoder is None:
@@ -1659,6 +1665,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     sasuke_air_source=sasuke_air_point_policy.qualify(dol) if sasuke_air_points_test else None
     blue_striker_boost_source=blue_striker_boost.qualify(dol) if blue_striker_boost_test else None
     ko_force_source=ko_force_cost.qualify(dol) if ko_force_cost_test else None
+    time_bomber_reserve_source=time_bomber_reserve.qualify(dol) if time_bomber_reserve_test else None
     ninja_bomb_source=ninja_bomb.qualify(dol) if ninja_bomb_test else None
     contact_roles = None
     if contact_scale_test:
@@ -1706,6 +1713,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             shared_index["blue_striker_boost_test"]={**blue_striker_boost_source,"borg":"gg4e08:0d00"}
         if ko_force_source is not None:
             shared_index["ko_force_cost_test"]={**ko_force_source,"borg":"gg4e08:0807"}
+        if time_bomber_reserve_source is not None:
+            shared_index["time_bomber_reserve_test"]={**time_bomber_reserve_source,"borg":"gg4e08:0106"}
         pcm=None
         if landing_decoder is not None:
             pcm=decode_lab_landing_pcm(landing_decoder,shared_files,shared_index)
@@ -1882,7 +1891,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                               ninja_bomb_source=ninja_bomb_source,contact_tail_source=contact_tail_source,
                                                sasuke_air_source=sasuke_air_source,
                                                 blue_striker_boost_source=blue_striker_boost_source,
-                                                ko_force_source=ko_force_source)
+                                                ko_force_source=ko_force_source,
+                                                time_bomber_reserve_source=time_bomber_reserve_source)
             if contact_tail_source is not None and row.model in contact_tail_source and (
                     "projectile_contact_tail_test" not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"type-0 contact-tail route did not enter its authored shot package: {row.id}")
@@ -2091,6 +2101,8 @@ def main():
                          help="add a normal-only authored close-B Battle Test to the qualified melee cohort")
     parser.add_argument("--ko-force-cost-test", action="store_true",
                          help="declare normal Tau's verified KO cost; requires --basic-melee-test")
+    parser.add_argument("--time-bomber-reserve-test", action="store_true",
+                         help="declare normal Time Bomber reserve operands; requires --ko-force-cost-test")
     parser.add_argument("--contact-scale-test", action="store_true",
                          help="use the authored paired settings-7/rank-0 damage snapshot in Battle Test packages")
     parser.add_argument("--contact-index-test", action="store_true",
@@ -2135,7 +2147,8 @@ def main():
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                 blue_striker_boost_test=args.blue_striker_boost_test,
-                                                ko_force_cost_test=args.ko_force_cost_test)
+                                                ko_force_cost_test=args.ko_force_cost_test,
+                                                time_bomber_reserve_test=args.time_bomber_reserve_test)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"retail roster extraction: {exc}\n")
     print(f"GG4E08: {normal} normal asset packages, {previews} preview declarations (not runtime-validated)")

@@ -27,9 +27,13 @@ struct BattleReservePresentationAudit {
 struct BattleReserveGameplayRelease {
     unsigned spent_windows_closed=0,history_edges_invalidated=0,journal_edges_removed=0;
 };
+struct BattleReservePendingBinding {
+    BattleMvpPendingReserve entry;
+    unsigned textures=0,rigid_parts=0;
+};
 
-// One explicit reserve for a two-seat Force trial. The successor is detached;
-// presentation and gameplay retirement do not activate the successor.
+// One explicit reserve for a two-seat Force trial. Both retirements can
+// authorize a pending binding, never input, contacts or a resumed tick.
 class BattleReservePreparation {
 public:
     BattleReservePreparation()=default;
@@ -278,6 +282,72 @@ public:
     std::optional<BattleReserveGameplayRelease> retired_gameplay(const NativeBattleMvp& world)const{
         return gameplay_return_current(world)?std::optional{gameplay_release_}:std::nullopt;
     }
+
+    bool bind_pending_reserve(NativeBattleMvp& world,NativeBattleMvpView& view,RenderEngine& render,
+                             std::string* error=nullptr){
+        if(!body_prepared(world)||!gameplay_return_current(world)||
+           !retired_presentation_textures(world,view,render)||world.pending_reserve_||upload_attempted_||
+           render.frame_in_progress()||render.model_pass_active()||!view.ready_||
+           view.rendered_tick_!=world.tick()||!world.owns_motion_scope(view.rendered_scope_)||
+           !render.owned_texture_count(view.owned_body_textures_[1-seat_]))
+            return fail(error,"matching retirements and a current closed view required");
+        if(!reserve_->ko_force_cost||!battle_ko_force_value_valid(*reserve_->ko_force_cost)||
+           world.actor_generations_[seat_]!=1)
+            return fail(error,"reserve needs its own KO cost and an unused successor generation");
+
+        // Revalidate the existing authored spawn before installing anything.
+        // Positive remaining Force is not a purchase of the next fighter.
+        const auto point=world.config_.spawn[seat_];
+        const auto& survivor=world.actors_[1-seat_];
+        const f32 dx=point.x-survivor.position[0],dz=point.z-survivor.position[2];
+        const f32 radius=world.config_.actor_radius;
+        f32 clearance=0;
+        BattleMvpActor pending;
+        if(dx*dx+dz*dz<=4*radius*radius||
+           !native_borg_partition_portion(&view,point,{},radius,&clearance)||clearance<1||
+           !NativeBattleMvp::floor(&view,point.x,point.z,world.config_.spawn_query_y[seat_],&pending.position[1]))
+            return fail(error,"declared reserve spawn is not clear of the retained world");
+        NativeBattleMvp::seed_package_actor(pending,*reserve_);
+        pending.team=team_;pending.position[0]=point.x;pending.position[2]=point.z;
+        pending.facing=native_borg_direction(point,{survivor.position[0],survivor.position[2]});
+        pending.aim_facing=pending.facing;
+        BorgBattleActionState action;action.reset(*reserve_);
+        if(!body_->update(pending,world.tick(),error,&view))return false;
+        upload_attempted_=true;
+        auto& lease=view.owned_body_textures_[seat_];
+        if(!body_->upload_pending_reserve_textures(render,lease))
+            return fail(error,"reserve texture group refused; the seat remains vacant");
+
+        // No failing work after this point. This installs a definition and
+        // a fresh pose, not an admitted receiver or a controllable actor.
+        view.borgs_[seat_]=std::move(*body_);
+        body_.reset();
+        world.actors_[seat_]=std::move(pending);
+        world.config_.packages[seat_]=reserve_;
+        world.package_actions_[seat_]=std::move(action);
+        world.pending_reserve_=BattleMvpPendingReserve{seat_,++world.actor_generations_[seat_],world.tick()};
+        world.gameplay_retirement_scope_.reset();
+        bound_=true;
+        if(error)error->clear();
+        return true;
+    }
+
+    std::optional<BattleReservePendingBinding> pending_binding(
+            const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
+        const auto& entry=world.pending_reserve();
+        if(!bound_||!entry||entry->seat!=seat_||entry->tick!=world.tick()||!world.owns_motion_scope(round_)||
+           world.result()!=BattleMvpResult::ContinuationRequired||world.config().packages[seat_]!=reserve_||
+           !view.retired_body_world_matches(world)||view.retired_body_seat_!=seat_||
+           !view.body_retirement_scope_||view.body_retirement_scope_!=presentation_retirement_scope_.lock()||
+           !render.owns_texture_release(presentation_release_))return std::nullopt;
+        const auto& bound=view.borgs_[seat_];
+        const unsigned textures=render.owned_texture_count(view.owned_body_textures_[seat_]);
+        if(!textures||bound.package_profile_!=reserve_||!bound.presentation_ready_)return std::nullopt;
+        const auto rigid=std::count_if(bound.active_parts_.begin(),bound.active_parts_.end(),
+                                       [](const auto& part){return part.record!=0;});
+        return BattleReservePendingBinding{*entry,textures,unsigned(rigid)};
+    }
+
     u8 seat()const{return seat_;}
     std::string_view reserve_id()const{return reserve_id_;}
 
@@ -311,7 +381,7 @@ private:
     std::weak_ptr<const u8> gameplay_retirement_scope_;
     std::string reserve_id_;
     u8 seat_=255,team_=0;
-    bool declared_=false;
+    bool declared_=false,upload_attempted_=false,bound_=false;
 };
 
 } // namespace gf

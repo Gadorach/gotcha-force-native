@@ -42,6 +42,10 @@ This is a two-seat, normal melee trial with a recording renderer. It does
 not qualify arbitrary actor/effect teardown, parts, audio, hardware,
 replacement admission or resumed input.
 
+The [pending reserve follow-up](pending-reserve-checkpoint.md) consumes the
+two retirement receipts and binds a new generation without opening either
+readiness gate.
+
 The installed gameplay receipt reproduced under sanitizers, as did the
 native accounting and portable duel-host tests. Both prior presentation
 receipts reproduced byte-for-byte, and the default desktop Force smoke
