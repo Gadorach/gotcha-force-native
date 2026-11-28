@@ -264,9 +264,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   gives one extracted normal package a paid B carrier with the verified
   point, direction and visual record. It keeps native locomotion, binds
   no terminal area, and does not replace the default or melee reserve.
-- **Next:** qualify a reusable placement cooldown and Remote's
-  post-debit choice from consecutive fresh placements. Keep Remote X,
-  terminal callbacks, and native/source pose parity separate.
+- **Landed:** the [consecutive Bomber B receipt](bomber-b-sequence-checkpoint.md)
+  joins the unit-rate cooldown, a fresh edge at reopening, both refund
+  schedules, and Remote's post-debit pose choice without resetting stock
+  or cooldown between presses.
+- **Next:** qualify an opt-in native fresh-input cooldown and post-debit
+  launch choice without altering paid release defaults. Separate the
+  gate from the authored release marker and stock return. Keep slowed
+  source visits, Remote X, terminal callbacks, and pose parity separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -33,6 +33,10 @@ is a melee-only reserve, while this one has a live carrier. The
 placement profile has no KO Force cost or reserve permission.
 Remote Bomber and campaign paths are unchanged.
 
+The later [consecutive-B receipt](bomber-b-sequence-checkpoint.md)
+qualifies the original unit-rate schedule and Remote's post-debit
+choice; it does not bind them into this package.
+
 Matched extractions of all **206** normal packages changed only
 Time Bomber's manifest, catalogue, gameplay and source index, plus the
 roster index. His visual and pose assets and all other packages were

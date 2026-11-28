@@ -69,6 +69,10 @@ The [pose-binding follow-up](bomber-pose-binding-checkpoint.md) maps
 these slots to exact installed bones without claiming that their native
 animation samples match this original visit.
 
+The [consecutive-B follow-up](bomber-b-sequence-checkpoint.md) observes
+the unit-rate cooldown opening and both Remote poses in joined visits,
+including a second press after each original refund schedule.
+
 All **11 controls**, including **7 initializer cases**, matched
 across O0/O1/O2. ASan/UBSan reproduced the receipt byte-for-byte.
 The previous loaded placement, dual-scene entry, and Time Bomber

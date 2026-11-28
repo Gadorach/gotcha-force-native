@@ -9,6 +9,7 @@
 #include "retail_world_allied_ko.hpp"
 #include <algorithm>
 #include <memory>
+#include <string_view>
 
 namespace {
 using namespace retail_fixture;
@@ -41,11 +42,16 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
-constexpr bool remote_world(Run mode){return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones;}
-constexpr bool placement_world(Run mode){return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode);}
+constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
+constexpr bool remote_world(Run mode){
+    return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||mode==Run::remote_b_sequence;
+}
+constexpr bool placement_world(Run mode){
+    return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode)||b_sequence_world(mode);
+}
 constexpr bool queued_world(Run mode){return mode==Run::world_ko||mode==Run::funded_handoff;}
 constexpr bool moving_world(Run mode){
     return mode==Run::moving_receiver||queued_world(mode)||mode==Run::match_end||
@@ -506,7 +512,7 @@ class Replay {
         const u32 owner=fighter(1),other=fighter(0),site=remote?0x801305E8:0x80130580;
         const unsigned model=remote?0x0107:0x0106,cap=remote?8:10,key=remote?3:2;
         const auto inlet=ram;
-        const auto slot=[owner](unsigned j){return owner+0x8D4+j*48;};
+        const auto slot=[](unsigned j){return owner+0x8D4+j*48;};
         const auto bits=[](std::vector<u8>& state,u32 a){return be32(contact::at(state,a));};
         const auto value=[&](std::vector<u8>& state,u32 a){return std::bit_cast<float>(bits(state,a));};
         const auto config=word(owner+0x4B0),contexts=word(owner+0x4EC);
@@ -622,6 +628,108 @@ class Replay {
                 std::printf("b-context-unset-gqr: %08X %08X %08X\n",unset_direction[0],unset_direction[1],unset_direction[2]);
             }
             if(bind_pose)source_b_pose_binding(model,path,origin_slot,visit);
+        }
+    }
+    void world_b_sequence(unsigned opening){
+        constexpr u32 owner=fighter(1),owner_hook=0x801304B8,close=0x80131598;
+        constexpr std::array<u32,2> carriers{bomb,child},shapes{bomb_shape,child_shape};
+        constexpr std::array<std::string_view,4> input{"11001101","100001","100001","100001"};
+        const unsigned cap=remote?8:10,model=remote?0x0107:0x0106,key=remote?3:2;
+        const u32 site=remote?0x801305E8:0x80130580,config=word(owner+0x4B0);
+        if(opening!=174||config!=(remote?0x80336060u:0x80335F48u)||byte(config+0xB8)!=1||byte(config+0xB9)!=255||
+           word(fighter(0)+0x20)!=0x43160000||word(owner+0x20)!=0x43E10000||
+           word(fighter(0)+0x28)!=word(owner+0x28)||gqr[5]!=0x00070007||
+           half(owner+0x774)!=cap||word(owner+0x694)||word(owner+0x5B4)||word(owner+0x5BC)||
+           half(contact::receiver_count)!=18||word(bomb_bucket))
+            fail("B sequence needs a fresh loaded far Bomber with unseeded stock and counter");
+        std::printf("b-sequence-open: %04X %u %08X %u %u %08X\n",model,opening,config,cap,
+                    half(contact::receiver_count),gqr[5]);
+        const auto saved=ram;
+        const auto offer=[&](const std::array<u32,2>& cells,unsigned pool){
+            const auto head=contact::free_head+4*pool,tail=contact::free_tail+4*pool,count=contact::free_count+2*pool;
+            if(word(head)||word(tail)||half(count)||byte(cells[0])||byte(cells[1]))
+                fail("cannot offer B sequence cells to a nonempty pool");
+            for(auto cell:cells)at(cell+2)[0]=u8(pool);
+            store(cells[0]+4,cells[1]);store(head,cells[0]);store(tail,cells[1]);store16(count,2);
+        };
+        for(unsigned path=0;path<input.size();++path){
+            ram=saved;
+            at(stage)[0]=at(stage+8)[0]=1;
+            if(path!=2)offer(carriers,3);
+            if(path!=3)offer(shapes,4);
+            bool prior_held=false;
+            for(unsigned i=0;i<input[path].size();++i){
+                const bool held=input[path][i]=='1',fresh=held&&!prior_held;
+                prior_held=held;
+                // Restore only availability after the refusal completed; do
+                // not edit a live carrier, stock, pad history, or the clock.
+                if(path==2&&i==1)offer(carriers,3);
+                if(path==3&&i==3)offer(shapes,4);
+                store(pad+32,held?0x200:0);
+                const unsigned before_stock=half(owner+0x774);
+                const u32 before_clock=word(owner+0x694),incoming_rate=word(owner+0x1DC8);
+                const std::array counters{word(scene+168),word(scene+172),word(scene+176)};
+                auto fork=ram;
+                auto inlet=seeded_cpu();
+                CallObservation hook{owner_hook};
+                hook.sample=[](const CPUState& cpu){
+                    return be32(cpu.ram+(fighter(1)+0x694-GC_RAM_BASE));
+                };
+                const auto boundary=mod.run_to_or_return(inlet,fork,scheduler::dispatch,{factory,body_pass_end,close,0x80264290},
+                                                         &hook,1u<<20);
+                const bool paid=boundary==factory;
+                const auto inlet_stock=contact::half(fork,owner+0x774);
+                if((!paid&&boundary!=body_pass_end)||hook.count!=1||hook.arguments[0]!=owner||
+                   be32(contact::at(fork,owner+0x5BC))!=(fresh?0x200u:0)||
+                   inlet_stock!=before_stock-unsigned(paid)||
+                   (paid&&(!fresh||inlet.lr!=site+4||inlet.gpr[3]!=owner||inlet.gpr[4]!=key)))
+                    fail("B sequence missed the ordinary actor hook, debit, or factory boundary");
+                auto cpu=seeded_cpu();
+                CallObservation calls{factory};
+                const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{close,0x80264290},&calls,1u<<20);
+                if(cut||calls.count!=unsigned(paid)||(paid&&(calls.caller!=site||calls.arguments[0]!=owner||
+                   calls.arguments[1]!=key||calls.arguments[2]!=inlet.gpr[5]))||
+                   word(scene+168)!=counters[0]+1||word(scene+172)!=counters[1]+1||word(scene+176)!=counters[2]+1||
+                   word(owner+0x5B4)!=(held?0x200u:0)||word(owner+0x5BC)!=(fresh?0x200u:0)||
+                   word(fighter(0)+0x5B4)||word(fighter(0)+0x5BC)||half(fighter(0)+0x774)!=10)
+                    fail("B sequence did not complete the joined actor and world passes");
+                const unsigned attacks=half(attack_count),receivers=half(contact::receiver_count);
+                if(attacks>shapes.size()||receivers!=18+attacks)fail("B sequence left the two-shape bound");
+                unsigned active=0,published=0,pose_mask=0,parent_mask=0;
+                for(auto cell:carriers)if(byte(cell)){
+                    const auto pose=byte(cell+0x13),visual=word(cell+0xE0);
+                    if(byte(cell+0x10)!=41||byte(cell+0x11)!=key||word(cell+0x8C)!=owner||
+                       word(cell+0x90)!=owner||half(cell+0x1C6)!=1||(remote?(pose!=11&&pose!=12):pose!=10)||
+                       visual<0x81066000||visual>=0x81066000+44*64||word(visual+20)!=(remote?5:3))
+                        fail("B sequence carrier lost type, pose, owner, record, or its own HP");
+                    ++active;
+                    pose_mask|=1u<<(pose-10);
+                }
+                for(auto cell:shapes)if(byte(cell)){
+                    const auto object=word(cell+0x20),bank=word(owner+0x3FC);
+                    const auto descriptor=word(cell+0x28);
+                    const unsigned parent_bit=object==carriers[0]?1:object==carriers[1]?2:0;
+                    if(!parent_bit||(parent_mask&parent_bit)||!byte(object)||
+                       word(cell+0x24)!=owner||descriptor!=bank+(remote?3440:3360)||(half(descriptor+2)&3)!=3)
+                        fail("B sequence shape left its original parent or owner bank");
+                    parent_mask|=parent_bit;
+                    unsigned out=0,in=0;
+                    for(unsigned j=0;j<attacks;++j)out+=word(attack_list+4*j)==cell;
+                    for(unsigned j=0;j<receivers;++j)in+=word(contact::receiver_registry+4*j)==cell;
+                    if(out!=1||in!=1)fail("B sequence shape was not shared exactly once in both lists");
+                    ++published;
+                }
+                if(published!=attacks||published>active)fail("B sequence publication did not match the carrier and shape counts");
+                for(unsigned seat=0;seat<2;++seat){
+                    const auto body=fighter(seat);
+                    if(half(body+0x1C6)!=hp[seat]||word(body+0x418)||word(body+0x41C)||half(body+0x20C))
+                        fail("B sequence changed body HP, credit, or contact history");
+                }
+                std::printf("b-sequence-visit: %04X %u %u %u %u %08X %08X %08X %08X %u %u %u %u %u %u %u %u %u %u\n",
+                            model,path,i+1,unsigned(held),unsigned(fresh),incoming_rate,before_clock,hook.samples[0],word(owner+0x694),
+                            before_stock,inlet_stock,half(owner+0x774),calls.count,paid?calls.arguments[2]:0,
+                            active,published,pose_mask,half(contact::free_count+6),half(contact::free_count+8));
+            }
         }
     }
     void world_bomb(unsigned delay){
@@ -1597,7 +1705,7 @@ public:
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
         ally(team_ally),near_context(near){
-        if(context_world(mode)){
+        if(context_world(mode)||b_sequence_world(mode)){
             // The original boot initializes the signed-angle format.
             // Keep its registers, not its unrelated arena/console state.
             auto scratch=original;
@@ -1607,7 +1715,7 @@ public:
                 fail("Bomber context source GQR setup");
             std::copy(std::begin(boot.gqr),std::end(boot.gqr),gqr.begin());
         }
-        setup(assets,area,context_world(mode));
+        setup(assets,area,context_world(mode)||b_sequence_world(mode));
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
         if(moving_world(mode)){
@@ -1628,6 +1736,7 @@ public:
                 at(scene+0xD2)[0]=u8(visit>=2&&visit<2+delay?2:0);
                 const unsigned before=f(0,0x743)+2*f(1,0x743);
                 if(world&&visit==opens+1){
+                    if(b_sequence_world(mode)){world_b_sequence(opens);return;}
                     if(context_world(mode)){world_b_context(opens,bone_world(mode));return;}
                     if(placement_world(mode))world_placement(delay,opens);
                     else if(mode==Run::bomb)world_bomb(delay);
@@ -1707,6 +1816,8 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-context"))mode=Run::remote_context;
     if(argc==4&&!std::strcmp(argv[3],"--world-time-b-bones"))mode=Run::time_bones;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-bones"))mode=Run::remote_bones;
+    if(argc==4&&!std::strcmp(argv[3],"--world-time-b-sequence"))mode=Run::time_b_sequence;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-sequence"))mode=Run::remote_b_sequence;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);
