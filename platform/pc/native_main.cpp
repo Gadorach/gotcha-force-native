@@ -2030,7 +2030,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused",
         "placement-cooldown-armed","placement-cooldown-refused","placement-command","placement-command-refused",
         "placement-area-requested","placement-area-allocated","placement-area-bound","placement-area-refused",
-        "placement-area-published","placement-area-closed","placement-area-retired"};
+        "placement-area-published","placement-area-closed","placement-area-retired","placement-area-hit"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2519,10 +2519,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 const char* reason=e.kind==BorgBattleEventKind::PullRefused||e.kind==BorgBattleEventKind::PullCancelled||
                     e.kind==BorgBattleEventKind::RewindStopped||e.kind==BorgBattleEventKind::RewindRefused?
                     borg_battle_pull_reason(e.value):nullptr;
-                gf::log_info(context,"borg-api","round=%u tick=%u actor=%u move=%s event=%s frame=%u object=%u recipient=%u value=%u%s%s",
-                    restarts,e.tick,unsigned(e.actor),e.move<moves.size()?moves[e.move].id.c_str():"-",
-                    kinds[unsigned(e.kind)],unsigned(e.frame),e.object,unsigned(e.recipient),unsigned(e.value),
-                    reason?" reason=":"",reason?reason:"");
+                const auto source=e.source_object?" source="+std::to_string(e.source_object):std::string{};
+                gf::log_info(context,"borg-api","round=%u tick=%u actor=%u move=%s event=%s frame=%u object=%u recipient=%u value=%u%s%s%s",
+                     restarts,e.tick,unsigned(e.actor),e.move<moves.size()?moves[e.move].id.c_str():"-",
+                     kinds[unsigned(e.kind)],unsigned(e.frame),e.object,unsigned(e.recipient),unsigned(e.value),
+                     reason?" reason=":"",reason?reason:"",source.c_str());
             }
         }
         if(explicit_roster&&options.trace_package_battle)for(unsigned i=0;i<config.roster_local_players;++i){

@@ -23,7 +23,7 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     PlacementPublished,PlacementHit,PlacementClosed,PlacementPoseLaunch,PlacementPoseRefused,
     PlacementCooldownArmed,PlacementCooldownRefused,PlacementCommand,PlacementCommandRefused,
     PlacementAreaRequested,PlacementAreaAllocated,PlacementAreaBound,PlacementAreaRefused,
-    PlacementAreaPublished,PlacementAreaClosed,PlacementAreaRetired};
+    PlacementAreaPublished,PlacementAreaClosed,PlacementAreaRetired,PlacementAreaHit};
 enum class BorgPlacementCommandRefusal:u16 {OwnerUnavailable=1,SimultaneousPress,StockFull,NoPublishedParent};
 enum class BorgPlacementAreaRefusal:u16 {NoCarrier=1,NoShape};
 enum class BorgBattlePullRefusal:u16 {AlreadyQueued=1,OwnerBusy,NoTravel,SupportUnavailable,TerrainOrBody,RoundEnded};
@@ -43,6 +43,7 @@ struct BorgBattleEvent {
     u32 tick=0,object=0;
     u8 actor=0,move=255,recipient=255;
     u16 frame=0,value=0;
+    u32 source_object=0; // optional second identity for object-to-object contact
 };
 struct BorgBattleInputs {
     // Button bits for gameplay B/X, independent of native pad assignments.

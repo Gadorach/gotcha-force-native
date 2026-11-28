@@ -237,12 +237,13 @@ struct BattleMvpProjectile {
     BattlePlacementPhase placement=BattlePlacementPhase::None;
     u16 placement_hp=0,placement_exit=0;
     u32 placement_closed_tick=0;
+    bool placement_area_zero_pending=false;
     // Terminal areas occupy a shared carrier cell but are not travelling shots
     // or receivers. The paid parent's identity outlives its storage slot.
     BattlePlacementAreaPhase placement_area=BattlePlacementAreaPhase::None;
     u32 placement_area_parent=0;
     BorgPlacementAreaClock placement_area_clock{};
-    u16 placement_area_tail_left=0;
+    u16 placement_area_tail_left=0,placement_area_owned_damage=0;
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
     bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
     bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
@@ -2229,6 +2230,7 @@ private:
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_detonation(i,terrain);
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_placement_command(i,package_input[i],package_interrupted[i]);
+        if(package)resolve_package_placement_area_zeroes();
         // Admit a complete set of placement shapes before either contact role
         // can query them. A failed Opening is still carrier custody only.
         if(package)for(auto& shot:projectiles_){
@@ -2538,7 +2540,12 @@ private:
         BattleMvpVec centre;u32 id=0,born=0;u8 owner=0,move=0,contacted=0;
         u16 remaining=0,height=0,damage=0,warmup=0;f32 radius=0,gain=0,cap=0;bool shared_shape=false;
     };
-    struct ImpactShapeSlot {u32 object=0,recycle_tick=0;bool queued=false;};
+    struct ImpactShapeSlot {
+        u32 object=0,recycle_tick=0;bool queued=false;
+        // Only terminal areas use this ledger. A new shape clears it;
+        // a reused receiver slot with a different ID is a new placement.
+        std::array<u32,max_projectiles> placement_hits{};
+    };
     bool sample_field_socket(unsigned owner,const BattleMvpActor& actor,const BorgBattleSocket& socket,
                              const IBorgBattleOrigins* origins,BattleMvpVec* centre)const{
         return origins&&origins->socket(owner,actor,tick_,actor.package_move,actor.package_frame,socket,centre)&&
@@ -2809,9 +2816,9 @@ private:
         shot.package_damage=powered_damage(shot,*first);
         record_package(BorgBattleEventKind::ShotPowered,shot.owner,shot.package_move,0,shot.id,shot.package_damage);
     }
-    void record_package(BorgBattleEventKind kind,unsigned actor,u8 move,u16 frame,u32 object,u16 value,u8 recipient=255){
+    void record_package(BorgBattleEventKind kind,unsigned actor,u8 move,u16 frame,u32 object,u16 value,u8 recipient=255,u32 source=0){
         if(package_event_count_<package_events_.size())
-            package_events_[package_event_count_++]={kind,tick_,object,u8(actor),move,recipient,frame,value};
+            package_events_[package_event_count_++]={kind,tick_,object,u8(actor),move,recipient,frame,value,source};
     }
     // Recovered 8002FD7C at the MVP hit boundary. The duel has distinct owners
     // and teams, so only declared immunity keys and the target mask can refuse.
@@ -3663,7 +3670,8 @@ private:
         }
     }
     enum class PackageRetirement:u16 {None,Actor,Floor,UnknownFloor,Expired,Outside,Remote,Guard,Stage,UnknownStage,
-                                      OwnerEnded,Proximity,UnlandedFuse,ShapeRefused,PlacementContact,PlacementDestroyed};
+                                       OwnerEnded,Proximity,UnlandedFuse,ShapeRefused,PlacementContact,PlacementDestroyed,
+                                       PlacementAreaDestroyed};
     bool package_smoke_blocks_aim(unsigned owner,u8 smoke_target)const{
         const auto& start=actors_[owner].position;const auto& end=actors_[smoke_target].position;
         const BattleMvpVec delta{end[0]-start[0],end[1]-start[1],end[2]-start[2]};
@@ -3842,8 +3850,9 @@ private:
             shot.placement=BattlePlacementPhase::None;
         }
     }
-    void request_package_placement_area(const BattleMvpProjectile& parent,const BorgPlacementTerminalArea& spec){
-        record_package(BorgBattleEventKind::PlacementAreaRequested,parent.owner,parent.package_move,0,parent.id,u16(spec.trigger));
+    void request_package_placement_area(const BattleMvpProjectile& parent,const BorgPlacementTerminalArea& spec,
+                                        BorgPlacementAreaTrigger cause){
+        record_package(BorgBattleEventKind::PlacementAreaRequested,parent.owner,parent.package_move,0,parent.id,u16(cause));
         const auto slot=std::find_if(projectiles_.begin(),projectiles_.end(),[](const auto& shot){return shot.slot_free();});
         if(slot==projectiles_.end()||next_id_==std::numeric_limits<u32>::max()){
             record_package(BorgBattleEventKind::PlacementAreaRefused,parent.owner,parent.package_move,0,parent.id,
@@ -3856,6 +3865,7 @@ private:
         area.position=area.previous=parent.position;area.born_tick=tick_;area.life=spec.queries;
         area.placement_area_clock=spec.clock;area.package_radius=spec.clock.radius(spec.clock.value);
         area.package_damage=spec.damage;area.placement_area_tail_left=spec.retire_delay;area.placement_area_parent=parent.id;
+        area.placement_area_owned_damage=spec.owned_placement_damage;
         ++shots_;
         record_package(BorgBattleEventKind::PlacementAreaAllocated,area.owner,area.package_move,0,area.id,0);
         // The parent is still published here; neither its carrier cell nor
@@ -3864,6 +3874,43 @@ private:
         area.placement_area=area.package_impact_shape?BattlePlacementAreaPhase::Bound:BattlePlacementAreaPhase::ShapeRefused;
         record_package(area.package_impact_shape?BorgBattleEventKind::PlacementAreaBound:BorgBattleEventKind::PlacementAreaRefused,
                        area.owner,area.package_move,0,area.id,area.package_impact_shape?0:u16(BorgPlacementAreaRefusal::NoShape));
+    }
+    static u16 debit_package_placement_hp(BattleMvpProjectile& receiver,u16 damage){
+        const u16 removed=std::min(receiver.placement_hp,damage);
+        receiver.placement_hp-=removed;
+        return removed;
+    }
+    void hit_owned_placements_from_area(const BattleMvpProjectile& area){
+        if(!area.placement_area_owned_damage)return;
+        const auto shape=std::find_if(impact_shapes_.begin(),impact_shapes_.end(),[&](const auto& slot){
+            return slot.object==area.id&&!slot.queued;
+        });
+        if(shape==impact_shapes_.end())return;
+        for(unsigned i=0;i<projectiles_.size();++i){
+            auto& target=projectiles_[i];
+            if(!target.placement_published()||!target.placement_hp||target.owner!=area.owner||
+               target.id==area.placement_area_parent||shape->placement_hits[i]==target.id||
+               !placement_entry(area.position,{},target.position,area.package_radius+target.package_radius))continue;
+            shape->placement_hits[i]=target.id;
+            const auto removed=debit_package_placement_hp(target,area.placement_area_owned_damage);
+            if(!target.placement_hp)target.placement_area_zero_pending=true;
+            record_package(BorgBattleEventKind::PlacementAreaHit,area.owner,area.package_move,0,target.id,
+                           removed,target.owner,area.id);
+        }
+    }
+    void resolve_package_placement_area_zeroes(){
+        // A fresh command gets its existing selection pass first. Remaining
+        // zero-HP placements close in creation order, independent of cell reuse.
+        std::array<BattleMvpProjectile*,max_projectiles> pending;
+        unsigned count=0;
+        for(auto& shot:projectiles_)if(shot.placement_published()&&shot.placement_area_zero_pending)pending[count++]=&shot;
+        if(!count)return;
+        std::sort(pending.begin(),pending.begin()+count,[](const auto* a,const auto* b){return a->id<b->id;});
+        for(unsigned i=0;i<count;++i){
+            auto& shot=*pending[i];
+            retire_package_shot(shot,actor_participating(shot.owner)?PackageRetirement::PlacementAreaDestroyed:
+                                                                    PackageRetirement::OwnerEnded);
+        }
     }
     void step_package_placement_areas(){
         using Phase=BattlePlacementAreaPhase;
@@ -3889,6 +3936,7 @@ private:
                 area.package_radius=area.placement_area_clock.advance();
                 step_package_expanding_area(area.position,area.owner,area.package_move,area.id,area.package_damage,
                                             area.package_radius,0,area.package_hit_recipients);
+                hit_owned_placements_from_area(area);
                 --area.life;
             }
         }
@@ -3956,12 +4004,18 @@ private:
             if(shot.placement!=BattlePlacementPhase::Opening&&!shot.placement_published())return;
             if(shot.placement_published()&&actor_participating(shot.owner)){
                 const auto& area=config_.packages[shot.owner]->projectiles[shot.package_projectile].placement_terminal_area;
-                if(area&&((reason==PackageRetirement::Expired&&area->trigger==BorgPlacementAreaTrigger::Expiry)||
-                          (reason==PackageRetirement::Remote&&area->trigger==BorgPlacementAreaTrigger::Command)))
-                    request_package_placement_area(shot,*area);
+                using Trigger=BorgPlacementAreaTrigger;
+                if(area){
+                    if(reason==PackageRetirement::Expired&&area->trigger==Trigger::Expiry)
+                        request_package_placement_area(shot,*area,Trigger::Expiry);
+                    else if(reason==PackageRetirement::Remote&&borg_placement_area_needs_command(area->trigger))
+                        request_package_placement_area(shot,*area,Trigger::Command);
+                    else if(reason==PackageRetirement::PlacementAreaDestroyed&&borg_placement_area_on_damage(area->trigger))
+                        request_package_placement_area(shot,*area,Trigger::AreaDestroyed);
+                }
             }
             if(std::exchange(shot.package_impact_shape,false))defer_package_impact_shape(shot.id,false);
-            shot.active=false;
+            shot.active=shot.placement_area_zero_pending=false;
             shot.placement_exit=u16(reason);shot.placement_closed_tick=tick_;
             shot.placement=BattlePlacementPhase::StockDue;
             record_package(BorgBattleEventKind::PlacementClosed,shot.owner,shot.package_move,0,shot.id,u16(reason));
@@ -4109,7 +4163,7 @@ private:
         }
         if(!parent)return refuse(BorgPlacementCommandRefusal::NoPublishedParent);
         // Monotonic object IDs preserve placement order across slot reuse.
-        // This has no child request; the existing closure owns stock and cell returns.
+        // Only a declared terminal area can request a child; closure owns stock and cell returns.
         record_package(BorgBattleEventKind::PlacementCommand,owner,no_move,0,parent->id,u16(remaining));
         retire_package_shot(*parent,PackageRetirement::Remote);
     }
@@ -4150,7 +4204,7 @@ private:
         f32 earliest=limit;
         const auto team=actors_[shot.owner].team;
         for(auto& candidate:projectiles_){
-            if(!candidate.placement_published()||actors_[candidate.owner].team==team||
+            if(!candidate.placement_published()||!candidate.placement_hp||actors_[candidate.owner].team==team||
                !actors_[candidate.owner].health)continue;
             // Beginning-of-pass pose of the same shape used for outgoing
             // contact. A shot does not get a second hit on its owning actor.
@@ -4161,8 +4215,7 @@ private:
         if(!receiver)return false;
         power_package_shot(shot,step,earliest,true);
         for(unsigned k=0;k<3;++k)shot.position[k]+=step[k]*earliest;
-        const u16 removed=std::min(receiver->placement_hp,shot.package_damage);
-        receiver->placement_hp-=removed;
+        const u16 removed=debit_package_placement_hp(*receiver,shot.package_damage);
         record_package(BorgBattleEventKind::PlacementHit,shot.owner,shot.package_move,0,receiver->id,removed);
         retire_package_shot(shot,PackageRetirement::PlacementContact);
         if(!receiver->placement_hp)retire_package_shot(*receiver,PackageRetirement::PlacementDestroyed);

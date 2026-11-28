@@ -32,6 +32,8 @@ const std::string expiry_area="placement-terminal-area=parent|expiry|108|76|200|
 const std::string command_area="placement-terminal-area=parent|command|108|76|200|2|11\n";
 const std::string scaled_area="placement-terminal-area-scaled=parent|command|310|0.01|0.1|1.25|16|11\n";
 const std::string area_tail="placement-terminal-area-tail=parent|33\n";
+const std::string area_owned_hit="placement-terminal-area-hit=parent|owned|4\n";
+const std::string combo_area="placement-terminal-area=parent|command-or-area-destroyed|108|76|200|2|11\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -159,6 +161,24 @@ void parser(){
     canary=*shape_clock;
     canary.projectiles[0].placement_terminal_area->retire_delay=121;
     check(!borg_gameplay_profile_valid(canary),"an in-memory tail cannot evade its visit budget");
+    const auto owned_hit=profile(paid+carrier+area_owned_hit+combo_area+command);
+    check(owned_hit->projectiles[0].placement_terminal_area->owned_placement_damage==4&&
+          owned_hit->projectiles[0].placement_terminal_area->trigger==BorgPlacementAreaTrigger::CommandOrAreaDestroyed,
+          "owned placement HP and command-or-zero trigger bind independently of row order");
+    for(const auto& bad:{paid+carrier+area_owned_hit,paid+carrier+combo_area+area_owned_hit,
+                        paid+carrier+combo_area+command,paid+carrier+combo_area+command+area_owned_hit+area_owned_hit,
+                        paid+carrier+expiry_area+changed(area_owned_hit,"|owned|","|allied|"),
+                        paid+carrier+expiry_area+changed(area_owned_hit,"|owned|","|opposing|"),
+                        paid+carrier+expiry_area+changed(area_owned_hit,"|4","|1001"),
+                        paid+carrier+changed(expiry_area,"|expiry|","|area-destroyed|")+area_owned_hit}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"unbound, ambiguous or unreachable area hit scope refused");
+    }
+    const auto with_separate_source=paid+carrier+expiry_area+area_owned_hit+
+        "projectile=other|orb|1|5|0|0|0|28|60|9|ignore-floor\nprojectile-placement=other|dual-role-v1|1\n"
+        "move=other|b|11|grounded|4|1:0\nrange=other|30\nrelease=other|1|stock|1|other\n"
+        "placement-terminal-area=other|area-destroyed|108|76|200|2|11\n";
+    check(profile(with_separate_source)->projectiles[1].placement_terminal_area->trigger==BorgPlacementAreaTrigger::AreaDestroyed,
+          "a receiver can opt in to the zero-HP trigger without a command when another area can hit it");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -343,13 +363,14 @@ constexpr BorgBattleInputs command_press{x,x,0},command_hold{0,x,0};
 struct GateOrigins final:IBorgBattleOrigins {
     struct Choice {unsigned owner;u8 bone;s16 yaw,paid;};
     u8 channel=0;
+    f32 offset_x=0;
     mutable std::vector<Choice> seen;
     bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
     bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
         check(q.world().placement_query_current(q)&&q.frame()==1,"each selected pose is queried only at the paid marker");
         const auto& spec=q.spec();
         seen.push_back({q.owner(),spec.point_bone,spec.yaw,q.world().package_action(q.owner()).stocks[channel].current});
-        *out={{300,150,0},{spec.yaw<0?-1.f:1.f,0,0}};
+        *out={{300+offset_x,150,0},{spec.yaw<0?-1.f:1.f,0,0}};
         return true;
     }
 };
@@ -701,6 +722,110 @@ void terminal_area_scaled_clock(){
           opponent.health==100&&world.shots_spawned()==4&&world.package_action(0).stocks[0].current==0,
           "visit 51 releases only the inert cell after a living opponent has entered its old radius");
 }
+
+void owned_area_hit_lethal(bool fresh_x,bool full_shapes){
+    const auto fragile=changed(carrier,"|7\n","|1\n");
+    auto config=setup(paid+fragile+launch+command+combo_area+area_owned_hit,paid+carrier+launch,800);
+    config.impact_shape_slots=3;
+    NativeBattleMvp world;
+    GateOrigins poses;
+    check(world.start(config),"start authored own-placement cascade");
+    gated_tick(world,poses,press);gated_tick(world,poses);
+    for(unsigned n=0;n<3;++n)gated_tick(world,poses);
+    gated_tick(world,poses,press);gated_tick(world,poses);
+    const auto& first=world.projectiles()[0];const auto& sibling=world.projectiles()[1];
+    const auto first_id=first.id,sibling_id=sibling.id;
+    gated_tick(world,poses,command_press,full_shapes?press:BorgBattleInputs{});
+    const auto& area=world.projectiles()[2];
+    check(area.placement_area==AreaPhase::Bound&&!event(world,Event::PlacementAreaHit),"bound area cannot yet damage its sibling");
+    gated_tick(world,poses);
+    const auto* hit=event(world,Event::PlacementAreaHit,sibling_id);
+    check(hit&&hit->value==1&&hit->recipient==0&&hit->source_object==area.id&&sibling.placement_area_zero_pending&&
+          sibling.placement_published()&&world.placement_shape(sibling_id)->hp==0&&
+          !event(world,Event::PlacementClosed,sibling_id)&&!event(world,Event::StockReturned,sibling_id)&&
+          event(world,Event::StockReturned,first_id)&&world.package_action(0).stocks[0].current==1&&
+          !world.hits()&&!world.actors()[0].damage_credited&&!world.actors()[0].damage_taken,
+          "lethal placement HP write keeps the shape and debt through the hit visit, never credits a body");
+    if(full_shapes){
+        const auto& other=world.projectiles()[3];
+        check(other.owner==1&&other.placement_published()&&other.placement_hp==7&&
+              std::hypot(area.position[0]-other.position[0],area.position[1]-other.position[1],
+                         area.position[2]-other.position[2])<=area.package_radius+other.package_radius&&
+              !event(world,Event::PlacementAreaHit,other.id),
+              "an overlapping foreign published placement is excluded");
+    }
+    gated_tick(world,poses,fresh_x?command_press:BorgBattleInputs{});
+    const auto* requested=event(world,Event::PlacementAreaRequested,sibling_id);
+    const auto* allocated=event(world,Event::PlacementAreaAllocated);
+    check(requested&&allocated&&requested->value==u16(fresh_x?BorgPlacementAreaTrigger::Command:BorgPlacementAreaTrigger::AreaDestroyed)&&
+          bool(event(world,Event::PlacementCommand,sibling_id))==fresh_x&&
+          ordered(world,{Event::PlacementAreaRequested,Event::PlacementAreaAllocated,Event::PlacementClosed})&&
+          event(world,Event::PlacementClosed,sibling_id)&&!event(world,Event::PlacementAreaHit,sibling_id)&&
+          sibling.placement==Phase::StockDue&&!sibling.placement_area_zero_pending&&!world.placement_shape(sibling_id)&&
+          world.package_action(0).stocks[0].current==1&&!event(world,Event::StockReturned,sibling_id),
+          "next visit picks one terminal cause, with fresh accepted X first");
+    const auto second_id=allocated->object;
+    const auto second=std::find_if(world.projectiles().begin(),world.projectiles().end(),
+                                   [&](const auto& obj){return obj.id==second_id;});
+    check(second!=world.projectiles().end()&&second->placement_area_parent==sibling_id&&second->owner==0&&
+          second->position==sibling.position&&
+          second->placement_area==(full_shapes?AreaPhase::ShapeRefused:AreaPhase::Bound),
+          "child has the sibling root and a separate carrier and shape outcome");
+    if(full_shapes)check(event(world,Event::PlacementAreaRefused,second_id),"full independent shape pool refuses the second child");
+    gated_tick(world,poses);
+    check(event(world,Event::StockReturned,sibling_id)&&sibling.placement==Phase::CellDue&&
+          world.package_action(0).stocks[0].current==2&&bool(event(world,Event::PlacementAreaPublished,second_id))==!full_shapes,
+          "stock returns next even if the second area cannot publish");
+    gated_tick(world,poses);
+    check(sibling.slot_free()&&event(world,Event::Retired,sibling_id)&&!event(world,Event::StockReturned,sibling_id)&&
+          (!full_shapes||(second->slot_free()&&event(world,Event::PlacementAreaRetired,second_id)))&&
+          !world.hits()&&!world.actors()[0].damage_credited,"carrier and failed child release without extra stock or body credit");
+}
+
+void owned_area_hit_once(bool enabled,bool beyond){
+    const auto config=setup(paid+carrier+launch+command+command_area+(enabled?area_owned_hit:""),probe,800);
+    NativeBattleMvp world;GateOrigins poses;
+    check(world.start(config),"open nonlethal owned-hit controls");
+    gated_tick(world,poses,press);gated_tick(world,poses);
+    for(unsigned n=0;n<3;++n)gated_tick(world,poses);
+    poses.offset_x=beyond?600.f:0.f;
+    gated_tick(world,poses,press);gated_tick(world,poses);
+    const auto& sibling=world.projectiles()[1];
+    gated_tick(world,poses,command_press);gated_tick(world,poses);
+    const auto* hit=event(world,Event::PlacementAreaHit,sibling.id);
+    check((enabled&&!beyond)?(hit&&hit->value==4&&sibling.placement_hp==3):(!hit&&sibling.placement_hp==7),
+          "only an opted-in overlapping placement is debited");
+    gated_tick(world,poses);
+    check(!event(world,Event::PlacementAreaHit)&&sibling.placement_published()&&sibling.placement_hp==(enabled&&!beyond?3:7)&&
+          !sibling.placement_area_zero_pending,"one area cannot debit the same surviving placement again");
+}
+
+void owned_area_hit_recycled_slot(){
+    const auto fragile=changed(carrier,"|7\n","|1\n");
+    const auto hold_area=changed(command_area,"|2|11","|16|11");
+    const auto config=setup(paid+fragile+launch+command+hold_area+area_owned_hit,probe,800);
+    NativeBattleMvp world;GateOrigins poses;
+    check(world.start(config),"open reusable receiver cell control");
+    gated_tick(world,poses,press);gated_tick(world,poses);gated_tick(world,poses,command_press);
+    const auto& area=world.projectiles()[1];
+    const auto& receiver=world.projectiles()[0];
+    gated_tick(world,poses);gated_tick(world,poses);
+    check(receiver.slot_free()&&area.placement_area_published(),"first parent leaves the standing area before cell reuse");
+    u32 previous=area.placement_area_parent;
+    for(unsigned repeat=0;repeat<2;++repeat){
+        gated_tick(world,poses,press);gated_tick(world,poses);
+        const auto* hit=event(world,Event::PlacementAreaHit,receiver.id);
+        check(receiver.id!=previous&&hit&&hit->source_object==area.id&&receiver.placement_area_zero_pending,
+              "same area can hit a new receiver identity in a recycled physical cell");
+        previous=receiver.id;
+        gated_tick(world,poses);
+        check(event(world,Event::PlacementClosed,receiver.id)&&!event(world,Event::PlacementAreaRequested,receiver.id),
+              "a command-only declaration cannot spawn a child from automatic area HP closure");
+        gated_tick(world,poses);gated_tick(world,poses);
+        check(receiver.slot_free()&&area.placement_area_published()&&world.package_action(0).stocks[0].current==2,
+              "recycled receiver independently returns its own stock and carrier");
+    }
+}
 }
 
 int main(){
@@ -721,4 +846,7 @@ int main(){
     terminal_area_no_carrier();
     terminal_area_trigger_refusals();
     terminal_area_scaled_clock();
+    owned_area_hit_lethal(false,false);owned_area_hit_lethal(true,false);owned_area_hit_lethal(false,true);
+    owned_area_hit_once(false,false);owned_area_hit_once(true,false);owned_area_hit_once(true,true);
+    owned_area_hit_recycled_slot();
 }

@@ -303,9 +303,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins the sibling's zero-HP or fresh-X choice to its independent
   stock and cell returns, including all three child resource refusals.
   The admitted second area produced no body HP writes here.
-- **Next:** qualify a reusable area-to-placement contact and terminal
-  contract without enabling retail keys 19/20. Keep sibling HP,
-  body credit, and any unresolved later body-contact gate separate.
+- **Landed:** the [authored area-to-placement contract](native-placement-area-cascade-checkpoint.md)
+  uses owned object IDs, independent placement HP, and next-visit
+  X/zero-HP arbitration. Child admission does not alter stock or
+  cell return. Extracted packages are unchanged.
+- **Next:** qualify self and allied body recipient scope separately
+  from placement damage. Leave keys 19/20 unbound until original
+  body-contact decisions, including the second area, can be matched.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

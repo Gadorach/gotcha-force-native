@@ -59,6 +59,9 @@ has the same relative paid-parent return schedule, but does record
 body hits from its second area in a different layout. No universal
 second-area damage or immunity rule follows from this Remote replay.
 Native gameplay and extracted packages are unchanged.
+The later [authored area-to-placement contract](native-placement-area-cascade-checkpoint.md)
+tests selective object contact and the terminal arbitration
+without binding the retail area.
 
 All **251 returning coordinator visits** (11 shared, 240 follow-up)
 matched across O0/O1/O2 and ASan/UBSan. The earlier loaded Remote

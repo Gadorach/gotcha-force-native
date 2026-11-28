@@ -1883,6 +1883,27 @@ carrier returns on the next visit. Opening refusal bypasses the
 tail; owner loss closes normally without a tail or releases an
 already-inert cell. See the [area clock checkpoint](native-placement-area-clock-checkpoint.md).
 
+`placement-terminal-area-hit=parent|owned|placement HP` adds an
+[object contact lane](native-placement-area-cascade-checkpoint.md) to
+the declared terminal area. It checks current published placement
+spheres after the ordinary projectile pass, only for that exact
+owner. Damage is 1–1000, clamped to remaining placement HP. Each
+area can hit a given placement ID once; a reused carrier slot is
+not an old hit. It never writes body ledgers or spends stock.
+
+A lethal area hit leaves the zero-HP parent owned until the next
+visit. The existing fresh-X pass may select it first; other depleted
+placements close in creation order. Both area rows accept
+`area-destroyed` to request a child on that automatic closure, or
+`command-or-area-destroyed` to also accept the declared X command
+for that exact parent. A destruction trigger requires an expiry or
+command area in the same profile that declares owned hits. Direct
+projectile destruction does not count as area destruction.
+Refusals and stock return use
+the existing placement schedule. `placement-area-hit` names the
+receiver in `object`, the attacking area in `source`, and the HP
+removed in `value`.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile
