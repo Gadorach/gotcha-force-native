@@ -160,6 +160,14 @@ struct BattleMvpBallisticFlight {
     u16 until_refit=0;
     bool launch_pending=false;
 };
+enum class BattlePlacementPhase:u8 {None,Opening,Published,StockDue,CellDue};
+struct BattleMvpPlacementShape {
+    u32 object=0;
+    u8 owner=0;
+    BattleMvpVec centre{};
+    f32 radius=0;
+    u16 hp=0;
+};
 struct BattleMvpProjectile {
     bool active=false;u32 id=0;u8 owner=0;BattleMvpWeapon weapon=BattleMvpWeapon::Bullet;
     BattleMvpVec position{},previous{},velocity{};unsigned life=0;bool landed=false;
@@ -199,7 +207,11 @@ struct BattleMvpProjectile {
     bool package_impact_shape=false;
     BattleMvpBallisticFlight ballistic{};
     u8 package_contact_return_left=0;
-    bool slot_free()const{return !active&&!package_contact_return_left;}
+    BattlePlacementPhase placement=BattlePlacementPhase::None;
+    u16 placement_hp=0,placement_exit=0;
+    u32 placement_closed_tick=0;
+    bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
+    bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None;}
 };
 struct BorgProjectileVisualSample {f32 scale=1,angle=0;};
 inline BorgProjectileVisualSample borg_projectile_visual_sample(const BattleMvpProjectile& shot,u32 tick){
@@ -2181,7 +2193,21 @@ private:
         if(package)step_package_fences(before);
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_detonation(i,terrain);
+        // Admit a complete set of placement shapes before either contact role
+        // can query them. A failed Opening is still carrier custody only.
+        if(package)for(auto& shot:projectiles_){
+            if(shot.placement==BattlePlacementPhase::Opening)publish_package_placement(shot);
+            if(shot.placement_published())shot.previous=shot.position;
+        }
         for(auto& shot:projectiles_)if(!shot.slot_free()){
+            if(shot.placement==BattlePlacementPhase::StockDue||shot.placement==BattlePlacementPhase::CellDue){
+                step_package_placement_return(shot);
+                continue;
+            }
+            if(shot.placement_published()&&!actors_[shot.owner].health){
+                retire_package_shot(shot,PackageRetirement::OwnerEnded);
+                continue;
+            }
             if(shot.package_contact_return_left){
                 if(!--shot.package_contact_return_left)
                     record_package(BorgBattleEventKind::Retired,shot.owner,shot.package_move,0,shot.id,u16(PackageRetirement::Actor));
@@ -2283,6 +2309,13 @@ public:
         paused_=paused;return true;
     }
     const auto& actors()const{return actors_;}const auto& projectiles()const{return projectiles_;}const auto& impacts()const{return impacts_;}
+    // One object/shape identity serves both the outgoing and receiving queries.
+    std::optional<BattleMvpPlacementShape> placement_shape(u32 object)const{
+        if(!ready_||!object)return {};
+        for(const auto& shot:projectiles_)if(shot.id==object&&shot.placement_published())
+            return BattleMvpPlacementShape{shot.id,shot.owner,shot.position,shot.package_radius,shot.placement_hp};
+        return {};
+    }
     u8 target_of(unsigned actor)const{
         const auto& retired=retired_gameplay_seat();
         return actor<actor_count()&&(!retired||actor!=retired->seat||actor_participating(actor))?
@@ -3465,6 +3498,10 @@ private:
             shot.package_direct_release=direct_release;
             shot.package_base_damage=damage;
             shot.package_look=definition.look.value_or(BorgProjectileLook{});shot.born_tick=tick_;
+            if(definition.placement_hp){
+                shot.active=false;shot.placement=BattlePlacementPhase::Opening;
+                shot.placement_hp=definition.placement_hp;
+            }
             shot.package_animation=definition.animation.value_or(BorgProjectileAnimation{
                 definition.visual==BorgAttackVisual::Shuriken?.36f:0.f,0,0});
             if(definition.sustained){
@@ -3548,7 +3585,7 @@ private:
         }
     }
     enum class PackageRetirement:u16 {None,Actor,Floor,UnknownFloor,Expired,Outside,Remote,Guard,Stage,UnknownStage,
-                                      OwnerEnded,Proximity,UnlandedFuse,ShapeRefused};
+                                      OwnerEnded,Proximity,UnlandedFuse,ShapeRefused,PlacementContact,PlacementDestroyed};
     bool package_smoke_blocks_aim(unsigned owner,u8 smoke_target)const{
         const auto& start=actors_[owner].position;const auto& end=actors_[smoke_target].position;
         const BattleMvpVec delta{end[0]-start[0],end[1]-start[1],end[2]-start[2]};
@@ -3699,6 +3736,34 @@ private:
     void recycle_package_impact_shapes(){
         for(auto& slot:impact_shapes_)if(slot.queued&&slot.recycle_tick==tick_)slot={};
     }
+    void publish_package_placement(BattleMvpProjectile& shot){
+        if(!actors_[shot.owner].health){retire_package_shot(shot,PackageRetirement::OwnerEnded);return;}
+        if(!reserve_package_impact_shape(shot.id)){
+            record_package(BorgBattleEventKind::ProjectileShapeRefused,shot.owner,shot.package_move,0,shot.id,0);
+            retire_package_shot(shot,PackageRetirement::ShapeRefused);
+            return;
+        }
+        shot.package_impact_shape=shot.active=true;
+        shot.placement=BattlePlacementPhase::Published;
+        record_package(BorgBattleEventKind::PlacementPublished,shot.owner,shot.package_move,0,shot.id,shot.placement_hp);
+    }
+    void step_package_placement_return(BattleMvpProjectile& shot){
+        if(tick_==shot.placement_closed_tick)return;
+        if(shot.placement==BattlePlacementPhase::StockDue){
+            const auto channel=std::exchange(shot.package_return_stock,u8(255));
+            if(channel!=255&&actors_[shot.owner].health){
+                auto& stock=package_actions_[shot.owner].stocks[channel];
+                const auto count=stock.current;
+                const auto cap=config_.packages[shot.owner]->stocks[channel].capacity;
+                if(weapon_stock_return_one(stock,s16(cap),&stock)&&stock.current!=count)
+                    record_package(BorgBattleEventKind::StockReturned,shot.owner,shot.package_move,0,shot.id,u16(stock.current));
+            }
+            shot.placement=BattlePlacementPhase::CellDue;
+        }else{
+            record_package(BorgBattleEventKind::Retired,shot.owner,shot.package_move,0,shot.id,shot.placement_exit);
+            shot.placement=BattlePlacementPhase::None;
+        }
+    }
     void place_package_impact_hazard(ImpactHazard patch,u32 parent){
         const auto slot=std::find_if(impact_hazards_.begin(),impact_hazards_.end(),[](const auto& p){return !p.id;});
         if(slot==impact_hazards_.end()||next_id_==std::numeric_limits<u32>::max()||
@@ -3752,6 +3817,15 @@ private:
         });
     }
     void retire_package_shot(BattleMvpProjectile& shot,PackageRetirement reason){
+        if(shot.placement!=BattlePlacementPhase::None){
+            if(shot.placement!=BattlePlacementPhase::Opening&&!shot.placement_published())return;
+            if(std::exchange(shot.package_impact_shape,false))defer_package_impact_shape(shot.id,false);
+            shot.active=false;
+            shot.placement_exit=u16(reason);shot.placement_closed_tick=tick_;
+            shot.placement=BattlePlacementPhase::StockDue;
+            record_package(BorgBattleEventKind::PlacementClosed,shot.owner,shot.package_move,0,shot.id,u16(reason));
+            return;
+        }
         trigger_package_blast(shot,reason);
         const auto& profile=*config_.packages[shot.owner];
         const auto& definition=profile.projectiles[shot.package_projectile];
@@ -3889,6 +3963,42 @@ private:
         if(!battle_swept_hit(start,delta,{actor.position[0],actor.position[2]},config_.actor_radius+shot.package_radius,&fraction))
             return false;
         *entry=std::lerp(t,leave,fraction);return true;
+    }
+    static std::optional<f32> placement_entry(const BattleMvpVec& from,const BattleMvpVec& step,
+                                               const BattleMvpVec& centre,f32 radius){
+        f64 a=0,b=0,c=-f64(radius)*radius;
+        for(unsigned k=0;k<3;++k){
+            const f64 d=f64(from[k])-centre[k];
+            a+=f64(step[k])*step[k];b+=d*step[k];c+=d*d;
+        }
+        if(c<=0)return 0.f;
+        const auto disc=b*b-a*c;
+        if(a<=0||b>=0||disc<0)return {};
+        const f64 t=c/(-b+std::sqrt(disc)); // first root without subtractive cancellation
+        return t<=1?std::optional{f32(t)}:std::nullopt;
+    }
+    bool hit_package_placement(BattleMvpProjectile& shot,const BattleMvpVec& step,f32 limit,bool body_or_stage){
+        BattleMvpProjectile* receiver=nullptr;
+        f32 earliest=limit;
+        const auto team=actors_[shot.owner].team;
+        for(auto& candidate:projectiles_){
+            if(!candidate.placement_published()||actors_[candidate.owner].team==team||
+               !actors_[candidate.owner].health)continue;
+            // Beginning-of-pass pose of the same shape used for outgoing
+            // contact. A shot does not get a second hit on its owning actor.
+            const auto t=placement_entry(shot.position,step,candidate.previous,shot.package_radius+candidate.package_radius);
+            if(!t||*t>earliest||(*t==earliest&&(receiver?candidate.id>receiver->id:body_or_stage)))continue;
+            earliest=*t;receiver=&candidate;
+        }
+        if(!receiver)return false;
+        power_package_shot(shot,step,earliest,true);
+        for(unsigned k=0;k<3;++k)shot.position[k]+=step[k]*earliest;
+        const u16 removed=std::min(receiver->placement_hp,shot.package_damage);
+        receiver->placement_hp-=removed;
+        record_package(BorgBattleEventKind::PlacementHit,shot.owner,shot.package_move,0,receiver->id,removed);
+        retire_package_shot(shot,PackageRetirement::PlacementContact);
+        if(!receiver->placement_hp)retire_package_shot(*receiver,PackageRetirement::PlacementDestroyed);
+        return true;
     }
     static bool package_stage_crossing(const BattleMvpProjectile& shot,const BattleMvpVec& delta,const IBattleMvpTerrain* terrain,NativeBorgStageProjectileHit* out){
         BattleMvpVec end=shot.position;for(unsigned k=0;k<3;++k)end[k]+=delta[k];
@@ -4036,6 +4146,10 @@ private:
                 if(!hit||t>=floor_t){t=floor_t;retire=PackageRetirement::Floor;hit=false;}
             }
         }
+        if(definition.hits_placements&&shot.package_direct_release&&retire!=PackageRetirement::UnknownFloor){
+            const bool blocked=hit||retire!=PackageRetirement::None;
+            if(hit_package_placement(shot,step,blocked?t:1.f,blocked))return;
+        }
         // A guard resolves only the accepted body contact. A planar miss
         // or an earlier (including tied) surface can't spend guard budget.
         if(hit&&try_package_guard(recipient,shot.owner,BorgBattleAttackKind::Shot,{-shot.velocity[0],-shot.velocity[2]},shot.id)){
@@ -4120,7 +4234,7 @@ private:
         if(retire==PackageRetirement::None){
             if(std::abs(shot.position[0])>config_.arena_half+300||std::abs(shot.position[2])>config_.arena_half+300||shot.position[1]<-10000)
                 retire=PackageRetirement::Outside;
-            else if(!--shot.life){
+            else if((!shot.placement_published()||shot.born_tick!=tick_)&&!--shot.life){
                 expire_package_fuse(shot,definition);return;
             }
         }

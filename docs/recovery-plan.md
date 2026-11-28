@@ -243,9 +243,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   type-41 admission. No carrier returns stock on the paid visit; no
   shape leaves a carrier, returns stock on the next visit, and releases
   the cell one visit later. No native package opts into that yet.
-- **Next:** build and test an explicit portable placement contract for
-  those two refusal schedules and the dual-role shape, without changing
-  existing paid-release defaults or replacing the scoped close-B moves.
+- **Landed:** the [authored placement contract](native-projectile-placement-checkpoint.md)
+  uses one shape allocation for both contact roles. It distinguishes
+  no-carrier and no-shape refunds and requires explicit permission for
+  incoming shots. Existing paid-release and close-B defaults are unchanged.
+- **Next:** qualify the normal Bomber attack-context split and launch
+  origin before binding placement to an extracted package. Keep that
+  binding separate from terminal areas, alternate poses and remote input.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -1775,8 +1775,8 @@ the pool size, **after** resolving that carrier's blast. A volley must
 pay one unit per carrier from return-only stock. The validator rejects
 pairing a return with timed stock or with a stockless release.
 
-No carrier means no return. Failed allocation, unknown support, leaving
-the arena, restart, or a different retirement reason doesn't restore a
+For `return-stock`, no carrier means no return. Failed allocation, unknown
+support, leaving the arena, restart, or a different retirement reason doesn't restore a
 spent unit. A new round initializes a new pool; it does not return units
 from the old round. A return also refuses if the owner is already
 defeated. `stock-returned` refers to the exact retired object, not a
@@ -1785,6 +1785,16 @@ on accepted detonation, not on natural expiry. The
 [Roach audit](borg-controller-audit.md#roach-one-use-jump-control-only-programs-and-bomb-stock)
 motivates separating these mechanisms; this test is not a retail Roach
 or Remote Bomber stock qualification.
+
+### Paid placement
+
+[`projectile-placement=projectile|dual-role-v1|HP`](native-projectile-placement-checkpoint.md)
+opts a single paid grounded press release into a shared attack/receiving
+shape and distinct carrier and shape refusal schedules. Use one unit
+of `on-return` stock and do not mix it with `return-stock`. A separate
+plain direct shot opts in to target opposing placements using
+`placement-hit=projectile`. This does not enable general object contact
+or change the defaults above.
 
 ### Independent extra releases
 

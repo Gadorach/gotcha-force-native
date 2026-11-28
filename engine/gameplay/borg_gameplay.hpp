@@ -19,7 +19,8 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     ImpactTrailStarted,ImpactTrailRefused,ImpactHazardStarted,ImpactHazardPlaced,ImpactHazardRefused,
     ExtraEmitted,ExtraEmitRefused,WalkPulseCreated,WalkPulseRefused,FieldShotPulled,FieldActorPulled,FieldActorPullRefused,
     FenceRecoilApplied,FenceRecoilRefused,EntryStockRefused,FieldReplaced,LaunchSound,ReleaseSound,ImpactSound,
-    ActionSound,ContactSound,ProjectileShapeRefused,ProjectileContactClosed};
+    ActionSound,ContactSound,ProjectileShapeRefused,ProjectileContactClosed,
+    PlacementPublished,PlacementHit,PlacementClosed};
 enum class BorgBattlePullRefusal:u16 {AlreadyQueued=1,OwnerBusy,NoTravel,SupportUnavailable,TerrainOrBody,RoundEnded};
 inline const char* borg_battle_pull_reason(u16 value){
     switch(BorgBattlePullRefusal(value)){
@@ -81,7 +82,7 @@ struct BorgBattleActionState {
     }
     // Called after movement, before contact. Prior accepted damage interrupts
     // before this visit's marker; new contact is delivered by the world later.
-    // A paid release is not rolled back on pool refusal.
+    // Only an explicit placement may return stock on carrier refusal.
     template<class Emit,class Trace,class Pair=std::nullptr_t>
     void visit(const BorgGameplayProfile& p,const BorgBattleInputs& input,bool grounded,bool interrupted,Emit emit,Trace trace,
                std::optional<f32> entry_distance={},u8 available_anchors=0,Pair pair=nullptr,
@@ -138,9 +139,15 @@ struct BorgBattleActionState {
                 s=spend.state;trace(BorgBattleEventKind::StockSpent,move,frame,0,u16(s.current));
                 if(debit_sound)trace(BorgBattleEventKind::ReleaseSound,move,frame,0,0);
             }
-            const u8 return_stock=return_pair||projectile.stock_return==BorgProjectileReturn::None?255:stock;
+            const u8 return_stock=return_pair||(projectile.stock_return==BorgProjectileReturn::None&&!projectile.placement_hp)?255:stock;
             const u32 first=emit(projectile,move,return_stock);
             trace(first?BorgBattleEventKind::Emitted:BorgBattleEventKind::EmitRefused,move,frame,first,first?projectile.count:0);
+            if(!first&&projectile.placement_hp&&cost==1){
+                auto& paid=stocks[stock];
+                const auto before=paid.current;
+                if(weapon_stock_return_one(paid,s16(p.stocks[stock].capacity),&paid)&&paid.current!=before)
+                    trace(BorgBattleEventKind::StockReturned,move,frame,0,u16(paid.current));
+            }
             for(auto extra:extras){
                 const auto& followup=p.projectiles[extra];
                 const u32 second=emit(followup,move,255);

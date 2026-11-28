@@ -137,6 +137,8 @@ struct BorgBattleProjectileDefinition {
     u8 actor_contact_return_visits=0; // closed to contact while its carrier slot is still occupied
     std::optional<BorgProjectileSpeedRamp> speed_ramp;
     std::optional<BorgProjectileBallisticAim> ballistic_aim;
+    u16 placement_hp=0; // opt-in dual-role placement and paid refusal lifecycle
+    bool hits_placements=false; // explicit direct-shot permission, not general object collision
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
 inline bool borg_has_scoped_actor_contact(const BorgBattleProjectileDefinition& a){
@@ -152,6 +154,14 @@ inline bool borg_scoped_actor_contact_valid(const BorgBattleProjectileDefinition
            !a.flight_children&&!a.impact_children&&!a.impact_trail&&!a.impact_hazard&&!a.impact_area&&
            (!a.impact_record||a.impact_record->lane!=BorgImpactLane::Actor)&&
            (!a.impact_sound||a.impact_sound->lane!=BorgImpactLane::Actor);
+}
+inline bool borg_plain_placement_projectile(const BorgBattleProjectileDefinition& a){
+    return a.count==1&&a.damage&&!a.ignore_actors&&!a.spread&&a.floor!=BorgProjectileFloor::Land&&
+           a.stock_return==BorgProjectileReturn::None&&!a.sustained&&!a.guidance&&!a.blast&&
+           !a.socket&&!a.ballistic_aim&&!a.speed_ramp&&!a.accuracy_sensitive&&
+           !a.walk_ticks&&!a.pull_units&&!a.rewind_hit&&a.plant_on_stage==255&&!borg_has_scoped_actor_contact(a)&&
+           !a.flight_children&&!a.impact_children&&!a.impact_trail&&!a.impact_hazard&&!a.impact_area&&
+           !a.impact_record&&!a.impact_sound&&a.launch_sound.empty();
 }
 inline bool borg_impact_lane_reachable(const BorgBattleProjectileDefinition& attack,BorgImpactLane lane){
     switch(lane){
@@ -659,7 +669,7 @@ inline bool borg_battle_emission_valid(const BorgGameplayProfile& p,u8 stock,u8 
     if(projectile>=p.projectiles.size()||(cost?(stock>=p.stocks.size()||cost>p.stocks[stock].capacity||
        (p.stocks[stock].add_on_debit&&cost!=1)):stock!=255))return false;
     const auto& shot=p.projectiles[projectile];
-    const bool returns=shot.stock_return!=BorgProjectileReturn::None;
+    const bool returns=shot.stock_return!=BorgProjectileReturn::None||shot.placement_hp;
     const bool return_only=cost&&!p.stocks[stock].refill_ticks;
     // Each successfully created carrier may return exactly one paid unit.
     return returns==return_only&&(!returns||cost==shot.count)&&
@@ -765,6 +775,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(const auto& s:p.stocks)if(!s.capacity||s.capacity>kBorgStockCapacity||s.refill_ticks>3600||(s.add_on_debit&&!s.refill_ticks))return false;
     for(const auto& a:p.projectiles){
         if(borg_has_scoped_actor_contact(a)&&!borg_scoped_actor_contact_valid(a))return false;
+        if((a.placement_hp||a.hits_placements)&&(!borg_plain_placement_projectile(a)||p.variant!="normal"||
+           p.movement!=BorgBattleMovement::Grounded||p.cruise||a.placement_hp>1000||
+           (a.placement_hp&&(a.hits_placements||a.floor!=BorgProjectileFloor::Ignore))))return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.guidance||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
            !finite(ramp->gain,.01f,20.f)||!finite(ramp->cap,1.f,140.f)||ramp->cap<=a.speed))
@@ -868,7 +881,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
               return !(child.blast_children!=255||child.flight_children||child.impact_children||child.impact_hazard||child.impact_area||child.blast||child.smoke||
                  child.sustained||child.socket||child.guidance||child.proximity||child.ballistic_aim||
                child.rewind_hit||child.plant_on_stage!=255||child.stock_return!=BorgProjectileReturn::None||
-                child.ignore_actors||!child.damage||child.launch_body_heading||borg_has_scoped_actor_contact(child));
+                child.ignore_actors||!child.damage||child.launch_body_heading||borg_has_scoped_actor_contact(child)||
+                child.placement_hp||child.hits_placements);
         };
         if(a.blast_children!=255){
             const auto& child=p.projectiles[a.blast_children];
@@ -885,7 +899,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            (p.moves[e.watches].releases.empty()&&!p.moves[e.watches].held_fire)||
            p.projectiles[e.projectile].stock_return!=BorgProjectileReturn::None||
            p.projectiles[e.projectile].rewind_hit||p.projectiles[e.projectile].plant_on_stage!=255||p.projectiles[e.projectile].socket||
-           p.projectiles[e.projectile].impact_area||p.projectiles[e.projectile].ballistic_aim||
+            p.projectiles[e.projectile].impact_area||p.projectiles[e.projectile].ballistic_aim||
+            p.projectiles[e.projectile].placement_hp||p.projectiles[e.projectile].hits_placements||
            p.projectiles[e.projectile].launch_body_heading||borg_has_scoped_actor_contact(p.projectiles[e.projectile])||
            !finite(e.side,-120,120)||!finite(e.height,0,240)||!finite(e.behind,0,180)||!e.lifetime||e.lifetime>600)
             return false;
@@ -938,6 +953,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     }
     unsigned release_sound_count=0;
     std::array<bool,kBorgBattleAttacks> scoped_contact_released{};
+    std::array<bool,kBorgBattleAttacks> placement_released{};
     for(const auto& m:p.moves){
         if(!borg_battle_reaction_scope_valid(p,m)||!borg_battle_pose_followup_valid(p,m)||
            !borg_battle_contact_damage_valid(p,m)||!borg_battle_contact_sound_valid(p,m)||
@@ -1010,7 +1026,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                m.activation!=BorgBattleActivation::Press||m.hold_cycles||
                !h.warmup||h.warmup>600||!h.fast_interval||h.fast_interval>h.slow_interval||h.slow_interval>600||
                h.cooldown>600||!borg_battle_emission_valid(p,h.stock,h.cost,h.projectile)||p.projectiles[h.projectile].sustained||
-                borg_has_scoped_actor_contact(p.projectiles[h.projectile]))return false;
+                 borg_has_scoped_actor_contact(p.projectiles[h.projectile])||
+                 p.projectiles[h.projectile].placement_hp||p.projectiles[h.projectile].hits_placements)return false;
         }
         if(multi){
             auto& other=gestures[unsigned(m.button)];
@@ -1114,6 +1131,13 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         unsigned prior=0;
         for(const auto& r:m.releases){
             if(r.frame<=prior||r.frame>=m.duration||!borg_battle_release_valid(p,r))return false;
+            const auto& primary=p.projectiles[r.projectile];
+            if(primary.placement_hp||primary.hits_placements){
+                if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||m.guard||m.release_gate||m.aim_lock||m.charge||
+                   m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
+                   !borg_battle_direct_releases(p,m)||!r.debit_sound.empty())return false;
+                placement_released[r.projectile]=true;
+            }
             if(borg_has_scoped_actor_contact(p.projectiles[r.projectile])){
                 if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||!borg_battle_direct_releases(p,m))return false;
                 scoped_contact_released[r.projectile]=true;
@@ -1126,7 +1150,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             for(unsigned i=0;i<r.count;++i){
                 const auto extra=r.followups[i];
                 if(!borg_battle_emission_valid(p,255,0,extra)||p.projectiles[extra].rewind_hit||p.projectiles[extra].sustained||
-                   borg_has_scoped_actor_contact(p.projectiles[extra]))
+                    borg_has_scoped_actor_contact(p.projectiles[extra])||p.projectiles[extra].placement_hp||
+                    p.projectiles[extra].hits_placements)
                     return false;
             }
             if(m.aim_lock&&p.projectiles[r.projectile].guidance)return false;
@@ -1135,8 +1160,14 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             prior=r.frame;
         }
     }
-    for(unsigned i=0;i<p.projectiles.size();++i)
+    for(unsigned i=0;i<p.projectiles.size();++i){
         if(borg_has_scoped_actor_contact(p.projectiles[i])&&!scoped_contact_released[i])return false;
+        if((p.projectiles[i].placement_hp||p.projectiles[i].hits_placements)&&!placement_released[i])return false;
+        if(const auto& shot=p.projectiles[i];shot.rewind_hit&&shot.rewind_hit->fallback!=255){
+            const auto& fallback=p.projectiles[shot.rewind_hit->fallback];
+            if(fallback.placement_hp||fallback.hits_placements)return false;
+        }
+    }
     for(const auto& m:p.moves)
         if(gestures[unsigned(m.button)]&&m.activation!=BorgBattleActivation::Tap&&m.activation!=BorgBattleActivation::DoubleTap)
             return false;
@@ -1258,6 +1289,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<DetonationRef> detonations;
     std::vector<std::pair<unsigned,std::string>> first_detonations;
     std::vector<ReturnRef> returns;
+    struct PlacementRef {unsigned line;std::string projectile;u16 hp;};
+    std::vector<PlacementRef> placements;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -1915,6 +1948,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                  a[1]=="floor"?BorgProjectileReturn::Floor:a[1]=="expiry"?BorgProjectileReturn::Expiry:
                  a[1]=="expiry-or-proximity"?BorgProjectileReturn::ExpiryOrProximity:
                 a[1]=="stage"?BorgProjectileReturn::Stage:BorgProjectileReturn::Remote});
+        }else if(key=="projectile-placement"){
+            std::array<std::string_view,3> a;u16 hp=0;
+            if(placements.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               a[1]!="dual-role-v1"||!number(a[2],1,1000,&hp))return fail("invalid projectile-placement binding");
+            placements.push_back({line,std::string(a[0]),hp});
+        }else if(key=="placement-hit"){
+            if(placements.size()>=kBorgBattleAttacks||!id(value))return fail("invalid placement-hit binding");
+            placements.push_back({line,std::string(value),0});
         }else if(key=="projectile-speed-ramp"){
             std::array<std::string_view,3> a;BorgProjectileSpeedRamp ramp;
             if(speed_ramps.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
@@ -2681,6 +2722,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         auto& shot=next.projectiles[pi];
         if(!borg_projectile_return_reachable(shot,r.reason))return fail("stock return cannot occur under the projectile's lifetime policy");
         shot.stock_return=r.reason;
+    }
+    for(const auto& r:placements){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||next.projectiles[pi].placement_hp||next.projectiles[pi].hits_placements)
+            return fail("unknown projectile or duplicate placement role");
+        next.projectiles[pi].placement_hp=r.hp;
+        next.projectiles[pi].hits_placements=!r.hp;
     }
     for(const auto& r:sustained){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);
