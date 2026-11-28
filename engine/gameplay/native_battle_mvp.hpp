@@ -135,6 +135,7 @@ struct BattleMvpActor {
     u16 damage_attack_key=0,damage_target_mask=0;
     std::vector<u16> damage_immunity;
     unsigned damage_taken=0,damage_credited=0,hits_taken=0,hits_dealt=0;
+    unsigned ally_damage_credited=0,ally_hits_dealt=0; // explicit friendly-area credit, not opponent credit
     std::array<BattleMvpHitRecord,8> hit_history{};
     u8 hit_history_index=0,hit_history_count=0;
     unsigned hit_history_total=0;
@@ -244,6 +245,7 @@ struct BattleMvpProjectile {
     u32 placement_area_parent=0;
     BorgPlacementAreaClock placement_area_clock{};
     u16 placement_area_tail_left=0,placement_area_owned_damage=0;
+    BorgPlacementAreaFriendly placement_area_friendly{};
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
     bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
     bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
@@ -2820,13 +2822,18 @@ private:
         if(package_event_count_<package_events_.size())
             package_events_[package_event_count_++]={kind,tick_,object,u8(actor),move,recipient,frame,value,source};
     }
-    // Recovered 8002FD7C at the MVP hit boundary. The duel has distinct owners
-    // and teams, so only declared immunity keys and the target mask can refuse.
-    bool package_hit_relation(unsigned owner,u8 recipient)const{
+    // Recovered 8002FD7C at the MVP hit boundary.
+    bool package_hit_relation(unsigned owner,u8 recipient,bool detached_area=false)const{
         if(owner>=actors_.size()||recipient>=actors_.size())return false;
         BattlePairFields a{},b{};
         a.declared=a.exists=a.active=true;
-        a.actor_key=u32(owner)+1u;a.owner_key=u32(owner)+1u;a.team=actors_[owner].team;
+        // In the scoped object-to-body pair, the area is distinct from its
+        // owner. Only equality is used here; the actual event keeps area.id.
+        a.actor_key=detached_area?kBattleMvpMaxActors+1:u32(owner)+1u;
+        a.owner_key=u32(owner)+1u;a.team=actors_[owner].team;
+        // The declared self lane lets a detached area past the same-owner
+        // rejection, but it still has to pass masks and immunity.
+        if(detached_area&&owner==recipient)a.record_flags10=0x40u;
         a.kind=actors_[owner].damage_kind;
         a.attack_key=actors_[owner].damage_attack_key;
         b.declared=b.exists=b.active=true;
@@ -2896,7 +2903,7 @@ private:
             }
         }
     }
-    enum class DamageRoleScope {Unbound,DirectMove};
+    enum class DamageRoleScope {Unbound,DirectMove,FriendlyPlacementArea};
     struct TierHit {const BorgGameplayProfile* receiver=nullptr;const BorgBattleMove* move=nullptr;};
     TierHit package_tier_hit(unsigned owner,u8 recipient,u8 move,DamageRoleScope scope)const{
         if(scope!=DamageRoleScope::DirectMove)return {};
@@ -2965,7 +2972,8 @@ private:
     void accept_package_hit(unsigned owner,u8 recipient,u8 move,u16 frame,u32 object,u16 damage_value,
                             const BattleMvpVec& position,const NativeBattleReactionContact& contact={},
                             DamageRoleScope scope=DamageRoleScope::Unbound,u16 raw_base=0){
-        if(!package_hit_relation(owner,recipient))return;
+        const bool friendly=scope==DamageRoleScope::FriendlyPlacementArea;
+        if(!package_hit_relation(owner,recipient,friendly))return;
         const auto tier=package_tier_hit(owner,recipient,move,scope);
         auto& target=actors_[recipient];
         const f32 tier_factor=tier.move&&tier.move->contact_tier->scale?
@@ -3002,10 +3010,15 @@ private:
         if(target.damage_kind==0){ // 8002F8DC returns before any ledger write
             ++target.hits_taken;target.damage_taken+=amount;
             if(owner!=recipient){
-                auto& attacker=actors_[owner];++attacker.hits_dealt;attacker.damage_credited+=amount;
-                if(attacker.damage_kind==0)team_tally_[attacker.team]+=100u;
+                auto& attacker=actors_[owner];
+                if(friendly){
+                    ++attacker.ally_hits_dealt;attacker.ally_damage_credited+=amount;
+                }else{
+                    ++attacker.hits_dealt;attacker.damage_credited+=amount;
+                    if(attacker.damage_kind==0)team_tally_[attacker.team]+=100u;
+                }
             }
-            if(!ko_force_remaining_)ledger_force(owner,recipient,amount);
+            if(!ko_force_remaining_&&!friendly)ledger_force(owner,recipient,amount);
             // Each admitted body owns a ring until restart, even if defeated.
             // It never observes its own hit.
             for(unsigned p=0;p<actor_count();++p){
@@ -3866,6 +3879,7 @@ private:
         area.placement_area_clock=spec.clock;area.package_radius=spec.clock.radius(spec.clock.value);
         area.package_damage=spec.damage;area.placement_area_tail_left=spec.retire_delay;area.placement_area_parent=parent.id;
         area.placement_area_owned_damage=spec.owned_placement_damage;
+        area.placement_area_friendly=spec.friendly;
         ++shots_;
         record_package(BorgBattleEventKind::PlacementAreaAllocated,area.owner,area.package_move,0,area.id,0);
         // The parent is still published here; neither its carrier cell nor
@@ -3935,8 +3949,8 @@ private:
                 }
                 area.package_radius=area.placement_area_clock.advance();
                 step_package_expanding_area(area.position,area.owner,area.package_move,area.id,area.package_damage,
-                                            area.package_radius,0,area.package_hit_recipients);
-                hit_owned_placements_from_area(area);
+                                            area.package_radius,0,area.package_hit_recipients,area.placement_area_friendly);
+                if(actor_participating(area.owner))hit_owned_placements_from_area(area);
                 --area.life;
             }
         }
@@ -3952,7 +3966,7 @@ private:
         record_package(BorgBattleEventKind::ImpactHazardPlaced,patch.owner,patch.move,0,patch.id,patch.remaining);
     }
     bool resolve_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
-                                      f32 radius,u16 height,u8 target){
+                                      f32 radius,u16 height,u8 target,DamageRoleScope scope=DamageRoleScope::Unbound){
         if(target>=actor_count()||!actors_[target].health)return false;
         const auto& actor=actors_[target];
         const f32 x=centre[0]-actor.position[0],z=centre[2]-actor.position[2];
@@ -3962,16 +3976,19 @@ private:
         const f32 r=radius+inset,squared=x*x+y*y+z*z;
         if(!(height?squared<r*r:squared<=r*r))return false;
         if(!try_package_guard(target,owner,BorgBattleAttackKind::Blast,{x,z},id))
-            accept_package_hit(owner,target,move,0,id,damage,centre);
+            accept_package_hit(owner,target,move,0,id,damage,centre,{},scope);
         return true;
     }
     void step_package_expanding_area(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
-                                     f32 radius,u16 height,u8& contacted){
+                                     f32 radius,u16 height,u8& contacted,BorgPlacementAreaFriendly friendly={}){
         for(u8 target=0;target<actor_count();++target){
             const u8 bit=u8(1u<<target);
-            if(target==owner||(contacted&bit)||actors_[target].team==actors_[owner].team||
-               !actors_[target].health||!package_hit_relation(owner,target))continue;
-            if(resolve_package_area_contact(centre,owner,move,id,damage,radius,height,target))contacted|=bit;
+            if((contacted&bit)||!actors_[target].health)continue;
+            const bool same_team=actors_[target].team==actors_[owner].team;
+            const u16 base=target==owner?friendly.self_damage:same_team?friendly.ally_damage:damage;
+            if((same_team&&(!base||!actor_participating(target)))||!package_hit_relation(owner,target,same_team))continue;
+            const auto scope=same_team?DamageRoleScope::FriendlyPlacementArea:DamageRoleScope::Unbound;
+            if(resolve_package_area_contact(centre,owner,move,id,base,radius,height,target,scope))contacted|=bit;
         }
     }
     void step_package_impact_hazards(){

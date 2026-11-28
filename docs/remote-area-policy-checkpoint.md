@@ -57,12 +57,12 @@ sibling's later terminal choice or return. The
 [cascade follow-up](remote-area-cascade-checkpoint.md) joins those
 later visits without changing this receipt.
 
-The native authored area still attacks opponents only and uses
-procedural art. The later [native clock comparison](native-placement-area-clock-checkpoint.md)
-checks shape and carrier timing without binding these recipients or
-editing the extracted packages. The source replay does not
-qualify original rendering, other layouts, changed-rate clocks,
-hardware, or whole-game equivalence.
+The native authored area still defaults to opponents only and
+uses procedural art. The [native clock](native-placement-area-clock-checkpoint.md)
+and [friendly body](native-placement-area-friendly-checkpoint.md)
+opt-ins do not bind these original areas or edit the extracted
+packages. The source replay does not qualify original rendering,
+other layouts, changed-rate clocks, hardware, or whole-game equivalence.
 
 Both cases, **68 returning coordinator visits** including the
 two B preludes, matched across O0/O1/O2 and ASan/UBSan. The prior

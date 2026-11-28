@@ -34,6 +34,7 @@ const std::string scaled_area="placement-terminal-area-scaled=parent|command|310
 const std::string area_tail="placement-terminal-area-tail=parent|33\n";
 const std::string area_owned_hit="placement-terminal-area-hit=parent|owned|4\n";
 const std::string combo_area="placement-terminal-area=parent|command-or-area-destroyed|108|76|200|2|11\n";
+const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -179,6 +180,20 @@ void parser(){
         "placement-terminal-area=other|area-destroyed|108|76|200|2|11\n";
     check(profile(with_separate_source)->projectiles[1].placement_terminal_area->trigger==BorgPlacementAreaTrigger::AreaDestroyed,
           "a receiver can opt in to the zero-HP trigger without a command when another area can hit it");
+    const auto with_friendly=profile(paid+carrier+area_friendly+expiry_area+area_owned_hit);
+    const auto& friendly_spec=*with_friendly->projectiles[0].placement_terminal_area;
+    check(friendly_spec.friendly.self_damage==5&&friendly_spec.friendly.ally_damage==7&&friendly_spec.damage==11&&
+          friendly_spec.owned_placement_damage==4,"body relation rows do not change opponent or placement damage");
+    for(const auto& bad:{paid+carrier+area_friendly,paid+carrier+expiry_area+area_friendly+area_friendly,
+                        paid+carrier+expiry_area+changed(area_friendly,"=parent|","=missing|"),
+                        paid+carrier+expiry_area+changed(area_friendly,"|5|7","|0|0"),
+                        paid+carrier+expiry_area+changed(area_friendly,"|5|7","|-1|7"),
+                        paid+carrier+expiry_area+changed(area_friendly,"|5|7","|5|10001")}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"unbound or invalid friendly body scope refused");
+    }
+    canary=*with_friendly;
+    canary.projectiles[0].placement_terminal_area->friendly.self_damage=10001;
+    check(!borg_gameplay_profile_valid(canary),"in-memory friendly row must respect the same damage budget");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -782,21 +797,28 @@ void owned_area_hit_lethal(bool fresh_x,bool full_shapes){
           !world.hits()&&!world.actors()[0].damage_credited,"carrier and failed child release without extra stock or body credit");
 }
 
-void owned_area_hit_once(bool enabled,bool beyond){
-    const auto config=setup(paid+carrier+launch+command+command_area+(enabled?area_owned_hit:""),probe,800);
+void owned_area_hit_once(bool enabled,bool beyond,bool self=false){
+    const auto config=setup(paid+carrier+launch+command+command_area+(enabled?area_owned_hit:"")+
+                            (self?"placement-terminal-area-friendly=parent|5|0\n":""),probe,800);
     NativeBattleMvp world;GateOrigins poses;
+    if(self)poses.offset_x=-200.f;
     check(world.start(config),"open nonlethal owned-hit controls");
     gated_tick(world,poses,press);gated_tick(world,poses);
+    const auto first_id=world.projectiles()[0].id;
     for(unsigned n=0;n<3;++n)gated_tick(world,poses);
-    poses.offset_x=beyond?600.f:0.f;
+    if(beyond)poses.offset_x=600.f;
     gated_tick(world,poses,press);gated_tick(world,poses);
     const auto& sibling=world.projectiles()[1];
     gated_tick(world,poses,command_press);gated_tick(world,poses);
     const auto* hit=event(world,Event::PlacementAreaHit,sibling.id);
     check((enabled&&!beyond)?(hit&&hit->value==4&&sibling.placement_hp==3):(!hit&&sibling.placement_hp==7),
-          "only an opted-in overlapping placement is debited");
+           "only an opted-in overlapping placement is debited");
+    check(world.actors()[0].damage_taken==(self?5u:0u)&&world.hits()==unsigned(self)&&
+          event(world,Event::StockReturned,first_id)&&world.package_action(0).stocks[0].current==1,
+          "simultaneous self contact leaves the owned placement debit and parent return independent");
     gated_tick(world,poses);
-    check(!event(world,Event::PlacementAreaHit)&&sibling.placement_published()&&sibling.placement_hp==(enabled&&!beyond?3:7)&&
+    check(!event(world,Event::Hit)&&!event(world,Event::PlacementAreaHit)&&sibling.placement_published()&&
+          sibling.placement_hp==(enabled&&!beyond?3:7)&&
           !sibling.placement_area_zero_pending,"one area cannot debit the same surviving placement again");
 }
 
@@ -826,6 +848,86 @@ void owned_area_hit_recycled_slot(){
               "recycled receiver independently returns its own stock and carrier");
     }
 }
+
+BattleMvpConfig area_body_roster(std::string_view owner,std::string_view ally,std::string_view foe){
+    auto config=setup(owner,ally,220);
+    config.declared_actors=3;config.teams_declared=true;config.teams={0,0,1};
+    config.actor_radius=30;
+    config.spawn={BattlePoint{0,0},BattlePoint{80,60},BattlePoint{0,220}};
+    config.packages[2]=profile(foe);
+    config.team_force={200,200};
+    return config;
+}
+void area_body_tick(NativeBattleMvp& world,BorgBattleInputs source={},BorgBattleInputs ally={}){
+    const std::array<GamePadState,kBattleMvpMaxActors> pads{};
+    const std::array<BorgBattleInputs,kBattleMvpMaxActors> inputs{source,ally};
+    check(world.step_roster(pads,inputs,false),"advance authored friendly area roster");
+}
+void area_body_recipients(bool self,bool ally,bool masked=false,bool guarded=false){
+    auto root=paid+carrier+command+command_area+"damage-attack-key=42\n";
+    if(self||ally)root+=changed(area_friendly,"|5|7","|"+std::to_string(self?5:0)+"|"+std::to_string(ally?7:0));
+    if(masked)root+="damage-mask=2\n";
+    const auto teammate=probe+(masked?"damage-immunity=42\n":"")+
+        (guarded?"move=brace|x|11|grounded|4|1:0\nguard=brace|1|1|3.14|1|all\n":"");
+    NativeBattleMvp world;
+    check(world.start(area_body_roster(root,teammate,probe)),"admit authored three-body area scopes");
+    area_body_tick(world,press);area_body_tick(world);
+    const auto parent=world.projectiles()[0].id;
+    area_body_tick(world,command_press,guarded?command_press:BorgBattleInputs{});
+    const auto area=world.projectiles()[1].id;
+    check(!world.hits()&&world.projectiles()[1].placement_area==AreaPhase::Bound,"friendly declaration does not hit on binding");
+    area_body_tick(world);
+    const std::array<u16,3> expected{u16(self&&!masked?5:0),u16(ally&&!masked&&!guarded?7:0),11};
+    unsigned mask=0,last=0;
+    for(const auto& e:world.package_events())if(e.kind==Event::Hit){
+        check(e.object==area&&e.actor==0&&e.recipient<3&&expected[e.recipient]&&e.value==expected[e.recipient]&&
+              !(mask&(1u<<e.recipient))&&(!mask||e.recipient>last),"one shared body event per eligible relation in seat order");
+        mask|=1u<<e.recipient;last=e.recipient;
+    }
+    for(unsigned i=0;i<3;++i){
+        const auto& receiver=world.actors()[i];
+        check(bool(mask&(1u<<i))==bool(expected[i])&&receiver.health==100u-expected[i]&&
+              receiver.damage_taken==expected[i]&&receiver.hits_taken==bool(expected[i]),
+              "body HP and received ledger match the selected relation; masks and guard still refuse");
+    }
+    const auto& owner=world.actors()[0];
+    check(owner.damage_credited==11&&owner.hits_dealt==1&&owner.ally_damage_credited==expected[1]&&
+          owner.ally_hits_dealt==bool(expected[1])&&world.team_tally()==std::array<u32,2>{100,0}&&
+          world.team_force()==std::array<unsigned,2>{200,189}&&bool(event(world,Event::GuardBlocked,area))==guarded,
+          "self gives no credit, ally has its own ledger and guard, and only the opponent affects per-hit Force and tally");
+    check(event(world,Event::StockReturned,parent)&&world.package_action(0).stocks[0].current==2&&
+          !event(world,Event::PlacementAreaHit),"body relations do not change parent or placement HP bookkeeping");
+    area_body_tick(world);
+    check(!event(world,Event::Hit)&&!event(world,Event::GuardBlocked,area),"a blocked or accepted body is not retried");
+}
+
+void area_body_ko(){
+    const auto owner=changed(paid,"health=100\n","health=3\n")+carrier+command+command_area+area_friendly+"ko-force-cost=40\n";
+    const auto ally=changed(probe,"health=100\n","health=2\n")+"ko-force-cost=70\n";
+    auto config=area_body_roster(owner,ally,probe+"ko-force-cost=90\n");
+    config.ko_force_pools=BattleKoForcePools{150,100};
+    NativeBattleMvp world;
+    check(!world.start(config),"explicit KO Force still refuses mixed legacy Force pools");
+    config.team_force={};
+    check(world.start(config),"admit authored lethal same-team contact and independent KO Force");
+    area_body_tick(world,press);area_body_tick(world);area_body_tick(world,command_press);
+    check(world.ko_force_remaining()==config.ko_force_pools,"no KO Force debit at area bind");
+    area_body_tick(world);
+    const auto& a=world.actors();
+    const auto& debits=world.ko_force_debits();
+    check(!a[0].health&&!a[1].health&&a[2].health==89&&world.hits()==3&&
+          a[0].damage_taken==3&&a[1].damage_taken==2&&a[0].damage_credited==11&&a[0].ally_damage_credited==2,
+          "an admitted query finishes its body scan after self-KO, crediting only actual HP removed");
+    check(debits[0]&&debits[1]&&!debits[2]&&debits[0]->source==0&&debits[1]->source==0&&
+          debits[0]->team==0&&debits[1]->team==0&&debits[0]->before==150&&debits[0]->after==110&&
+          debits[1]->before==110&&debits[1]->after==40&&world.ko_force_remaining()==BattleKoForcePools{40,100}&&
+          world.team_tally()==std::array<u32,2>{100,0}&&world.result()==BattleMvpResult::SasukeWins,
+          "victim-owned KO debits are not friendly outgoing credit or a new result rule");
+    const auto ended=world.tick();
+    area_body_tick(world);
+    check(world.tick()==ended&&world.hits()==3&&world.ko_force_remaining()==BattleKoForcePools{40,100},
+          "ended rounds do not repeat either KO debit");
+}
 }
 
 int main(){
@@ -848,5 +950,9 @@ int main(){
     terminal_area_scaled_clock();
     owned_area_hit_lethal(false,false);owned_area_hit_lethal(true,false);owned_area_hit_lethal(false,true);
     owned_area_hit_once(false,false);owned_area_hit_once(true,false);owned_area_hit_once(true,true);
+    owned_area_hit_once(true,false,true);
     owned_area_hit_recycled_slot();
+    area_body_recipients(false,false);area_body_recipients(true,false);area_body_recipients(false,true);
+    area_body_recipients(true,true);area_body_recipients(true,true,true);area_body_recipients(true,true,false,true);
+    area_body_ko();
 }

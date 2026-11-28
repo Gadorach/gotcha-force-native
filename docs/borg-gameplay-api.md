@@ -1904,6 +1904,18 @@ the existing placement schedule. `placement-area-hit` names the
 receiver in `object`, the attacking area in `source`, and the HP
 removed in `value`.
 
+`placement-terminal-area-friendly=parent|self base|ally base`
+adds independent [friendly body recipients](native-placement-area-friendly-checkpoint.md)
+to a declared terminal area. The values are 0–10000 and not both
+zero; zero disables its relation. The existing opponent base is
+unchanged. The same shape query, pair masks and immunity, guard,
+unbound damage scaling and per-body de-duplication still apply.
+Self adds received damage only; ally adds separate caster ally
+credit. Neither adds outgoing team tally or per-hit Force debit.
+The existing victim-owned KO Force rule still applies where
+explicitly configured. Placement HP still uses its own declaration;
+direct hits and legacy area defaults are unchanged.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

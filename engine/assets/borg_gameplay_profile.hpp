@@ -125,11 +125,16 @@ inline bool borg_placement_area_clock_valid(const BorgPlacementAreaClock& clock)
 }
 inline constexpr u16 kBorgPlacementAreaTailMax=120;
 inline constexpr u16 kBorgPlacementHpMax=1000;
+struct BorgPlacementAreaFriendly {
+    u16 self_damage=0,ally_damage=0;
+    bool enabled()const{return self_damage||ally_damage;}
+};
 struct BorgPlacementTerminalArea {
     BorgPlacementAreaTrigger trigger=BorgPlacementAreaTrigger::Expiry;
     BorgPlacementAreaClock clock{};
     u16 queries=0,damage=0,retire_delay=0; // 0: default next-visit retirement
     u16 owned_placement_damage=0;
+    BorgPlacementAreaFriendly friendly{};
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
@@ -868,6 +873,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            (borg_placement_area_on_damage(area->trigger)&&!can_start_area_hits)||
            !borg_placement_area_clock_valid(area->clock)||!area->queries||area->queries>60||!area->damage||area->damage>10000||
            area->owned_placement_damage>kBorgPlacementHpMax||
+           area->friendly.self_damage>10000||area->friendly.ally_damage>10000||
             (area->retire_delay&&(area->retire_delay<2||area->retire_delay>kBorgPlacementAreaTailMax))))
             return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
@@ -1401,6 +1407,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementAreaTailRef> placement_area_tails;
     struct PlacementAreaHitRef {unsigned line;std::string projectile;u16 damage;};
     std::vector<PlacementAreaHitRef> placement_area_hits;
+    struct PlacementAreaFriendlyRef {unsigned line;std::string projectile;BorgPlacementAreaFriendly friendly;};
+    std::vector<PlacementAreaFriendlyRef> placement_area_friendly;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -2103,6 +2111,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(placement_area_hits.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
                a[1]!="owned"||!number(a[2],1,kBorgPlacementHpMax,&damage))return fail("invalid placement-terminal-area-hit binding");
             placement_area_hits.push_back({line,std::string(a[0]),damage});
+        }else if(key=="placement-terminal-area-friendly"){
+            std::array<std::string_view,3> a;BorgPlacementAreaFriendly friendly;
+            if(placement_area_friendly.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],0,10000,&friendly.self_damage)||!number(a[2],0,10000,&friendly.ally_damage)||!friendly.enabled())
+                return fail("invalid placement-terminal-area-friendly binding");
+            placement_area_friendly.push_back({line,std::string(a[0]),friendly});
         }else if(key=="placement-launch"||key=="placement-launch-even"){
             std::array<std::string_view,7> a;BorgBattlePlacementLaunch spec;
             u16 point=0,direction=0;
@@ -3205,6 +3219,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
            next.projectiles[pi].placement_terminal_area->owned_placement_damage)
             return fail("placement-terminal-area-hit needs one declared area");
         next.projectiles[pi].placement_terminal_area->owned_placement_damage=ref.damage;
+    }
+    for(const auto& ref:placement_area_friendly){
+        line=ref.line;const auto pi=index(next.projectiles,ref.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_terminal_area||
+           next.projectiles[pi].placement_terminal_area->friendly.enabled())
+            return fail("placement-terminal-area-friendly needs one declared area");
+        next.projectiles[pi].placement_terminal_area->friendly=ref.friendly;
     }
     for(const auto& g:guards){
         line=g.line;const auto mi=index(next.moves,g.move);

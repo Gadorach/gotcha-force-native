@@ -307,9 +307,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   uses owned object IDs, independent placement HP, and next-visit
   X/zero-HP arbitration. Child admission does not alter stock or
   cell return. Extracted packages are unchanged.
-- **Next:** qualify self and allied body recipient scope separately
-  from placement damage. Leave keys 19/20 unbound until original
-  body-contact decisions, including the second area, can be matched.
+- **Landed:** the [authored friendly area](native-placement-area-friendly-checkpoint.md)
+  opts self and ally body contact into independent bases and
+  ledgers, preserving the opponent query and victim-owned KO Force.
+  Neither placement HP nor extracted packages changed.
+- **Next:** locate the original key-20 second area's narrow or later
+  body-contact rejection. Keep that decision separate from the
+  now-independent native clocks, recipient scope and sibling HP;
+  leave keys 19/20 unbound until the source gate is qualified.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

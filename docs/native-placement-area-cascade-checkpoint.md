@@ -36,6 +36,8 @@ opponent body query, or explain why the original second area
 produced no body HP write in the tested Remote scene. Existing
 direct placement shots, area clocks, extraction and defaults are
 unchanged.
+The [friendly body opt-in](native-placement-area-friendly-checkpoint.md)
+is a separate declaration and does not spend placement HP.
 
 ASan/UBSan verified nonlethal de-duplication, receiver cell reuse,
 other-owner exclusion, lethal deferral, fresh-X priority and
