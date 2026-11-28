@@ -67,10 +67,11 @@ composition, restores ordinary joint matrices, and republishes without
 running pair admission. Only the special receiver centre moves by 16
 on Y. Its ordinary slot-3 receiver and bone-zero matrix stay unchanged.
 
-No gameplay, packages, or keys **19/20** changed. Next: qualify
-post-hit motion and pose-retention ownership across shared actor paths,
-and bind an explicit authored special-root basis. Keep broad gates and
-ordered damage separate.
+This comparison changed no gameplay, packages, or keys **19/20**.
+The later [authored collider root](native-area-collider-root-checkpoint.md)
+uses the separate basis without binding any retail descriptor. Post-hit
+motion, pose-retention ownership, broad gates and ordered damage still
+need separate live checks.
 
 The terminal receipt reproduced with ASan/UBSan and GCC `-O2`; the
 earlier area geometry receipt reproduced byte-for-byte. Python:

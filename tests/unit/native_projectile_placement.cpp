@@ -38,6 +38,7 @@ const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
+const std::string receiver_root="area-receiver-root-sphere=-16|0|10|20|10|50\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -222,6 +223,20 @@ void parser(){
     canary=*pose_receivers;
     canary.area_receivers[0].last=canary.area_receivers[0].first;
     check(!borg_gameplay_profile_valid(canary),"programmatic degenerate capsule refused");
+    const auto root=profile(probe+changed(receiver_root,"=-16","=0")+changed(receiver_sphere,"=1|","=0|"));
+    check(root->area_receivers[0].collider_root_y==0&&root->area_receivers[0].kind==BorgAreaReceiverKind::Sphere&&
+          !root->area_receivers[1].collider_root_y&&root->area_receivers[0].first==root->area_receivers[1].first,
+          "explicit zero collider-root shift is distinct from logical bone zero");
+    for(const auto& bad:{probe+receiver_root+receiver_root,probe+changed(receiver_root,"-16","501"),
+                         probe+changed(receiver_root,"-16","-501"),probe+changed(receiver_root,"-16","nan"),
+                         probe+changed(receiver_root,"root-sphere","root-capsule"),
+                         changed(probe,"variant=normal","variant=edited")+receiver_root}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"invalid or out-of-scope collider-root shape refused");
+    }
+    canary=*root;canary.area_receivers[0].bone=1;
+    check(!borg_gameplay_profile_valid(canary),"a collider-root shape cannot also bind a logical joint");
+    canary=*root;canary.area_receivers[0].kind=BorgAreaReceiverKind::Capsule;canary.area_receivers[0].last={1,10,20};
+    check(!borg_gameplay_profile_valid(canary),"collider-root capsules remain unsupported");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){

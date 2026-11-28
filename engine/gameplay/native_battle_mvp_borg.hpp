@@ -220,7 +220,7 @@ public:
         if(profile->ground_pose&&!borg_ground_legs_bind(profile->ground_legs,scene_.rig()))
             return fail("Borg gameplay: ground legs must bind exact terminal rig chains under bone one");
         for(const auto& receiver:profile->area_receivers)
-            if(receiver.bone>=scene_.rig().binding.bones.size())
+            if(!receiver.collider_root_y&&receiver.bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: area receiver bone outside the bound rig");
         if(std::any_of(profile->moves.begin(),profile->moves.end(),[](const auto& move){return !move.static_pose;})&&
            (!(scene_.rig().lane_mask&1u)||scene_.rig().cuts[0]==scene_.rig().cuts[1]))
@@ -614,13 +614,19 @@ private:
                                 const IBattleMvpTerrain* terrain)const{
         if(!ready_||!package_profile_||!presentation_ready_||source_pose_active_||actor.source_ground_motion||
            actor.model!=model_id_||tick!=last_tick_+1u||out.size()!=package_profile_->area_receivers.size())return false;
-        CharacterLocalPose local;CharacterWorldPose world;
+        CharacterLocalPose local;CharacterWorldPose world;Mat4 actor_base;
         // Use the live body sampler, not the last displayed sample, the
         // attack release's forced aim, or decorative bone transforms.
         if(!sample_package_local(actor,package_clock(actor,tick),&local,nullptr)||
-           !compose_package_world(actor,tick,local,&world,terrain))return false;
+           !compose_package_world(actor,tick,local,&world,terrain,&actor_base))return false;
         for(unsigned i=0;i<out.size();++i){
             const auto& spec=package_profile_->area_receivers[i];
+            if(const auto y=spec.collider_root_y;y){
+                Mat4 collider;
+                if(!character_pose_collider_root(actor_base,*y,&collider))return false;
+                mat4_transform_point(collider,spec.first.data(),out[i].first.data());
+                continue;
+            }
             if(spec.bone>=world.matrices.size())return false;
             const auto& matrix=world.matrices[spec.bone];
             mat4_transform_point(matrix,spec.first.data(),out[i].first.data());
@@ -718,10 +724,12 @@ private:
         return character_pose_sample(scene_.rig(),lanes,out,error);
     }
     bool compose_package_world(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterWorldPose* out,
-                               const IBattleMvpTerrain* terrain)const{
+                               const IBattleMvpTerrain* terrain,Mat4* actor_base=nullptr)const{
         CharacterPoseFrame frame;
         f32 unused=0;
-        return build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr);
+        if(!build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr))return false;
+        if(actor_base)*actor_base=frame.actor_base;
+        return true;
     }
     std::optional<f32> ground_pose_inlet(u32 tick)const{
         if(!tick)return 0;

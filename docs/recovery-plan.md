@@ -372,8 +372,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   Tau's world-Y collider operand. On supplied current anchors the
   geometric masks agree; replacing just the roots with the opening
   positions gives different terminal overlap.
+- **Landed:** an [authored collider-root sphere](native-area-collider-root-checkpoint.md)
+  applies a separate world-Y offset without aliasing logical bone zero.
+  Its live receiver query follows a turned, moving actor.
 - **Next:** qualify post-hit motion and pose-retention ownership across
-  shared actor paths and bind an explicit special-root receiver basis.
+  shared actor paths.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end

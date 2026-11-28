@@ -2009,6 +2009,7 @@ package, independently of its own moves:
 ```text
 area-receiver-sphere=bone|x|y|z|radius|broad padding
 area-receiver-capsule=bone|ax|ay|az|bx|by|bz|radius|broad padding
+area-receiver-root-sphere=world-y-offset|x|y|z|radius|broad padding
 ```
 
 Only normal packages without source-owned G-Red movement may declare
@@ -2017,6 +2018,15 @@ bone-local coordinates are within ±500, core radius is 0.01–1000,
 and extra broad padding is 0–1000. Both capsule endpoints are on the
 same bone and must stay distinct. Radii and padding are world units:
 bone transforms affect points, not radii.
+
+A package may use one `area-receiver-root-sphere` within that budget.
+Its point is local to the current actor basis; the signed offset
+(±500 world units) shifts that entire basis along **world Y**, not
+its local up axis. A zero offset still declares a separate receiver
+frame, not logical bone zero. The row changes no actor or bone
+transform, and still requires the same valid current pose query as
+the logical-bone rows. Root capsules are not supported. See the
+[collider-root checkpoint](native-area-collider-root-checkpoint.md).
 
 Each visit samples the current body pose once before the terminal-area
 pass. Broad overlap uses a padded bounding sphere. Narrow contact is

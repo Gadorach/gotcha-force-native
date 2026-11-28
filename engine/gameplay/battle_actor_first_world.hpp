@@ -24,7 +24,8 @@ inline bool battle_actor_first_world(const BattleGroundWorldProfile& p,const Cha
     for(f32 x:input.retained1dbc)if(!character_pose_detail::finite(x))return fail("retained adjustment domain");
     if(!character_pose_detail::finite(input.offset6d0))return fail("offset domain");
     BattleActorFirstWorld next;auto angles=input.angles70;if(!input.field4a1&&input.spin6b8)angles[1]=std::bit_cast<s16>(u16(s32(angles[1])+s32(input.spin6b8)*1024));next.effective_yaw72=angles[1];
-    auto base=mat4_multiply(mat4_translation(input.position20.data()),character_pose_detail::angles(angles));base=mat4_multiply(base,mat4_scale(input.scale58.data()));next.actor114=base;next.collider1aa4=base;next.collider1aa4.at(1,3)=f32(next.collider1aa4.at(1,3)+input.offset6d0);if(!character_pose_detail::matrix(next.collider1aa4))return fail("actor collider-frame domain");
+    auto base=mat4_multiply(mat4_translation(input.position20.data()),character_pose_detail::angles(angles));base=mat4_multiply(base,mat4_scale(input.scale58.data()));next.actor114=base;
+    if(!character_pose_collider_root(base,input.offset6d0,&next.collider1aa4))return fail("actor collider-frame domain");
     auto frame=modifiers;frame.actor_base=base;
     //46754 calls BA54(ADD):1D54=local bone1 translation+retained1DBC. The
     //shared world kernel already adds its adjust to local T, so pass1DBC here,

@@ -640,6 +640,12 @@ void installed_flat_pose(const char* root,const char* art){
     projectile.placement_terminal_area=BorgPlacementTerminalArea{BorgPlacementAreaTrigger::Expiry,{0,3,32,0},4,1,0,0,{},true};
     c.packages[1]=opt;c.opening_pose[1]={0,9};
     check(borg_gameplay_profile_valid(*opt),"authored flat pose with unchanged paid launch descriptors");
+    auto tau=std::make_shared<BorgGameplayProfile>(*c.packages[2]);
+    // Same local centre and two different frame routes, on an actor that can jump.
+    tau->area_receivers={{BorgAreaReceiverKind::Sphere,0,{10,60,20},{},60,2},
+                         {BorgAreaReceiverKind::Sphere,0,{10,60,20},{},60,2,16.f}};
+    c.packages[2]=tau;c.opening_pose[2].heading=16384;
+    check(borg_gameplay_profile_valid(*tau),"authored collider root and logical bone zero in one package");
 
     NativeBattleMvpBorg unbound;
     const auto body=visual[1];
@@ -663,10 +669,13 @@ void installed_flat_pose(const char* root,const char* art){
     struct Provider final:IBorgBattleOrigins {
         NativeBattleMvpView& view;
         explicit Provider(NativeBattleMvpView& v):view(v){}
-        mutable u32 launch_tick=0,receive_tick=0;
-        mutable unsigned launches=0,receives=0;
+        mutable u32 launch_tick=0;
+        mutable unsigned launches=0;
+        mutable std::array<u32,3> receive_tick{},receives{};
+        mutable std::array<unsigned,3> denied{};
+        bool stale=false;
         mutable BattleMvpPlacementLaunch launch{};
-        mutable std::array<BattleMvpAreaReceiverPoints,2> shapes{};
+        mutable std::array<std::array<BattleMvpAreaReceiverPoints,2>,3> shapes{};
         bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
         bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
             check(!view.update(q.world(),nullptr),"a paid query cannot commit a pose mid-step");
@@ -677,16 +686,24 @@ void installed_flat_pose(const char* root,const char* art){
         }
         bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
             check(!view.update(q.world(),nullptr),"a receiving query cannot commit a pose mid-step");
-            auto repeat=shapes;
-            check(q.target()==1&&out.size()==shapes.size()&&view.package_area_receivers(q,shapes)&&
-                  view.package_area_receivers(q,repeat),"current authorized knee receiver queries");
-            for(unsigned i=0;i<shapes.size();++i)
-                check(shapes[i].first==repeat[i].first&&shapes[i].last==repeat[i].last,"receiving cannot advance the spring");
-            std::copy(shapes.begin(),shapes.end(),out.begin());++receives;receive_tick=q.world().tick();return true;
+            const auto seat=q.target();
+            check(seat==1||seat==2,"authored pose receiver seat");
+            if(stale){
+                check(!view.package_area_receivers(q,out),"a collider root cannot stand in for an unavailable pose");
+                ++denied[seat];
+                return false;
+            }
+            auto& points=shapes[seat];
+            auto repeat=points;
+            check(out.size()==points.size()&&view.package_area_receivers(q,points)&&view.package_area_receivers(q,repeat),
+                  "current authorized knee and collider-root queries");
+            for(unsigned i=0;i<points.size();++i)
+                check(points[i].first==repeat[i].first&&points[i].last==repeat[i].last,"receiving cannot advance the spring");
+            std::copy(points.begin(),points.end(),out.begin());++receives[seat];receive_tick[seat]=q.world().tick();return true;
         }
     } provider(view);
     NativeBattleMvp world,foreign;
-    constexpr std::array<GamePadState,3> pads{};
+    std::array<GamePadState,3> pads{};
     std::array<BorgBattleInputs,3> inputs{};
     check(!world.start(c),"flat pose round requires an explicit stage provider");
     check(world.start(c,&view)&&world.step_roster(pads,inputs,false,&view)&&!view.update(world,&error),
@@ -701,8 +718,10 @@ void installed_flat_pose(const char* root,const char* art){
     InstalledLaunchBasis reference;
     reference.load(files[1],false);
     f32 velocity=0;
+    bool sampled_moving_root=false;
     for(unsigned n=0;n<=133;++n){
         if(n){
+            pads[2].b=n==125;
             inputs[1]=(n==117||n==122)?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:BorgBattleInputs{};
             check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider),"run the live flat pose round");
         }
@@ -714,12 +733,21 @@ void installed_flat_pose(const char* root,const char* art){
         check(character_pose_initial_frame(rig,mat4_translation(actor.position.data()),&frame,&error)&&
               borg_flat_ground_pose(*opt->ground_pose,opt->ground_legs,rig,local,frame,true,view,velocity,&expected,&velocity,&error),
               "separate uncommitted numeric pose");
-        if(n&&provider.receive_tick==n){
+        if(n&&provider.receive_tick[1]==n){
             for(unsigned i=0;i<opt->area_receivers.size();++i){
                 const auto& r=opt->area_receivers[i];const auto& knee=expected.matrices[r.bone];
-                check(provider.shapes[i].first==battle_ground_ik_detail::point(knee,r.first)&&
-                      provider.shapes[i].last==battle_ground_ik_detail::point(knee,r.last),"actual published receivers take solved knees");
+                check(provider.shapes[1][i].first==battle_ground_ik_detail::point(knee,r.first)&&
+                      provider.shapes[1][i].last==battle_ground_ik_detail::point(knee,r.last),"actual published receivers take solved knees");
             }
+        }
+        if(n&&provider.receive_tick[2]==n){
+            const auto& tau_actor=world.actors()[2];
+            const auto& logical=provider.shapes[2][0].first;
+            const auto& special=provider.shapes[2][1].first;
+            const auto& p=tau_actor.position;
+            check(tau_actor.facing==BattlePoint{1,0}&&near(logical,{p[0]+20,p[1]+60,p[2]-10})&&
+                  near(special,{logical[0],logical[1]+16,logical[2]}),"separate root follows current heading and shifts only world Y");
+            sampled_moving_root|=!tau_actor.grounded&&p[1]>0;
         }
         if(n==118||n==123){
             const auto& spec=n==118?*projectile.placement_launch:*projectile.placement_launch_even;
@@ -742,7 +770,12 @@ void installed_flat_pose(const char* root,const char* art){
               view.update(world,&error)&&view.package_body_bounds(world,1,&low2,&high2)&&low1==low2&&high1==high2,
               "same-tick republish is numerically stable");
     }
-    check(provider.launches==2&&provider.receives>=4&&!world.hits(),"bounded receiver publication without a hit claim");
+    check(provider.launches==2&&provider.receives[1]>=4&&provider.receives[2]==provider.receives[1]&&
+          sampled_moving_root&&!world.hits(),"bounded knee and moving root publication without a hit claim");
+    check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider),"skip a publication during a live area");
+    provider.stale=true;
+    check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider)&&provider.denied[1]&&provider.denied[2],
+          "live area cannot query either route from a stale view");
     BattleMvpVec low1{},high1{};
     check(world.start(c,&view)&&view.update(world,&error)&&view.package_body_bounds(world,1,&low1,&high1)&&
           low0==low1&&high0==high1,"restart resets pose velocity and phase in the same view");

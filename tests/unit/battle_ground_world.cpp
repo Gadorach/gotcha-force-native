@@ -41,9 +41,25 @@ void observed_remote_spring(){
     check(!battle_ground_spring_step({},0,0,0,40,.125f,3,.25f,&step)&&step.adjusted_y==3,
           "invalid spring operands cannot publish a different adjustment");
 }
+void collider_root(){
+    using namespace gf;
+    // Tilt the local Y axis away from world Y, then translate the actor.
+    const std::array<f32,3> origin{10,20,30},point{0,7,0};
+    const auto actor=mat4_multiply(mat4_translation(origin.data()),mat4_rotation_z(1.57079632679f));
+    Mat4 shifted{};
+    check(character_pose_collider_root(actor,-16,&shifted),"signed collider-frame world shift");
+    std::array<f32,3> a{},b{};
+    mat4_transform_point(actor,point.data(),a.data());
+    mat4_transform_point(shifted,point.data(),b.data());
+    check(a[0]==b[0]&&a[2]==b[2]&&a[1]-b[1]==16&&actor.at(1,3)==20,
+          "rotate local receiver point normally; offset only world Y without editing the actor basis");
+    check(!character_pose_collider_root(actor,std::numeric_limits<f32>::quiet_NaN(),&shifted)&&shifted.at(1,3)==4,
+          "invalid root shift leaves no new matrix");
+}
 }
 int main(){
     observed_remote_spring();
+    collider_root();
     using namespace gf;const auto p=profile();auto bytes=character_model_fixture::archive(),prefix=character_model_fixture::prefix(),pose=character_model_fixture::profile();CharacterModelScene model;std::string error;check(model.load(view(bytes),view(prefix),view(pose),&error),"owned same body rig");const auto& rig=model.rig();HsdBoneMotionSample rest;rest.bones.resize(rig.binding.bones.size());for(unsigned i=0;i<rest.bones.size();++i)rest.bones[i].joint_offset=rig.binding.bones[i].joint_offset;std::array<CharacterPoseLane,4> lanes;for(auto& l:lanes)l.current=&rest;CharacterLocalPose local;CharacterPoseFrame mods;check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,{},&mods,&error),"old local/world helpers");
     BattleActorWorldInput actor;actor.declared=actor.retained1dbc_declared=true;actor.position20={-200,0,-200};actor.retained1dbc={2,3,4};actor.offset6d0=15;BattleActorFirstWorld first;check(battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&first.field1d54==std::array<f32,3>{3,3,4}&&first.world.matrices[1].at(0,3)==-197&&first.world.matrices[1].at(1,3)==3,"46754 ADD plus localT once, not subtract/double add");check(first.actor114.at(1,3)==0&&first.collider1aa4.at(1,3)==15&&first.world.matrices[0].at(1,3)==0&&first.grounded_second_pass_pending&&first.look_tail_pending&&!model.ready(),"1AA4 adds6D0 but bone0 does not; first pass not published actor world");
     actor.angles70[1]=32767;actor.spin6b8=1;check(battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&first.effective_yaw72==-31745,"spin yaw signed16 wrap");actor.field4a1=1;check(battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&first.effective_yaw72==32767,"4A1 skips spin addition");actor.mode4a0=2;check(!battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&!first.evaluated,"retained world mode cannot fabricate a new frame");actor.mode4a0=0;actor.flags48a=2;check(!battle_actor_first_world(p,rig,local,mods,actor,&first,&error),"retained48A XZ branch remains unsupported");actor.flags48a=0;auto free_anchor=mods;free_anchor.actor_base.at(0,3)=3;check(!battle_actor_first_world(p,rig,local,free_anchor,actor,&first,&error),"caller cannot substitute free matrix anchor");

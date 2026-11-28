@@ -133,10 +133,13 @@ struct BorgAreaReceiver {
     u8 bone=0;
     std::array<f32,3> first{},last{}; // one bone; last is unused for a sphere
     f32 radius=0,broad_padding=0; // world units, independent of bone scale
+    std::optional<f32> collider_root_y{}; // use the actor basis, not the logical joint
 };
 inline bool borg_area_receiver_valid(const BorgAreaReceiver& shape){
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
     if(shape.bone>=32||!finite(shape.radius,.01f,1000)||!finite(shape.broad_padding,0,1000))return false;
+    if(shape.collider_root_y&&(shape.kind!=BorgAreaReceiverKind::Sphere||shape.bone||
+                               !finite(*shape.collider_root_y,-500,500)))return false;
     for(f32 n:shape.first)if(!finite(n,-500,500))return false;
     if(shape.kind==BorgAreaReceiverKind::Sphere)return shape.last==std::array<f32,3>{};
     if(shape.kind!=BorgAreaReceiverKind::Capsule)return false;
@@ -830,7 +833,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
     if(p.area_receivers.size()>kBorgAreaReceivers||(!p.area_receivers.empty()&&
        (p.variant!="normal"||p.movement==BorgBattleMovement::NormalGRed||
-        !std::all_of(p.area_receivers.begin(),p.area_receivers.end(),borg_area_receiver_valid))))return false;
+         !std::all_of(p.area_receivers.begin(),p.area_receivers.end(),borg_area_receiver_valid))))return false;
+    if(std::count_if(p.area_receivers.begin(),p.area_receivers.end(),
+                     [](const auto& r){return r.collider_root_y.has_value();})>1)return false;
     if(!p.damage_matchup_group.empty()&&
        (!borg_gameplay_detail::id(p.damage_matchup_group)||(!p.damage_credit.declared&&!p.damage_receive.declared)))return false;
     if(p.damage_matchup_from.size()>kBorgDamageMatchupRows||
@@ -2208,16 +2213,23 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(placement_area_bodies.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="pose-v1")
                 return fail("invalid placement-terminal-area-body binding");
             placement_area_bodies.push_back({line,std::string(a[0])});
-        }else if(key=="area-receiver-sphere"||key=="area-receiver-capsule"){
+        }else if(key=="area-receiver-sphere"||key=="area-receiver-capsule"||key=="area-receiver-root-sphere"){
             std::array<std::string_view,6> sphere;
             std::array<std::string_view,9> capsule;
             const bool segment=key=="area-receiver-capsule";
             if(next.area_receivers.size()>=kBorgAreaReceivers||
                !(segment?split_fields(value,&capsule):split_fields(value,&sphere)))return fail("invalid area receiver extent");
             const auto* a=segment?capsule.data():sphere.data();
-            BorgAreaReceiver shape;u16 bone=0;
-            if(!number(a[0],0,31,&bone))return fail("invalid area receiver bone");
-            shape.bone=u8(bone);
+            BorgAreaReceiver shape;
+            if(key=="area-receiver-root-sphere"){
+                f32 offset=0;
+                if(!scalar(a[0],-500,500,&offset))return fail("invalid area receiver collider-root offset");
+                shape.collider_root_y=offset;
+            }else{
+                u16 bone=0;
+                if(!number(a[0],0,31,&bone))return fail("invalid area receiver bone");
+                shape.bone=u8(bone);
+            }
             for(unsigned i=0;i<3;++i)
                 if(!scalar(a[i+1],-500,500,&shape.first[i])||
                    (segment&&!scalar(a[i+4],-500,500,&shape.last[i])))return fail("invalid area receiver point");

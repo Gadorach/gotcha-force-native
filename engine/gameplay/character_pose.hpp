@@ -211,6 +211,16 @@ inline bool character_pose_initial_frame(const CharacterPoseRig& rig,const Mat4&
     if(!out||!character_pose_detail::rig(rig)||!character_pose_detail::matrix(actor_base)){if(error)*error="character pose frame: invalid rig/anchor/destination";return false;}
     CharacterPoseFrame next;next.actor_base=actor_base;next.extra_angles.resize(rig.binding.bones.size());next.scales.assign(rig.binding.bones.size(),{1,1,1});*out=std::move(next);return true;
 }
+// Copy the actor basis and shift its WORLD Y. No logical joint, root
+// motion, local scale or floor policy supplies this separate frame.
+inline bool character_pose_collider_root(const Mat4& actor_base,f32 world_y,Mat4* out){
+    if(!out||!character_pose_detail::matrix(actor_base)||!character_pose_detail::finite(world_y))return false;
+    auto root=actor_base;
+    root.at(1,3)=f32(root.at(1,3)+world_y);
+    if(!character_pose_detail::matrix(root))return false;
+    *out=root;
+    return true;
+}
 inline bool character_pose_direct_world(const CharacterPoseRig& rig,const CharacterLocalPose& local,const CharacterPoseFrame& frame,CharacterWorldPose* out,std::string* error){
     if(out)*out={};
     auto fail=[&](const char* why){if(error)*error=std::string("character pose world: ")+why;return false;};
