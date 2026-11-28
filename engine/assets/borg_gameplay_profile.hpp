@@ -493,6 +493,7 @@ struct BorgGameplayProfile {
     u16 animated_translation_percent=100;
     std::optional<BorgTrailingChainSpec> trailing_chain;
     bool idle_authored_loop=false;
+    bool idle_wrap_end_exclusive=false;
     bool walk_authored_loop=false;
     bool static_cruise_body=false;
     bool static_grounded_body=false;
@@ -554,6 +555,9 @@ struct BorgGameplayProfile {
     std::optional<BorgWalkPulse> walk_pulse;
     std::array<std::string,4> movement_sound{};
     bool static_body()const{return static_cruise_body||static_grounded_body;}
+    bool opening_pose_supported()const{
+        return variant=="normal"&&movement==BorgBattleMovement::Grounded&&!static_body()&&!cruise;
+    }
 };
 inline bool borg_battle_has_indirect_contact(const BorgBattleMove& move){
     return move.held_fire||move.detonation||!move.emitters.empty()||move.field||
@@ -852,6 +856,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        p.moves.empty()!=(p.movement==BorgBattleMovement::Stationary))return false;
     if(p.movement==BorgBattleMovement::Grounded&&(!finite(p.walk,.4f,16)||!finite(p.jump,2,24)||!finite(p.dash,p.walk,32)))return false;
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
+    if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
     if((p.body_immutable_highlight||p.body_diffuse_overwrite_pair)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if((!p.body_mounts.empty()&&!p.record_zero_body)||!character_preview_mounts_valid(p.body_mounts))return false;
     if((!p.zero_reflections.empty()&&!p.record_zero_body)||!borg_zero_reflections_valid(p.zero_reflections))return false;
@@ -1568,6 +1573,9 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="idle-loop"){
             if(next.idle_authored_loop||value!="authored-bit")return fail("invalid or duplicate idle loop policy");
             next.idle_authored_loop=true;
+        }else if(key=="idle-wrap"){
+            if(next.idle_wrap_end_exclusive||value!="end-exclusive")return fail("invalid or duplicate idle wrap policy");
+            next.idle_wrap_end_exclusive=true;
         }else if(key=="walk-loop"){
             if(next.walk_authored_loop||value!="authored-bit")return fail("invalid or duplicate walk loop policy");
             next.walk_authored_loop=true;

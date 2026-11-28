@@ -31,7 +31,9 @@ public:
     bool arm_queue(std::span<const Candidate> candidates,const NativeBattleMvp& world,std::string* error=nullptr){
         static_assert(kBattleRosterReserveCapacity==kBattleMvpRetiredSeatCapacity);
         if(phase_!=Phase::Unarmed||candidates.empty()||candidates.size()>queue_.size()||
-           world.config().damage_indices||world.config().roster_local_players!=2||world.config().allow_multi_source)
+           world.config().damage_indices||world.config().roster_local_players!=2||world.config().allow_multi_source||
+           std::any_of(world.config().opening_pose.begin(),world.config().opening_pose.end(),
+                       [](const auto& row){return row.declared();}))
             return BattleReservePreparation::fail(error,"one bounded reserve queue at an unopened two-local round required");
         const auto seat=candidates.front().plan.seat;
         if(seat>=world.actor_count())return BattleReservePreparation::fail(error,"reserve seat is not in the round");

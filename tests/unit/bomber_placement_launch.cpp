@@ -379,7 +379,7 @@ struct InstalledLaunchBasis {
     HsdBoneMotionClip idle;
     u16 translation_percent=100;
     std::array<unsigned,2> source_cursors{};
-    void load(const pc::BorgBattlePackageFiles& files){
+    void load(const pc::BorgBattlePackageFiles& files,bool read_cursors=true){
         std::string error;
         const auto art=files.visuals();
         const auto& p=*files.definition;
@@ -395,6 +395,7 @@ struct InstalledLaunchBasis {
                p.idle_authored_loop?HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))
             check(false,error.c_str());
         translation_percent=p.animated_translation_percent;
+        if(!read_cursors)return;
         unsigned first=0,second=0;
         check(bool(std::cin>>first>>second)&&first<=599&&second<=599,
               "two bounded observed source cursor samples");
@@ -462,7 +463,64 @@ struct InstalledLaunchBasis {
     }
 };
 
-void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false){
+void opening_pose_controls(NativeBattleMvp& world,NativeBattleMvpView& view,const BattleMvpConfig& config,
+                           const pc::BorgBattlePackageFiles& body){
+    std::string error;
+    const std::array<GamePadState,3> pads{};
+    constexpr auto b=BorgBattleInputs::b;
+    auto opt=config;
+    const auto step=[&](bool press=false,const IBorgBattleOrigins* origins=nullptr){
+        const std::array<BorgBattleInputs,3> input{{{},press?BorgBattleInputs{b,b,0}:BorgBattleInputs{}, {}}};
+        return world.step_roster(pads,input,false,nullptr,{},nullptr,nullptr,origins);
+    };
+    const auto restart=[&](const BattleMvpConfig& c){
+        view.reset_control_test_pose();return world.start(c);
+    };
+    check(restart(opt)&&step()&&!view.update(world,&error)&&error.find("tick zero")!=std::string::npos,
+          "new view cannot enter a seeded round after tick zero");
+    check(restart(opt)&&view.update(world,&error)&&step()&&step()&&!view.update(world,&error)&&
+          error.find("consecutive")!=std::string::npos,"a missed pose cannot infer an opening idle clock");
+    opt.opening_pose[1].idle_frame=116;
+    check(restart(opt)&&!view.update(world,&error)&&error.find("bound idle period")!=std::string::npos,
+          "the excluded end sample cannot seed an idle phase");
+
+    opt.opening_pose[1].idle_frame=115;
+    check(restart(opt)&&view.update(world,&error)&&view.update(world,&error),"last valid seed and same-tick publication");
+    PoseProvider provider(view);
+    check(step(true,&provider)&&view.update(world,&error)&&step(false,&provider)&&provider.accepted==1,
+          "actual paid point crosses the idle loop seam");
+    InstalledLaunchBasis basis;basis.load(body,false);
+    const auto& spec=*opt.packages[1]->projectiles[0].placement_launch;
+    const auto& actor=world.actors()[1];
+    const auto expected=basis.sample(actor,spec,{0,1},1);
+    const auto inclusive=basis.sample(actor,spec,{0,1},0);
+    check(provider.sample.point==expected.point&&provider.sample.direction==expected.direction&&
+          !near(provider.sample.point,inclusive.point),"seed 115 plus two visits wraps to frame 1, not the inclusive period's 0");
+
+    check(restart(config),"restart restores the original scenario seed");
+    auto moving=world.actors()[1];
+    const auto art=body.visuals();
+    NativeBattleMvpBorg sampled;
+    check(sampled.load_package(config.packages[1],art.model,art.prefix,art.pose,art.motions,&error)&&sampled.update(moving,0,&error),
+          "sample the seeded idle role before a later exit");
+    BattleMvpVec initial{};
+    check(sampled.bone_point(4,{},&initial),"opening bone point");
+    moving.movement_speed=1;
+    check(sampled.update(moving,1,&error),"leave idle on a walk sample");
+    moving.movement_speed=0;
+    check(sampled.update(moving,2,&error),"reenter idle after walk");
+    BorgBattlePlacementLaunch point;
+    point.point_bone=4;point.direction_bone=1;
+    BattleMvpVec reentered{};
+    check(sampled.bone_point(4,{},&reentered)&&reentered==basis.sample(moving,point,{0,1},0).point&&initial!=reentered,
+          "ordinary idle reentry uses zero, not the opening phase");
+    check(sampled.update(moving,0,&error)&&sampled.bone_point(4,{},&reentered)&&reentered==initial,
+          "tick-zero restart returns the seeded sample");
+    std::puts("package-opening-controls: seam restart reentry invalid-frame stale-view");
+}
+
+void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
+                              bool opening_pose=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
     constexpr std::array<unsigned,3> models{0x000A,0x0107,0x0807};
     const auto catalog=pc::scan_borg_packages(root);
@@ -514,8 +572,16 @@ void installed_area_receivers(const char* root,const char* art,bool inspect_basi
     c.declared_actors=3;c.teams_declared=true;c.teams={0,1,1};
     c.spawn={BattlePoint{150,300},BattlePoint{450,300},BattlePoint{360,190}};
     for(unsigned i=0;i<3;++i)c.packages[i]=packages[i].definition;
-    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(3),visuals,&error)||
-       !world.start(c)||!view.update(world,&error))check(false,error.c_str());
+    if(opening_pose){
+        auto opt=std::make_shared<BorgGameplayProfile>(remote);
+        opt->idle_wrap_end_exclusive=true;
+        c.packages[1]=opt;
+        c.opening_pose[1]={0,9}; // test timing: markers on 2/7 reach frames 11/16
+    }
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(3),visuals,&error))
+        check(false,error.c_str());
+    if(opening_pose)opening_pose_controls(world,view,c,packages[1]);
+    if(!world.start(c)||!view.update(world,&error))check(false,error.c_str());
     PoseProvider provider(view);
     constexpr auto b=BorgBattleInputs::b;
     const std::array<GamePadState,3> pads{};
@@ -533,6 +599,9 @@ void installed_area_receivers(const char* root,const char* art,bool inspect_basi
                 return e.kind==Event::PlacementPoseLaunch&&e.actor==1;
             });
             check(event!=world.package_events().end()&&event->value==((slot<<8)|1),"correct signed-parity marker");
+            if(opening_pose)check(world.actors()[1].facing==BattlePoint{0,1}&&
+                                  world.actors()[1].aim_facing==BattlePoint{-1,0},
+                                  "opening heading changes neither target aim nor the paid marker");
             std::printf("package-receiver-launch: %u %u %u %u",n,expecting,slot,1u);
             for(const auto& triple:{provider.sample.point,provider.sample.direction})
                 for(f32 value:triple)std::printf(" %08X",std::bit_cast<u32>(value));
@@ -554,5 +623,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-area-receivers"){installed_area_receivers(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-launch-basis"){installed_area_receivers(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-idle-wrap"){installed_area_receivers(argv[2],argv[3],true,true);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-opening-pose"){installed_area_receivers(argv[2],argv[3],false,false,true);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }

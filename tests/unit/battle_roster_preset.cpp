@@ -47,6 +47,10 @@ int main(){
                            "7,7:0,0,0:0,1,1:0","7,7:+0,0,0","7,7:0,,0,0"})
         bad(text+"\ndamage-indices="+value);
     bad(text+"\ndamage-indices=7,7:0,0,0\ndamage-indices=7,7:0,0,0:0,0,1");
+    for(const auto* row:{"0|0|9","4|0|9","2|0|9","1|65536|9","1|+0|9","1|-1|9","1|0|600",
+                         "1|0|-1","1|auto|start","1|0","1|0|9|extra","01|0|9"})
+        bad(text+"\nopening-pose="+row);
+    bad(text+"\nopening-pose=3|0|9\nopening-pose=3|auto|0");
     bad(text+"\n# invalid \xc0\xaf");
     bad(text+std::string(kBattleRosterPresetBytes,'\n'));
     auto swapped=text;
@@ -78,6 +82,11 @@ int main(){
     check(parsed.locals==2&&battle_roster_read_preset(coop+"\nlocals=1",&parsed,&error)&&parsed.locals==1&&
           parsed.fighters[1].team==0&&parsed.fighters[2].team==1,
            "one-local preset preserves the ordered ally and opponent slots; omitted locals still means two");
+    check(battle_roster_read_preset(coop+"\nopening-pose=1|16384|start\nopening-pose=3|0|9",&parsed,&error)&&
+          parsed.opening_pose[0]==BattleOpeningPose{16384,{}}&&!parsed.opening_pose[1].declared()&&
+          parsed.opening_pose[2]==BattleOpeningPose{0,9},"opening pose is physical, bounded and independent of team or aim");
+    check(battle_roster_read_preset(coop+"\nopening-pose=3|auto|0",&parsed,&error)&&
+          parsed.opening_pose[2]==BattleOpeningPose{{},0},"explicit zero idle seed is not an omitted declaration");
     check(battle_roster_read_preset(coop+"\ndamage-indices=0,31:1,2,7",&parsed,&error)&&
           parsed.damage_indices&&parsed.damage_indices->settings==std::array<u8,2>{0,31}&&
           parsed.damage_indices->ranks[1]==2&&parsed.damage_indices->rank_count==3&&
@@ -111,6 +120,7 @@ int main(){
                              normal_pair+pools+reserve+"\nreserve=p1|example:tail|normal|neutral-attack-v1",
                              normal_pair+pools+reserve+"\nlocals=1",normal_pair+pools+reserve+"\nround-seconds=3",
                              normal_pair+pools+reserve+"\nrounds-to-win=2",normal_pair+pools+reserve+"\ndamage-indices=7,7:0,0",
+                             normal_pair+pools+reserve+"\nopening-pose=2|0|start",
                              normal_pair+pools+"\nreserve=p2|example:jump-stick|normal|neutral-attack-v1",
                              normal_pair+pools+"\nreserve=p3|example:spare|normal|neutral-attack-v1",
                              normal_pair+pools+"\nreserve=p1|example:spare|normal|immediate",

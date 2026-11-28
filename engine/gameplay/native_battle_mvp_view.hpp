@@ -546,6 +546,7 @@ public:
     }
     bool update(const NativeBattleMvp& world,std::string* error){
         if(!retired_body_world_matches(world))return refuse_owned_view_rebind(error);
+        if(!opening_idle_view_current(world,error))return false;
         if(owned_body_mode_){
             if(world.actor_count()!=2)return refuse_owned_view_rebind(error);
             for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&world.config().packages[i]!=borgs_[i].package_profile_)
@@ -615,6 +616,7 @@ public:
     }
     bool update_sources(const NativeBattleMvp& world,std::span<const SourcePoseView> poses,std::string* error){
         if(owned_body_mode_)return refuse_owned_view_rebind(error);
+        if(!opening_idle_view_current(world,error))return false;
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_){if(error)*error="source view: not ready";return false;}
         if(source_publication_==std::numeric_limits<u64>::max()){if(error)*error="source view: publication exhausted";return false;}
@@ -1330,6 +1332,17 @@ public:
         return {};
     }
 private:
+    bool opening_idle_view_current(const NativeBattleMvp& world,std::string* error)const{
+        const auto& pose=world.config().opening_pose;
+        if(!world.tick()||std::none_of(pose.begin(),pose.end(),[](const auto& row){return row.idle_frame.has_value();}))
+            return true;
+        // Never silently start a seeded idle clock from an unobserved tick
+        // or advance across missed locomotion changes after world reset.
+        if(world.owns_motion_scope(rendered_scope_)&&
+           (rendered_tick_==world.tick()||rendered_tick_==world.tick()-1))return true;
+        if(error)*error="Borg gameplay: opening idle frame needs tick zero and consecutive current poses";
+        return false;
+    }
     static std::array<std::optional<BattleMvpVec>,2> shared_roster_fade_focus(
         const NativeBattleMvp& world,const Camera& camera,const RosterBounds& bodies){
         std::array<std::optional<BattleMvpVec>,2> focus{};

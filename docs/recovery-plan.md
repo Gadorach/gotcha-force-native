@@ -351,10 +351,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   observes a 116-visit neutral period and traces the remaining launch
   Y difference to the original grounded adjustment used by second-world
   composition, not the look tail or the idle clip.
-- **Next:** qualify explicit initial heading and idle phase on the
-  native paid marker, keeping grounded pose translation independent
-  of that policy. Compare current receiver poses and terminal overlap
-  before binding keys 19/20.
+- **Landed:** the [native opening pose opt-in](native-opening-pose-checkpoint.md)
+  matches heading and idle-frame diagnostics through the actual
+  paid markers and the idle seam without changing aim or defaults.
+- **Next:** qualify the grounded pose translation as an independent
+  shared capability. Compare current receiver poses and terminal
+  overlap before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -109,6 +109,7 @@ struct Options {
     struct RosterBorg {gf::u8 team;std::string id,variant{};};
     std::vector<RosterBorg> roster_borgs;
     std::array<gf::u8,2> first_roster_teams{0,1};
+    std::array<gf::BattleOpeningPose,gf::kBattleMvpMaxActors> roster_opening_pose{};
     gf::u8 roster_local_players=2;
     gf::u8 roster_rounds_to_win=0;
     gf::u16 roster_round_seconds=0;
@@ -276,6 +277,7 @@ bool apply_battle_roster_preset(Options& options,gf::BattleRosterPreset preset){
     options.roster_local_players=preset.locals;
     options.roster_rounds_to_win=preset.rounds_to_win;
     options.roster_round_seconds=preset.round_seconds;
+    std::copy(preset.opening_pose.begin(),preset.opening_pose.end(),options.roster_opening_pose.begin());
     for(std::size_t i=0;i<preset.fighters.size();++i){
         auto& fighter=preset.fighters[i];
         options.battle_stage_spawns.push_back(std::move(fighter.spawn));
@@ -1758,6 +1760,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     if(!hosted)for(unsigned i=0;i<2;++i)config.packages[i]=packages[i].definition;
     if(explicit_roster){
         config.declared_actors=2+unsigned(extra_packages.size());config.teams_declared=true;
+        config.opening_pose=options.roster_opening_pose;
         std::copy(options.first_roster_teams.begin(),options.first_roster_teams.end(),config.teams.begin());
         config.local_aim_cycle=!authored_reserve;config.roster_local_players=options.roster_local_players;
         std::array<unsigned,2> lanes{};
@@ -2004,6 +2007,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         if(explicit_roster)gf::log_info(context,"borg-roster-slot","actor=%u team=%u driver=%s id=%s",i,unsigned(config.teams[i]),
                                        i<config.roster_local_players?"local":"cpu",actor_package(i).identity.id.c_str());
         if(explicit_roster&&stage)gf::log_info(context,"borg-stage-spawn","actor=%u marker=%s",i,options.battle_stage_spawns[i].c_str());
+        const auto& pose=config.opening_pose[i];
+        if(trace_roster&&pose.declared())
+            gf::log_info(context,"borg-opening-pose","actor=%u heading=%d idle-frame=%d",i,
+                         pose.heading?int(*pose.heading):-1,pose.idle_frame?int(*pose.idle_frame):-1);
     }
     gf::log_info(context,"package-battle",authored_reserve?
          "authored reserve queue, not retail-equivalent; two local players; release controls and press attack to enter; Esc exits":

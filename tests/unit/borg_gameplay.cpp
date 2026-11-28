@@ -42,6 +42,33 @@ std::shared_ptr<const BorgGameplayProfile> parse(std::string_view text){
     if(!borg_read_gameplay_profile(text,&p,&error)){std::fputs(error.c_str(),stderr);std::abort();}
     return std::make_shared<const BorgGameplayProfile>(std::move(p));
 }
+void opening_pose(){
+    const auto baseline=parse(player);
+    const auto wrapped=parse(std::string(player)+"idle-wrap=end-exclusive\n");
+    check(!baseline->idle_wrap_end_exclusive&&wrapped->idle_wrap_end_exclusive,"explicit idle sample period is independent of AObj admission");
+    BorgGameplayProfile refused;
+    for(const auto& text:{std::string(player)+"idle-wrap=inclusive\n",
+                          std::string(player)+"idle-wrap=end-exclusive\nidle-wrap=end-exclusive\n",
+                          std::string(target)+"idle-wrap=end-exclusive\n"}){
+        check(!borg_read_gameplay_profile(text,&refused,nullptr),"unsupported or duplicate idle wrap refused");
+    }
+    BattleMvpConfig c;c.spawn={BattlePoint{450,300},BattlePoint{150,300}};
+    c.packages={wrapped,parse(target)};
+    NativeBattleMvp world;
+    check(world.start(c)&&world.actors()[0].facing==BattlePoint{-1,0}&&!world.actors()[0].package_opening_idle_frame,
+          "omitted opening pose still faces the default opponent");
+    c.opening_pose[0]={0,9};
+    check(world.start(c)&&world.actors()[0].facing==BattlePoint{0,1}&&world.actors()[0].aim_facing==BattlePoint{-1,0}&&
+          world.actors()[0].package_opening_idle_frame==9,"spawn body heading and animation seed do not replace target aim");
+    check(world.step({},false)&&world.actors()[0].facing==BattlePoint{0,1}&&world.aim_target_of(0)==1,
+          "neutral target tracking does not force the declared heading");
+    auto invalid=c;invalid.opening_pose[2].heading=0;
+    check(!world.start(invalid)&&world.tick()==1,"out-of-round actor pose refuses without a partial restart");
+    invalid=c;invalid.opening_pose[1].idle_frame=0;
+    check(!world.start(invalid),"opening pose does not activate a stationary package pose clock");
+    invalid=c;invalid.opening_pose[0].idle_frame=kBattleOpeningIdleFrameMax+1;
+    check(!world.start(invalid),"in-memory phase input uses the same budget");
+}
 bool has(const NativeBattleMvp& world,BorgBattleEventKind k,unsigned actor=0){
     const auto events=world.package_events();
     return std::any_of(events.begin(),events.end(),[&](auto e){return e.kind==k&&e.actor==actor;});
@@ -3226,6 +3253,7 @@ release=toss|1|ball|1|ball
 }
 }
 int main(){
+    opening_pose();
     const std::string scoped=std::string(player)+"body-record=0\n";
     check(!parse(player)->record_zero_body&&parse(scoped)->record_zero_body,"record-zero is a declared authored body scope");
     BorgGameplayProfile invalid_scope;

@@ -275,6 +275,12 @@ AObj loop bit and shares a single end frame. The native locomotion clock
 still samples the bounded clip; it does not execute the source AObj
 lifecycle. Unnamed roles and action clips remain strict. The walk option
 requires animated grounded locomotion, not a cruise-entry or source adapter.
+`idle-wrap=end-exclusive` is a separate sampling policy for a normal
+animated grounded package without cruise. It requires a positive
+integral last sample `E` on the loaded idle clip and loops through
+`0..E-1`, instead of the default `0..E`. It neither relaxes the
+clip loader nor changes other roles. An authored roster can separately
+[seed the initial idle sample](portable-content-v1.md#reusable-battle-test-rosters).
 An animated grounded package can declare `takeoff-clip=group:choice`,
 `landing-clip=group:choice`, `dash-back=group:choice`, `dash-left=group:choice`,
 `dash-right=group:choice`, and `air-dash=group:choice|start frame`.

@@ -59,11 +59,11 @@ the original retained release keeps its grounded result. Neither
 a new idle loop alone nor a fixed offset on B reproduces that pose
 pass in other scenes.
 
-No gameplay, package, receiver sampling, or key **19/20** binding
-changed. The next native step is to qualify an explicit starting
-heading and idle phase on the real marker, then compare the grounded
-pose adjustment as a separate capability. Keep current receiver
-geometry and accepted damage separate from both.
+This replay made no gameplay, package, receiver sampling, or key
+**19/20** binding change. The later [native opening pose opt-in](native-opening-pose-checkpoint.md)
+qualifies heading and phase at the paid marker without adding this
+grounded pose adjustment. Keep current receiver geometry and accepted
+damage separate from both.
 
 The receipt reproduces across O0/O1/O2 and the ASan/UBSan test
 fixtures. The previous launch-basis receipt reproduced byte-for-byte.

@@ -191,7 +191,12 @@ public:
                               movement==BorgBattleMovement::Stationary?1u:profile->dash_disabled?3u:4u);++i)
                 if(!load_package_clip(profile->locomotion[i],&package_locomotion_[i],error,
                        ((i==0&&profile->idle_authored_loop)||(i==1&&profile->walk_authored_loop))?
-                           HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))return false;
+                            HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))return false;
+            if(profile->idle_wrap_end_exclusive){
+                const f32 end=package_locomotion_[0].end_frame;
+                if(!std::isfinite(end)||end<1||end!=std::floor(end))
+                    return fail("Borg gameplay: end-exclusive idle needs a positive integral end sample");
+            }
             for(unsigned i=0;i<profile->directional_dash.size();++i)
                 if(const auto& clip=profile->directional_dash[i];clip&&!load_package_clip(*clip,&package_locomotion_[4+i],error))return false;
             if(profile->air_dash_clip&&(!load_package_clip(*profile->air_dash_clip,&package_locomotion_[7],error)||
@@ -668,8 +673,13 @@ private:
         return actor.dash_ticks||actor.package_boosting?3:!actor.grounded?2:actor.movement_speed>.05f?1:0;
     }
     u32 package_clock(const BattleMvpActor& actor,u32 tick)const{
+        if(!tick&&actor.package_opening_idle_frame&&package_locomotion_role(actor)==0)
+            return *actor.package_opening_idle_frame;
         if(last_tick_==std::numeric_limits<u32>::max()||tick<last_tick_||package_locomotion_role(actor)!=base_)return 0;
         return clock_+tick-last_tick_;
+    }
+    u32 package_idle_period()const{
+        return u32(package_locomotion_[0].end_frame)+unsigned(!package_profile_->idle_wrap_end_exclusive);
     }
     bool sample_package_clip(const HsdBoneMotionClip& clip,u32 frame,HsdBoneMotionSample* out,std::string* error)const{
         return hsd_bone_motion_sample(clip,frame,out,error)&&
@@ -684,7 +694,7 @@ private:
             std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
             return character_pose_sample(rig,lanes,out,error);
         }
-        const auto& clip=package_locomotion_[role];const u32 length=u32(clip.end_frame)+1;
+        const auto& clip=package_locomotion_[role];const u32 length=role==0?package_idle_period():u32(clip.end_frame)+1;
         HsdBoneMotionSample sample;
         const unsigned start=role==7?package_profile_->air_dash_start:0;
         if(!sample_package_clip(clip,role<2?clock%length:std::min(clock+start,length-1),&sample,error))return false;
@@ -806,10 +816,16 @@ private:
         return true;
     }
     bool update_package(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain){
+        const auto role=package_locomotion_role(actor);
+        if(const auto phase=actor.package_opening_idle_frame;phase&&
+           (!package_profile_->opening_pose_supported()||*phase>=package_idle_period()||(!tick&&role!=0))){
+            if(error)*error="Borg gameplay: opening idle frame outside the initial bound idle period";
+            return false;
+        }
         const bool hold=actor.health&&actor.contact_pose_hold_ticks&&package_profile_->contact_pose_hold_receive&&
             presentation_ready_&&!source_pose_active_&&tick>=last_tick_&&tick-last_tick_<=1&&!displayed_.bones.empty();
         presentation_ready_=false;
-        const auto role=package_locomotion_role(actor);const auto clock=package_clock(actor,tick);
+        const auto clock=package_clock(actor,tick);
         CharacterLocalPose local;
         CharacterPoseFrame frame;
         if(!sample_package_local(actor,clock,&local,error)||!build_package_pose(actor,local,&frame,&world_,error))return false;

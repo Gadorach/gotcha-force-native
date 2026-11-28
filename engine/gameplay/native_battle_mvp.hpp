@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/assets/battle_damage_indices.hpp"
+#include "engine/assets/battle_opening_pose.hpp"
 #include "engine/assets/borg_ground_pace.hpp"
 //Explicit native MVP rules, NOT source battle-callback authority. Two initialized
 //gameplay actors own movement, health and attacks. Presentation binds their normal
@@ -124,6 +125,7 @@ struct BattleMvpActor {
     bool source_ground_motion=false; //historical name: source-owned motion requires an explicit source-pose consumer
     u8 package_move=BorgBattleActionState::none;
     u16 package_frame=0;
+    std::optional<u16> package_opening_idle_frame{};
     u32 package_action_born=0;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
     u32 package_damage_serial=0;
@@ -364,6 +366,7 @@ struct BattleMvpConfig {
     //Native-only static-floor query reference, NOT an air spawn or recovered
     //actor constructor. Default0 preserves the ordinary MVP's selection.
     std::array<f32,kBattleMvpMaxActors> spawn_query_y{};
+    std::array<BattleOpeningPose,kBattleMvpMaxActors> opening_pose{};
     // Standalone control lab only. Zero keeps the existing duel unchanged.
     u16 solo_model=0;
     std::array<std::shared_ptr<const BorgGameplayProfile>,kBattleMvpMaxActors> packages{};
@@ -680,6 +683,18 @@ public:
         if(!battle_mvp_damage_indices_valid(config,count)||!battle_mvp_ko_force_valid(config,count))return false;
         for(unsigned i=0;i<count;++i)if(bool(config.packages[i])!=package)return false;
         for(unsigned i=count;i<kBattleMvpMaxActors;++i)if(config.packages[i])return false;
+        const bool has_opening_pose=std::any_of(config.opening_pose.begin(),config.opening_pose.end(),
+                                                [](const auto& pose){return pose.declared();});
+        if(has_opening_pose){
+            if(!package||config.solo()||config.allow_multi_source||
+               std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+                   return p&&p->movement==BorgBattleMovement::NormalGRed;
+               }))return false;
+            for(unsigned i=0;i<kBattleMvpMaxActors;++i)if(const auto& pose=config.opening_pose[i];pose.declared()){
+                if(i>=count||!config.packages[i]->opening_pose_supported()||
+                   (pose.idle_frame&&*pose.idle_frame>kBattleOpeningIdleFrameMax))return false;
+            }
+        }
         if((config.roster_local_players!=1&&config.roster_local_players!=2)||
            (config.roster_local_players==1&&!config.local_aim_cycle))return false;
         if(config.local_aim_cycle&&(!package||count<=2||config.allow_multi_source||
@@ -732,8 +747,10 @@ public:
             if(!native_borg_partition_portion(terrain,p,{},config.actor_radius,&clearance)||clearance<1)return false;
             if(!std::isfinite(config.spawn_query_y[i])||std::abs(config.spawn_query_y[i])>20000)return false;
             auto& actor=next.actors_[i];
-            if(package)seed_package_actor(actor,*config.packages[i]);
-            else{
+            if(package){
+                seed_package_actor(actor,*config.packages[i]);
+                actor.package_opening_idle_frame=config.opening_pose[i].idle_frame;
+            }else{
                 actor.model=config.solo()?config.solo_model:i?0x000a:0x0615;
                 actor.damage_model=actor.model;actor.health=config.health;
             }
@@ -756,7 +773,11 @@ public:
             }
             for(unsigned i=0;i<count;++i)next.face(i);
         }
-        for(unsigned i=0;i<count;++i)next.actors_[i].aim_facing=next.actors_[i].facing;
+        for(unsigned i=0;i<count;++i){
+            auto& actor=next.actors_[i];
+            actor.aim_facing=actor.facing;
+            if(const auto yaw=config.opening_pose[i].heading)actor.facing=opening_heading(*yaw);
+        }
         next.motion_scope_=std::shared_ptr<const NativeBorgMotionScope>(new NativeBorgMotionScope(this));
         next.ready_=true;*this=next;return true;
     }
@@ -4744,6 +4765,18 @@ private:
         for(unsigned n=1;n<=actor_count();++n){
             const u8 candidate=u8((current+n)%actor_count());
             if(aim_eligible(owner,candidate)){local_aim_[owner]=candidate;return;}
+        }
+    }
+    static BattlePoint opening_heading(u16 yaw){
+        switch(yaw){
+            case 0:return {0,1};
+            case 16384:return {1,0};
+            case 32768:return {0,-1};
+            case 49152:return {-1,0};
+            default:{
+                const f32 radians=f32(std::bit_cast<s16>(yaw))*0x1.921fb6p-14f;
+                return {std::sin(radians),std::cos(radians)};
+            }
         }
     }
     void face(unsigned i){

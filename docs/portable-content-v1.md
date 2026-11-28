@@ -157,6 +157,20 @@ Each row names an exact variant and a distinct marker. Duplicate Borg
 IDs are allowed; spawn markers cannot be reused. The current host admits
 only each package's declared base variant.
 
+An optional `opening-pose=SEAT|HEADING|IDLE_FRAME` sets a
+[starting pose](native-opening-pose-checkpoint.md) for one physical
+fighter, using one-based seat numbers in fighter-row order. `HEADING`
+is an unsigned 16-bit turn (`0` = +Z, `16384` = +X), or `auto` to keep
+auto-facing. `IDLE_FRAME` is 0–599 and must lie inside the loaded
+idle period, or `start` to keep the ordinary opening frame. Specify
+at least one value. The heading is written once, not a lock on later
+turns, aim or camera input. The phase initializes the tick-zero idle
+pose; a new round reapplies it, while later reentry to idle starts at
+zero. An unobserved or skipped pose cannot infer the seeded clock.
+This scope requires normal animated grounded packages without cruise
+for declared seats and does not support borrowed movement or a reserve
+queue.
+
 To play the asset-free [Workshop 3v3 preset](../examples/battle-rosters/workshop-3v3.roster)
 after generating the Workshop content above, run this from the directory
 containing the installed `borgs/` and `stages/`:

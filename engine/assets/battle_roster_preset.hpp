@@ -4,6 +4,7 @@
 #include <optional>
 #include "engine/assets/battle_damage_indices.hpp"
 #include "engine/assets/battle_ko_force.hpp"
+#include "engine/assets/battle_opening_pose.hpp"
 #include "engine/assets/borg_catalog_profile.hpp"
 
 namespace gf {
@@ -35,6 +36,7 @@ struct BattleRosterPreset {
     std::optional<BattleMvpDamageIndices> damage_indices{};
     std::optional<BattleKoForcePools> ko_force;
     std::vector<BattleRosterPresetReserve> reserves;
+    std::array<BattleOpeningPose,kBattleRosterPresetMaxActors> opening_pose{};
     bool operator==(const BattleRosterPreset&)const=default;
 };
 
@@ -92,6 +94,21 @@ inline bool battle_roster_read_preset(std::string_view text,BattleRosterPreset* 
                 return entry.seat!=seat||entry.borg==fields[1];
             }))return fail("reserve queue requires one physical seat and distinct entries");
             next.reserves.push_back({seat,std::string(fields[1]),std::string(fields[2])});
+        }else if(row.starts_with("opening-pose=")){
+            std::array<std::string_view,3> fields{};
+            if(!borg_package_detail::split_fields(row.substr(13),&fields)||fields[0].size()!=1||
+               fields[0].front()<'1'||fields[0].front()>char('0'+kBattleRosterPresetMaxActors))return bad_row();
+            auto& preset=next.opening_pose[unsigned(fields[0].front()-'1')];
+            const auto number=[](std::string_view value,u16 max,std::optional<u16>& out){
+                if(value.empty()||value.size()>5)return false;
+                u16 n=0;
+                const auto [end,err]=std::from_chars(value.data(),value.data()+value.size(),n);
+                if(err!=std::errc{}||end!=value.data()+value.size()||n>max)return false;
+                out=n;return true;
+            };
+            if(preset.declared()||(fields[1]!="auto"&&!number(fields[1],65535,preset.heading))||
+               (fields[2]!="start"&&!number(fields[2],kBattleOpeningIdleFrameMax,preset.idle_frame))||
+               !preset.declared())return bad_row();
         }else if(row.starts_with("fighter=")){
             std::array<std::string_view,4> fields{};
             if(next.fighters.size()>=kBattleRosterPresetMaxActors||
@@ -107,6 +124,9 @@ inline bool battle_roster_read_preset(std::string_view text,BattleRosterPreset* 
         }else return bad_row();
     }
     if(next.stage.empty())return fail("stage required");
+    for(unsigned i=0;i<next.opening_pose.size();++i)if(next.opening_pose[i].declared()&&
+       (!next.reserves.empty()||i>=next.fighters.size()||next.fighters[i].variant!="normal"))
+        return fail("opening pose requires a declared normal starting fighter and no reserve queue");
     if(!next.reserves.empty()){
         if(!next.ko_force||next.fighters.size()!=2||next.locals!=2||next.round_seconds||
            next.rounds_to_win||next.damage_indices)return fail("reserve needs two local fighters, KO Force, and no series, timer or damage overrides");
