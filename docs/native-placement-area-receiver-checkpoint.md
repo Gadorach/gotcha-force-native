@@ -49,6 +49,9 @@ instead show strict sphere–capsule tangency and a distinct raw broad
 field. Retail descriptor flags, receiver endpoints and scales, exact
 pose timing and area placement geometry still need a matched
 comparison. Keys **19/20** and retail package extraction are unchanged.
+The [loaded geometry receipt](remote-area-geometry-checkpoint.md)
+joins the original receiver slots and centres to the three HP writes,
+but does not bind them to this authored contract.
 
 ## Reproduce
 

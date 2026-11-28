@@ -4,6 +4,7 @@
 #include "retail_stage_grid_replay.hpp"
 #include "retail_world_moving_receiver.hpp"
 #include "retail_remote_area_pair.hpp"
+#include "retail_remote_area_geometry.hpp"
 #include "retail_world_body_exit.hpp"
 #include "retail_world_match_end.hpp"
 #include "retail_world_team_pair.hpp"
@@ -43,12 +44,13 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool remote_team_world(Run mode){
-    return mode==Run::remote_area_policy||mode==Run::remote_area_cascade||mode==Run::remote_area_narrow;
+    return mode==Run::remote_area_policy||mode==Run::remote_area_cascade||
+        mode==Run::remote_area_narrow||mode==Run::remote_area_geometry;
 }
 constexpr bool remote_world(Run mode){
     return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||
@@ -985,6 +987,8 @@ class Replay {
         for(unsigned n=1;n<=6;++n){
             const bool later=sibling&&n==6,fresh=n==1||later;
             store(pad+32,fresh?0x200:0);
+            if(mode==Run::remote_area_geometry&&fresh)
+                retail_remote_area_geometry::launch(mod,ram,seeded_cpu(),owner,later?child:bomb,n);
             CallObservation placement{factory};
             step(placement);
             if(placement.count!=unsigned(fresh)||(fresh&&(placement.caller!=0x801305E8||placement.arguments[0]!=owner||
@@ -993,6 +997,10 @@ class Replay {
                 fail("Remote area team changed the natural paid placement prelude");
             for(unsigned i=0;i<3;++i)if(half(fighter(i)+0x1C6)!=health[i]||half(fighter(i)+0x20C))
                 fail("Remote team area had an unrelated parent hit before X");
+            if(mode==Run::remote_area_geometry){
+                retail_remote_area_geometry::parent(ram,bomb,n,1);
+                if(later)retail_remote_area_geometry::parent(ram,child,n,2);
+            }
         }
         if(word(bomb_bucket)!=bomb||word(bomb+8)!=(sibling?child:0)||
            half(contact::receiver_count)!=receivers+1+unsigned(sibling))
@@ -1047,6 +1055,8 @@ class Replay {
                 auto inlet=seeded_cpu();
                 if(pair.empty()||mod.run_to_or_return(inlet,pair,scheduler::dispatch,{contact::pair_pass,0x80264290},nullptr,1u<<20)!=contact::pair_pass)
                     fail("Remote area hit did not come from the source pair pass");
+                if(mode==Run::remote_area_geometry&&(n==2||n==3))
+                    retail_remote_area_geometry::probe(mod,pair,inlet,n,area_shape,child_shape);
                 bool struck_sibling=false;
                 for(unsigned j=0;j<hits.count;++j){
                     const auto body=hits.first_arguments[j],loss=hits.second_arguments[j];
@@ -1079,7 +1089,8 @@ class Replay {
                             fail("Remote key-20 HP writer used a different collision row or owner");
                 }
                 if(struck_sibling){
-                    if(mode!=Run::remote_area_policy)probe_remote_area_cascade(n,receivers,free_views,mode==Run::remote_area_narrow);
+                    if(mode==Run::remote_area_geometry)retail_remote_area_geometry::parent(ram,child,6+n,2);
+                    if(mode!=Run::remote_area_policy)probe_remote_area_cascade(n,receivers,free_views,mode);
                     return;
                 }
                 if(!sibling&&!relabelled&&(accepted_seats&4)){
@@ -1112,7 +1123,7 @@ class Replay {
         }
         if(!retired||!relabelled||accepted_seats!=7)fail("Remote area did not reach all three contacts and return boundary");
     }
-    void probe_remote_area_cascade(unsigned struck,unsigned receivers,unsigned free_views,bool trace_narrow){
+    void probe_remote_area_cascade(unsigned struck,unsigned receivers,unsigned free_views,Run mode){
         constexpr u32 owner=fighter(1),stock=owner+0x774,common=common_view_owner+32,latch=owner+0x6F7;
         constexpr u32 descriptor=common_hits+0x400+247*80,amount=0x802C49E8;
         constexpr std::array<u32,3> bodies{fighter(0),fighter(1),fighter(2)};
@@ -1224,11 +1235,13 @@ class Replay {
                     std::printf("remote-cascade-root: %u %08X %08X %08X %u %u\n",arm,
                                 word(bomb+0x20),word(bomb+0x24),word(bomb+0x28),word(visual+20),half(bomb+0x26C));
                 }
-                if(trace_narrow&&second){
+                if(mode!=Run::remote_area_cascade&&second){
                     auto pair=previous;auto inlet=seeded_cpu();
                     if(n<7||n>22||mod.run_to_or_return(inlet,pair,scheduler::dispatch,{contact::pair_pass,0x80264290},
                                                         nullptr,1u<<20)!=contact::pair_pass)
                         fail("Remote narrow proof did not reach its scheduled ordinary pair inlet");
+                    if(mode==Run::remote_area_geometry&&arm==0&&(n==8||n==19))
+                        retail_remote_area_geometry::probe(mod,pair,inlet,n,n==8?next_shape:bomb_shape);
                     retail_remote_area_pair::probe(mod,std::move(pair),inlet,next_shape,bomb_shape,arm,n);
                 }
                 if(n==19&&bound){
@@ -2395,6 +2408,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-policy"))mode=Run::remote_area_policy;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-cascade"))mode=Run::remote_area_cascade;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-narrow"))mode=Run::remote_area_narrow;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-geometry"))mode=Run::remote_area_geometry;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

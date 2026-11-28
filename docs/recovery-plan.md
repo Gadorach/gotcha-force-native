@@ -318,10 +318,17 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [authored current-pose area receivers](native-placement-area-receiver-checkpoint.md)
   separate padded broad bounds from sphere/capsule narrow geometry
   without changing proxy defaults or retail packages.
-- **Next:** qualify exact normal area receiver descriptors against
-  their loaded current-pose centres, endpoints and core radii. Match
-  those and the release/area placement geometry before binding keys
-  19/20; don't infer overlap from an actor root or broad radius.
+- **Landed:** the [loaded Remote area geometry](remote-area-geometry-checkpoint.md)
+  joins the three HP writes to exact sphere descriptors, validates all
+  20 published receivers at four inlets, and connects both paid B
+  launch origins to the later key-20 centres. Five speed-first
+  deceleration updates distinguish the original placement from the
+  native constant-speed proxy.
+- **Next:** qualify the remainder of the ordinary placement flight
+  through the stop and post-stop phase; compare Time separately.
+  Keep exact current-pose receivers, release timing and body contact
+  separate. Leave keys 19/20 unbound until those geometry differences
+  can be matched, rather than hiding them with a broad proxy.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

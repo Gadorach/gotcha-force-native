@@ -35,6 +35,9 @@ This replay made no gameplay or extraction changes. The later
 can query declared spheres and capsules but does not bind the loaded
 scene's descriptors. Keys **19/20** stay unbound. Do not add a special
 second-area exclusion.
+The [loaded geometry follow-up](remote-area-geometry-checkpoint.md)
+identifies the three hit descriptors and traces both actual area
+centres from the paid launch points through original deceleration.
 
 The receipt matched across O0/O1/O2 recomp modules and an ASan/UBSan
 fixture. It validates the **251** previous coordinator visits as well as
