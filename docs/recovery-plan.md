@@ -287,10 +287,13 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [normal Remote X close-only opt-in](remote-bomber-x-close-package-checkpoint.md)
   adds one command row on top of the exact B package. The B-only
   extraction and Time Bomber's placement and reserve are unchanged.
-- **Next:** qualify a reusable terminal child contract before binding
-  original keys 19 or 20. Keep child admission and first publication
-  separate from parent shape closure and return; keep authored
-  contact, original damage, slowed visits and pose parity distinct.
+- **Landed:** the [authored placement terminal area](native-placement-terminal-area-checkpoint.md)
+  separates the child carrier, shape bind and next-visit publication
+  from parent closure, stock and cell return. It reuses the shared
+  area contact and renderer; neither extracted Bomber binds it.
+- **Next:** qualify safe exact area operands and recipient policy before
+  binding original keys 19 or 20. Keep self/ally credit, original
+  area lifetime, slowed visits and pose parity separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

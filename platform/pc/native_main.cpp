@@ -2028,7 +2028,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "field-actor-pulled","field-actor-pull-refused","fence-recoil","fence-recoil-refused","entry-stock-refused","field-replaced",
         "launch-sound","release-sound","impact-sound","action-sound","contact-sound","projectile-shape-refused","projectile-contact-closed",
         "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused",
-        "placement-cooldown-armed","placement-cooldown-refused","placement-command","placement-command-refused"};
+        "placement-cooldown-armed","placement-cooldown-refused","placement-command","placement-command-refused",
+        "placement-area-requested","placement-area-allocated","placement-area-bound","placement-area-refused",
+        "placement-area-published","placement-area-closed","placement-area-retired"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2570,6 +2572,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         if(!draws||(hosted&&!submitted))return fail("draw failed");
         if(options.trace_package_battle&&view.projectile_record_draws())
             gf::log_info(context,"projectile-record","round=%u tick=%u draws=%u",restarts,world.tick(),view.projectile_record_draws());
+        if(options.trace_package_battle&&view.placement_area_draws())
+            gf::log_info(context,"placement-area-draw","round=%u tick=%u areas=%u",restarts,world.tick(),view.placement_area_draws());
         if(options.trace_package_battle&&view.projectile_trail_draws())
             gf::log_info(context,"projectile-record-trail","round=%u tick=%u draws=%u",restarts,world.tick(),view.projectile_trail_draws());
         if(options.trace_package_battle&&view.impact_record_draws())

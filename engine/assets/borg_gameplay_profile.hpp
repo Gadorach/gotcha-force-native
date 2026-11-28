@@ -90,6 +90,12 @@ struct BorgImpactArea {
     u16 queries=0,damage=0;
     bool shared_shape=false;
 };
+enum class BorgPlacementAreaTrigger:u8 {Expiry,Command};
+struct BorgPlacementTerminalArea {
+    BorgPlacementAreaTrigger trigger=BorgPlacementAreaTrigger::Expiry;
+    f32 initial_radius=0,gain=0,cap=0;
+    u16 queries=0,damage=0;
+};
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
 struct BorgProjectileGravityRefit {u16 interval=0;f32 minimum=0,maximum=0,step=0;};
@@ -153,6 +159,7 @@ struct BorgBattleProjectileDefinition {
     bool hits_placements=false; // explicit direct-shot permission, not general object collision
     std::optional<BorgBattlePlacementLaunch> placement_launch;
     std::optional<BorgBattlePlacementLaunch> placement_launch_even;
+    std::optional<BorgPlacementTerminalArea> placement_terminal_area;
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
 inline bool borg_has_scoped_actor_contact(const BorgBattleProjectileDefinition& a){
@@ -815,6 +822,13 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                                 !borg_placement_launch_valid(*a.placement_launch)))return false;
         if(a.placement_launch_even&&(!a.placement_launch||
                                      !borg_placement_launch_valid(*a.placement_launch_even)))return false;
+        if(const auto& area=a.placement_terminal_area;area&&(
+           !a.placement_hp||unsigned(area->trigger)>1||
+           (area->trigger==BorgPlacementAreaTrigger::Command&&
+            (!p.placement_command||p.placement_command->projectile!=&a-p.projectiles.data()))||
+           !finite(area->initial_radius,0,1200)||!finite(area->gain,.01f,100)||!finite(area->cap,.01f,1200)||
+           area->cap<=area->initial_radius||!area->queries||area->queries>60||!area->damage||area->damage>10000))
+            return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.guidance||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
            !finite(ramp->gain,.01f,20.f)||!finite(ramp->cap,1.f,140.f)||ramp->cap<=a.speed))
@@ -1340,6 +1354,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementLaunchRef> placement_launches;
     struct PlacementCommandRef {unsigned line;std::string stock,projectile;};
     std::optional<PlacementCommandRef> placement_command;
+    struct PlacementAreaRef {unsigned line;std::string projectile;BorgPlacementTerminalArea spec;};
+    std::vector<PlacementAreaRef> placement_areas;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -2010,6 +2026,15 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(placement_command||!split_fields(value,&a)||a[0]!="x"||!id(a[1])||!id(a[2])||a[3]!="first-placed-v1")
                 return fail("invalid placement-command binding");
             placement_command=PlacementCommandRef{line,std::string(a[1]),std::string(a[2])};
+        }else if(key=="placement-terminal-area"){
+            std::array<std::string_view,7> a;BorgPlacementTerminalArea spec;
+            if(placement_areas.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               (a[1]!="expiry"&&a[1]!="command")||!scalar(a[2],0,1200,&spec.initial_radius)||
+               !scalar(a[3],.01f,100,&spec.gain)||!scalar(a[4],.01f,1200,&spec.cap)||spec.cap<=spec.initial_radius||
+               !number(a[5],1,60,&spec.queries)||!number(a[6],1,10000,&spec.damage))
+                return fail("invalid placement-terminal-area binding");
+            spec.trigger=a[1]=="expiry"?BorgPlacementAreaTrigger::Expiry:BorgPlacementAreaTrigger::Command;
+            placement_areas.push_back({line,std::string(a[0]),spec});
         }else if(key=="placement-launch"||key=="placement-launch-even"){
             std::array<std::string_view,7> a;BorgBattlePlacementLaunch spec;
             u16 point=0,direction=0;
@@ -3090,6 +3115,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         next.placement_command=BorgBattlePlacementCommand{u8(si),u8(pi)};
         if(!borg_placement_command_valid(next))
             return fail("placement-command requires exclusive X and an exact one-unit B placement route");
+    }
+    for(const auto& ref:placement_areas){
+        line=ref.line;const auto pi=index(next.projectiles,ref.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_hp||next.projectiles[pi].placement_terminal_area||
+           (ref.spec.trigger==BorgPlacementAreaTrigger::Command&&
+            (!next.placement_command||next.placement_command->projectile!=pi)))
+            return fail("terminal area needs one declared paid parent and a matching command for the command trigger");
+        next.projectiles[pi].placement_terminal_area=ref.spec;
     }
     for(const auto& g:guards){
         line=g.line;const auto mi=index(next.moves,g.move);

@@ -1834,13 +1834,37 @@ After the actor pass, it checks stock below capacity, chooses the
 oldest eligible already-published parent of that owner, and closes
 both shape roles. A newer carrier in a recycled cell does not jump
 the order. Stock and cell return on their usual separate visits.
-There is no debit, queued retry, or child request.
+There is no debit or queued retry. A command without a separate
+terminal-area row does not request a child.
 
 `placement-command` trace events name the selected object and its
 paying pool's current count. `placement-command-refused` names no
 object and reports unavailable owner **1**, simultaneous fresh B
 and X **2**, full stock **3**, or no published parent **4**. Held X
 emits neither event. See the [native command checkpoint](native-placement-command-checkpoint.md).
+
+`placement-terminal-area=parent|expiry|initial radius|gain|cap|queries|damage`
+adds one [authored terminal child](native-placement-terminal-area-checkpoint.md)
+to a published paid placement. Use `command` instead of `expiry`
+only if that exact projectile is named by `placement-command`.
+Other retirement reasons do not request it. The child needs its
+own carrier and shared shape before the parent's shape is closed.
+No cell refuses before allocating an ID; no shape refuses
+publication and holds only the child cell for two more visits.
+Neither refusal retries or changes when the parent's stock returns.
+
+Initial radius is 0–1200, gain 0.01–100, cap greater than the initial
+radius and at most 1200, queries 1–60, damage 1–10000. The child
+publishes on the next visit and grows once per query. It uses the
+shared opposing-body area query, gives each opponent one hit or
+block, and has no receiving role or stock token. Its procedural ring
+is not a terminal art binding. This is separate from `impact-area`
+and the existing `blast`/`detonate` policies.
+
+`placement-area-requested` names the parent. Allocated, bound,
+published, closed and retired events name the child.
+`placement-area-refused` names the parent for no carrier (**1**)
+or the allocated child for no shape (**2**).
 
 ### Independent extra releases
 

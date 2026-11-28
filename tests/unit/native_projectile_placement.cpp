@@ -6,6 +6,7 @@ namespace {
 using namespace gf;
 using Event=BorgBattleEventKind;
 using Phase=BattlePlacementPhase;
+using AreaPhase=BattlePlacementAreaPhase;
 
 void check(bool ok,const char* why){
     if(!ok){std::fprintf(stderr,"native placement: %s\n",why);std::abort();}
@@ -26,6 +27,8 @@ const std::string launch="placement-launch=parent|8|32.116|25.874|0|1|-16384\n";
 const std::string even="placement-launch-even=parent|4|-32.116|25.874|0|1|16384\n";
 const std::string cooldown="placement-cooldown=place|5\n";
 const std::string command="placement-command=x|stock|parent|first-placed-v1\n";
+const std::string expiry_area="placement-terminal-area=parent|expiry|108|76|200|2|11\n";
+const std::string command_area="placement-terminal-area=parent|command|108|76|200|2|11\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -114,6 +117,25 @@ void parser(){
     canary=*armed;
     canary.placement_command->stock=255;
     check(!borg_gameplay_profile_valid(canary),"an in-memory command cannot address an unbound stock");
+    const auto with_area=profile(paid+command_area+carrier+command);
+    check(with_area->projectiles[0].placement_terminal_area&&
+          with_area->projectiles[0].placement_terminal_area->trigger==BorgPlacementAreaTrigger::Command,
+          "command-area binding is independent of row order");
+    check(profile(paid+carrier+expiry_area)->projectiles[0].placement_terminal_area->queries==2,
+          "expiry area does not require an X command");
+    for(const auto& bad:{paid+expiry_area,paid+carrier+command_area,paid+carrier+expiry_area+expiry_area,
+                        paid+carrier+changed(expiry_area,"=parent|","=missing|"),
+                        paid+carrier+changed(expiry_area,"|expiry|","|actor|"),
+                        paid+carrier+changed(expiry_area,"|76|","|0|"),
+                        paid+carrier+changed(expiry_area,"|200|","|108|"),
+                        paid+carrier+changed(expiry_area,"|2|11","|61|11"),
+                        paid+carrier+changed(expiry_area,"|2|11","|2|0"),
+                        paid+carrier+expiry_area+"blast=parent|expiry|80|12|all\n"}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"unsupported or combined placement area refused");
+    }
+    canary=*with_area;
+    canary.placement_command.reset();
+    check(!borg_gameplay_profile_valid(canary),"an in-memory terminal command cannot bypass its exact X binding");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -489,6 +511,121 @@ void command_refusals_and_owner(){
     command_tick(world,command_hold);
     check(!event(world,Event::PlacementCommand)&&world.placement_shape(active),"airborne refusal does not queue");
 }
+
+void terminal_area_lifecycle(bool via_command){
+    const auto route=via_command?paid+command+command_area:changed(paid,"|28|60|","|28|3|")+expiry_area;
+    NativeBattleMvp world;
+    check(world.start(setup(route+carrier,probe,225)),"start authored terminal area control");
+    command_tick(world,press);command_tick(world);
+    const auto& parent=world.projectiles()[0];
+    check(parent.placement_published()&&!event(world,Event::PlacementAreaRequested),"opening a parent is not a terminal trigger");
+    if(via_command)command_tick(world,command_press);
+    else for(unsigned i=0;i<3;++i)command_tick(world);
+    const auto& area=world.projectiles()[1];
+    const auto parent_id=parent.id,area_id=area.id;
+    check(ordered(world,{Event::PlacementAreaRequested,Event::PlacementAreaAllocated,Event::PlacementAreaBound,Event::PlacementClosed})&&
+          event(world,Event::PlacementAreaRequested,parent_id)&&event(world,Event::PlacementAreaBound,area_id)&&
+          parent.placement==Phase::StockDue&&area.placement_area==AreaPhase::Bound&&area.placement_area_parent==parent_id&&
+          area.owner==0&&area.position==parent.position&&area.package_return_stock==255&&area.life==2&&
+          !area.placement_area_published()&&!area.active&&!world.placement_shape(area_id)&&!event(world,Event::Hit)&&
+          !event(world,Event::StockReturned)&&world.package_action(0).stocks[0].current==1&&world.shots_spawned()==2,
+          "separate child binds at the terminal point without publication, contact, or stock return this visit");
+    const auto born=world.tick();
+    command_tick(world,via_command?command_hold:BorgBattleInputs{});
+    const auto* hit=event(world,Event::Hit,area_id);
+    check(world.tick()==born+1&&event(world,Event::StockReturned,parent_id)&&
+          ordered(world,{Event::PlacementAreaPublished,Event::Hit})&&area.placement_area_published()&&
+          area.package_radius==184&&area.life==1&&hit&&hit->actor==0&&hit->recipient==1&&hit->value==11&&
+          world.actors()[0].health==100&&world.actors()[0].damage_credited==11&&world.package_action(0).stocks[0].current==2,
+          "first publication uses the shared opponent contact and the child's own ID, independent of parent stock");
+    command_tick(world);
+    check(event(world,Event::Retired,parent_id)&&parent.slot_free()&&area.placement_area_published()&&
+          area.placement_area_parent==parent_id&&area.package_radius==200&&area.life==0&&!event(world,Event::Hit)&&
+          world.actors()[1].health==89,"same child persists past the parent's cell return and contacts each opponent once");
+    command_tick(world);
+    check(event(world,Event::PlacementAreaClosed,area_id)&&!area.placement_area_published()&&!area.slot_free()&&
+          !event(world,Event::StockReturned),"authored query budget closes the area shape without a stock token");
+    command_tick(world);
+    check(event(world,Event::PlacementAreaRetired,area_id)&&area.slot_free()&&world.shots_spawned()==2&&
+          world.package_action(0).stocks[0].current==2&&!event(world,Event::StockReturned),"only the child cell remains to return");
+}
+
+void terminal_area_no_shape(bool via_command){
+    const auto route=via_command?paid+command+command_area:changed(paid,"|28|60|","|28|3|")+expiry_area;
+    auto cfg=setup(route+carrier,probe,225);
+    cfg.impact_shape_slots=1;
+    NativeBattleMvp world;
+    check(world.start(cfg),"start terminal request with one shared shape");
+    command_tick(world,press);command_tick(world);
+    const auto& parent=world.projectiles()[0];
+    check(parent.placement_published(),"parent owns the only shape before the terminal event");
+    if(via_command)command_tick(world,command_press);
+    else for(unsigned i=0;i<3;++i)command_tick(world);
+    const auto& child=world.projectiles()[1];
+    const auto refused=event(world,Event::PlacementAreaRefused,child.id);
+    check(refused&&refused->value==u16(BorgPlacementAreaRefusal::NoShape)&&
+          ordered(world,{Event::PlacementAreaRequested,Event::PlacementAreaAllocated,Event::PlacementAreaRefused,Event::PlacementClosed})&&
+          child.placement_area==AreaPhase::ShapeRefused&&!child.package_impact_shape&&!child.slot_free()&&
+          parent.placement==Phase::StockDue&&world.package_action(0).stocks[0].current==1,
+          "child cell is real but no shape can be borrowed before parent closure");
+    command_tick(world);
+    check(event(world,Event::StockReturned,parent.id)&&child.placement_area==AreaPhase::CellDue&&!child.placement_area_published()&&
+          !event(world,Event::PlacementAreaBound)&&!event(world,Event::PlacementAreaPublished),
+          "freed parent shape does not retry child binding and does not delay parent stock");
+    command_tick(world);
+    check(event(world,Event::Retired,parent.id)&&event(world,Event::PlacementAreaRetired,child.id)&&parent.slot_free()&&
+          child.slot_free()&&!world.hits()&&world.package_action(0).stocks[0].current==2,
+          "refused child frees its own cell once, without returning stock or damage");
+}
+
+void terminal_area_no_carrier(){
+    const auto tails=filler+"projectile=tail|bullet|7|1|0|0|0|1|600|1|ignore-floor\n"
+                           "move=last|x|11|grounded|3|1:0\nrelease=last|1|none|0|tail\n";
+    const auto place=changed(paid,"|28|60|","|28|600|")+carrier+command+command_area;
+    NativeBattleMvp world;
+    check(world.start(setup(place,tails,1000)),"start shared carrier pool control");
+    for(unsigned i=0;i<NativeBattleMvp::max_projectiles/8;++i){
+        if(i==0)command_tick(world,press,press);
+        else if(i+1==NativeBattleMvp::max_projectiles/8)command_tick(world,{},command_press);
+        else command_tick(world,{},press);
+        for(unsigned n=0;n<3;++n)command_tick(world);
+    }
+    const auto& parent=world.projectiles()[0];
+    check(parent.placement_published()&&world.shots_spawned()==NativeBattleMvp::max_projectiles&&
+          std::none_of(world.projectiles().begin(),world.projectiles().end(),[](const auto& obj){return obj.slot_free();}),
+          "paid parent and ordinary authored filler exhaust the real carrier pool");
+    command_tick(world,command_press);
+    const auto* refused=event(world,Event::PlacementAreaRefused,parent.id);
+    check(refused&&refused->value==u16(BorgPlacementAreaRefusal::NoCarrier)&&
+          ordered(world,{Event::PlacementCommand,Event::PlacementAreaRequested,Event::PlacementAreaRefused,Event::PlacementClosed})&&
+          !event(world,Event::PlacementAreaAllocated)&&world.package_action(0).stocks[0].current==1,
+          "full carrier pool refuses before giving the child an ID, without changing parent closure");
+    command_tick(world,command_hold);check(event(world,Event::StockReturned,parent.id),"parent return is independent of child refusal");
+    command_tick(world,command_hold);
+    check(event(world,Event::Retired,parent.id)&&parent.slot_free()&&!event(world,Event::PlacementAreaAllocated)&&
+          world.shots_spawned()==NativeBattleMvp::max_projectiles&&world.package_action(0).stocks[0].current==2,
+          "availability on a later visit never retries the request");
+}
+
+void terminal_area_trigger_refusals(){
+    NativeBattleMvp world;
+    const auto short_paid=changed(paid,"|28|60|","|28|3|")+carrier;
+    check(world.start(setup(short_paid+command+command_area,probe,800)),"a command-only parent can expire");
+    command_tick(world,press);command_tick(world);
+    for(unsigned i=0;i<3;++i)command_tick(world);
+    check(event(world,Event::PlacementClosed)&&!event(world,Event::PlacementAreaRequested)&&world.shots_spawned()==1,
+          "natural expiry does not run the command-only trigger");
+    check(world.start(setup(short_paid+command+expiry_area,probe,800)),"an expiry-only parent can be commanded");
+    command_tick(world,press);command_tick(world);command_tick(world,command_press);
+    check(event(world,Event::PlacementCommand)&&event(world,Event::PlacementClosed)&&!event(world,Event::PlacementAreaRequested),
+          "command does not run the expiry-only trigger");
+    auto cfg=setup(paid+carrier,short_paid+expiry_area,800);
+    cfg.impact_shape_slots=1;
+    check(world.start(cfg),"a refused opening is never a terminal area producer");
+    command_tick(world,press,press);command_tick(world);
+    check(event(world,Event::ProjectileShapeRefused)&&!event(world,Event::PlacementAreaRequested)&&world.shots_spawned()==2,
+          "only already-published parents are eligible for a terminal request");
+}
 }
 
 int main(){
@@ -503,4 +640,8 @@ int main(){
     gated_refunds();
     command_order();
     command_refusals_and_owner();
+    terminal_area_lifecycle(false);terminal_area_lifecycle(true);
+    terminal_area_no_shape(false);terminal_area_no_shape(true);
+    terminal_area_no_carrier();
+    terminal_area_trigger_refusals();
 }

@@ -187,6 +187,7 @@ struct BattleMvpBallisticFlight {
     bool launch_pending=false;
 };
 enum class BattlePlacementPhase:u8 {None,Opening,Published,StockDue,CellDue};
+enum class BattlePlacementAreaPhase:u8 {None,Bound,Published,ShapeRefused,CellDue};
 struct BattleMvpPlacementShape {
     u32 object=0;
     u8 owner=0;
@@ -236,8 +237,15 @@ struct BattleMvpProjectile {
     BattlePlacementPhase placement=BattlePlacementPhase::None;
     u16 placement_hp=0,placement_exit=0;
     u32 placement_closed_tick=0;
+    // Terminal areas occupy a shared carrier cell but are not travelling shots
+    // or receivers. The paid parent's identity outlives its storage slot.
+    BattlePlacementAreaPhase placement_area=BattlePlacementAreaPhase::None;
+    u32 placement_area_parent=0;
+    f32 placement_area_gain=0,placement_area_cap=0;
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
-    bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None;}
+    bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
+    bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
+                                 placement_area==BattlePlacementAreaPhase::None;}
 };
 struct BorgProjectileVisualSample {f32 scale=1,angle=0;};
 inline BorgProjectileVisualSample borg_projectile_visual_sample(const BattleMvpProjectile& shot,u32 tick){
@@ -2227,6 +2235,7 @@ private:
             if(shot.placement_published())shot.previous=shot.position;
         }
         for(auto& shot:projectiles_)if(!shot.slot_free()){
+            if(shot.placement_area!=BattlePlacementAreaPhase::None)continue; // separate attack-only area pass
             if(shot.placement==BattlePlacementPhase::StockDue||shot.placement==BattlePlacementPhase::CellDue){
                 step_package_placement_return(shot);
                 continue;
@@ -2278,7 +2287,7 @@ private:
                 const auto request=std::exchange(remote_requests_[i],{});
                 record_package(BorgBattleEventKind::Detonation,i,request.move,request.marker.frame,0,0);
             }
-            flush_package_children();step_package_impact_hazards();step_package_impact_trails();
+            flush_package_children();step_package_placement_areas();step_package_impact_hazards();step_package_impact_trails();
             recycle_package_impact_shapes();
         }
         if(!solo){
@@ -3832,6 +3841,54 @@ private:
             shot.placement=BattlePlacementPhase::None;
         }
     }
+    void request_package_placement_area(const BattleMvpProjectile& parent,const BorgPlacementTerminalArea& spec){
+        record_package(BorgBattleEventKind::PlacementAreaRequested,parent.owner,parent.package_move,0,parent.id,u16(spec.trigger));
+        const auto slot=std::find_if(projectiles_.begin(),projectiles_.end(),[](const auto& shot){return shot.slot_free();});
+        if(slot==projectiles_.end()||next_id_==std::numeric_limits<u32>::max()){
+            record_package(BorgBattleEventKind::PlacementAreaRefused,parent.owner,parent.package_move,0,parent.id,
+                           u16(BorgPlacementAreaRefusal::NoCarrier));
+            return;
+        }
+        auto& area=*slot;
+        area={};
+        area.id=++next_id_;area.owner=parent.owner;area.package_move=parent.package_move;area.from_package=true;
+        area.position=area.previous=parent.position;area.born_tick=tick_;area.life=spec.queries;
+        area.package_radius=spec.initial_radius;area.package_damage=spec.damage;
+        area.placement_area_gain=spec.gain;area.placement_area_cap=spec.cap;area.placement_area_parent=parent.id;
+        ++shots_;
+        record_package(BorgBattleEventKind::PlacementAreaAllocated,area.owner,area.package_move,0,area.id,0);
+        // The parent is still published here; neither its carrier cell nor
+        // its shape can be borrowed. Bind now or refuse, never retry.
+        area.package_impact_shape=reserve_package_impact_shape(area.id);
+        area.placement_area=area.package_impact_shape?BattlePlacementAreaPhase::Bound:BattlePlacementAreaPhase::ShapeRefused;
+        record_package(area.package_impact_shape?BorgBattleEventKind::PlacementAreaBound:BorgBattleEventKind::PlacementAreaRefused,
+                       area.owner,area.package_move,0,area.id,area.package_impact_shape?0:u16(BorgPlacementAreaRefusal::NoShape));
+    }
+    void step_package_placement_areas(){
+        using Phase=BattlePlacementAreaPhase;
+        for(auto& area:projectiles_)if(area.placement_area!=Phase::None&&area.born_tick!=tick_){
+            if(area.placement_area==Phase::CellDue){
+                record_package(BorgBattleEventKind::PlacementAreaRetired,area.owner,area.package_move,0,area.id,0);
+                area.placement_area=Phase::None;
+            }else if(area.placement_area==Phase::ShapeRefused){
+                // Hold the unattached cell for one visit, with no shape or stock.
+                area.placement_area=Phase::CellDue;
+            }else if(!area.life||!actor_participating(area.owner)){
+                if(std::exchange(area.package_impact_shape,false))defer_package_impact_shape(area.id,false);
+                area.placement_area=Phase::CellDue;
+                record_package(BorgBattleEventKind::PlacementAreaClosed,area.owner,area.package_move,0,area.id,0);
+            }else{
+                if(area.placement_area==Phase::Bound){
+                    area.placement_area=Phase::Published;
+                    record_package(BorgBattleEventKind::PlacementAreaPublished,area.owner,area.package_move,0,area.id,u16(area.life));
+                }
+                area.package_radius=std::min(area.placement_area_cap,area.package_radius+area.placement_area_gain);
+                step_package_expanding_area(area.position,area.owner,area.package_move,area.id,area.package_damage,
+                                            area.package_radius,0,area.package_hit_recipients);
+                --area.life;
+            }
+        }
+    }
     void place_package_impact_hazard(ImpactHazard patch,u32 parent){
         const auto slot=std::find_if(impact_hazards_.begin(),impact_hazards_.end(),[](const auto& p){return !p.id;});
         if(slot==impact_hazards_.end()||next_id_==std::numeric_limits<u32>::max()||
@@ -3842,32 +3899,38 @@ private:
         patch.id=++next_id_;patch.born=tick_;*slot=patch;
         record_package(BorgBattleEventKind::ImpactHazardPlaced,patch.owner,patch.move,0,patch.id,patch.remaining);
     }
+    bool resolve_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
+                                      f32 radius,u16 height,u8 target){
+        if(target>=actor_count()||!actors_[target].health)return false;
+        const auto& actor=actors_[target];
+        const f32 x=centre[0]-actor.position[0],z=centre[2]-actor.position[2];
+        const f32 inset=std::min(config_.actor_radius,config_.actor_height*.5f);
+        const f32 actor_low=actor.position[1]+inset,actor_high=actor.position[1]+config_.actor_height-inset;
+        const f32 y=std::max({0.f,centre[1]-actor_high,actor_low-(centre[1]+height)});
+        const f32 r=radius+inset,squared=x*x+y*y+z*z;
+        if(!(height?squared<r*r:squared<=r*r))return false;
+        if(!try_package_guard(target,owner,BorgBattleAttackKind::Blast,{x,z},id))
+            accept_package_hit(owner,target,move,0,id,damage,centre);
+        return true;
+    }
+    void step_package_expanding_area(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
+                                     f32 radius,u16 height,u8& contacted){
+        for(u8 target=0;target<actor_count();++target){
+            const u8 bit=u8(1u<<target);
+            if(target==owner||(contacted&bit)||actors_[target].team==actors_[owner].team||
+               !actors_[target].health||!package_hit_relation(owner,target))continue;
+            if(resolve_package_area_contact(centre,owner,move,id,damage,radius,height,target))contacted|=bit;
+        }
+    }
     void step_package_impact_hazards(){
         for(auto& patch:impact_hazards_)if(patch.id&&patch.born!=tick_){
             if(patch.warmup){--patch.warmup;continue;}
-            const auto resolve=[&](u8 target){
-                if(target>=actor_count()||!actors_[target].health)return false;
-                const auto& actor=actors_[target];
-                const f32 x=patch.centre[0]-actor.position[0],z=patch.centre[2]-actor.position[2];
-                const f32 inset=std::min(config_.actor_radius,config_.actor_height*.5f);
-                const f32 actor_low=actor.position[1]+inset,actor_high=actor.position[1]+config_.actor_height-inset;
-                const f32 y=std::max({0.f,patch.centre[1]-actor_high,actor_low-(patch.centre[1]+patch.height)});
-                const f32 r=patch.radius+inset,squared=x*x+y*y+z*z;
-                const bool overlaps=patch.height?squared<r*r:squared<=r*r;
-                if(!overlaps)return false;
-                if(!try_package_guard(target,patch.owner,BorgBattleAttackKind::Blast,{x,z},patch.id))
-                    accept_package_hit(patch.owner,target,patch.move,0,patch.id,patch.damage,patch.centre);
-                return true;
-            };
             if(patch.gain){
                 patch.radius=std::min(patch.cap,patch.radius+patch.gain);
-                for(u8 target=0;target<actor_count();++target){
-                    const u8 bit=u8(1u<<target);
-                    if(target==patch.owner||(patch.contacted&bit)||actors_[target].team==actors_[patch.owner].team||
-                       !actors_[target].health||!package_hit_relation(patch.owner,target))continue;
-                    if(resolve(target))patch.contacted|=bit;
-                }
-            }else if(patch.owner<2&&resolve(u8(1-patch.owner))){
+                step_package_expanding_area(patch.centre,patch.owner,patch.move,patch.id,patch.damage,
+                                            patch.radius,patch.height,patch.contacted);
+            }else if(patch.owner<2&&resolve_package_area_contact(patch.centre,patch.owner,patch.move,patch.id,patch.damage,
+                                                              patch.radius,patch.height,u8(1-patch.owner))){
                 // The legacy fixed hazard keeps its two-body, one-contact rule.
                 patch={};
                 continue;
@@ -3887,6 +3950,12 @@ private:
     void retire_package_shot(BattleMvpProjectile& shot,PackageRetirement reason){
         if(shot.placement!=BattlePlacementPhase::None){
             if(shot.placement!=BattlePlacementPhase::Opening&&!shot.placement_published())return;
+            if(shot.placement_published()&&actor_participating(shot.owner)){
+                const auto& area=config_.packages[shot.owner]->projectiles[shot.package_projectile].placement_terminal_area;
+                if(area&&((reason==PackageRetirement::Expired&&area->trigger==BorgPlacementAreaTrigger::Expiry)||
+                          (reason==PackageRetirement::Remote&&area->trigger==BorgPlacementAreaTrigger::Command)))
+                    request_package_placement_area(shot,*area);
+            }
             if(std::exchange(shot.package_impact_shape,false))defer_package_impact_shape(shot.id,false);
             shot.active=false;
             shot.placement_exit=u16(reason);shot.placement_closed_tick=tick_;

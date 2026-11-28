@@ -791,6 +791,7 @@ public:
                    bool practice_input_refused=false,unsigned viewer=0,const Camera* viewer_camera=nullptr,
                    bool shared_roster_view=false,const BattleRosterSeries* series=nullptr,const char* reserve_notice=nullptr){
         projectile_record_draws_=0;
+        placement_area_draws_=0;
         projectile_trail_draws_=0;
         impact_record_draws_=0;
         package_part_draws_={};
@@ -913,7 +914,19 @@ public:
             return draws;
         }
         const auto state=render.state();render.state()={};render.state().depth_test=true;render.state().depth_write=false;render.state().cull_backface=false;render.state().blend=true;render.state().blend_src=5;render.state().blend_dst=6;Mat4 identity;render.upload_matrix(0,identity.m);geometry_.clear();
-        for(const auto& shot:world.projectiles())if(shot.active){
+        for(const auto& shot:world.projectiles()){
+            if(shot.placement_area_published()){
+                // Shared procedural geometry: no legacy parent record or
+                // original terminal effect is sampled for this child.
+                const auto before=geometry_.size();
+                std::size_t first=0,count=0;
+                ScreenDraw::disc(camera,shot.position.data(),shot.package_radius,24,{255,172,86,42},geometry_,&first,&count);
+                ScreenDraw::ring(camera,shot.position.data(),shot.package_radius,std::min(4.f,shot.package_radius*.2f),24,
+                                 {255,196,112,168},geometry_,&first,&count);
+                placement_area_draws_+=unsigned(geometry_.size()!=before);
+                continue;
+            }
+            if(!shot.active)continue;
             if(shot.from_package&&shot.owner<projectile_records_.size()){
                 auto& records=projectile_records_[shot.owner];
                 if(auto it=records.find(shot.package_projectile);it!=records.end()){
@@ -1279,6 +1292,7 @@ public:
         draws+=text_.draw(render,status,24,status_y,style);render.state()=state;return draws;
     }
     unsigned projectile_record_draws()const{return projectile_record_draws_;}
+    unsigned placement_area_draws()const{return placement_area_draws_;}
     unsigned package_part_draws(unsigned actor)const{return actor<package_part_draws_.size()?package_part_draws_[actor]:0;}
     unsigned package_body_draws(unsigned actor)const{return actor<package_body_draws_.size()?package_body_draws_[actor]:0;}
     bool package_body_bounds(const NativeBattleMvp& world,unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{
@@ -1651,6 +1665,7 @@ private:
     struct ImpactRecordDraw {AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;};
     std::array<std::map<u8,ImpactRecordDraw>,kBattleMvpMaxActors> impact_record_scenes_;
     unsigned projectile_record_draws_=0;
+    unsigned placement_area_draws_=0;
     unsigned projectile_trail_draws_=0;
     unsigned impact_record_draws_=0;
     std::array<unsigned,kBattleMvpMaxActors> package_part_draws_{},package_body_draws_{};

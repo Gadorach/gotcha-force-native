@@ -27,8 +27,10 @@ in cleanup. It does not change B's authored marker or the ordinary
 round and owner boundaries for stock returns.
 
 The behavior is based on the [loaded Remote X receipt](remote-x-sequence-checkpoint.md),
-but it does **not** create, attempt, or simulate the original key-20
-area. The native policy refuses simultaneous fresh B and X rather than
+but the command on its own does **not** request an area. A separate
+[authored row](native-placement-terminal-area-checkpoint.md) can request
+a bounded native child without simulating the original key-20 area.
+The native policy refuses simultaneous fresh B and X rather than
 inferring original priority. It also refuses airborne and interrupted
 owners; their original command behavior is not established here.
 No CPU command planning was added. Legacy `detonate` rules and
