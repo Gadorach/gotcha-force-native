@@ -383,9 +383,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches all three seeds and 141 unedited updates, then refuses to
   advance at each floor handoff. It neither owns the local pose nor
   chooses landing.
-- **Next:** qualify a live movement consumer and retained-local pose
-  owner. Keep collision, floor and speed-limit handoffs explicit; a
-  ballistic zero crossing did not identify all three original landings.
+- **Landed:** the [authored terminal-area reaction](native-area-airborne-reaction-checkpoint.md)
+  consumes the above-floor calculation only after native movement
+  checks. It queues after HP, leaves landing to the ordinary motor,
+  and does not borrow the pose clock.
+- **Next:** qualify a retained-local pose owner and compare landing
+  handoffs separately. A ballistic zero crossing did not identify
+  all three original landings.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end

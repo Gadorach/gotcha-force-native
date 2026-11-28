@@ -1,0 +1,68 @@
+"""Exercise an authored terminal-area reaction through the desktop scheduler."""
+from argparse import ArgumentParser
+from pathlib import Path
+import re
+from shutil import copytree
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+from tools.extract.portable_stage_example import prepare_stage
+
+
+def smoke(binary, packages):
+    binary, packages = (p.resolve(strict=True) for p in (binary, packages))
+    with TemporaryDirectory(prefix="gf-area-reaction-", dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
+        root = Path(scratch)
+        for model in ("gg4e08-0107", "gg4e08-0807", "gg4e08-000a"):
+            copytree(packages / model, root / "borgs" / model)
+        (root / "borgs/gg4e08-000a/gameplay.txt").write_text(
+            "GFBORG-GAMEPLAY 1\nvariant=normal\nhealth=180\nmovement=stationary-v1\n"
+            "rig-prefix=visual/body.prefix\npose-profile=visual/body.pose\nidle=0:0\n")
+        stage = prepare_stage(root)
+        with (stage / "stage.manifest").open("a") as manifest:
+            manifest.write("spawn=reaction-source|0|20|600\nspawn=reaction-target|200|20|600\n"
+                           "spawn=reaction-witness|-1200|0|-1200\n")
+        roster = root / "reaction.roster"
+        roster.write_text("GFROSTER 1\nstage=example:workshop\n"
+                          "fighter=0|gg4e08:0107|normal|reaction-source\n"
+                          "fighter=1|gg4e08:0807|normal|reaction-target\n"
+                          "fighter=0|gg4e08:000a|normal|reaction-witness\n")
+        gameplay = root / "borgs/gg4e08-0107/gameplay.txt"
+        original = gameplay.read_bytes()
+        assert b"|20|600|30|ignore-floor\n" in original and b"placement-terminal-area=" not in original
+        authored = b"".join(line for line in original.splitlines(keepends=True) if not line.startswith(b"placement-command="))
+        authored = authored.replace(b"|20|600|30|ignore-floor\n", b"|20|9|30|ignore-floor\n")
+        authored += b"placement-terminal-area=parent|expiry|500|2|510|2|11\n"
+        comparison = []
+        for enabled in (False, True):
+            reaction = b"placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n"
+            gameplay.write_bytes(authored+(reaction if enabled else b""))
+            proc = run([binary, "--battle-roster", roster, "--headless", "--no-audio",
+                        "--demo-package-battle", "--trace-package-battle", "--frames", "52"],
+                       cwd=root, capture_output=True, text=True, timeout=45)
+            assert proc.returncode == 0, proc.stderr
+            events = [(int(t), event, int(obj), int(recipient), int(value)) for t, event, obj, recipient, value in re.findall(
+                r"borg-api: round=0 tick=(\d+) actor=0 move=\S+ event=([\w-]+) frame=\d+ object=(\d+) recipient=(\d+) value=(\d+)",
+                proc.stderr)]
+            hits = [row for row in events if row[1] == "hit"]
+            assert len(hits) == 1 and hits[0][-2:] == (1, 11), events
+            tick, _, obj, _, _ = hits[0]
+            matched = [e for e in events if e[1].startswith("placement-area-reaction-")]
+            if enabled:
+                assert len(matched) == 3, events
+                assert matched[:2] == [(tick, "placement-area-reaction-queued", obj, 1, 0),
+                                       (tick+1, "placement-area-reaction-started", obj, 1, 0)], events
+                assert matched[2][0] > tick+2 and matched[2][1:] == ("placement-area-reaction-handoff", obj, 1, 0), events
+            else:
+                assert not matched, events
+            comparison.append([e for e in events if e not in matched])
+        assert comparison[0] == comparison[1], comparison
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("packages", type=Path)
+    opts = parser.parse_args()
+    smoke(opts.binary, opts.packages)
+    print("Area reaction: HP then queued, next-tick launch, native floor handoff, unchanged area/stock trace PASS")

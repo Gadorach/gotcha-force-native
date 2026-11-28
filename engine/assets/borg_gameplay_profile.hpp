@@ -154,6 +154,14 @@ struct BorgPlacementFlight {
     f32 deceleration=0,amplitude=0,floor_margin=0,anchor_fall=0;
     u16 initial_phase=0,phase_step=0;
 };
+struct BorgPlacementAreaReaction {
+    f32 magnitude=0,elevation=0,planar_loss=0,gravity=0,max_fall_speed=0;
+};
+inline bool borg_placement_area_reaction_valid(const BorgPlacementAreaReaction& r){
+    const auto range=[](f32 x,f32 lo,f32 hi){return std::isfinite(x)&&x>=lo&&x<=hi;};
+    return range(r.magnitude,1,80)&&range(r.elevation,1,89)&&range(r.planar_loss,0,10)&&
+           range(r.gravity,.25f,10)&&range(r.max_fall_speed,1,80);
+}
 inline bool borg_placement_flight_valid(const BorgPlacementFlight& flight){
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
     return finite(flight.deceleration,.01f,20.f)&&finite(flight.amplitude,.01f,300.f)&&
@@ -167,6 +175,7 @@ struct BorgPlacementTerminalArea {
     u16 owned_placement_damage=0;
     BorgPlacementAreaFriendly friendly{};
     bool pose_receivers=false; // no fallback to the authored body proxy
+    std::optional<BorgPlacementAreaReaction> reaction_flight{};
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
@@ -931,7 +940,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            (borg_placement_area_on_damage(area->trigger)&&!can_start_area_hits)||
            !borg_placement_area_clock_valid(area->clock)||!area->queries||area->queries>60||!area->damage||area->damage>10000||
            area->owned_placement_damage>kBorgPlacementHpMax||
-           area->friendly.self_damage>10000||area->friendly.ally_damage>10000||
+            area->friendly.self_damage>10000||area->friendly.ally_damage>10000||
+            (area->reaction_flight&&!borg_placement_area_reaction_valid(*area->reaction_flight))||
             (area->retire_delay&&(area->retire_delay<2||area->retire_delay>kBorgPlacementAreaTailMax))))
             return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
@@ -1473,6 +1483,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementAreaFriendlyRef> placement_area_friendly;
     struct PlacementAreaBodyRef {unsigned line;std::string projectile;};
     std::vector<PlacementAreaBodyRef> placement_area_bodies;
+    struct PlacementAreaReactionRef {unsigned line;std::string projectile;BorgPlacementAreaReaction spec;};
+    std::vector<PlacementAreaReactionRef> placement_area_reactions;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -2213,6 +2225,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(placement_area_bodies.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="pose-v1")
                 return fail("invalid placement-terminal-area-body binding");
             placement_area_bodies.push_back({line,std::string(a[0])});
+        }else if(key=="placement-terminal-area-reaction"){
+            std::array<std::string_view,7> a;
+            BorgPlacementAreaReaction spec;
+            if(placement_area_reactions.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               a[1]!="above-floor-v1"||!scalar(a[2],1,80,&spec.magnitude)||!scalar(a[3],1,89,&spec.elevation)||
+               !scalar(a[4],0,10,&spec.planar_loss)||!scalar(a[5],.25f,10,&spec.gravity)||
+               !scalar(a[6],1,80,&spec.max_fall_speed))return fail("invalid placement-terminal-area-reaction binding");
+            placement_area_reactions.push_back({line,std::string(a[0]),spec});
         }else if(key=="area-receiver-sphere"||key=="area-receiver-capsule"||key=="area-receiver-root-sphere"){
             std::array<std::string_view,6> sphere;
             std::array<std::string_view,9> capsule;
@@ -3380,6 +3400,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
            next.projectiles[pi].placement_terminal_area->pose_receivers)
             return fail("placement-terminal-area-body needs one declared area");
         next.projectiles[pi].placement_terminal_area->pose_receivers=true;
+    }
+    for(const auto& ref:placement_area_reactions){
+        line=ref.line;const auto pi=index(next.projectiles,ref.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_terminal_area||
+           next.projectiles[pi].placement_terminal_area->reaction_flight)
+            return fail("placement-terminal-area-reaction needs one declared area");
+        next.projectiles[pi].placement_terminal_area->reaction_flight=ref.spec;
     }
     for(const auto& g:guards){
         line=g.line;const auto mi=index(next.moves,g.move);

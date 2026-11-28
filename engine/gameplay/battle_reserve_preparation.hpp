@@ -413,7 +413,8 @@ private:
     bool declare_entry(const NativeBattleMvp& world,u8 seat,std::string_view id,
                        std::shared_ptr<const BorgGameplayProfile> profile,u32 generation,
                        const std::shared_ptr<const BorgGameplayProfile>& outgoing,std::string* error){
-        if(declared_||!world.ready()||world.has_ground_pose()||world.tick()||world.result()!=BattleMvpResult::Fighting||
+        if(declared_||!world.ready()||world.has_ground_pose()||world.has_area_reaction()||
+           world.tick()||world.result()!=BattleMvpResult::Fighting||
            world.actor_count()!=2||seat>=world.actor_count()||!generation||generation>kBattleMvpRetiredSeatCapacity||
            world.config().round_rule!=BattleMvpRoundRule::ForceExhaustion||!world.ko_force_remaining())
             return fail(error,"declare an exact reserve at an unopened two-seat Force round");

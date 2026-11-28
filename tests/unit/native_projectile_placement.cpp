@@ -36,6 +36,7 @@ const std::string area_owned_hit="placement-terminal-area-hit=parent|owned|4\n";
 const std::string combo_area="placement-terminal-area=parent|command-or-area-destroyed|108|76|200|2|11\n";
 const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
+const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
 const std::string receiver_root="area-receiver-root-sphere=-16|0|10|20|10|50\n";
@@ -237,6 +238,22 @@ void parser(){
     check(!borg_gameplay_profile_valid(canary),"a collider-root shape cannot also bind a logical joint");
     canary=*root;canary.area_receivers[0].kind=BorgAreaReceiverKind::Capsule;canary.area_receivers[0].last={1,10,20};
     check(!borg_gameplay_profile_valid(canary),"collider-root capsules remain unsupported");
+    const auto flight=profile(paid+carrier+area_reaction+expiry_area);
+    check(flight->projectiles[0].placement_terminal_area->reaction_flight->elevation==45,
+          "area reaction is explicitly bound to the declared terminal area independent of row order");
+    for(const auto& bad:{paid+carrier+area_reaction,paid+carrier+expiry_area+area_reaction+area_reaction,
+                         paid+carrier+expiry_area+changed(area_reaction,"parent|","missing|"),
+                         paid+carrier+expiry_area+changed(area_reaction,"above-floor-v1","above-floor-v2"),
+                         paid+carrier+expiry_area+changed(area_reaction,"|20|45|","|81|45|"),
+                         paid+carrier+expiry_area+changed(area_reaction,"|20|45|","|20|90|"),
+                         paid+carrier+expiry_area+changed(area_reaction,"|1|2|30","|-1|2|30"),
+                         paid+carrier+expiry_area+changed(area_reaction,"|1|2|30","|1|0|30"),
+                         paid+carrier+expiry_area+changed(area_reaction,"|1|2|30","|1|2|nan")}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"invalid authored area reaction refused");
+    }
+    canary=*flight;
+    canary.projectiles[0].placement_terminal_area->reaction_flight->max_fall_speed=0;
+    check(!borg_gameplay_profile_valid(canary),"programmatic area reaction needs a positive fall-speed limit");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -1057,6 +1074,158 @@ void placement_area_pose_receivers(bool opt_in,bool has_rows,bool has_provider,A
               "multiple overlapping shapes and repeated visits debit body HP just once");
     }
 }
+enum class AirCase {Floor,Pose,Limit,Wall,Body,Bounds,Stage,Guard,Lethal};
+void placement_area_reaction(AirCase mode){
+    struct Floor : IBattleMvpTerrain {
+        bool tilted=false,blocked=false;
+        std::array<StageBodyPartition,1> wall{{{"stop", -100,275,100,285,false}}};
+        bool height(f32,f32,f32,f32* value)const override{*value=0;return true;}
+        bool static_surface(f32,f32,f32,NativeBorgStaticSurface* surface)const override{
+            *surface={0,tilted?BattleMvpVec{.1f,1,0}:BattleMvpVec{0,1,0},0};return true;
+        }
+        std::span<const StageBodyPartition> body_partitions()const override{
+            return blocked?std::span<const StageBodyPartition>(wall):std::span<const StageBodyPartition>{};
+        }
+    } terrain,other;
+    const auto attack=paid+carrier+command+command_area+
+        (mode==AirCase::Limit?changed(area_reaction,"|2|30","|2|1"):area_reaction)+
+        (mode==AirCase::Pose?area_pose:"");
+    auto target=changed(probe,"move=shoot|b|10|grounded","move=shoot|b|10|any");
+    if(mode==AirCase::Lethal)target=changed(target,"health=100","health=1");
+    if(mode==AirCase::Guard)target+="move=brace|x|11|grounded|4|1:0\nguard=brace|1|1|3.14|1|all\n";
+    if(mode==AirCase::Pose)target+=receiver_capsule+receiver_sphere;
+    auto config=setup(attack,target,225);
+    if(mode==AirCase::Body){
+        config.declared_actors=3;config.teams_declared=true;config.teams={0,1,0};
+        config.spawn[2]={0,320};
+        config.packages[2]=profile(probe);
+    }
+    if(mode==AirCase::Bounds)config.arena_half=275;
+    NativeBattleMvp world;
+    AreaReceiverOrigins poses;
+    poses.mode=AreaReceiverOrigins::Hit;
+    check(!world.start(config)&&world.start(config,&terrain)&&world.has_area_reaction(),"authored area reaction needs its round terrain");
+    check(!world.step({},false,&other)&&world.tick()==0,"a different terrain cannot advance the opted round");
+    const auto update=[&](BorgBattleInputs a={},BorgBattleInputs b={},GamePadState pad={}){
+        check(world.step_roster(std::array<GamePadState,3>{GamePadState{},pad,{}},
+                                std::array<BorgBattleInputs,3>{a,b,{}},false,&terrain,{},nullptr,nullptr,
+                                mode==AirCase::Pose?&poses:nullptr),
+              "visit authored area reaction world");
+    };
+    update(press);update();update(command_press,mode==AirCase::Guard?command_press:BorgBattleInputs{});
+    const auto parent=world.projectiles()[0].id,area=world.projectiles()[1].id;
+    const auto centre=world.projectiles()[1].position;
+    const auto initial=world.actors()[1].position;
+    const auto heading=world.actors()[1].facing;
+    check(!event(world,Event::PlacementAreaReactionQueued),"a bound area isn't an accepted hit");
+    update();
+    const auto queued=event(world,Event::PlacementAreaReactionQueued,area);
+    if(mode==AirCase::Guard||mode==AirCase::Lethal){
+        check(!queued&&!event(world,Event::PlacementAreaReactionStarted)&&world.actors()[1].position==initial&&
+              (mode==AirCase::Guard?bool(event(world,Event::GuardBlocked,area)):!world.actors()[1].health),
+              "blocked or lethal contact never grants flight");
+        return;
+    }
+    check(queued&&queued->recipient==1&&ordered(world,{Event::Hit,Event::PlacementAreaReactionQueued})&&
+          event(world,Event::StockReturned,parent)&&world.actors()[1].position==initial&&world.actors()[1].grounded&&
+          world.actors()[1].health==89&&!event(world,Event::PlacementAreaReactionStarted),
+          "surviving HP debit queues but does not move the body or change stock");
+    if(mode==AirCase::Pose)check(poses.calls==1&&!event(world,Event::PlacementAreaReceiverRefused),
+                                "current registered pose can admit the hit independently of flight");
+    const auto present_tick=world.tick();
+    check(world.set_paused(true),"pause before motion consumes the reaction");
+    update();
+    check(world.tick()==present_tick&&world.actors()[1].position==initial&&world.set_paused(false),
+          "paused visits cannot consume a queued flight");
+    if(mode==AirCase::Stage||mode==AirCase::Wall||mode==AirCase::Body||mode==AirCase::Bounds){
+        terrain.tilted=mode==AirCase::Stage;terrain.blocked=mode==AirCase::Wall;
+        update();
+        const auto* ended=event(world,Event::PlacementAreaReactionHandoff,area);
+        check(ended&&ended->value==u16(mode==AirCase::Stage?BattleAreaReactionHandoff::Stage:BattleAreaReactionHandoff::Contact)&&
+              !event(world,Event::PlacementAreaReactionStarted)&&world.actors()[1].position==initial&&world.actors()[1].grounded,
+              "stage, partition, solid ally or arena rejection cannot publish even vertical motion from the pending step");
+        update();
+        check(!event(world,Event::PlacementAreaReactionStarted)&&!event(world,Event::PlacementAreaReactionHandoff),
+              "flight does not retry a declined movement proposal");
+        return;
+    }
+    const f32 dx=initial[0]-centre[0],dz=initial[2]-centre[2];
+    const f32 dist=std::hypot(dx,dz),angle=45.f*0.017453292519943295f;
+    BattleAirborneReaction sample;
+    check(battle_airborne_reaction_seed(initial,{{dx/dist,dz/dist},20,std::cos(angle),std::sin(angle)},&sample),
+          "explicit movement axis and elevation for exact unit-rate control");
+    GamePadState try_steer;
+    try_steer.stick_x=127;try_steer.b=true;try_steer.l=true;
+    bool ended=false,saw_retired_area=false;
+    for(unsigned i=0;i<40;++i){
+        const auto step=battle_airborne_reaction_above_floor(sample,{-1,-2},{0,mode==AirCase::Limit?-1.f:-30.f},&sample);
+        update({},step==BattleAirborneStep::AboveFloorProposal?press:BorgBattleInputs{},
+               step==BattleAirborneStep::AboveFloorProposal?try_steer:GamePadState{});
+        saw_retired_area|=std::none_of(world.projectiles().begin(),world.projectiles().end(),[&](const auto& s){
+            return s.id==area&&!s.slot_free();
+        });
+        const auto& body=world.actors()[1];
+        if(step==BattleAirborneStep::AboveFloorProposal){
+            check(body.position==sample.root&&body.vertical_speed==sample.vertical_speed&&body.facing==heading&&
+                  !body.grounded&&!event(world,Event::Started)&&!event(world,Event::PlacementAreaReactionHandoff)&&
+                  bool(event(world,Event::PlacementAreaReactionStarted,area))==(i==0),
+                  "authorized contact-free step uses the old speeds, beats steering and leaves body heading alone");
+            continue;
+        }
+        const auto* handoff=event(world,Event::PlacementAreaReactionHandoff,area);
+        check(handoff&&handoff->value==u16(mode==AirCase::Limit?BattleAreaReactionHandoff::SpeedLimit:BattleAreaReactionHandoff::Floor)&&
+              !event(world,Event::PlacementAreaReactionStarted)&&(mode==AirCase::Limit?
+                 (step==BattleAirborneStep::SpeedLimitHandoff&&!body.grounded&&!body.landing_ticks):
+                 (step==BattleAirborneStep::FloorHandoff&&body.grounded&&body.landing_ticks&&body.position[1]==0)),
+              "handoff leaves grounding and landing to ordinary native movement");
+        ended=true;break;
+    }
+    check(ended&&saw_retired_area&&world.hits()==1&&world.package_action(0).stocks[0].current==2,
+          "actor-owned flight outlives its source carrier without another hit or debit");
+
+    check(world.start(config,&terrain),"restart after completed reaction");
+    update(press);update();update(command_press);update();
+    check(event(world,Event::PlacementAreaReactionQueued),"fresh round can hold a new seed");
+    check(world.start(config,&terrain),"restart with a queued reaction");
+    update();
+    check(!event(world,Event::PlacementAreaReactionStarted)&&world.actors()[1].grounded&&world.actors()[1].position==initial,
+          "round restart discards the pending seed");
+}
+void superseded_area_reaction(){
+    struct Plane : IBattleMvpTerrain {
+        bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+        bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{
+            *out={0,{0,1,0},0};return true;
+        }
+    } terrain;
+    const auto config=setup(paid+carrier+command+changed(command_area,"|108|76|200|","|250|10|270|")+area_reaction,
+                            probe,225);
+    NativeBattleMvp world;
+    check(world.start(config,&terrain),"start two separate area carriers");
+    const auto step=[&](BorgBattleInputs input={}){
+        check(world.step({},false,&terrain,nullptr,nullptr,nullptr,{input,{}}),"advance the two-hit reaction control");
+    };
+    step(press);step();step();step();step();
+    step(press);step();
+    step(command_press);step();
+    const auto* first=event(world,Event::PlacementAreaReactionQueued);
+    check(first,"first admitted hit queues a seed");
+    const auto source=first->object;
+    step(command_press);
+    check(event(world,Event::PlacementAreaReactionStarted,source)&&!world.actors()[1].grounded,
+          "first flight owns the visit before the second area publishes");
+    step();
+    const auto* ended=event(world,Event::PlacementAreaReactionHandoff,source);
+    const auto* hit=event(world,Event::Hit);
+    check(ended&&ended->value==u16(BattleAreaReactionHandoff::Superseded)&&hit&&hit->object!=source&&
+          event(world,Event::PlacementAreaReactionRefused,hit->object)&&!event(world,Event::PlacementAreaReactionQueued)&&
+          world.actors()[1].health==78,"later positive debit ends the old flight; currently airborne receiver cannot reseed");
+    const auto before=world.actors()[1];
+    step();
+    check(!event(world,Event::PlacementAreaReactionStarted)&&
+          world.actors()[1].vertical_speed==before.vertical_speed-config.gravity,
+          "ordinary air motor gets the last admitted velocity after supersession");
+}
 }
 
 int main(){
@@ -1094,4 +1263,7 @@ int main(){
     placement_area_pose_receivers(true,true,true,Mode::Refused);
     placement_area_pose_receivers(true,true,true,Mode::Incomplete);
     placement_area_pose_receivers(true,true,true,Mode::Collapsed);
+    for(auto mode:{AirCase::Floor,AirCase::Pose,AirCase::Limit,AirCase::Wall,AirCase::Body,AirCase::Bounds,AirCase::Stage,AirCase::Guard,AirCase::Lethal})
+        placement_area_reaction(mode);
+    superseded_area_reaction();
 }

@@ -43,11 +43,11 @@ original landing visits **49, 52 and 57**.
 
 The comparison passed with Clang ASan/UBSan and GCC `-O2`.
 
-No live hit or scheduler is connected to this calculation. Existing
-reaction, placement, authored defaults, extracted packages and
-retail keys **19/20** are unchanged. The next native work is to
-qualify a movement consumer and a separate retained-local pose owner
-with explicit authority at stage/contact handoffs.
+This numeric checkpoint did not change live reactions. The later
+[authored terminal-area reaction](native-area-airborne-reaction-checkpoint.md)
+consumes a proposal only after native contact checks and leaves
+landing to the ordinary motor. Extracted packages and retail keys
+**19/20** are unchanged; retained-local pose ownership is separate.
 
 ## Reproduce
 

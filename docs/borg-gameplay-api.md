@@ -2040,6 +2040,25 @@ in the same visit or falling back to the proxy. The next visit can
 publish fresh points. Other attacks, placement HP and stock are
 unaffected by the declaration.
 
+`placement-terminal-area-reaction=parent|above-floor-v1|magnitude|elevation|planar-loss|gravity|max-fall-speed`
+opts an existing terminal area into an [authored airborne reaction](native-area-airborne-reaction-checkpoint.md).
+Magnitude is 1–80, elevation is 1–89 degrees, planar loss is 0–10,
+gravity is 0.25–10, and maximum downward speed is 1–80. The
+engine aims the motion away from the area centre in X/Z, independently
+of body heading. A degenerate direction refuses flight, not damage.
+Only a surviving positive HP debit on a normal animated grounded
+recipient can queue flight. A guard, lethal hit or missing pose does
+not queue it. The effect starts on the next simulation visit, not
+in the contact pass.
+
+The opted round uses its declared terrain provider and does not
+support source-borrowed movement or reserve handoffs. A step must
+stay on the selected flat plane and pass the existing stage, bounds
+and body contact checks. Floor, speed-limit and blocked steps hand off
+without a partial flight advance; ordinary native movement then owns
+that visit. This does not recreate the original launch parameters,
+retained local pose, or landing/recovery state.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile
