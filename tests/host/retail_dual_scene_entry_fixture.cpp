@@ -5,6 +5,7 @@
 #include "retail_world_moving_receiver.hpp"
 #include "retail_remote_area_pair.hpp"
 #include "retail_remote_area_geometry.hpp"
+#include "retail_bomber_flight.hpp"
 #include "retail_world_body_exit.hpp"
 #include "retail_world_match_end.hpp"
 #include "retail_world_team_pair.hpp"
@@ -44,20 +45,21 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
+constexpr bool b_flight_world(Run mode){return mode==Run::time_b_flight||mode==Run::remote_b_flight;}
 constexpr bool remote_team_world(Run mode){
     return mode==Run::remote_area_policy||mode==Run::remote_area_cascade||
         mode==Run::remote_area_narrow||mode==Run::remote_area_geometry;
 }
 constexpr bool remote_world(Run mode){
     return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||
-           mode==Run::remote_b_sequence||mode==Run::remote_x_sequence||remote_team_world(mode);
+           mode==Run::remote_b_sequence||mode==Run::remote_b_flight||mode==Run::remote_x_sequence||remote_team_world(mode);
 }
 constexpr bool placement_world(Run mode){
-    return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode)||b_sequence_world(mode);
+    return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode)||b_sequence_world(mode)||b_flight_world(mode);
 }
 constexpr bool queued_world(Run mode){return mode==Run::world_ko||mode==Run::funded_handoff;}
 constexpr bool moving_world(Run mode){
@@ -749,6 +751,60 @@ class Replay {
             }
         }
     }
+    void world_b_flight(unsigned opening){
+        constexpr u32 owner=fighter(1),stock=owner+0x774;
+        const unsigned model=remote?0x0107:0x0106,cap=remote?8:10,key=remote?3:2;
+        const unsigned pose=remote?12:10,countdown=remote?600:180;
+        if(opening!=174||half(stock)!=cap||half(contact::receiver_count)!=18||word(bomb_bucket)||
+           word(contact::free_head+12)||word(contact::free_head+16)||gqr[5]!=0x00070007)
+            fail("Bomber flight needs the exact open normal bodies and empty effect pools");
+        at(stage)[0]=at(stage+8)[0]=1;
+        at(bomb+2)[0]=3;at(bomb_shape+2)[0]=4;
+        store(contact::free_head+12,bomb);store(contact::free_tail+12,bomb);store16(contact::free_count+6,1);
+        store(contact::free_head+16,bomb_shape);store(contact::free_tail+16,bomb_shape);store16(contact::free_count+8,1);
+        std::printf("bomber-flight-open: %04X %u %u %u %08X\n",model,opening,cap,half(contact::receiver_count),gqr[5]);
+        for(unsigned n=1;n<=160;++n){
+            store(pad+32,n==1?0x200:0);
+            const auto stop=n==52?retail_bomber_flight::controls(mod,ram,seeded_cpu(),model,bomb,stage):
+                                  retail_bomber_flight::StopState{};
+            const std::array counters{word(scene+168),word(scene+172),word(scene+176)};
+            auto cpu=seeded_cpu();CallObservation placement{factory};
+            const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&placement,1u<<20);
+            if(cut||word(scene+168)!=counters[0]+1||word(scene+172)!=counters[1]+1||word(scene+176)!=counters[2]+1||
+               placement.count!=unsigned(n==1)||(n==1&&(placement.caller!=(remote?0x801305E8u:0x80130580u)||
+                  placement.arguments[0]!=owner||placement.arguments[1]!=key||placement.arguments[2]!=pose)))
+                fail("Bomber flight did not return through the original paid-input and world schedule");
+            if(word(bomb_bucket)!=bomb||!byte(bomb)||byte(bomb+0x10)!=41||byte(bomb+0x11)!=key||byte(bomb+0x13)!=pose||
+               byte(bomb+0x18)!=1||byte(bomb+0x19)>1||word(bomb+0x90)!=owner||half(bomb+0x1C6)!=1||
+               half(bomb+0x152)!=countdown-n+1||word(owner+0x5BC)!=(n==1?0x200u:0u)||half(stock)!=cap-1||
+               half(fighter(0)+0x1C6)!=180||half(owner+0x1C6)!=220||word(owner+0x418)||word(owner+0x41C)||word(owner+0x42C)||
+               half(contact::free_count+6)||half(contact::free_count+8)||
+               !byte(bomb_shape)||word(bomb_shape+0x20)!=bomb||word(bomb_shape+0x24)!=owner||
+               word(bomb_shape+0x28)!=word(owner+0x3FC)+(remote?3440u:3360u)||
+               half(attack_count)!=1||word(attack_list)!=bomb_shape||half(contact::receiver_count)!=19)
+                fail("Bomber flight lost its clock, carrier, body, shape or stock ownership");
+            unsigned receiving=0;
+            for(unsigned i=0;i<half(contact::receiver_count);++i)
+                receiving+=word(contact::receiver_registry+4*i)==bomb_shape;
+            if(receiving!=1)fail("Bomber flight parent did not keep its ordinary receiving publication");
+            if(n==52&&(stop.y!=word(bomb+0x24)||stop.anchor_y!=word(bomb+0x148)||
+                       stop.min_y!=word(bomb+0x154)||stop.angle!=half(bomb+0x150)))
+                fail("Bomber stop callback does not match the retained coordinator");
+            const auto kind=word(bomb_shape+0x58);
+            if(kind!=0&&kind!=2)fail("Bomber flight published an unsupported effective kind");
+            std::printf("bomber-flight-visit: %04X %u %u %u %04X %08X",model,n,half(bomb+0x152),byte(bomb+0x19),
+                        half(bomb+0x150),word(bomb+0x44));
+            for(u32 field:{0x20u,0x38u,0x144u})
+                for(unsigned k=0;k<3;++k)std::printf(" %08X",word(bomb+field+4*k));
+            std::printf(" %08X",word(bomb+0x154));
+            for(unsigned k=0;k<3;++k)std::printf(" %08X",word(bomb_shape+0x64+4*k));
+            std::printf(" %08X %08X %u",word(bomb_shape+0x88),word(bomb_shape+0x7C),kind);
+            if(kind==2)for(u32 field:{0x8Cu,0x98u})
+                for(unsigned k=0;k<3;++k)std::printf(" %08X",word(bomb_shape+field+4*k));
+            std::putchar('\n');
+        }
+    }
+
     void world_remote_x(unsigned opening){
         constexpr u32 owner=fighter(1),stock=owner+0x774,latch=owner+0x6F7,clock=owner+0x694;
         constexpr u32 cap=8,b_button=0x200,x_button=0x400;
@@ -2288,7 +2344,7 @@ public:
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
         area_team(remote_team_world(mode)),ally(team_ally),near_context(near){
-        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence||area_team;
+        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||area_team;
         if(explicit_layout){
             // The original boot initializes the signed-angle format.
             // Keep its registers, not its unrelated arena/console state.
@@ -2323,6 +2379,7 @@ public:
                 if(world&&visit==opens+1){
                     if(mode==Run::remote_x_sequence){world_remote_x(opens);return;}
                     if(b_sequence_world(mode)){world_b_sequence(opens);return;}
+                    if(b_flight_world(mode)){world_b_flight(opens);return;}
                     if(context_world(mode)){world_b_context(opens,bone_world(mode));return;}
                     if(placement_world(mode))world_placement(delay,opens);
                     else if(mode==Run::bomb)world_bomb(delay);
@@ -2404,6 +2461,8 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-bones"))mode=Run::remote_bones;
     if(argc==4&&!std::strcmp(argv[3],"--world-time-b-sequence"))mode=Run::time_b_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-sequence"))mode=Run::remote_b_sequence;
+    if(argc==4&&!std::strcmp(argv[3],"--world-time-b-flight"))mode=Run::time_b_flight;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-flight"))mode=Run::remote_b_flight;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-x-sequence"))mode=Run::remote_x_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-policy"))mode=Run::remote_area_policy;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-cascade"))mode=Run::remote_area_cascade;

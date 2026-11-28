@@ -59,9 +59,8 @@ No native gameplay or extraction changes. Keys **19/20** remain
 unbound. The [authored pose receiver](native-placement-area-receiver-checkpoint.md)
 does not yet carry the original descriptor flags, special root binding
 or strict capsule tangency. The native B proxy still uses constant
-speed. The next placement check is to follow the original deceleration
-through the stop and post-stop phase, and compare Time separately;
-do not extrapolate the first five updates into an entire flight.
+speed. The [loaded flight follow-up](bomber-flight-checkpoint.md)
+checks the stop and early bob separately for Time and Remote.
 
 The same receipt reproduced across O0/O1/O2 recomp modules and
 an ASan/UBSan fixture. The prior narrow replay reproduced byte-for-byte.

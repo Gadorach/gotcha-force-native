@@ -324,11 +324,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   launch origins to the later key-20 centres. Five speed-first
   deceleration updates distinguish the original placement from the
   native constant-speed proxy.
-- **Next:** qualify the remainder of the ordinary placement flight
-  through the stop and post-stop phase; compare Time separately.
-  Keep exact current-pose receivers, release timing and body contact
-  separate. Leave keys 19/20 unbound until those geometry differences
-  can be matched, rather than hiding them with a broad proxy.
+- **Landed:** the [loaded Bomber flight comparison](bomber-flight-checkpoint.md)
+  matches both paid travel clocks through the speed-first stop and
+  early bob. It separates the floor-dependent anchor, phase draw and
+  swept shape from the terminal root.
+- **Next:** add a bounded opt-in native placement motion policy,
+  comparing speed, stop and post-stop on the same supplied inputs.
+  Keep floor/phase authorization, shape publication, exact receivers
+  and release pose separate. Do not change extracted defaults or bind
+  keys 19/20 while those remaining geometry differences are unmatched.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
