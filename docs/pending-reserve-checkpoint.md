@@ -32,6 +32,10 @@ those visits into a readiness clock. It has no bomb or refill binding,
 no active replacement, and no desktop default, Story, Challenge, or save
 change. The installed trial uses a recording renderer, not hardware.
 
+The [readiness follow-up](reserve-readiness-checkpoint.md) explicitly
+opens both gates and resumes this scoped trial without changing this
+binding-only receipt.
+
 The fresh 206-package comparison changed only Time Bomber's gameplay
 operands and two metadata files. Both pending cases and the renderer,
 accounting and viewport controls passed under sanitizers. The prior three

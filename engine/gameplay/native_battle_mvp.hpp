@@ -256,11 +256,13 @@ struct BattleMvpRetiredSeat {
     u16 maximum_health=0;
     u32 tick=0;
     unsigned damage_taken=0,damage_credited=0,hits_taken=0,hits_dealt=0;
+    BattleMvpKoForceDebit ko_debit;
 };
-// A bound package incarnation that the stopped world cannot yet sample.
+// A bound package incarnation still held at the continuation boundary.
 struct BattleMvpPendingReserve {
     u8 seat=255;
     u32 generation=0,tick=0;
+    bool receiving_published=false;
 };
 struct BattleMvpConfig {
     static constexpr u8 max_impact_shape_slots=32;
@@ -690,7 +692,20 @@ public:
                       const IBorgBattleOrigins* origins=nullptr,
                       std::span<const NativeBorgMotionOffer* const> source_offers={},
                       BattleMvpLocalRosterInput local_input={}){
-        if(!ready_||retired_gameplay_seat_||tick_==std::numeric_limits<u32>::max())return false;
+        if(retired_gameplay_seat_)return false;
+        return step_roster_impl(pads,package_input,opponent_ai,terrain,muzzles,player_frame,source_offer,
+                                origins,source_offers,local_input);
+    }
+private:
+    // The reserve trial calls this same scheduler after validating its
+    // round, view, renderer and input. The unchecked entry is not public.
+    bool step_roster_impl(std::span<const GamePadState> pads,std::span<const BorgBattleInputs> package_input,
+                          bool opponent_ai,const IBattleMvpTerrain* terrain,
+                          std::span<const std::optional<BattleMvpVec>> muzzles,
+                          const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
+                          const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
+                          BattleMvpLocalRosterInput local_input){
+        if(!ready_||tick_==std::numeric_limits<u32>::max())return false;
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
         if(pads.size()<actor_count()||pads.size()>kBattleMvpMaxActors||package_input.size()<actor_count())return false;
@@ -2247,11 +2262,15 @@ public:
             motion_producers_[i]=offer->producer;receipt.producer_=offer->producer;
             receipt.grounded_=actors_[i].grounded;receipt.vertical_speed_=actors_[i].vertical_speed;
         }
-        remember_pads(pads);return true;
+        store_pads(pads);return true;
     }
+    void store_pads(std::span<const GamePadState> pads){
+        for(unsigned i=0;i<kBattleMvpMaxActors;++i)previous_[i]=i<pads.size()?pads[i]:GamePadState{};
+    }
+public:
     void remember_pads(std::span<const GamePadState> pads){
         if(retired_gameplay_seat_)return;
-        for(unsigned i=0;i<kBattleMvpMaxActors;++i)previous_[i]=i<pads.size()?pads[i]:GamePadState{};
+        store_pads(pads);
     }
     bool ready()const{return ready_;}bool paused()const{return paused_;}u32 tick()const{return tick_;}
     unsigned target_count()const{return config_.solo()?1u:std::min(config_.declared_actors,kBattleMvpMaxActors);}
@@ -2263,7 +2282,7 @@ public:
     }
     const auto& actors()const{return actors_;}const auto& projectiles()const{return projectiles_;}const auto& impacts()const{return impacts_;}
     u8 target_of(unsigned actor)const{
-        return actor<actor_count()&&(!retired_gameplay_seat_||actor!=retired_gameplay_seat_->seat)?
+        return actor<actor_count()&&(!retired_gameplay_seat_||actor!=retired_gameplay_seat_->seat||actor_participating(actor))?
             actor_target(actor):u8(255);
     }
     u8 aim_target_of(unsigned actor)const{
@@ -2271,12 +2290,12 @@ public:
     }
     const auto& team_force()const{return team_force_;}const auto& team_tally()const{return team_tally_;}
     const auto& ko_force_remaining()const{return ko_force_remaining_;}
-    const auto& ko_force_debits()const{return ko_force_debits_;} // indexed by the defeated seat
+    const auto& ko_force_debits()const{return ko_force_debits_;} // latest debit by physical seat; retired debit stays archived
     const auto& retired_gameplay_seat()const{return retired_gameplay_seat_;}
     const auto& pending_reserve()const{return pending_reserve_;}
     u32 actor_generation(unsigned slot)const{return slot<actor_count()?actor_generations_[slot]:0;}
     bool actor_participating(unsigned slot)const{
-        return slot<actor_count()&&actors_[slot].health&&(!pending_reserve_||pending_reserve_->seat!=slot);
+        return slot<actor_count()&&actors_[slot].health&&!reserve_receiver_hidden(slot);
     }
     const auto& force_counter10a()const{return force_counter10a_;}
     u8 last_attacker()const{return last_attacker_;}u8 last_receiver()const{return last_receiver_;}
@@ -2358,6 +2377,9 @@ public:
             receipt.grounded_==actors_[actor].grounded&&receipt.vertical_speed_==actors_[actor].vertical_speed;
     }
 private:
+    bool reserve_receiver_hidden(unsigned slot)const{
+        return pending_reserve_&&pending_reserve_->seat==slot&&!pending_reserve_->receiving_published;
+    }
     static void seed_package_actor(BattleMvpActor& actor,const BorgGameplayProfile& package){
         actor.model=package.movement==BorgBattleMovement::NormalGRed?0x0615:0;
         actor.damage_model=package.damage_model_declared?package.damage_model:actor.model;
@@ -4187,11 +4209,11 @@ private:
     static void unit(f32& x,f32& z,bool always){const f32 length=std::sqrt(x*x+z*z);if(length>0&&(always||length>1)){x/=length;z/=length;}}
     static bool floor(const IBattleMvpTerrain* terrain,f32 x,f32 z,f32 current,f32* out){if(!terrain){*out=0;return true;}return terrain->height(x,z,current,out)&&std::isfinite(*out)&&std::abs(*out)<=20000;}
     u8 actor_target(unsigned owner)const{
-        if(pending_reserve_&&pending_reserve_->seat==owner)return 255;
+        if(reserve_receiver_hidden(owner))return 255;
         const auto& self=actors_[owner];u8 best=255;f32 best_squared=std::numeric_limits<f32>::max();
         for(unsigned i=0;i<target_count();++i){
-            if(i==owner||!actors_[i].health||actors_[i].team==self.team||
-               (pending_reserve_&&pending_reserve_->seat==i))continue;
+            // start() also faces seeded actors before ready_ is published.
+            if(i==owner||!actors_[i].health||actors_[i].team==self.team||reserve_receiver_hidden(i))continue;
             const f32 dx=actors_[i].position[0]-self.position[0],dz=actors_[i].position[2]-self.position[2];
             const f32 squared=dx*dx+dz*dz;
             if(squared<=best_squared){best_squared=squared;best=u8(i);}

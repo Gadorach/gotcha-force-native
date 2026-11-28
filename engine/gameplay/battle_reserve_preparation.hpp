@@ -32,8 +32,8 @@ struct BattleReservePendingBinding {
     unsigned textures=0,rigid_parts=0;
 };
 
-// One explicit reserve for a two-seat Force trial. Both retirements can
-// authorize a pending binding, never input, contacts or a resumed tick.
+// One explicit reserve for a two-seat Force trial. Binding, fresh input,
+// receiving publication and resuming are separately checked transitions.
 class BattleReservePreparation {
 public:
     BattleReservePreparation()=default;
@@ -221,7 +221,7 @@ public:
         const auto& old=world.actors_[seat_];
         world.retired_gameplay_seat_=BattleMvpRetiredSeat{
             seat_,team_,world.config_.packages[seat_]->health,world.tick(),
-            old.damage_taken,old.damage_credited,old.hits_taken,old.hits_dealt};
+            old.damage_taken,old.damage_credited,old.hits_taken,old.hits_dealt,*world.ko_force_debits_[seat_]};
         BattleMvpActor vacant;
         vacant.team=team_;vacant.health=0;vacant.action=BattleMvpAction::Defeated;
         vacant.position=old.position;vacant.facing=old.facing; // stopped view's spatial reference, not an active body
@@ -335,11 +335,9 @@ public:
     std::optional<BattleReservePendingBinding> pending_binding(
             const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
         const auto& entry=world.pending_reserve();
-        if(!bound_||!entry||entry->seat!=seat_||entry->tick!=world.tick()||!world.owns_motion_scope(round_)||
-           world.result()!=BattleMvpResult::ContinuationRequired||world.config().packages[seat_]!=reserve_||
-           !view.retired_body_world_matches(world)||view.retired_body_seat_!=seat_||
-           !view.body_retirement_scope_||view.body_retirement_scope_!=presentation_retirement_scope_.lock()||
-           !render.owns_texture_release(presentation_release_))return std::nullopt;
+        if(!bound_||!entry||entry->seat!=seat_||entry->tick!=world.tick()||
+           entry->generation!=world.actor_generation(seat_)||world.result()!=BattleMvpResult::ContinuationRequired||
+           !bound_view_current(world,view,render))return std::nullopt;
         const auto& bound=view.borgs_[seat_];
         const unsigned textures=render.owned_texture_count(view.owned_body_textures_[seat_]);
         if(!textures||bound.package_profile_!=reserve_||!bound.presentation_ready_)return std::nullopt;
@@ -348,10 +346,111 @@ public:
         return BattleReservePendingBinding{*entry,textures,unsigned(rigid)};
     }
 
+    // Observe a neutral pad AFTER binding, not the retired owner's pad
+    // history. This call authorizes a later edge, not a gameplay visit.
+    bool open_reserve_input(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
+                            const GamePadState& pad,const BorgBattleInputs& buttons,std::string* error=nullptr){
+        if(input_open_||!stopped_readiness_current(world,view,render))
+            return fail(error,"current two-local pending reserve required to open input");
+        if(pad!=GamePadState{}||buttons!=BorgBattleInputs{})
+            return fail(error,"successor input needs a new neutral sample");
+        input_open_=true;
+        if(error)error->clear();
+        return true;
+    }
+
+    bool accept_first_reserve_input(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
+                                    const GamePadState& pad,const BorgBattleInputs& buttons,std::string* error=nullptr){
+        if(!input_open_||first_input_||!stopped_readiness_current(world,view,render))
+            return fail(error,"one first sample from the open reserve input required");
+        // An edge against that neutral baseline may start a hold, but no
+        // carried hold, release, pause or restart belongs to this entrant.
+        if(!trial_pad(pad)||!buttons.valid()||buttons.released||buttons.pressed!=buttons.held)
+            return fail(error,"invalid first reserve input against the neutral baseline");
+        first_input_=FirstInput{pad,buttons};
+        if(error)error->clear();
+        return true;
+    }
+
+    bool publish_reserve_receiver(NativeBattleMvp& world,NativeBattleMvpView& view,const RenderEngine& render,
+                                  std::string* error=nullptr){
+        if(!first_input_||!stopped_readiness_current(world,view,render)||world.pending_reserve_->receiving_published)
+            return fail(error,"current unpublished receiver and accepted successor input required");
+        BattleMvpVec low{},high{};
+        const auto& actor=world.actors_[seat_];
+        f32 y=0;
+        if(!actor.grounded||!NativeBattleMvp::floor(&view,actor.position[0],actor.position[2],actor.position[1],&y)||
+           y!=actor.position[1]||!view.borgs_[seat_].bounds(&low,&high))
+            return fail(error,"reserve body or grounded receiver is unavailable");
+        view.published_reserve_generation_=world.pending_reserve_->generation;
+        world.pending_reserve_->receiving_published=true;
+        if(error)error->clear();
+        return true;
+    }
+
+    // Resume once with the accepted sample. Subsequent visits still need
+    // this trial's view and renderer; ordinary desktop stepping cannot
+    // enter this path, and a second KO never authorizes another reserve.
+    bool resume_reserve(NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
+                        const GamePadState& survivor_pad,const BorgBattleInputs& survivor_buttons,std::string* error=nullptr){
+        if(!first_input_||!stopped_readiness_current(world,view,render)||!world.pending_reserve_->receiving_published||
+           !trial_pad(survivor_pad)||!survivor_buttons.valid())
+            return fail(error,"both readiness gates and valid survivor input required to resume");
+        std::array<GamePadState,2> pads;
+        std::array<BorgBattleInputs,2> buttons;
+        pads[seat_]=first_input_->pad;buttons[seat_]=first_input_->buttons;
+        pads[1-seat_]=survivor_pad;buttons[1-seat_]=survivor_buttons;
+        world.result_=BattleMvpResult::Fighting;
+        if(!visit(world,view,pads,buttons)){
+            world.result_=BattleMvpResult::ContinuationRequired;
+            return fail(error,"reserve's first shared visit was refused");
+        }
+        world.pending_reserve_.reset();
+        first_input_.reset();
+        if(error)error->clear();
+        return true;
+    }
+
+    bool step_resumed_reserve(NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
+                              const std::array<GamePadState,2>& pads,const std::array<BorgBattleInputs,2>& buttons){
+        return bound_&&!world.pending_reserve()&&world.result()==BattleMvpResult::Fighting&&
+               view.published_reserve_generation_==world.actor_generation(seat_)&&
+               closed_current_view(world,view,render)&&
+               std::all_of(pads.begin(),pads.end(),trial_pad)&&visit(world,view,pads,buttons);
+    }
+
     u8 seat()const{return seat_;}
     std::string_view reserve_id()const{return reserve_id_;}
 
 private:
+    struct FirstInput {GamePadState pad;BorgBattleInputs buttons;};
+    static bool trial_pad(const GamePadState& pad){
+        const auto stick=[](s32 v){return v>=-128&&v<=127;};
+        const auto trigger=[](s32 v){return v>=0&&v<=127;};
+        return !pad.start&&!pad.y&&!pad.quit_requested&&stick(pad.stick_x)&&stick(pad.stick_y)&&
+            stick(pad.cstick_x)&&stick(pad.cstick_y)&&trigger(pad.trigger_l)&&trigger(pad.trigger_r);
+    }
+    static bool visit(NativeBattleMvp& world,const NativeBattleMvpView& view,const std::array<GamePadState,2>& pads,
+                      const std::array<BorgBattleInputs,2>& buttons){
+        return world.step_roster_impl(pads,buttons,false,&view,{},nullptr,nullptr,nullptr,{},{});
+    }
+    bool bound_view_current(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
+        return world.owns_motion_scope(round_)&&world.config().packages[seat_]==reserve_&&
+            view.retired_body_world_matches(world)&&view.retired_body_seat_==seat_&&
+            view.body_retirement_scope_&&view.body_retirement_scope_==presentation_retirement_scope_.lock()&&
+            render.owns_texture_release(presentation_release_);
+    }
+    bool closed_current_view(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
+        return bound_view_current(world,view,render)&&view.ready_&&view.rendered_tick_==world.tick()&&
+            world.owns_motion_scope(view.rendered_scope_)&&!render.frame_in_progress()&&!render.model_pass_active()&&
+            render.owned_texture_count(view.owned_body_textures_[seat_])&&
+            render.owned_texture_count(view.owned_body_textures_[1-seat_]);
+    }
+    bool stopped_readiness_current(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
+        return pending_binding(world,view,render)&&closed_current_view(world,view,render)&&!world.paused()&&
+            world.config().roster_local_players==2&&!world.config().allow_multi_source&&
+            world.tick()!=std::numeric_limits<u32>::max();
+    }
     bool frozen_ko_boundary(const NativeBattleMvp& world)const{
         if(!declared_||!world.owns_motion_scope(round_)||world.actor_count()!=2||
            world.result()!=BattleMvpResult::ContinuationRequired||!world.ko_force_remaining())return false;
@@ -382,6 +481,8 @@ private:
     std::string reserve_id_;
     u8 seat_=255,team_=0;
     bool declared_=false,upload_attempted_=false,bound_=false;
+    bool input_open_=false;
+    std::optional<FirstInput> first_input_;
 };
 
 } // namespace gf

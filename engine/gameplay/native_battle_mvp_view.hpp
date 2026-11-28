@@ -543,7 +543,7 @@ public:
         if(!retired_body_world_matches(world))return refuse_owned_view_rebind(error);
         if(owned_body_mode_){
             if(world.actor_count()!=2)return refuse_owned_view_rebind(error);
-            for(unsigned i=0;i<2;++i)if(i!=retired_body_seat_&&world.config().packages[i]!=borgs_[i].package_profile_)
+            for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&world.config().packages[i]!=borgs_[i].package_profile_)
                 return refuse_owned_view_rebind(error);
         }
         source_practice_frame_.reset();rendered_scope_.reset();
@@ -551,8 +551,13 @@ public:
            world.config().provisional_jump!=provisional_jump_view_||world.config().provisional_ground_dash!=provisional_dash_view_||
            world.config().provisional_air_dash!=provisional_air_dash_view_||world.config().provisional_glide!=provisional_glide_view_||
            bool(world.config().provisional_cruise)!=provisional_cruise_view_)return false;
-        for(unsigned i=0;i<world.actor_count();++i)
-            if(i!=retired_body_seat_&&!borgs_[model_slot(world,i)].update(world.actors()[i],world.tick(),error,this))return false;
+        for(unsigned i=0;i<world.actor_count();++i){
+            // A bound but hidden reserve can refresh its private pose after
+            // invalidation. That is not a draw or a receiving publication.
+            const bool staged=world.pending_reserve()&&world.pending_reserve()->seat==i;
+            if((!reserve_body_hidden(i)||staged)&&
+               !borgs_[model_slot(world,i)].update(world.actors()[i],world.tick(),error,this))return false;
+        }
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         return true;
     }
@@ -564,7 +569,7 @@ public:
     }
     bool source_seed(const NativeBattleMvp& world,NativeBorgAnimationSeed* out)const{return source_seed(0,world,out);}
     bool source_seed(unsigned actor,const NativeBattleMvp& world,NativeBorgAnimationSeed* out)const{
-        if(!ready_||actor>=world.actor_count()||actor==retired_body_seat_||!world.ready()||!out||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_)||
+        if(!ready_||actor>=world.actor_count()||reserve_body_hidden(actor)||!world.ready()||!out||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_)||
            !borgs_[model_slot(world,actor)].animation_seed(world.actors()[actor],world.tick(),out))return false;
         out->stage_hash=stage_bank_.hash();out->floor_hash=floor_hash_;out->world_scope=rendered_scope_;return true;
     }
@@ -574,7 +579,7 @@ public:
     }
     bool package_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                         const BorgBattleSocket& spec,const CharacterLocalPose* source_local,BattleMvpVec* out)const{
-        return ready_&&owner<borgs_.size()&&owner!=retired_body_seat_&&
+        return ready_&&owner<borgs_.size()&&!reserve_body_hidden(owner)&&
             borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out);
     }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
@@ -616,7 +621,7 @@ public:
             borgs_[0].observe_source_world_matrices(world,out);
     }
     bool actor_bounds(unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{
-        return actor<borgs_.size()&&actor!=retired_body_seat_&&borgs_[actor].bounds(low,high);
+        return actor<borgs_.size()&&!reserve_body_hidden(actor)&&borgs_[actor].bounds(low,high);
     }
     static Camera camera_for_actors(const BattleMvpActor& player,const BattleMvpActor& target,s32 width,s32 height){
         Camera camera;const auto line=native_borg_direction({player.position[0],player.position[2]},{target.position[0],target.position[2]});
@@ -776,7 +781,7 @@ public:
         if(!ready_||!world.ready()||!retired_body_world_matches(world)||width<=0||height<=0||viewer>=world.actor_count())return 0;
         if(owned_body_mode_){
             if(world.actor_count()!=2||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_))return 0;
-            for(unsigned i=0;i<2;++i)if(i!=retired_body_seat_&&!render.owned_texture_handle(owned_body_textures_[i],0))return 0;
+            for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&!render.owned_texture_handle(owned_body_textures_[i],0))return 0;
         }
         if(!stage_fades_.empty()&&viewer>=stage_fades_.front().views.size()){
             if(error)*error="stage fade: viewport outside the two-view scope";
@@ -1161,7 +1166,9 @@ public:
         }
         if(battle_mvp_result_refused(round_result)){
             status+=round_result==BattleMvpResult::ContinuationRequired?
-                (world.pending_reserve()?"\nRESERVE BOUND - NOT READY":"\nREPLACEMENT REQUIRED - NOT SUPPORTED"):
+                (world.pending_reserve()?
+                    (world.pending_reserve()->receiving_published?"\nRESERVE READY - BATTLE STOPPED":"\nRESERVE BOUND - NOT READY"):
+                    "\nREPLACEMENT REQUIRED - NOT SUPPORTED"):
                 "\nBOTH FORCES EXHAUSTED - RESULT NOT SUPPORTED";
             status+="\nQ RESTART";
         }else if(round_result!=BattleMvpResult::Fighting){
@@ -1563,12 +1570,19 @@ private:
         return read("stage.hsd",&stage)&&read("floor.stih",&floor)&&
             load_stage({stage.data(),stage.size()},{floor.data(),floor.size()},render,error);
     }
+    bool reserve_body_hidden(unsigned seat)const{
+        return seat==retired_body_seat_&&(!published_reserve_generation_||retired_body_round_.expired());
+    }
     bool retired_body_world_matches(const NativeBattleMvp& world)const{
-        return retired_body_seat_==255||(world.actor_count()==2&&world.result()==BattleMvpResult::ContinuationRequired&&
-            world.tick()==retired_body_tick_&&world.owns_motion_scope(retired_body_round_)&&
-            (!world.actors()[retired_body_seat_].health||
-             (world.pending_reserve()&&world.pending_reserve()->seat==retired_body_seat_&&
-              world.pending_reserve()->tick==retired_body_tick_)));
+        if(retired_body_seat_==255)return true;
+        if(world.actor_count()!=2||!world.owns_motion_scope(retired_body_round_))return false;
+        const auto& pending=world.pending_reserve();
+        if(published_reserve_generation_)
+            return world.actor_generation(retired_body_seat_)==published_reserve_generation_&&
+                   (!pending||(pending->seat==retired_body_seat_&&pending->receiving_published));
+        return world.result()==BattleMvpResult::ContinuationRequired&&world.tick()==retired_body_tick_&&
+               (!world.actors()[retired_body_seat_].health||
+                (pending&&pending->seat==retired_body_seat_&&pending->tick==retired_body_tick_&&!pending->receiving_published));
     }
     bool clear_stage(std::string* error){
         if(owned_body_mode_)return refuse_owned_view_rebind(error);
@@ -1696,6 +1710,7 @@ private:
     u8 retired_body_seat_=255;
     u32 retired_body_tick_=0;
     std::weak_ptr<const NativeBorgMotionScope> retired_body_round_;
+    u32 published_reserve_generation_=0;
     std::shared_ptr<const u8> body_retirement_scope_;
     bool ink_ready_=false;
     static constexpr u32 source_floor_hash_=0x0d913901u,source_stage_hash_=0xbdf8e542u;

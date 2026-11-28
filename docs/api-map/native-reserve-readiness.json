@@ -1,0 +1,79 @@
+{
+  "installed_controls": [
+    {
+      "archived_tau_ko": {
+        "after": 90,
+        "before": 180,
+        "cost": 90,
+        "update": 145
+      },
+      "clock_stopped_through_receiver_publication": true,
+      "first_fresh_input_accepted_update": 145,
+      "first_receiving_query_update": 145,
+      "first_shared_hit_received_update": 183,
+      "first_shared_input_processed_update": 146,
+      "force_after_bind_and_readiness": 90,
+      "force_result": "team1",
+      "generation": 2,
+      "receiver_closed_at_input_acceptance": true,
+      "result_after_resume": "fighting",
+      "seat": 0,
+      "time_bomber_ko": {
+        "after": 0,
+        "before": 90,
+        "cost": 220,
+        "update": 759
+      }
+    },
+    {
+      "archived_tau_ko": {
+        "after": 90,
+        "before": 180,
+        "cost": 90,
+        "update": 145
+      },
+      "clock_stopped_through_receiver_publication": true,
+      "first_fresh_input_accepted_update": 145,
+      "first_receiving_query_update": 145,
+      "first_shared_hit_received_update": 183,
+      "first_shared_input_processed_update": 146,
+      "force_after_bind_and_readiness": 90,
+      "force_result": "team0",
+      "generation": 2,
+      "receiver_closed_at_input_acceptance": true,
+      "result_after_resume": "fighting",
+      "seat": 1,
+      "time_bomber_ko": {
+        "after": 0,
+        "before": 90,
+        "cost": 220,
+        "update": 759
+      }
+    }
+  ],
+  "kind": "gf-native-reserve-readiness",
+  "original_after_declared_delivery": {
+    "first_ordinary_receivers_visit": 140,
+    "first_processed_input_visit": 83,
+    "used_as_native_timer": false
+  },
+  "prior_receipts": {
+    "docs/api-map/gg4e08-world-funded-handoff.json": "3c0fdde847ed1fd66784b0d28f45193b7723011f462d195707570a6655e5c521",
+    "docs/api-map/native-pending-reserve.json": "ee965bbc62cc4d167d882ccf24c859bd885215e6d6aae47fb89d8572c294cee2"
+  },
+  "refusals": [
+    "closed input",
+    "held pad or package button",
+    "old release",
+    "duplicate transitions",
+    "missing receiving publication",
+    "foreign view or renderer",
+    "stale pose or round",
+    "open frame",
+    "restart edge",
+    "ordinary step bypass",
+    "step after result"
+  ],
+  "revision": 1,
+  "scope": "Native authored two-local melee, CPU receiving proxy and recording renderer; not original startup timing or general replacement."
+}

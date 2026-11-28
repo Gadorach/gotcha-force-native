@@ -266,7 +266,7 @@ void release_audit(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
         unsigned(gameplay->deferred_work),presented->retained_shared_body_textures);
 }
 
-enum class PendingCase {None,Bind,UploadRefused};
+enum class PendingCase {None,Bind,UploadRefused,Readiness};
 
 void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePackageFiles& bomber,const char* art,
                    unsigned retired,bool fail_backend=false,bool gameplay_release=false,
@@ -452,20 +452,116 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
                       std::all_of(backend.draw_textures.begin(),backend.draw_textures.end(),
                                   [&](u32 handle){return prior_textures.contains(handle);}),
                       "owned successor resources are retained but undisplayed; survivor keeps its own draws");
-                std::printf("pending-reserve: %u 145 2 220 10 3 220 90 %u 2 0 0 continuation-required\n",
-                            retired,bound->textures);
+                if(pending_case==PendingCase::Bind)
+                    std::printf("pending-reserve: %u 145 2 220 10 3 220 90 %u 2 0 0 continuation-required\n",
+                                retired,bound->textures);
+                else{
+                    const BorgBattleInputs fresh{BorgBattleInputs::b,BorgBattleInputs::b,0};
+                    const BorgBattleInputs held{0,BorgBattleInputs::b,0},release{0,0,BorgBattleInputs::b};
+                    GamePadState old_pad;old_pad.r=true;
+                    AuditRender foreign_backend;RenderEngine wrong_render(foreign_backend);
+                    check(!prep.accept_first_reserve_input(world,view,render,{},fresh)&&
+                          !prep.publish_reserve_receiver(world,view,render)&&!prep.resume_reserve(world,view,render,{},{})&&
+                          !prep.open_reserve_input(world,*foreign,render,{},{})&&
+                          !prep.open_reserve_input(world,view,wrong_render,{},{})&&
+                          !prep.open_reserve_input(world,view,render,old_pad,{})&&
+                          !prep.open_reserve_input(world,view,render,{},held),
+                          "binding alone is not input, and a held raw pad or package button is not neutral");
+                    check(prep.open_reserve_input(world,view,render,{},{},&error)&&
+                          !prep.open_reserve_input(world,view,render,{},{})&&
+                          !prep.accept_first_reserve_input(world,view,render,{},held)&&
+                          !prep.accept_first_reserve_input(world,view,render,{},release),
+                          "require a fresh edge after the new neutral baseline");
+                    view.reset_control_test_pose();
+                    check(!prep.accept_first_reserve_input(world,view,render,{},fresh)&&view.update(world,&error)&&
+                          prep.accept_first_reserve_input(world,view,render,{},fresh)&&
+                          !prep.accept_first_reserve_input(world,view,render,{},fresh)&&
+                          !prep.resume_reserve(world,view,render,{},{})&&
+                          !world.actor_participating(retired)&&world.target_of(other)==255&&
+                          !view.actor_bounds(retired,&low,&high)&&world.tick()==145&&
+                          action.move==BorgBattleActionState::none&&world.package_events().size()==after_events.size(),
+                          "accept one fresh sample without ticking or admitting a receiving query");
+                    render.begin_frame({});
+                    check(!prep.publish_reserve_receiver(world,view,render)&&render.end_frame()&&
+                          !prep.publish_reserve_receiver(world,*foreign,render)&&
+                          !prep.publish_reserve_receiver(world,view,wrong_render)&&
+                          prep.publish_reserve_receiver(world,view,render,&error),
+                          "publish only the exact owned generation at a closed frame");
+                    check(!prep.publish_reserve_receiver(world,view,render)&&world.tick()==145&&
+                          world.result()==BattleMvpResult::ContinuationRequired&&world.actor_participating(retired)&&
+                          world.target_of(other)==retired&&world.aim_target_of(retired)==other&&
+                          view.actor_bounds(retired,&low,&high)&&survivor_snapshot()==owner&&
+                          world.actors()[other].hit_history==history&&*world.ko_force_remaining()==before,
+                          "receiver queries open without simulating either actor or charging Force");
+                    draw();
+                    check(view.package_body_draws(retired)>0&&view.package_part_draws(retired)>0&&used(other_ids)&&
+                          !used(old_ids)&&survivor.lock()==view.source_binding(other).lock(),
+                          "published reserve draws its own body and rigid parts");
+
+                    check(!world.step_roster(pads,inputs,false,&view)&&
+                          !prep.step_resumed_reserve(world,view,render,pads,inputs)&&
+                          !prep.resume_reserve(world,view,render,pads[0],{})&&
+                          !prep.resume_reserve(world,view,wrong_render,{},{}),
+                          "publishing a receiver cannot bypass the explicit resume or honor a restart");
+                    check(prep.resume_reserve(world,view,render,{},{},&error)&&
+                          !prep.resume_reserve(world,view,render,{},{})&&world.tick()==146&&
+                          world.result()==BattleMvpResult::Fighting&&!world.pending_reserve()&&
+                          world.owns_motion_scope(frozen)&&world.actor_generation(retired)==2&&
+                          world.actor_generation(other)==1&&*world.ko_force_remaining()==before&&
+                          world.team_tally()==tally&&world.hits()==hits&&world.actors()[retired].health==220,
+                          "first shared visit resumes this round and does not revive the old strike");
+                    const auto started=[&]{
+                        return std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& e){
+                            return e.kind==BorgBattleEventKind::Started&&e.actor==retired&&e.tick==world.tick()&&e.move==0;
+                        });
+                    };
+                    check(started()&&action.move==0&&world.actors()[retired].package_action_born==146&&
+                          action.stocks[0].current==10&&action.stocks[1].current==3,
+                          "the shared action scheduler consumes the first fresh B without spending dormant stock");
+
+                    pads={};inputs={};
+                    check(!prep.step_resumed_reserve(world,view,render,pads,inputs)&&world.tick()==146,
+                          "a stale pose cannot authorize the next trial tick");
+                    u32 first_received=0;
+                    for(unsigned n=0;n<680&&world.result()==BattleMvpResult::Fighting;++n){
+                        check(view.update(world,&error),"publish the current active trial pose");
+                        inputs[other]=n>=27&&(n-27)%32==0?fresh:BorgBattleInputs{};
+                        const auto hp=world.actors()[retired].health;
+                        check(prep.step_resumed_reserve(world,view,render,pads,inputs),"advance shared normal melee only");
+                        check(!started(),"do not replay the captured fresh input");
+                        if(!first_received&&world.actors()[retired].health<hp){
+                            check(std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& e){
+                                return e.kind==BorgBattleEventKind::Hit&&e.actor==other&&e.recipient==retired;
+                            }),"new receiving target takes an actual shared melee hit");
+                            first_received=world.tick();
+                        }
+                    }
+                    const auto& new_debit=world.ko_force_debits()[retired];
+                    check(first_received>146&&new_debit&&new_debit->tick>first_received&&new_debit->cost==220&&
+                          new_debit->before==90&&new_debit->after==0&&new_debit->source==other&&
+                          archived->ko_debit.cost==90&&archived->ko_debit.before==180&&archived->ko_debit.after==90&&
+                          archived->ko_debit.tick==145&&world.actors()[other].health==48&&
+                          world.result()==(retired==0?BattleMvpResult::SasukeWins:BattleMvpResult::GRedWins)&&
+                          view.update(world,&error)&&!prep.step_resumed_reserve(world,view,render,pads,inputs),
+                          "generation two can deal and receive damage; its own KO debit cannot erase the retired debit");
+                    std::printf("reserve-readiness: %u 2 145 145 146 %u %u 90 220 %s\n",
+                                retired,first_received,new_debit->tick,battle_mvp_result_name(world.result()));
+                }
             }
         }
     }else if(!fail_backend)
         std::printf("owned-release: %u %u 10 10 1 0 continuation-required\n",retired,world.tick());
     check(world.start(c,&view)&&!view.update(world,&error)&&!prep.retired_presentation_textures(world,view,render)&&
           !prep.retired_gameplay(world)&&!world.retired_gameplay_seat()&&!prep.pending_binding(world,view,render)&&
-          !world.pending_reserve()&&world.actor_generation(retired)==1,
+           !world.pending_reserve()&&world.actor_generation(retired)==1&&
+           !prep.open_reserve_input(world,view,render,{},{})&&!prep.publish_reserve_receiver(world,view,render)&&
+           !prep.resume_reserve(world,view,render,{},{}),
           "a new round cannot use the partially retired view or its proof");
     render.shutdown();
 }
 
-void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false,bool pending=false){
+void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false,
+               PendingCase pending=PendingCase::None){
     const auto catalogue=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles tau,bomber;
     std::string error;
@@ -474,12 +570,12 @@ void installed(const char* root,const char* art=nullptr,bool owned=false,bool ga
     check(ok,error.c_str());
     check(tau.definition->health==60&&tau.definition->ko_force_cost==90&&bomber.definition->health==220,
           "actual normal Tau/Time Bomber package scope");
-    if(art&&pending){
+    if(art&&pending!=PendingCase::None){
         check(bomber.definition->ko_force_cost==220&&bomber.definition->stocks.size()==2,
               "generate the opt-in Time Bomber reserve package first");
-        owned_release(tau,bomber,art,0,false,true,PendingCase::Bind);
-        owned_release(tau,bomber,art,1,false,true,PendingCase::Bind);
-        owned_release(tau,bomber,art,1,false,true,PendingCase::UploadRefused);
+        owned_release(tau,bomber,art,0,false,true,pending);
+        owned_release(tau,bomber,art,1,false,true,pending);
+        if(pending==PendingCase::Bind)owned_release(tau,bomber,art,1,false,true,PendingCase::UploadRefused);
         return;
     }
     if(art&&owned){
@@ -523,8 +619,9 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--release-audit"){installed(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--owned-release"){installed(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--gameplay-release"){installed(argv[2],argv[3],true,true);return 0;}
-    if(argc==4&&std::string_view(argv[1])=="--pending-reserve"){installed(argv[2],argv[3],true,true,true);return 0;}
-    check(argc==1,"accepted options: --installed BORGS_ROOT or --release-audit/--owned-release/--gameplay-release/--pending-reserve BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--pending-reserve"){installed(argv[2],argv[3],true,true,PendingCase::Bind);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--reserve-readiness"){installed(argv[2],argv[3],true,true,PendingCase::Readiness);return 0;}
+    check(argc==1,"accepted options: --installed BORGS_ROOT or --release-audit/--owned-release/--gameplay-release/--pending-reserve/--reserve-readiness BORGS_ROOT ART_ROOT");
     refuse_and_freeze();
     retained_work(0);retained_work(1);retained_work(0,true);
 }

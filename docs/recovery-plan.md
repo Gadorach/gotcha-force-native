@@ -217,11 +217,17 @@ not a dependency of an ordinary combat/movement checkpoint.
   only the vacant seat's generation and installs fresh HP, stock and
   rigid-part resources without debiting Force. The survivor is preserved;
   failed upload leaves a vacancy, and neither readiness gate opens.
-- **Next:** qualify readiness as separate publications on that bound
-  generation. Require fresh input rather than inheriting a held pad;
-  compare the first legal input with the first receiving-query admission.
-  Keep the round frozen unless the requested capabilities are present,
-  and do not treat original visit counts as a native startup timer.
+- **Landed:** the [native readiness trial](reserve-readiness-checkpoint.md)
+  accepts fresh input before it publishes a receiving target, with no
+  clock advance between gates. An explicit resume consumes that sample
+  on the shared melee tick. A second KO uses Time Bomber's own cost
+  without overwriting the retired Tau debit. Original timings are not
+  used as a native startup clock.
+- **Next:** qualify a portable, authored round plan for one declared
+  reserve and its explicit startup gates. Keep the default desktop
+  refusal until the host can supply and test that plan without hard-coded
+  retail IDs, carrying over old input, or silently falling back on a
+  result. Keep save writes and multi-entry replacement out of this slice.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);
