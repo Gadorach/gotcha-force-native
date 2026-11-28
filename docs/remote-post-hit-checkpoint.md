@@ -62,11 +62,11 @@ fifteenth. They stay idle with unchanged HP and root positions through
 visit 100. These are scoped phase observations, not a portable
 landing routine.
 
-No native reaction, extracted package, damage rule, or retail key
-**19/20** was changed. A reusable native follow-up should qualify the
-airborne step and retained local sample separately from collision,
-landing and idle return, instead of promoting the four-tick contact
-gate or presentation-only hold into a movement rule.
+No live native reaction, extracted package, damage rule, or retail key
+**19/20** was changed. The [portable above-floor step](portable-airborne-reaction-checkpoint.md)
+matches the verified numeric branch without owning the pose, collision,
+landing or idle return. The four-tick contact gate and the native
+presentation-only hold are not movement rules.
 
 The O1 and O2 recompilations reproduced the receipt byte-for-byte,
 including with the ASan/UBSan fixture wrapper. The earlier terminal

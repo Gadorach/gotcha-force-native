@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import re
+from subprocess import run
 
 from tools.analyze import retail_remote_terminal_pose as terminal
 
@@ -106,7 +107,7 @@ def airborne_position(body, sin_yaw, cos_yaw):
     return tuple(map(bits, (x+rounded(speed*sin_yaw), y+vertical, z+rounded(speed*cos_yaw))))
 
 
-def decode(text, prior, descriptors):
+def decode(text, prior, descriptors, *, airborne_input=None):
     if not text.isascii() or len(text) > 220_000:
         raise ValueError("post-hit report extent")
     old, motion = [], []
@@ -197,6 +198,13 @@ def decode(text, prior, descriptors):
                        for b in bounded[idle-hit:])
                 or len(air) != expected_air[len(cases)] or len(hold) != expected_hold[len(cases)]):
             raise ValueError("post-hit flight/retention/landing schedule changed")
+        if airborne_input is not None:
+            # Feed the portable consumer the original seed operands and
+            # observed per-visit destinations. It must integrate one
+            # continuous sequence; do not substitute analytical endpoints.
+            airborne_input.append([*seed.root, *axes[:2], "42200000", *axes[2:],
+                                   DECEL, GRAVITY, ZERO, seed.words[48], *seed.velocity[:2]])
+            airborne_input.extend([*bounded[i].root, *bounded[i].velocity[:2]] for i in air)
         cases.append({
             "hit_visit": hit, "seat": seat, "hp_after": seed.hp, "reaction_yaw_bits": seed.motion_yaw,
             "reaction_pitch_bits": seed.words[19], "body_yaw_at_seed_bits": seed.words[17],
@@ -213,7 +221,16 @@ def decode(text, prior, descriptors):
     return cases
 
 
-def export(dol, afs, fixture, module, output):
+def check_airborne_probe(executable, words):
+    executable = Path(executable).resolve(strict=True)
+    packet = "\n".join(" ".join(row) for row in words)+"\n"
+    result = run([executable, "--source-airborne"], input=packet, capture_output=True, text=True, timeout=20)
+    if (result.returncode or result.stderr
+            or result.stdout != "Airborne reaction: 141 exact updates, 3 seeds and 3 untouched floor handoffs PASS\n"):
+        raise ValueError("portable airborne probe refused or failed: "+result.stderr.strip())
+
+
+def export(dol, afs, fixture, module, output, *, airborne_probe=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise FileExistsError("Remote post-hit output already exists")
@@ -224,7 +241,10 @@ def export(dol, afs, fixture, module, output):
     payload, _ = geometry.policy.qualify_payload(image, afs)
     descriptors = geometry.descriptor_rows(payload, prior[geometry.REGISTRY])
     trace = s.fixture_report(fixture, dol, module, ("--world-remote-post-hit",), payload)
-    cases = decode(trace, prior, descriptors)
+    airborne_input = [] if airborne_probe is not None else None
+    cases = decode(trace, prior, descriptors, airborne_input=airborne_input)
+    if airborne_probe is not None:
+        check_airborne_probe(airborne_probe, airborne_input)
     blob = s.encode({
         "kind": "gf-retail-remote-post-hit", "revision": 1, "source_dol_sha256": s.SOURCE_SHA256,
         "source_afs_sha256": s.AFS_SHA256, "prior_receipts": PRIOR, "returning_visits": LAST,
@@ -239,13 +259,19 @@ def export(dol, afs, fixture, module, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as stream:
         stream.write(blob)
-    return {"sha256": sha256(blob).hexdigest(), "hits": len(cases), "matched_airborne_updates":
-            sum(c["exact_airborne_updates"] for c in cases), "visits": LAST}
+    result = {"sha256": sha256(blob).hexdigest(), "hits": len(cases), "matched_airborne_updates":
+              sum(c["exact_airborne_updates"] for c in cases), "visits": LAST}
+    if airborne_probe is not None:
+        result["portable_above_floor_match"] = {"seeds": 3, "updates": result["matched_airborne_updates"],
+                                                 "untouched_handoffs": 3}
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("dol", "afs", "fixture", "module", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--airborne-probe", type=Path, help="also replay the exact seed and above-floor rows through the portable test")
     args = parser.parse_args()
-    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output), sort_keys=True))
+    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output, airborne_probe=args.airborne_probe),
+                     sort_keys=True))

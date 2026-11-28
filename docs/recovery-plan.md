@@ -379,9 +379,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   the three accepted hits to the same late launch handler, matches
   141 above-floor root updates, and separates local retention, pose
   damping, landing and idle return over 100 visits.
-- **Next:** qualify a portable airborne reaction step and retained-local
-  pose owner. Keep landing selection separate; a ballistic zero crossing
-  did not identify all three original handoffs.
+- **Landed:** the [portable above-floor step](portable-airborne-reaction-checkpoint.md)
+  matches all three seeds and 141 unedited updates, then refuses to
+  advance at each floor handoff. It neither owns the local pose nor
+  chooses landing.
+- **Next:** qualify a live movement consumer and retained-local pose
+  owner. Keep collision, floor and speed-limit handoffs explicit; a
+  ballistic zero crossing did not identify all three original landings.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
