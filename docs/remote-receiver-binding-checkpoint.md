@@ -63,6 +63,9 @@ No engine gameplay or extraction changes. Keys **19/20** stay
 unbound. The [launch basis follow-up](remote-launch-basis-checkpoint.md)
 isolates heading and sampling at the authorized markers; it does
 not bind receiver sampling or terminal overlap.
+The [terminal pose follow-up](remote-terminal-pose-checkpoint.md)
+checks installed clip inputs at the original pair inlets and isolates
+Tau's separate world-Y collider operand.
 
 The receipt reproduced across O0/O1/O2 original modules and an
 ASan/UBSan fixture using the installed native check. The earlier

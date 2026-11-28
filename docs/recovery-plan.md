@@ -367,10 +367,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   binds exact terminal leg rows and advances velocity once through
   the round-bound view. Paid markers and authored current receivers
   read the shared solve without owning its clock or grounding the body.
-- **Next:** compare current receiver world poses at the original
-  terminal visits, including Tau's special root, and separately join
-  terminal overlap and damage admission before binding keys 19/20.
-  The warmed comparison is not an original startup rule.
+- **Landed:** the [terminal receiver pose comparison](remote-terminal-pose-checkpoint.md)
+  separates held local samples from moving post-hit roots and verifies
+  Tau's world-Y collider operand. On supplied current anchors the
+  geometric masks agree; replacing just the roots with the opening
+  positions gives different terminal overlap.
+- **Next:** qualify post-hit motion and pose-retention ownership across
+  shared actor paths and bind an explicit special-root receiver basis.
+  Keep live publication, pair admission and ordered damage separate
+  before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
