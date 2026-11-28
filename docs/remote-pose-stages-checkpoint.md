@@ -34,8 +34,9 @@ The joint-12 angles were already present when the publisher was entered.
 The final `80047904` look call can write different angle words, but it
 changes **none of the current matrices** in these twelve calls. Those
 two observations must not be collapsed into an immediate look-driven
-receiver update. The source of the entry values across visits remains
-unqualified.
+receiver update. The [look-carry follow-up](remote-look-carry-checkpoint.md)
+traces those entry values through the previous completed visit, prefix
+damping and the separate post-hit publisher.
 
 ## Portable comparison and boundary
 
