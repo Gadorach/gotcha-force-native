@@ -1796,6 +1796,10 @@ command visit leaves stock at 6; the selected bomb's phase‑2 visit
 returns it to 7 while the sibling stays active. At full stock the
 tested X request does not arm the latch.
 
+The [loaded Remote X follow-up](remote-x-sequence-checkpoint.md)
+reaches this path with processed pad edges and two consecutive live
+B placements, without declaring either parent's runtime substate.
+
 Time's declared near-expiry inlet requests area **19** without
 consuming the remote latch. Remote requests area **20**. Both use
 the parent root and preserve caster credit. With a separate shape

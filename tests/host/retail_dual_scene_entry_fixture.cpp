@@ -42,12 +42,13 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool remote_world(Run mode){
-    return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||mode==Run::remote_b_sequence;
+    return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||
+           mode==Run::remote_b_sequence||mode==Run::remote_x_sequence;
 }
 constexpr bool placement_world(Run mode){
     return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode)||b_sequence_world(mode);
@@ -729,6 +730,179 @@ class Replay {
                             model,path,i+1,unsigned(held),unsigned(fresh),incoming_rate,before_clock,hook.samples[0],word(owner+0x694),
                             before_stock,inlet_stock,half(owner+0x774),calls.count,paid?calls.arguments[2]:0,
                             active,published,pose_mask,half(contact::free_count+6),half(contact::free_count+8));
+            }
+        }
+    }
+    void world_remote_x(unsigned opening){
+        constexpr u32 owner=fighter(1),stock=owner+0x774,latch=owner+0x6F7,clock=owner+0x694;
+        constexpr u32 cap=8,b_button=0x200,x_button=0x400;
+        constexpr u32 debit=0x8006DBE0,return_stock=0x8006DE10;
+        constexpr std::array<u32,3> cells{bomb,child,next_area},shapes{bomb_shape,child_shape,next_shape};
+        constexpr u32 command_site=0x800E0AAC;
+        const auto initial=ram;
+        if(opening!=174||word(owner+0x4B0)!=0x80336060||half(stock)!=cap||word(clock)||byte(latch)||
+           word(owner+0x5B4)||word(owner+0x5BC)||word(archive::source_globals)!=common_view_owner||
+           word(scene+152)!=common_hits||word(bomb_bucket)||half(contact::receiver_count)!=18||
+           word(fighter(0)+0x20)!=0x43160000||word(owner+0x20)!=0x43E10000||
+           word(fighter(0)+0x28)!=word(owner+0x28)||gqr[5]!=0x00070007)
+            fail("Remote X needs the exact open normal actors and relocated common bank");
+        std::printf("remote-x-open: %u %08X %u %u %08X\n",opening,word(owner+0x4B0),half(stock),
+                    half(contact::receiver_count),gqr[5]);
+        const auto offer=[&](const std::array<u32,3>& order,unsigned count,unsigned kind){
+            if(count>order.size()||half(contact::free_count+2*kind)||word(contact::free_head+4*kind))
+                fail("Remote X test pool is not empty or bounded");
+            for(unsigned i=0;i<count;++i){
+                at(order[i]+2)[0]=u8(kind);
+                store(order[i]+4,i+1<count?order[i+1]:0);
+            }
+            if(count){
+                store(contact::free_head+4*kind,order[0]);store(contact::free_tail+4*kind,order[count-1]);
+                store16(contact::free_count+2*kind,u16(count));
+            }
+        };
+        const auto world=[&](CallObservation& seen){
+            const std::array counters{word(scene+168),word(scene+172),word(scene+176)};
+            auto cpu=seeded_cpu();
+            const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&seen,1u<<20);
+            if(cut||word(scene+168)!=counters[0]+1||word(scene+172)!=counters[1]+1||word(scene+176)!=counters[2]+1)
+                fail("Remote X did not complete the original coordinator");
+        };
+        const auto listed=[&](u32 address,unsigned count,u32 shape_id){
+            unsigned n=0;for(unsigned i=0;i<count;++i)n+=word(address+4*i)==shape_id;return n;
+        };
+        for(unsigned path=0;path<6;++path){
+            ram=initial;
+            at(stage)[0]=at(stage+8)[0]=1;
+            const bool reverse=path==2||path==4||path==5;
+            const std::array order{cells[reverse?1:0],cells[reverse?0:1],cells[2]};
+            const unsigned carrier_budget=path==0?0:2+unsigned(path!=2),shape_budget=path==0?0:2+unsigned(path!=4);
+            offer(order,carrier_budget,3);offer(shapes,shape_budget,4);
+            const auto first=order[0],second=order[1];
+            if(path)for(unsigned n=1;n<=6;++n){
+                const bool fresh=n==1||n==6;
+                store(pad+32,fresh?b_button:0);
+                CallObservation paid{factory};
+                paid.sample=[](const CPUState& cpu){
+                    const auto* p=cpu.ram+(stock-GC_RAM_BASE);
+                    return u32(p[0])*256+p[1];
+                };
+                world(paid);
+                const unsigned count=n==6?2:1;
+                if(paid.count!=unsigned(fresh)||(fresh&&(paid.caller!=0x801305E8||paid.arguments[0]!=owner||
+                   paid.arguments[1]!=3||paid.arguments[2]!=13-count||paid.samples[0]!=cap-count))||
+                   half(stock)!=cap-count||byte(latch)||word(owner+0x5BC)!=(fresh?b_button:0)||
+                   half(attack_count)!=count||half(contact::receiver_count)!=18+count)
+                    fail("Remote X did not retain the two ordinary placements that fund its command");
+                for(unsigned i=0;i<count;++i){
+                    const auto parent=order[i],cell=shapes[i];
+                    if(byte(parent)!=1||byte(parent+0x18)!=1||byte(parent+0x10)!=41||byte(parent+0x11)!=3||
+                       byte(parent+0x13)!=12-i||word(parent+0x90)!=owner||half(parent+0x1C6)!=1||
+                       word(cell+0x20)!=parent||word(cell+0x24)!=owner||word(cell+0x28)!=word(owner+0x3FC)+3440||
+                       listed(attack_list,count,cell)!=1||listed(contact::receiver_registry,18+count,cell)!=1)
+                        fail("Remote X prelude lost an original paid carrier's two-role shape or pose");
+                }
+            }
+            if(path&&(word(bomb_bucket)!=first||word(first+8)!=second||word(second+4)!=first||
+                      word(clock)!=0x40A00000||byte(latch)))
+                fail("two naturally paid Remote carriers did not retain their insertion order or clock");
+            if(path==3){
+                // Offer just the first free descriptor (a child needs two).
+                // This touches only the unowned pool, never actor or parent state.
+                const auto head=word(pools+12);
+                if(half(pools+18)<2||head<0x81066000||head>=0x81066000+44*64||!word(head))
+                    fail("Remote descriptor refusal needs a real non-empty free chain");
+                store(head,0);store16(pools+18,1);
+            }
+            std::printf("remote-x-ready: %u %u %u %u %u %u %u %u %u\n",path,unsigned(reverse),carrier_budget,shape_budget,
+                        half(stock),path?half(first+0x152):0,path?half(second+0x152):0,half(pools+18),half(attack_count));
+            const unsigned visits=path==0?2:path==2?7:3;
+            for(unsigned n=1;n<=visits;++n){
+                const bool held=n!=4,fresh=n==1||n==5;
+                const unsigned before=half(stock);
+                store(pad+32,held?x_button:0);
+                auto fork=ram;
+                auto cpu=seeded_cpu();
+                CallObservation spent{debit};
+                const auto actor_cut=mod.run_to_or_return(cpu,fork,scheduler::dispatch,{body_pass_end,factory,0x80264290},
+                                                          &spent,1u<<20);
+                const unsigned latched=contact::at(fork,latch)[0],tail_stock=contact::half(fork,stock);
+                const auto tail_clock=be32(contact::at(fork,clock));
+                if(actor_cut!=body_pass_end||cpu.lr!=0x80029490||spent.count||tail_stock!=before||
+                   be32(contact::at(fork,owner+0x5BC))!=(fresh?x_button:0))
+                    fail("Remote X actor pass attempted a debit, a B factory, or left the normal input edge");
+                // Audit the writer using the same inlet as the retained world visit.
+                fork=ram;cpu=seeded_cpu();
+                CallObservation returned{return_stock};
+                returned.sample=[](const CPUState& state){
+                    const auto* p=state.ram+(stock-GC_RAM_BASE);
+                    return u32(p[0])*256+p[1];
+                };
+                const auto return_cut=mod.run_to_or_return(cpu,fork,scheduler::dispatch,{0x80264290},&returned,1u<<20);
+                if(return_cut||returned.count>1||(returned.count&&(returned.caller!=0x800E0E7C||
+                   returned.arguments[0]!=owner||returned.arguments[1]||returned.samples[0]!=before)))
+                    fail("Remote X did not return exactly to the original owner's channel 0");
+                const auto returned_stock=contact::half(fork,stock);
+                fork=ram;cpu=seeded_cpu();
+                CallObservation hp_writes{contact::hp_write};
+                hp_writes.sample=sample_hp;
+                const auto hp_cut=mod.run_to_or_return(cpu,fork,scheduler::dispatch,{0x80264290},&hp_writes,1u<<20);
+                if(hp_cut||hp_writes.count>1||(hp_writes.count&&(hp_writes.caller!=0x8002F1D8||hp_writes.arguments[0]!=owner)))
+                    fail("Remote X exceeded the bounded self-contact observation");
+                CallObservation request{area_factory};
+                request.sample=[](const CPUState& state){
+                    const auto u8at=[&](u32 a){return u32(state.ram[a-GC_RAM_BASE]);};
+                    return (u8at(latch)<<24)|(u8at(contact::free_count+7)<<16)|(u8at(pools+19)<<8)|u8at(contact::free_count+9);
+                };
+                world(request);
+                const auto parent=request.count?request.arguments[0]:0;
+                const unsigned selected=parent==first?1:parent==second?2:0;
+                if(word(owner+0x5B4)!=(held?x_button:0)||word(owner+0x5BC)!=(fresh?x_button:0)||
+                   word(fighter(0)+0x5B4)||word(fighter(0)+0x5BC)||half(fighter(0)+0x774)!=10||
+                   half(stock)!=before+returned.count||half(stock)!=returned_stock||byte(latch)||word(clock)!=tail_clock||
+                   request.count>1||(request.count&&(!selected||request.caller!=command_site||request.arguments[1]!=parent+0x20||
+                   request.arguments[2]!=20||request.samples[0]>>24||byte(parent+0x18)!=2)))
+                    fail("Remote X did not consume a single command before the selected parent's key-20 request");
+                if(half(attack_count)>3||half(contact::receiver_count)>20)
+                    fail("Remote X exceeded the declared shape/list scope");
+                unsigned area_cell=0,area_phase=0,bound=0,published=0;
+                for(unsigned i=0;i<cells.size();++i)if(byte(cells[i])&&byte(cells[i]+0x10)==5){
+                    const auto child_cell=cells[i];
+                    if(area_cell||byte(child_cell+0x11)!=20||word(child_cell+0x90)!=owner||
+                       word(child_cell+0x8C)!=(path==2?second:first))
+                        fail("Remote area did not retain an exact parent and paying owner");
+                    area_cell=i+1;area_phase=byte(child_cell+0x18);
+                    for(auto cell:shapes)if(byte(cell)&&word(cell+0x20)==child_cell){
+                        if(bound++||word(cell+0x24)!=owner||word(cell+0x28)!=common_hits+0x400+247*80||
+                           word(cell+0x2C)!=0x802C4760||byte(cell+0x14)!=180||
+                           listed(contact::receiver_registry,half(contact::receiver_count),cell))
+                            fail("Remote child shape left the exact common attack-only group 180");
+                        published=listed(attack_list,half(attack_count),cell);
+                    }
+                }
+                const auto live_phase=[&](u32 pos){return byte(pos)&&byte(pos+0x10)==41?unsigned(byte(pos+0x18)):0u;};
+                for(unsigned i=0;i<2;++i){
+                    const auto cell=shapes[i],parent=order[i];
+                    const bool live=live_phase(parent)==1,bound_to_parent=byte(cell)&&word(cell+0x20)==parent&&
+                        word(cell+0x28)==word(owner+0x3FC)+3440;
+                    if(live!=bound_to_parent||(live&&(word(cell+0x24)!=owner||
+                       listed(attack_list,half(attack_count),cell)!=1||listed(contact::receiver_registry,half(contact::receiver_count),cell)!=1)))
+                        fail("Remote X removed the wrong parent shape or changed its two-role publication");
+                }
+                const unsigned loss=unsigned(hp[1])-half(owner+0x1C6);
+                if(loss>hp[1]||half(owner+0x1C6)!=contact::half(fork,owner+0x1C6)||half(fighter(0)+0x1C6)!=hp[0]||
+                   word(owner+0x418)||word(owner+0x42C)||word(owner+0x41C)!=loss||word(fighter(0)+0x41C))
+                    fail("Remote X contact crossed the observed self-HP and received ledger");
+                std::printf("remote-x-visit: %u %u %u %u %08X %u %u %u %u %u %08X %u %u %u %u %u %u %u %u %u %u\n",
+                            path,n,unsigned(held),unsigned(fresh),tail_clock,latched,before,half(stock),
+                            returned.count,selected,request.samples[0],live_phase(first),live_phase(second),area_cell,area_phase,
+                            bound,published,half(attack_count),half(contact::receiver_count),half(fighter(0)+0x1C6),half(owner+0x1C6));
+                if(hp_writes.count){
+                    if(!published||!area_cell||hp_writes.samples[0]!=hp[1]||hp_writes.arguments[1]!=loss||
+                       half(owner+0x20C)!=half(cells[area_cell-1]+0x26C))
+                        fail("Remote X self request did not name the published key-20 area's accepted token");
+                    std::printf("remote-x-self: %u %u %08X %u %u %u %u\n",path,n,hp_writes.caller,hp_writes.arguments[1],
+                                hp_writes.samples[0],half(owner+0x1C6),half(owner+0x20C));
+                }
             }
         }
     }
@@ -1705,7 +1879,7 @@ public:
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
         ally(team_ally),near_context(near){
-        if(context_world(mode)||b_sequence_world(mode)){
+        if(context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence){
             // The original boot initializes the signed-angle format.
             // Keep its registers, not its unrelated arena/console state.
             auto scratch=original;
@@ -1715,7 +1889,7 @@ public:
                 fail("Bomber context source GQR setup");
             std::copy(std::begin(boot.gqr),std::end(boot.gqr),gqr.begin());
         }
-        setup(assets,area,context_world(mode)||b_sequence_world(mode));
+        setup(assets,area,context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
         if(moving_world(mode)){
@@ -1736,6 +1910,7 @@ public:
                 at(scene+0xD2)[0]=u8(visit>=2&&visit<2+delay?2:0);
                 const unsigned before=f(0,0x743)+2*f(1,0x743);
                 if(world&&visit==opens+1){
+                    if(mode==Run::remote_x_sequence){world_remote_x(opens);return;}
                     if(b_sequence_world(mode)){world_b_sequence(opens);return;}
                     if(context_world(mode)){world_b_context(opens,bone_world(mode));return;}
                     if(placement_world(mode))world_placement(delay,opens);
@@ -1818,6 +1993,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-bones"))mode=Run::remote_bones;
     if(argc==4&&!std::strcmp(argv[3],"--world-time-b-sequence"))mode=Run::time_b_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-sequence"))mode=Run::remote_b_sequence;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-x-sequence"))mode=Run::remote_x_sequence;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

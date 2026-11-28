@@ -275,11 +275,15 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [normal Remote Bomber B opt-in](remote-bomber-placement-package-checkpoint.md)
   binds both post-debit launch pairs on the exact installed rig.
   Time Bomber placement and its separate melee reserve are unchanged.
-- **Next:** join Remote X to the loaded scene with two live paid
-  parents. Verify the command edge, sibling selection, allocation
-  refusals and stock return as separate decisions before binding a
-  native command or terminal area. Keep slowed visits and pose parity
-  separate.
+- **Landed:** the [loaded Remote X receipt](remote-x-sequence-checkpoint.md)
+  joins a fresh X edge to first-parent selection in either cell order.
+  Holding X leaves the sibling live, and all three child-resource
+  refusals preserve the schedule for parent shape closure, stock
+  return and cell release.
+- **Next:** qualify an opt-in native placement command using the
+  observed fresh-edge and first-parent rules. Keep parent closure and
+  stock return independent of any child request. Leave native terminal
+  areas, slowed visits and pose parity separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
