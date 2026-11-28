@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from subprocess import run
 
 from tools.analyze import damage_amount_model as model
 from tools.analyze import retail_remote_area_geometry as geometry
@@ -211,7 +212,48 @@ def read_writer(rows, visit, arm, hp, hit, mirror, enemy=0, ally=0, received=0):
             "writer_history_token": parsed[6], "defender_hp_mirror": mirror}
 
 
-def decode(text, prior, descriptors, image):
+def probe_bank(image, actor, setting_name, rank_name, hp_name, hp_selector, force_name, force_selector,
+               setting_selector=None):
+    return [
+        str(actor.mirrored_hp), str(actor.hp_cap), str(actor.force), str(actor.force_cap),
+        bits(table_cell(image, setting_name, actor.bank, actor.setting, setting_selector)),
+        bits(table_cell(image, rank_name, actor.bank, actor.rank)),
+        *(bits(table_cell(image, hp_name, actor.bank, i, hp_selector)) for i in range(32)),
+        *(bits(table_cell(image, force_name, actor.bank, i, force_selector)) for i in range(32)),
+    ]
+
+
+def probe_row(image, hit, credit, defender, requested, prefix, before_minimum, selection):
+    if (credit.double_half or defender.double_half or defender.flags & 0x04000000 or
+            (hit.mode in (0, 1) and ((credit.bank and credit.team == 0) or
+                                    (defender.bank and defender.team == 0))) or
+            (not hit.actual_kind and hit.flags & hit.actual_flags & 0x1000)):
+        raise ValueError("amount inlet left the portable ordinary branch")
+    matchup = bits(model.matchup_cell(image, int(credit.model, 16), int(defender.model, 16))) if not hit.actual_kind else geometry.ZERO
+    cells = selection["cells"] if selection else {}
+    indices = (cells.get(key) for key in ("attacker_hp_row", "team_force_row",
+                                          "defender_hp_row_157", "defender_force_row_158"))
+    class_index, hp_index, force_index = defender.selectors
+    return [str(hit.raw), str(int(bool(hit.actual_kind))), str(int(credit.team == hit.quarter_team)),
+            str(int(bool(hit.tier_flags & 0x4000))), str(int(bool(hit.flags & 0x1000))),
+            hit.carrier_relative, defender.relative, matchup, bits(model._f32(image, 0x802C7CA0+4*defender.tier)),
+            *probe_bank(image, credit, "credit_difficulty", "attacker_rank", "attacker_hp_row",
+                        hit.hp_row, "team_force_row", hit.force_row),
+            *probe_bank(image, defender, "defender_class_row", "receiver_rank", "defender_hp_row_157",
+                        hp_index, "defender_force_row_158", force_index, setting_selector=class_index),
+            str(requested), prefix, before_minimum, *(str(32 if i is None else i) for i in indices)]
+
+
+def decoder_probe(path, packet):
+    executable = Path(path).resolve(strict=True)
+    text = "\n".join(" ".join(row) for row in packet)+"\n"
+    ret = run([executable, "--source-area-amount"], input=text, capture_output=True, text=True, timeout=20)
+    if (ret.returncode or ret.stderr or
+            ret.stdout != "Area amount: 4 retained and 32 discarded input matches PASS\n"):
+        raise ValueError("portable area amount probe failed: "+ret.stderr.strip())
+
+
+def decode(text, prior, descriptors, image, *, packet=None):
     if not text.isascii() or len(text) > 65_000:
         raise ValueError("Remote damage report extent")
     prior_rows, extra = [], []
@@ -253,9 +295,12 @@ def decode(text, prior, descriptors, image):
         retained = None
         for arm, name in enumerate(ARMS):
             requested, prefix = rows.take("remote-damage-amount", (visit, arm), 2)
-            calc, partial, exact, factors, selection = evaluate(image, *with_control(arm, hit, credit, receiver))
+            current = with_control(arm, hit, credit, receiver)
+            calc, partial, exact, factors, selection = evaluate(image, *current)
             if uint(requested) != calc or prefix != partial or (arm == 0 and calc != expected):
                 raise ValueError(f"binary32 amount mismatch at visit {visit} in {name}: got {requested}/{prefix}, expected {calc}/{partial}")
+            if packet is not None:
+                packet.append(probe_row(image, *current, uint(requested), prefix, exact, selection))
             amount = {"requested": calc, "observed_pre_matchup_bits": None if prefix == geometry.ZERO else prefix,
                       "calculated_pre_truncation_bits": None if not calc else exact}
             if arm == 0:
@@ -275,7 +320,7 @@ def decode(text, prior, descriptors, image):
     return result
 
 
-def export(dol, afs, fixture, module, output):
+def export(dol, afs, fixture, module, output, *, amount_probe=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise FileExistsError("Remote amount output already exists")
@@ -286,7 +331,10 @@ def export(dol, afs, fixture, module, output):
     payload, _ = geometry.policy.qualify_payload(image, afs)
     descriptors = geometry.descriptor_rows(payload, prior[geometry.REGISTRY])
     text = s.fixture_report(fixture, dol, module, ("--world-remote-area-damage",), payload)
-    result = decode(text, prior, descriptors, image)
+    packet = [] if amount_probe is not None else None
+    result = decode(text, prior, descriptors, image, packet=packet)
+    if packet is not None:
+        decoder_probe(amount_probe, packet)
     raw = s.encode({
         "kind": "gf-retail-remote-area-damage", "revision": 1, "source_dol_sha256": s.SOURCE_SHA256,
         "source_afs_sha256": s.AFS_SHA256, "prior_receipts": PRIOR,
@@ -302,13 +350,17 @@ def export(dol, afs, fixture, module, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as stream:
         stream.write(raw)
-    return {"sha256": sha256(raw).hexdigest(), "retained_amounts": len(result),
-            "discarded_amount_controls": len(result)*(len(ARMS)-1), "discarded_writer_controls": 1}
+    summary = {"sha256": sha256(raw).hexdigest(), "retained_amounts": len(result),
+               "discarded_amount_controls": len(result)*(len(ARMS)-1), "discarded_writer_controls": 1}
+    if packet is not None:
+        summary["portable_amount_matches"] = len(packet)
+    return summary
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("dol", "afs", "fixture", "module", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--amount-probe", type=Path, help="verify the full selected ladder rows with the portable probe")
     args = parser.parse_args()
-    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output), sort_keys=True))
+    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output, amount_probe=args.amount_probe), sort_keys=True))

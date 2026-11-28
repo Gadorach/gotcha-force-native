@@ -53,6 +53,9 @@ damage binding or a new admission policy. Geometry, stock, and the
 prior narrow results stay unchanged. Retail keys **19/20** are still
 unbound; this does not qualify Time's key-19 loaded amount, another
 stage or setup, or the remaining release and receiver pose differences.
+The [portable amount follow-up](portable-area-amount-checkpoint.md)
+matches these same requests on supplied banks and ladders. It still
+has no live admission or writer.
 
 The GCC O2 and ASan/UBSan fixture runs with O2 and O1 recompilation
 modules reproduced the same receipt. The earlier geometry receipt

@@ -415,10 +415,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   connects selected descriptors to the ordered amount inputs and the HP
   leaf. The sibling uses linked defense without body credit; a live-HP
   fork separates requested damage, credit, and actual removal.
-- **Next:** qualify a portable consumer for the selected outgoing amount
-  inputs and return to the live release/receiver pose joins. Keep
-  publication, pair admission, ordered damage, and HP writes separate
-  before binding keys 19/20.
+- **Landed:** the [portable ordered area amount](portable-area-amount-checkpoint.md)
+  matches the selected original requests with independent credit and
+  effective defender banks. Visit mirrors choose cells; the calculator
+  cannot admit a pair, decrement HP or credit an actor.
+- **Next:** qualify live sources for the separate credit/defender inputs
+  and revisit the release/receiver pose joins. Keep publication, pair
+  admission, ordered damage, and HP writes separate before binding keys
+  19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
