@@ -6,6 +6,7 @@
 #include "retail_remote_area_pair.hpp"
 #include "retail_remote_area_geometry.hpp"
 #include "retail_remote_area_damage.hpp"
+#include "retail_remote_pose_stages.hpp"
 #include "retail_remote_post_hit.hpp"
 #include "retail_bomber_flight.hpp"
 #include "retail_loaded_rig_binding.hpp"
@@ -48,7 +49,7 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
@@ -57,9 +58,10 @@ constexpr bool spring_pose_world(Run mode){return mode==Run::remote_ground_sprin
 constexpr bool idle_pose_world(Run mode){return mode==Run::remote_idle_pose||spring_pose_world(mode);}
 constexpr bool landing_world(Run mode){return mode==Run::remote_landing||mode==Run::remote_recovery;}
 constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||landing_world(mode);}
+constexpr bool terminal_pose_world(Run mode){return mode==Run::remote_terminal_pose||mode==Run::remote_pose_stages;}
 constexpr bool area_geometry_world(Run mode){
     return mode==Run::remote_area_geometry||mode==Run::remote_area_receivers||mode==Run::remote_launch_basis||
-        mode==Run::remote_terminal_pose||mode==Run::remote_area_damage||post_hit_world(mode)||
+        terminal_pose_world(mode)||mode==Run::remote_area_damage||post_hit_world(mode)||
         idle_pose_world(mode);
 }
 constexpr bool remote_team_world(Run mode){
@@ -1086,7 +1088,9 @@ class Replay {
                     fail("Remote area hit did not come from the source pair pass");
                 if(area_geometry_world(mode)&&(n==2||n==3))
                     retail_remote_area_geometry::probe(mod,pair,inlet,n,area_shape,child_shape,mode==Run::remote_area_receivers,
-                                                       mode==Run::remote_terminal_pose);
+                                                        terminal_pose_world(mode));
+                if(mode==Run::remote_pose_stages&&(n==2||n==3))
+                    retail_remote_pose_stages::observe(mod,previous,pair,seeded_cpu(),n);
                 if(post_hit_world(mode)&&(n==2||n==3))
                     retail_remote_post_hit::pair(mod,previous,pair,inlet,ram,n,n==2?1:2);
                 if(mode==Run::remote_area_damage&&hits.count==1&&(n==2||n==3||(n==5&&sibling)))
@@ -1279,7 +1283,9 @@ class Replay {
                         fail("Remote narrow proof did not reach its scheduled ordinary pair inlet");
                     if(area_geometry_world(mode)&&arm==0&&(n==8||n==19))
                         retail_remote_area_geometry::probe(mod,pair,inlet,n,n==8?next_shape:bomb_shape,0,mode==Run::remote_area_receivers,
-                                                           mode==Run::remote_terminal_pose);
+                                                            terminal_pose_world(mode));
+                    if(mode==Run::remote_pose_stages&&arm==0&&(n==8||n==19))
+                        retail_remote_pose_stages::observe(mod,previous,pair,seeded_cpu(),n);
                     if(post_hit_world(mode)&&arm==0&&n==8)
                         retail_remote_post_hit::pair(mod,previous,pair,inlet,ram,n,0);
                     if(mode==Run::remote_area_damage&&arm==0&&n==8&&hits.count==1)
@@ -2466,6 +2472,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-landing"))mode=Run::remote_landing;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-recovery"))mode=Run::remote_recovery;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-damage"))mode=Run::remote_area_damage;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-pose-stages"))mode=Run::remote_pose_stages;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

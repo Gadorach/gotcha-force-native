@@ -73,6 +73,9 @@ uses the separate basis without binding any retail descriptor. A
 [returning post-hit trace](remote-post-hit-checkpoint.md) now separates
 root flight, pose retention and landing on the same loaded layout;
 do not infer live native motion or damage admission from these cuts.
+The [staged publisher follow-up](remote-pose-stages-checkpoint.md)
+isolates the missing joint-12 angles and leg records and reproduces
+the receiving geometry on those additional supplied inputs.
 
 The terminal receipt reproduced with ASan/UBSan and GCC `-O2`; the
 earlier area geometry receipt reproduced byte-for-byte. Python:

@@ -423,9 +423,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   supplies visit-start HP and Force mirrors and explicit indexed banks
   to accepted area contacts. The native writer still owns actual removal
   and the existing credit/Force policy.
-- **Next:** revisit the paid release and receiver pose joins. Keep
-  publication, pair admission, ordered damage, and HP/credit writes
-  separate before binding keys 19/20.
+- **Landed:** the [terminal publisher stage join](remote-pose-stages-checkpoint.md)
+  separates the source spring, leg records, and pre-existing joint-12
+  angles. It explains Remote's largest receiver residual without
+  changing the paid or terminal timing.
+- **Next:** identify the live joint-angle inlet producers and the
+  remaining installed Tau local-Y difference. Then compare actual
+  release and receiving publications. Keep publication, pair admission,
+  ordered damage, and HP/credit writes separate before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
