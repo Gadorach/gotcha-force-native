@@ -238,8 +238,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   to a campaign result. Story and Challenge accept only a return observed
   on the exact admitted duel, and the refused-return smokes leave the
   selected saves unchanged. This does not enable campaign Force queues.
-- **Next:** qualify the next shared normal-form move release where evidence
-  can join the input gate, stock debit, and actual carrier admission.
+- **Landed:** the [loaded Bomber B placements](bomber-b-placement-checkpoint.md)
+  join both normal actors' fresh input, channel-0 debit and actual shared
+  type-41 admission. No carrier returns stock on the paid visit; no
+  shape leaves a carrier, returns stock on the next visit, and releases
+  the cell one visit later. No native package opts into that yet.
+- **Next:** build and test an explicit portable placement contract for
+  those two refusal schedules and the dual-role shape, without changing
+  existing paid-release defaults or replacing the scoped close-B moves.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

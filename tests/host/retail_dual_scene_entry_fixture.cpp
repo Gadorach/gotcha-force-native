@@ -26,6 +26,8 @@ constexpr u32 next_area=0x8107C000,next_shape=0x8107A400;
 constexpr u32 common_view_owner=0x81064040;
 constexpr std::array<u16,2> models{0x000A,0x0106},members{495,504},hp{180,220};
 constexpr std::array<size_t,2> motion_sizes{368160,435104},view_sizes{241128,171236};
+constexpr std::array<u16,2> remote_models{0x000A,0x0107},remote_members{495,505};
+constexpr std::array<size_t,2> remote_motion_sizes{368160,410368},remote_view_sizes{241128,184796};
 constexpr std::array<u16,2> melee_models{0x0807,0x0807},melee_members{626,626};
 constexpr std::array<size_t,2> melee_motion_sizes{192512,192512},melee_view_sizes{60072,60072};
 constexpr std::array<u16,2> emperor_models{0x0E04,0x0106},emperor_members{684,504};
@@ -38,7 +40,8 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement};
+constexpr bool placement_world(Run mode){return mode==Run::time_placement||mode==Run::remote_placement;}
 constexpr bool queued_world(Run mode){return mode==Run::world_ko||mode==Run::funded_handoff;}
 constexpr bool moving_world(Run mode){
     return mode==Run::moving_receiver||queued_world(mode)||mode==Run::match_end||
@@ -68,6 +71,7 @@ class Replay {
     bool melee=false;
     bool emperor=false;
     bool hover=false;
+    bool remote=false;
     unsigned ally=0;
     u8* at(u32 a){return contact::at(ram,a);}
     u32 word(u32 a){return be32(at(a));}
@@ -120,7 +124,7 @@ class Replay {
         const auto view=basis+0x270000+0x58000*seat-0x4400;
         CPUState request{};request.gpr[3]=seat;
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
-        const auto& expected=hover?hover_members:emperor?emperor_members:melee?melee_members:members;
+        const auto& expected=hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
         if(request.lr!=0x8004124C||request.gpr[3]!=(seat==2?melee_members[0]:expected[seat])||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
            word(outputs+12)!=motion||word(outputs+16)!=view||word(outputs+20)!=0xF0000000||
@@ -165,7 +169,7 @@ class Replay {
         at(mode+2)[0]=ally?7:3;at(mode+12)[0]=1;
         at(0x803D3AE8+852)[0]=1;
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
-        const auto& pair=hover?hover_models:emperor?emperor_models:melee?melee_models:models;
+        const auto& pair=hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
         for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?pair[i]:i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
@@ -289,6 +293,116 @@ class Replay {
             const auto body=fighter(i);
             if(f(i,0x18)!=1||half(body+0x1C6)!=hp[i]||word(body+0x418)||word(body+0x41C)||half(body+0x20C))
                 fail("world bomb control changed a body HP, ledger or contact token");
+        }
+    }
+    void world_placement(unsigned delay,unsigned opening){
+        const auto owner=fighter(1),model=remote?0x0107u:0x0106u;
+        const unsigned cap=remote?8:10,key=remote?3:2,pose=remote?12:10;
+        const u32 site=remote?0x801305E8:0x80130580;
+        const auto saved=ram;
+        std::printf("placement-open: %04X %u %u %u %u\n",model,delay,opening,half(owner+0x774),half(contact::receiver_count));
+        for(unsigned path=0;path<4;++path){
+            ram=saved;
+            at(stage)[0]=1;at(stage+8)[0]=1; // qualified empty grid, original no-op stage visit
+            if(half(contact::free_count+6)||word(contact::free_head+12)||half(contact::free_count+8)||
+               word(contact::free_head+16)||word(bomb_bucket)||half(owner+0x774)!=cap||
+               word(owner+0x5BC)||half(contact::receiver_count)!=18)
+                fail("placement needs fresh loaded input and empty carrier/shape pools");
+            if(path!=1){
+                at(bomb+2)[0]=3;
+                store(contact::free_head+12,bomb);store(contact::free_tail+12,bomb);
+                store16(contact::free_count+6,1);
+            }
+            if(path==0||path==3){
+                at(bomb_shape+2)[0]=4;
+                store(contact::free_head+16,bomb_shape);store(contact::free_tail+16,bomb_shape);
+                store16(contact::free_count+8,1);
+            }
+            if(path){
+                store(pad+32,0x200);
+                auto fork=ram;
+                CPUState cpu{};CallObservation polls{0x80056900};
+                const auto cut=mod.run_to_or_return(cpu,fork,scheduler::dispatch,{factory},&polls,65536);
+                const auto paid=contact::half(fork,owner+0x774);
+                if(cut!=factory||cpu.lr!=site+4||cpu.gpr[3]!=owner||cpu.gpr[4]!=key||cpu.gpr[5]!=pose||
+                   paid!=cap-1||polls.count!=2||polls.first_arguments[0]!=fighter(0)||
+                   polls.first_arguments[1]!=owner||be32(contact::at(fork,owner+0x5BC))!=0x200||
+                   contact::at(fork,bomb)[0]||contact::half(fork,fighter(0)+0x774)!=10){
+                    std::fprintf(stderr,"placement pay %04X path=%u cut=%08X lr=%08X key=%u pose=%u stock=%u polls=%u\n",
+                                 model,path,cut,cpu.lr,cpu.gpr[4],cpu.gpr[5],paid,polls.count);
+                    fail("first fresh B did not pay at the expected factory inlet");
+                }
+                std::printf("placement-debit: %04X %u %u %u %u %u %08X %u\n",model,delay,path,
+                            polls.count,cap,paid,site,key);
+            }
+            for(unsigned visit=1;visit<=3;++visit){
+                const bool fresh=path&&visit==1,held=fresh||(path==3&&visit==2);
+                store(pad+32,held?0x200:0);
+                if((path==1&&visit==1)||(path==2&&visit==2)){
+                    // Audit the return separately from factory observation.
+                    // Start from the same visit, not from an edited carrier.
+                    auto fork=ram;
+                    CPUState return_cpu{};CallObservation returned{0x8006DE10};
+                    returned.sample=[](const CPUState& cpu){
+                        const auto* p=cpu.ram+(fighter(1)+0x774-GC_RAM_BASE);
+                        return u32(p[0])*256+p[1];
+                    };
+                    const auto cut=mod.run_to_or_return(return_cpu,fork,scheduler::dispatch,{0x80264290},&returned,1u<<20);
+                    if(cut||returned.count!=1||returned.caller!=0x800E0E7C||returned.arguments[0]!=owner||
+                       returned.arguments[1]!=0||returned.samples[0]!=cap-1||contact::half(fork,owner+0x774)!=cap)
+                        fail("placement refusal did not return its own paid channel");
+                    std::printf("placement-return: %04X %u %u %u %08X %u %u %u\n",model,delay,path,visit,
+                                returned.caller,returned.arguments[1],returned.samples[0],cap);
+                }
+                const std::array counters{word(scene+168),word(scene+172),word(scene+176)};
+                CPUState cpu{};
+                CallObservation calls{factory};
+                const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&calls,1u<<20);
+                const unsigned active=byte(bomb),published=byte(bomb_shape),phase=byte(bomb+0x18);
+                const unsigned stock=half(owner+0x774),receivers=half(contact::receiver_count),attacks=half(attack_count);
+                if(cut||calls.count!=unsigned(fresh)||(fresh&&(calls.caller!=site||calls.arguments[0]!=owner||
+                   calls.arguments[1]!=key||calls.arguments[2]!=pose))||
+                   word(scene+168)!=counters[0]+1||word(scene+172)!=counters[1]+1||word(scene+176)!=counters[2]+1||
+                   word(owner+0x5BC)!=(fresh?0x200u:0)||word(owner+0x5B4)!=(held?0x200u:0)||
+                   half(fighter(0)+0x774)!=10||word(fighter(0)+0x5BC)){
+                    std::fprintf(stderr,"placement visit %04X path=%u visit=%u cut=%08X lr=%08X calls=%u held=%08X fresh=%08X\n",
+                                 model,path,visit,cut,cpu.lr,calls.count,word(owner+0x5B4),word(owner+0x5BC));
+                    fail("placement world did not complete the expected input and factory visit");
+                }
+                const bool carrier=path==3||(path==2&&visit<3),shape_bound=path==3;
+                if(active!=unsigned(carrier)||published!=unsigned(shape_bound)||
+                   stock!=(shape_bound||(path==2&&visit==1)?cap-1:cap)||
+                   attacks!=published||receivers!=18+published||word(bomb_bucket)!=(carrier?bomb:0))
+                    fail("placement did not keep stock return, carrier and shape admission distinct");
+                unsigned view_record=0,descriptor_offset=0;
+                if(carrier){
+                    const auto visual=word(bomb+0xE0);
+                    if(byte(bomb+0x10)!=41||byte(bomb+0x11)!=key||byte(bomb+0x13)!=pose||
+                       word(bomb+0xC)!=0x800E06C4||word(bomb+0x8C)!=owner||word(bomb+0x90)!=owner||
+                       visual<0x81066000||visual>=0x81066000+44*64||!word(visual+12))
+                        fail("placement carrier lost exact type, credited owner or cloned view");
+                    view_record=word(visual+20);
+                }
+                if(shape_bound){
+                    const auto bank=word(owner+0x3FC),descriptor=word(bomb_shape+0x28);
+                    unsigned listed=0;
+                    for(unsigned j=0;j<receivers;++j)listed+=word(contact::receiver_registry+4*j)==bomb_shape;
+                    if(word(attack_list)!=bomb_shape||listed!=1||word(bomb_shape+0x20)!=bomb||
+                       word(bomb_shape+0x24)!=owner||descriptor<bank||descriptor>=bank+7840||
+                       (half(descriptor+2)&3)!=3||!half(bomb+0x26C))
+                        fail("placement did not link the same owned shape in both lists");
+                    descriptor_offset=descriptor-bank;
+                }
+                for(unsigned seat=0;seat<2;++seat){
+                    const auto body=fighter(seat);
+                    if(half(body+0x1C6)!=hp[seat]||word(body+0x418)||word(body+0x41C)||half(body+0x20C))
+                        fail("placement control changed body HP, credit or contact history");
+                }
+                std::printf("placement-visit: %04X %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
+                    model,delay,path,visit,unsigned(held),calls.count,stock,active,phase,published,receivers,
+                    byte(bomb+0x13),half(bomb+0x152),view_record,descriptor_offset,
+                    half(contact::free_count+6),half(contact::free_count+8));
+            }
         }
     }
     void world_bomb(unsigned delay){
@@ -1262,7 +1376,7 @@ class Replay {
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,Run mode,unsigned team_ally=0):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
-        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),ally(team_ally){
+        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(mode==Run::remote_placement),ally(team_ally){
         setup(assets,area);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
@@ -1284,7 +1398,9 @@ public:
                 at(scene+0xD2)[0]=u8(visit>=2&&visit<2+delay?2:0);
                 const unsigned before=f(0,0x743)+2*f(1,0x743);
                 if(world&&visit==opens+1){
-                    if(mode==Run::bomb)world_bomb(delay);else world_area(delay,mode);
+                    if(placement_world(mode))world_placement(delay,opens);
+                    else if(mode==Run::bomb)world_bomb(delay);
+                    else world_area(delay,mode);
                     break;
                 }
                 if(!world&&visit>=opens)pulse(delay,visit,visit>opens);
@@ -1304,10 +1420,10 @@ public:
                     fail("dual scene did not visit two original actors before its world tail");
                 }
                 for(unsigned i=0;i<2;++i){
-                    if(!f(i,0)||f(i,0x18)!=1||half(fighter(i)+0x3E8)!=models[i]||
+                    if(!f(i,0)||f(i,0x18)!=1||half(fighter(i)+0x3E8)!=(remote?remote_models:models)[i]||
                        half(fighter(i)+0x1C6)!=hp[i]||f(i,0x3F0)!=1||
                        word(fighter(i)+0x3FC)!=word(scene+128+4*i)||f(i,0x3E6)||
-                       word(fighter(i)+0x5B4)||word(fighter(i)+0x5BC)||half(fighter(i)+0x774)!=10||
+                        word(fighter(i)+0x5B4)||word(fighter(i)+0x5BC)||half(fighter(i)+0x774)!=(remote&&i?8:10)||
                        f(i,0x743)!=unsigned(visit>=81+(i?delay:0))||
                        f(i,0x19)!=(visit<81+(i?delay:0)?0u:visit<opens?1u:2u)||
                        half(fighter(i)+0x272)!=(visit<21+(i?delay:0)?0xEF:visit<opens?0xC3:0)||
@@ -1354,21 +1470,25 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-allied-ko"))mode=Run::allied_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-force-unspent"))mode=Run::force_unspent;
     if(argc==4&&!std::strcmp(argv[3],"--world-funded-handoff"))mode=Run::funded_handoff;
+    if(argc==4&&!std::strcmp(argv[3],"--world-time-b-placement"))mode=Run::time_placement;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-placement"))mode=Run::remote_placement;
     if(argc!=3&&mode==Run::entry)
-        fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [--world-bomb|--world-area|--world-reaction|--world-cascade|--world-terminal|--melee-interrupt|--sasuke-air-points|--emperor-pin|--hover-floor|--world-moving-receiver|--world-ko|--world-match-end|--world-team-pair|--world-allied-ko|--world-force-unspent|--world-funded-handoff] < qualified-roles");
+        fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
-    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover;
+    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!placement_world(mode);
     std::array<Assets,2> assets{};
     const auto read=[](auto& field){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
     };
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
-        a.motion.resize(hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:motion_sizes[i]);
-        a.view.resize(hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:view_sizes[i]);
+        a.motion.resize(hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
+                        (mode==Run::remote_placement?remote_motion_sizes:motion_sizes)[i]);
+        a.view.resize(hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
+                       (mode==Run::remote_placement?remote_view_sizes:view_sizes)[i]);
         read(a.spec);read(a.hit);read(a.motion);read(a.view);
     }
     AreaAssets common{};

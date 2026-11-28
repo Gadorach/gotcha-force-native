@@ -1458,6 +1458,11 @@ screenshot check shows the body and both stockless contacts. No bomb
 detonation, Thunder Wire, or other special attacks are bound by these
 tests.
 
+The [loaded Bomber B placement receipt](bomber-b-placement-checkpoint.md)
+is separate from these close-B package rows. It verifies the source
+channel-0 debit and carrier or shape refusal for both Bombers; the
+extractor does not bind the placement move yet.
+
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),
 Cyber Hero (`1:30`), and Pop Honey and Death Borg Iota (`1:6`).

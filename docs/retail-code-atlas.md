@@ -1810,6 +1810,11 @@ counter are supplied. The randomized initialization seeds do not
 measure live lifetime. The next replay checks area damage;
 live controller scheduling and native gameplay remain unqualified.
 
+The [loaded B placement follow-up](bomber-b-placement-checkpoint.md)
+joins the first fresh B and capacity refusals for both normal Bombers
+through the original coordinator, without substituting a supplied
+processed input.
+
 Compile [`retail_type41_bucket_fixture.cpp`](../tests/host/retail_type41_bucket_fixture.cpp)
 with the [phase fixture](#shared-action-gate) flags:
 
