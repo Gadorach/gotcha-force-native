@@ -68,11 +68,10 @@ The earlier Remote geometry receipt reproduced byte-for-byte. Both
 installed B tests and the close-only Remote X smoke passed. Python:
 **1,168 passed, 129 skipped**.
 
-No gameplay or extraction changed. The next native step is an
-explicit placement motion policy with separate speed/stop, floor,
-phase and shape publication. Keep authored defaults unchanged and
-keys **19/20** unbound while exact release pose, stage contact and
-receiver behavior remain unmatched. Real-stage floor ownership,
+This replay made no gameplay or extraction changes. The later
+[native placement motion opt-in](native-placement-flight-checkpoint.md)
+matches carrier motion on supplied inputs without binding the swept
+shape or the retail areas. Real-stage floor ownership,
 changed-rate updates, late expiry, hardware and whole-game parity
 are not qualified.
 

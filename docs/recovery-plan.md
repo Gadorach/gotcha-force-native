@@ -328,11 +328,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches both paid travel clocks through the speed-first stop and
   early bob. It separates the floor-dependent anchor, phase draw and
   swept shape from the terminal root.
-- **Next:** add a bounded opt-in native placement motion policy,
-  comparing speed, stop and post-stop on the same supplied inputs.
-  Keep floor/phase authorization, shape publication, exact receivers
-  and release pose separate. Do not change extracted defaults or bind
-  keys 19/20 while those remaining geometry differences are unmatched.
+- **Landed:** the [native placement motion opt-in](native-placement-flight-checkpoint.md)
+  separates the speed-first stop, one authorized height query and
+  explicitly seeded bob. Carrier motion matches the tested supplied
+  source inputs; authored shape publication and extraction are unchanged.
+- **Next:** qualify opt-in sphere/capsule publication for the same
+  paid placement without substituting its broad midpoint for the carrier
+  root or inferring HP from publication. Keep exact receiver descriptors
+  and release pose separate; leave keys 19/20 unbound.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

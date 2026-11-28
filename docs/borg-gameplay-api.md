@@ -1811,6 +1811,31 @@ must bind to the installed rig. Only the chosen pair is sampled and a
 refusal does not try the other pair. The projectile and return policy
 are the same for both.
 
+`placement-flight=projectile|speed-first-bob-v1|deceleration|initial phase|phase step|amplitude|floor margin|anchor fall`
+opts a paid dual-role placement into [speed-first travel and bob](native-placement-flight-checkpoint.md).
+The launch point, direction, speed, and lifetime come from the existing
+release. The row requires zero projectile rise and gravity. Deceleration
+is 0.01–20 and cannot exceed launch speed; phase is an unsigned 16-bit
+angle and phase step is 1–4096. Amplitude is 0.01–300, floor margin
+0–500, and anchor fall 0.001–10 units per visit.
+
+The paid visit publishes at the launch point, without moving or spending
+a lifetime update. Later visits decrease speed before translating. The
+first nonpositive result stops without translating and samples the
+terrain once at the current root. The declared initial phase is not an
+RNG draw. The following visit first advances phase, then computes bob
+height from the previous anchor. If the anchor is above sampled height
+plus floor margin, it falls by the declared amount after that output.
+This is not grounding or a hard clamp on the bobbed height.
+
+`placement-flight-stopped` names the carrier and reports the selected
+phase in `value`. Missing, nonfinite or out-of-range terrain height
+emits `placement-flight-floor-refused`: the parent closes and follows
+its usual stock and cell returns without requesting a terminal area.
+This unit-visit policy cannot share a battle with shot-speed or shot-pull
+fields. The existing native contact proxy, command ordering, and normal
+expiry policy still apply. There is no swept shape declaration here.
+
 `placement-cooldown=move|visits` opts an exclusive button route into a
 fresh-input gate. It requires one paid placement release and
 `entry-stock` on that same pool with minimum 1. The number of visits

@@ -19,6 +19,7 @@
 #include "engine/gameplay/native_borg_contact.hpp"
 #include "engine/gameplay/native_battle_reaction.hpp"
 #include "engine/gameplay/native_battle_area_receiver.hpp"
+#include "engine/gameplay/native_placement_flight.hpp"
 #include "engine/gameplay/projectile_ballistics.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
@@ -266,6 +267,7 @@ struct BattleMvpProjectile {
     u16 placement_area_tail_left=0,placement_area_owned_damage=0;
     BorgPlacementAreaFriendly placement_area_friendly{};
     bool placement_area_pose_receivers=false;
+    std::optional<NativePlacementFlight> placement_motion{};
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
     bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
     bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
@@ -699,14 +701,26 @@ public:
         next.ko_force_remaining_=config.ko_force_pools;
         next.force_global1f_=config.force_global1f;
         for(unsigned team=0;team<2;++team)next.force_counter10a_[team]=config.team_ledger[team].counter10a;
+        bool placement_motion=false,shot_motion_fields=false;
         if(package)for(unsigned i=0;i<count;++i){
             const auto& p=*config.packages[i];
             if(!borg_gameplay_profile_valid(p))return false;
             if(std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& shot){
                  return borg_projectile_uses_stage(shot.floor)||shot.attraction.has_value();
             })&&(!terrain||!terrain->supports_projectile_stage()))return false;
+            placement_motion|=std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& projectile){
+                return projectile.placement_flight.has_value();
+            });
+            shot_motion_fields|=std::any_of(p.moves.begin(),p.moves.end(),[](const auto& move){
+                return (move.slow_field&&move.slow_field->shot_percent!=100)||
+                    (move.field&&(move.field->shot_pull||std::any_of(move.field->effects.begin(),move.field->effects.end(),
+                        [](const auto& effect){return effect.kind==BorgFieldEffectKind::ShotSpeed&&effect.value!=100;})));
+            });
             next.package_actions_[i].reset(p);
         }
+        // This opt-in is a unit-visit motion policy. Reject an unresolved
+        // combination, rather than silently ignoring a field or tilting the launch direction.
+        if(placement_motion&&shot_motion_fields)return false;
         for(unsigned i=0;i<count;++i){
             const auto p=config.spawn[i];if(!std::isfinite(p.x)||!std::isfinite(p.z)||std::abs(p.x)>config.arena_half-config.actor_radius||std::abs(p.z)>config.arena_half-config.actor_radius)return false;
             f32 clearance=0;
@@ -3493,7 +3507,7 @@ private:
             actor.position[1]+config_.actor_height*.6f,actor.position[2]+aim.z*(config_.actor_radius+12)};
         f32 additional_rise=0;
         const auto frame=package_actions_[owner].frame;
-        std::optional<BattleMvpVec> placement_velocity;
+        std::optional<BattleMvpVec> placement_direction;
         const auto* launch=definition.placement_launch?&*definition.placement_launch:nullptr;
         if(definition.placement_launch_even){
             // This emission is synchronous with the one-unit debit:
@@ -3521,7 +3535,7 @@ private:
                 return 0;
             }
             muzzle=sample.point;
-            placement_velocity=BattleMvpVec{d[0]*definition.speed,d[1]*definition.speed,d[2]*definition.speed};
+            placement_direction=d;
         }else if(definition.socket){
             const auto& spec=*definition.socket;
             if(!origins||!origins->socket(owner,actor,tick_,move,frame,spec,&muzzle)||
@@ -3557,7 +3571,7 @@ private:
         }
         const u32 first=allocate_package_volley(owner,move,definition,muzzle,aim,return_stock,0,path,additional_rise,
                                                 /*radial=*/false,/*direct_release=*/true,
-                                                placement_velocity?&*placement_velocity:nullptr);
+                                                 placement_direction?&*placement_direction:nullptr);
         if(first&&launch){
             record_package(BorgBattleEventKind::PlacementPoseLaunch,owner,move,frame,first,
                            u16((unsigned(launch->point_bone)<<8)|launch->direction_bone));
@@ -3595,7 +3609,7 @@ private:
     u32 allocate_package_volley(unsigned owner,u8 move,const BorgBattleProjectileDefinition& definition,
                                 const BattleMvpVec& muzzle,BattlePoint aim,u8 return_stock,u32 emitter=0,
                                 const BattleMvpAnchorPath* rewind_path=nullptr,f32 additional_rise=0,
-                                bool radial=false,bool direct_release=false,const BattleMvpVec* velocity=nullptr){
+                                 bool radial=false,bool direct_release=false,const BattleMvpVec* placement_direction=nullptr){
         unsigned free=0;for(const auto& shot:projectiles_)free+=shot.slot_free();
         if(!definition.count||free<definition.count||next_id_>std::numeric_limits<u32>::max()-definition.count)return 0;
         const u8 target=direct_release?package_aim_target(owner):actor_target(owner);
@@ -3612,7 +3626,9 @@ private:
             shot={true,++next_id_,u8(owner),definition.visual==BorgAttackVisual::Beam?BattleMvpWeapon::EnergyBeam:
                   definition.visual==BorgAttackVisual::Shuriken?BattleMvpWeapon::Shuriken:
                   definition.visual==BorgAttackVisual::Orb?BattleMvpWeapon::Orb:BattleMvpWeapon::Bullet,
-                   muzzle,muzzle,velocity?*velocity:BattleMvpVec{definition.speed*(aim.x*c-aim.z*s),
+                   muzzle,muzzle,placement_direction?BattleMvpVec{(*placement_direction)[0]*definition.speed,
+                        (*placement_direction)[1]*definition.speed,(*placement_direction)[2]*definition.speed}:
+                        BattleMvpVec{definition.speed*(aim.x*c-aim.z*s),
                        definition.rise+additional_rise,definition.speed*(aim.z*c+aim.x*s)},definition.lifetime,false,
                     damage,definition.gravity,definition.radius,move,definition.floor,
                    definition.walk_percent,definition.walk_ticks,definition.pull_units,true,definition.ignore_actors,definition.blast,
@@ -3624,6 +3640,9 @@ private:
             if(definition.placement_hp){
                 shot.active=false;shot.placement=BattlePlacementPhase::Opening;
                 shot.placement_hp=definition.placement_hp;
+                if(definition.placement_flight)
+                    shot.placement_motion=NativePlacementFlight{
+                        placement_direction?*placement_direction:BattleMvpVec{aim.x,0,aim.z},definition.speed};
             }
             shot.package_animation=definition.animation.value_or(BorgProjectileAnimation{
                 definition.visual==BorgAttackVisual::Shuriken?.36f:0.f,0,0});
@@ -4425,16 +4444,40 @@ private:
             }
             return;
         }
-        if(definition.ballistic_aim)launch_package_ballistic(shot,definition);
-        break_package_guidance_in_fields(shot,{},1,false);
-        step_package_guidance(shot);
-        pull_package_shot(shot);
-        if(definition.ballistic_aim)refit_package_ballistic(shot,*definition.ballistic_aim);
-        const f32 travel=package_slow_fraction(shot);
-        // Opt-in arcs use the midpoint velocity for the tick displacement;
-        // the shared segment queries still test the same endpoint once.
-        const f32 rise=definition.ballistic_aim?shot.velocity[1]-shot.package_gravity*.5f:shot.velocity[1];
-        const BattleMvpVec step{shot.velocity[0]*travel,rise*travel,shot.velocity[2]*travel};
+        BattleMvpVec step{};
+        std::optional<BattleMvpVec> flight_end;
+        if(shot.placement_motion){
+            flight_end=shot.position;
+            if(shot.born_tick!=tick_){
+                const auto ground=[&](const BattleMvpVec& point)->std::optional<f32>{
+                    f32 height=std::numeric_limits<f32>::quiet_NaN();
+                    if(!terrain||!terrain->height(point[0],point[2],point[1],&height))return {};
+                    return height;
+                };
+                const auto next=native_step_placement_flight(*definition.placement_flight,*shot.placement_motion,shot.position,ground);
+                if(next.step==NativePlacementFlightStep::FloorUnavailable){
+                    record_package(BorgBattleEventKind::PlacementFlightFloorRefused,shot.owner,shot.package_move,0,shot.id,0);
+                    retire_package_shot(shot,PackageRetirement::UnknownFloor);
+                    return;
+                }
+                if(next.step==NativePlacementFlightStep::Stopped)
+                    record_package(BorgBattleEventKind::PlacementFlightStopped,shot.owner,shot.package_move,0,shot.id,shot.placement_motion->phase);
+                flight_end=next.end;
+                for(unsigned k=0;k<3;++k)step[k]=next.end[k]-shot.position[k];
+                shot.velocity=step;
+            }
+        }else{
+            if(definition.ballistic_aim)launch_package_ballistic(shot,definition);
+            break_package_guidance_in_fields(shot,{},1,false);
+            step_package_guidance(shot);
+            pull_package_shot(shot);
+            if(definition.ballistic_aim)refit_package_ballistic(shot,*definition.ballistic_aim);
+            const f32 travel=package_slow_fraction(shot);
+            // Opt-in arcs use the midpoint velocity for the tick displacement;
+            // the shared segment queries still test the same endpoint once.
+            const f32 rise=definition.ballistic_aim?shot.velocity[1]-shot.package_gravity*.5f:shot.velocity[1];
+            step={shot.velocity[0]*travel,rise*travel,shot.velocity[2]*travel};
+        }
         const auto& profile=*config_.packages[shot.owner];
         const bool continuing=definition.continue_after_actor_hit&&shot.package_direct_release;
         const bool roster=actor_count()>2&&shot.package_direct_release&&shot.package_damage&&
@@ -4483,7 +4526,8 @@ private:
             const f32 limit=terminal?t:1.f;
             power_package_shot(shot,step,limit,terminal);
             break_package_guidance_in_fields(shot,step,limit,terminal);
-            for(unsigned k=0;k<3;++k)shot.position[k]+=step[k]*limit;
+            if(flight_end&&limit==1)shot.position=*flight_end;
+            else for(unsigned k=0;k<3;++k)shot.position[k]+=step[k]*limit;
         }
         shot.velocity[1]-=shot.package_gravity;
         if(hit){
