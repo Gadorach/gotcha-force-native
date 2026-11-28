@@ -395,8 +395,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins the separate collider-height probe, its pose-derived offset,
   and the later landing program. Tau's second same-pose offset write
   explains why its root-height crossing alone was not a handoff.
-- **Next:** qualify a portable flat landing candidate with explicitly
-  admitted stage and pose inputs. Keep program completion, input
+- **Landed:** the [portable flat landing candidate](portable-flat-landing-checkpoint.md)
+  separates the pose-produced collider offset from the selected
+  floor/approach gate. It matches all measured outputs and controls
+  without choosing support or writing grounding.
+- **Next:** qualify a live consumer with current pose and stage
+  authority. Keep slide and recovery-program ownership, input
   readiness and native handoff policy independent.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.

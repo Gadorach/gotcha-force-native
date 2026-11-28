@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from subprocess import run
 
 from tools.analyze import retail_remote_post_hit as post
 
@@ -21,6 +22,7 @@ TEXT = (
 bits, f32, rounded, values = post.bits, post.f32, post.rounded, post.values
 ZERO, ONE = post.ZERO, post.ONE
 HALF, DRAG, OFFSET_GAIN = "3F000000", "3F733333", "3F333333"
+APPROACH_THRESHOLD = "2EDBE6FE"
 UP = (ZERO, ONE, ZERO)
 
 
@@ -33,12 +35,13 @@ def verify_source(image):
                          (0x8005D424, 0x8004CD24), (0x8005D448, 0x8005EC04), (0x8005D9B0, 0x8006A474)):
         s.link(image, site, target)
     for address, word in ((0x802D35CC, "8005D258"), (0x802D35D0, "8005D494"), (0x80437460, HALF),
-                          (0x80437468, DRAG), (0x80437104, HALF), (0x80437134, OFFSET_GAIN)):
+                          (0x80437468, DRAG), (0x80437104, HALF), (0x80437134, OFFSET_GAIN),
+                          (0x804375F8, APPROACH_THRESHOLD)):
         if image.read(address, 4, "data").hex().upper() != word:
             raise ValueError("landing dispatch or scalar operands changed")
 
 
-def offset_writer(rows, visit, seat, consumed, incoming_y):
+def offset_writer(rows, visit, seat, consumed, incoming_y, offset_input):
     callers = ("80055ED4", "80048704") if (visit, seat) == (51, 2) else ("80055ED4",)
     out = []
     first_operands = None
@@ -61,6 +64,8 @@ def offset_writer(rows, visit, seat, consumed, incoming_y):
         expected = bits(max(0, rounded(rounded(lowest-root_y)*rounded(f32(OFFSET_GAIN)*weight))))
         if expected != after or (out and out[-1]["offset_bits"] != before):
             raise ValueError("landing actor collider offset no longer matches its observed producer")
+        if offset_input is not None:
+            offset_input.append([y, a[0], *a[2:6], *a[8:11:2], after])
         out.append({"caller_return_pc": caller, "root_y_bits": y, "previous_bits": before, "offset_bits": after,
                     "hip_probe_joint": int(a[1]), "foot_probe_joints": [int(a[7]), int(a[9])]})
     if out[-1]["offset_bits"] != consumed or (len(out)>1 and out[-1]["root_y_bits"] != incoming_y):
@@ -68,7 +73,7 @@ def offset_writer(rows, visit, seat, consumed, incoming_y):
     return out
 
 
-def floor_case(rows, visit, seat, admitted):
+def floor_case(rows, visit, seat, admitted, landing_input):
     a = rows.take("remote-landing-floor", (visit, seat), 17)
     candidate, prior_root = a[:3], a[3:6]
     clearance, offset, previous_offset = a[6:9]
@@ -82,19 +87,32 @@ def floor_case(rows, visit, seat, admitted):
     expected = [candidate[0], bits(0-f32(offset)) if admitted else candidate[1], candidate[2]]
     if result[:3] != expected or result[3:] != expected:
         raise ValueError("landing plane replay changed regular output or the end-visit position")
+
+    def supply(start, offset_bits, verdict, observed):
+        if landing_input is not None:
+            landing_input[1].append([*candidate, *start, offset_bits, a[13], *a[14:17], str(verdict), *observed])
+
+    supply(prior_root, offset, 1 if admitted else 2, result[:3])
     equal = bits(-y)
     just_above = f"{int(equal,16)+1:08X}"
     arms = ((ZERO, 1, ZERO), (equal, 1, candidate[1]), (just_above, 0, candidate[1]), (equal, 0, candidate[1]))
     for arm, (word, ret, result_y) in enumerate(arms):
-        rows.take("remote-landing-floor-control", (visit, seat, arm, word, ret, candidate[0], result_y, candidate[2]))
-    writers = offset_writer(rows, visit, seat, offset, candidate[1])
+        observed = rows.take("remote-landing-floor-control", (visit, seat, arm, word, ret), 3)
+        if observed != [candidate[0], result_y, candidate[2]]:
+            raise ValueError("landing flat-plane control changed its root")
+        start = [prior_root[0], bits(y-1), prior_root[2]] if arm == 3 else prior_root
+        supply(start, word, 1 if ret else 3 if arm == 3 else 2, observed)
+    writers = offset_writer(rows, visit, seat, offset, candidate[1], None if landing_input is None else landing_input[0])
     early = None
     if visit == 51 and seat == 2:
         prefix = writers[0]["offset_bits"]
         if rounded(y+f32(prefix)) > 0:
             raise ValueError("Tau's earlier offset no longer distinguishes its landing")
         early = [candidate[0], bits(0-f32(prefix)), candidate[2]]
-        rows.take("remote-landing-early-offset-control", (visit, seat, prefix, 1, *early))
+        observed = rows.take("remote-landing-early-offset-control", (visit, seat, prefix, 1), 3)
+        if observed != early:
+            raise ValueError("earlier offset control changed its accepted root")
+        supply(prior_root, prefix, 1, observed)
     return {"visit_from_x": visit, "seat": seat, "candidate_root_bits": candidate, "clearance_bits": clearance,
             "floor_height_bits": ZERO, "world_y_offset_bits": offset, "previous_world_y_offset_bits": previous_offset,
             "collider_y_bits": bits(collider), "accepted": admitted, "published_root_bits": expected,
@@ -142,7 +160,7 @@ def recovery_case(rows, visit, seat, handoff, sin_yaw, cos_yaw):
              "root_bits": b[13:16], "idle_lane_live": b[10]!=ZERO, "program_end": int(b[16],16)}, shortcut)
 
 
-def decode(text, prior, descriptors):
+def decode(text, prior, descriptors, *, landing_input=None):
     if not text.isascii() or len(text)>250_000:
         raise ValueError("landing source report extent")
     old, extra = [], []
@@ -158,7 +176,7 @@ def decode(text, prior, descriptors):
         for seat, row in sorted(by_seat.items()):
             handoff = row["launch_to_landing_handoff_visit"]
             if visit in (handoff, row["first_nonpositive_ballistic_y_visit"]):
-                probe = floor_case(report, visit, seat, visit==handoff)
+                probe = floor_case(report, visit, seat, visit==handoff, landing_input)
                 if probe["accepted"] and probe["published_root_bits"][1] != row["handoff_y_bits"]:
                     raise ValueError("landing result did not reach the joined root")
                 probes.append(probe)
@@ -177,7 +195,16 @@ def decode(text, prior, descriptors):
     return probes, phases, shortcuts
 
 
-def export(dol, afs, fixture, module, output):
+def check_landing_probe(executable, offsets, contacts):
+    executable = Path(executable).resolve(strict=True)
+    packet = "\n".join(" ".join(row) for row in (*offsets, *contacts))+"\n"
+    result = run([executable, "--source-landing"], input=packet, capture_output=True, text=True, timeout=20)
+    if (result.returncode or result.stderr
+            or result.stdout != "Flat landing: 5 exact offsets, 12 exact roots and 9 untouched refusals PASS\n"):
+        raise ValueError("portable flat landing probe refused or failed: "+result.stderr.strip())
+
+
+def export(dol, afs, fixture, module, output, *, landing_probe=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise FileExistsError("Remote landing output already exists")
@@ -188,7 +215,10 @@ def export(dol, afs, fixture, module, output):
     payload, _ = geometry.policy.qualify_payload(image, afs)
     descriptors = geometry.descriptor_rows(payload, prior[geometry.REGISTRY])
     trace = s.fixture_report(fixture, dol, module, ("--world-remote-landing",), payload)
-    probes, phases, shortcuts = decode(trace, prior, descriptors)
+    landing_input = ([], []) if landing_probe is not None else None
+    probes, phases, shortcuts = decode(trace, prior, descriptors, landing_input=landing_input)
+    if landing_probe is not None:
+        check_landing_probe(landing_probe, *landing_input)
     blob = s.encode({
         "kind": "gf-retail-remote-landing", "revision": 1, "source_dol_sha256": s.SOURCE_SHA256,
         "source_afs_sha256": s.AFS_SHA256, "prior_receipts": PRIOR, "floor_probes": probes,
@@ -204,13 +234,18 @@ def export(dol, afs, fixture, module, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as stream:
         stream.write(blob)
-    return {"sha256": sha256(blob).hexdigest(), "floor_probes": len(probes),
-            "recovery_visits": sum(len(r) for r in phases.values()), "held_word_controls": len(shortcuts)}
+    result = {"sha256": sha256(blob).hexdigest(), "floor_probes": len(probes),
+              "recovery_visits": sum(len(r) for r in phases.values()), "held_word_controls": len(shortcuts)}
+    if landing_probe is not None:
+        result["portable_flat_match"] = {"offsets": 5, "roots": 12, "untouched_refusals": 9}
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("dol", "afs", "fixture", "module", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--landing-probe", type=Path, help="also compare the observed offset and floor rows to the portable test")
     args = parser.parse_args()
-    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output), sort_keys=True))
+    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output, landing_probe=args.landing_probe),
+                     sort_keys=True))
