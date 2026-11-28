@@ -47,14 +47,15 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool b_flight_world(Run mode){return mode==Run::time_b_flight||mode==Run::remote_b_flight;}
 constexpr bool spring_pose_world(Run mode){return mode==Run::remote_ground_spring||mode==Run::remote_leg_pose;}
 constexpr bool idle_pose_world(Run mode){return mode==Run::remote_idle_pose||spring_pose_world(mode);}
-constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||mode==Run::remote_landing;}
+constexpr bool landing_world(Run mode){return mode==Run::remote_landing||mode==Run::remote_recovery;}
+constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||landing_world(mode);}
 constexpr bool area_geometry_world(Run mode){
     return mode==Run::remote_area_geometry||mode==Run::remote_area_receivers||mode==Run::remote_launch_basis||
         mode==Run::remote_terminal_pose||post_hit_world(mode)||
@@ -1188,7 +1189,7 @@ class Replay {
             std::array tokens_seen{6u,0u}; // the first area already hit self and the allied body
             for(unsigned n=struck+1;n<=(bound?56u:51u);++n){
                 store(pad+32,fresh_x&&n==6?0x400:0);
-                const bool watch_landing=mode==Run::remote_landing&&arm==0&&retail_remote_landing::watched(n);
+                 const bool watch_landing=landing_world(mode)&&arm==0&&retail_remote_landing::watched(n);
                 const auto previous=n<=23||watch_landing?ram:std::vector<u8>{};
                 if(n==6){
                     auto fork=ram;
@@ -1241,7 +1242,7 @@ class Replay {
                     fail("Remote cascade crossed a coordinator, stock, or recipient boundary");
                 const auto phase=[&](u32 cell){return byte(cell)?byte(cell+0x18):0;};
                 if(post_hit_world(mode)&&arm==0)retail_remote_post_hit::after_visit(ram,n);
-                if(watch_landing)retail_remote_landing::observe(mod,previous,ram,seeded_cpu(),n);
+                 if(watch_landing)retail_remote_landing::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_recovery);
                 const auto check_area=[&](u32 cell,u32 shape_id,u32 parent,unsigned token){
                     if(byte(cell)&&(byte(cell+0x10)!=5||byte(cell+0x11)!=20||word(cell+0x8C)!=parent||
                        word(cell+0x90)!=owner||half(cell+0x26C)!=token))
@@ -1349,7 +1350,7 @@ class Replay {
                half(pools+18)!=(without_views?4:free_views)||word(archive::source_globals)!=common)
                 fail("Remote cascade did not reach its separately returned carrier, shape and view cells");
             if(post_hit_world(mode)&&arm==0)
-                retail_remote_post_hit::neutral_tail(mod,ram,seeded_cpu(),scene,mode==Run::remote_landing);
+                 retail_remote_post_hit::neutral_tail(mod,ram,seeded_cpu(),scene,landing_world(mode),mode==Run::remote_recovery);
         }
     }
     void world_bomb(unsigned delay){
@@ -2458,6 +2459,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-terminal-pose"))mode=Run::remote_terminal_pose;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-post-hit"))mode=Run::remote_post_hit;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-landing"))mode=Run::remote_landing;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-recovery"))mode=Run::remote_recovery;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

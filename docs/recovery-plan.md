@@ -403,8 +403,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   lets a recipient opt into the flat gate with current bound pose and
   stage authority. The accepted step uses native landing; no source
   recovery is implied.
-- **Next:** qualify the landing slide and recovery-program events
-  separately from landing acceptance and input readiness.
+- **Landed:** the [portable slide and recovery proposal](portable-landing-recovery-checkpoint.md)
+  matches the selected handler visits and discarded controls with explicit
+  program events. Idle-lane publication, pose mode and lower-state return
+  are not interchangeable.
+- **Next:** qualify a bounded authored source of those program events and
+  a native contact-approved consumer. Do not copy the observed timing
+  into a recovery or input countdown.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end

@@ -8,6 +8,7 @@ using namespace retail_remote_area_pair;
 inline constexpr std::array<unsigned,3> handoffs{57,49,52};
 inline constexpr u32 floor_pass=0x800677B0,height_and_normal=0x8003E0A8;
 inline constexpr u32 landing=0x8005D258,recovery=0x8005D494;
+inline constexpr u32 pose_program=0x8004CD24,height_only=0x8003D6E4;
 inline constexpr u32 build_offset=0x8004D08C;
 
 inline bool floor_visit(unsigned visit,unsigned seat){return visit==handoffs[seat]||(seat==2&&visit==51);}
@@ -156,7 +157,32 @@ inline void observe_floor(const Module& mod,const Memory& previous,Memory& finis
         print(point(fork,actor+0x20));std::putchar('\n');
     }
 }
-inline void observe(const Module& mod,const Memory& previous,Memory& finished,const CPUState& seed,unsigned visit){
+inline void observe_program_visit(const Module& mod,Memory& ram,const CPUState& seed,u32 entry,u32 actor,
+                                  u32 caller,unsigned visit,unsigned seat,unsigned stage){
+    Inlet program{actor,caller,{},{}};
+    CallObservation seen{pose_program};seen.visit=Inlet::capture;seen.context=&program;
+    auto cpu=seed;mod.run_observed(cpu,ram,entry,seen,65536);
+    if(program.ram.empty()||seen.count!=1||program.seed.gpr[4]!=15)
+        fail("unexpected pose program visit in landing or recovery");
+    const auto print_program=[&](){
+        std::printf(" %02X %02X %08X",*at(program.ram,actor+0x1D0E),
+                    *at(program.ram,actor+0x1D98),word(program.ram,actor+0x1AD4));
+    };
+    std::printf("remote-landing-program: %u %u %u %08X",visit,seat,stage,caller);
+    print_program();
+    auto leaf=program.seed;mod.run(leaf,program.ram,pose_program,65536);
+    print_program();std::putchar('\n');
+}
+inline void observe_slide_floor(const Module& mod,Inlet& probe,u32 actor,unsigned visit,unsigned seat){
+    Inlet floor{actor,0x8005D30C,{},{}};
+    CallObservation seen{height_only};seen.visit=Inlet::capture;seen.context=&floor;
+    auto cpu=probe.seed;mod.run_observed(cpu,probe.ram,landing,seen,65536);
+    if(floor.ram.empty()||floor.seed.gpr[4]!=actor+0x20)fail("first slide did not request its own floor height");
+    auto leaf=floor.seed;mod.run(leaf,floor.ram,height_only,65536);
+    std::printf("remote-landing-slide-floor: %u %u %08X\n",visit,seat,std::bit_cast<u32>(float(leaf.fpr[1])));
+}
+inline void observe(const Module& mod,const Memory& previous,Memory& finished,const CPUState& seed,unsigned visit,
+                    bool program_controls=false){
     for(unsigned seat=0;seat<3;++seat){
         const u32 actor=actor0+0x1E00*seat;
         if(floor_visit(visit,seat))observe_floor(mod,previous,finished,seed,visit,seat);
@@ -164,16 +190,34 @@ inline void observe(const Module& mod,const Memory& previous,Memory& finished,co
             const u32 entry=visit<=handoffs[seat]+8?landing:recovery;
             auto probe=observe_call(mod,previous,seed,actor,entry,0x8005C708);
             pose_state(probe.ram,actor,visit,seat,0);
-            if(visit==handoffs[seat]+4){
+            const unsigned age=visit-handoffs[seat];
+            const u32 caller=age==2?0x8005D3B0:age>=4&&age<=8?0x8005D428:age>=10?0x8005D978:0;
+            if(age==4){
                 auto fork=probe.ram;auto edge=probe.seed;
                 if(word(fork,actor+0x5B4))fail("landing input control requires an unpressed held-word inlet");
                 put32(at(fork,actor+0x5B4),0x200);
-                mod.run(edge,fork,entry,65536);
+                if(program_controls)observe_program_visit(mod,fork,edge,entry,actor,caller,visit,seat,3);
+                else mod.run(edge,fork,entry,65536);
                 if(half(fork,actor+0x1C6)!=half(probe.ram,actor+0x1C6))
                     fail("landing input control changed HP");
                 pose_state(fork,actor,visit,seat,3);
             }
-            auto cpu=probe.seed;mod.run(cpu,probe.ram,entry,65536);
+            if(program_controls&&(age==2||age==4||age==8||age==10||age==11||age==15)){
+                auto fork=probe.ram;auto controlled=probe.seed;
+                if(*at(fork,actor+0x1D0E)||!(*at(fork,actor+0x579)&2))
+                    fail("recovery program control left its active, unfinished lane");
+                const bool force=age==4||age==11;
+                if(force)*at(fork,actor+0x1D0E)=1;
+                else *at(fork,actor+0x579)&=~2u;
+                observe_program_visit(mod,fork,controlled,entry,actor,caller,visit,seat,force?4:5);
+                if(half(fork,actor+0x1C6)!=half(probe.ram,actor+0x1C6))
+                    fail("recovery program control changed HP");
+                pose_state(fork,actor,visit,seat,force?4:5);
+            }
+            auto cpu=probe.seed;
+            if(program_controls&&age==1)observe_slide_floor(mod,probe,actor,visit,seat);
+            else if(program_controls&&caller)observe_program_visit(mod,probe.ram,cpu,entry,actor,caller,visit,seat,1);
+            else mod.run(cpu,probe.ram,entry,65536);
             pose_state(probe.ram,actor,visit,seat,1);
             pose_state(finished,actor,visit,seat,2);
         }

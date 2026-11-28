@@ -24,7 +24,8 @@ inline void stamp(Memory& ram,unsigned visit,unsigned seat,unsigned stage){
 inline void after_visit(Memory& ram,unsigned visit){
     for(unsigned seat=0;seat<3;++seat)stamp(ram,visit,seat,2);
 }
-inline void neutral_tail(const Module& mod,Memory& ram,const CPUState& seed,u32 scene,bool inspect_landing=false){
+inline void neutral_tail(const Module& mod,Memory& ram,const CPUState& seed,u32 scene,bool inspect_landing=false,
+                         bool inspect_program=false){
     // Separate returning continuation after the area resources have retired.
     const auto hp=[&](){
         return std::array{half(ram,actor0+0x1C6),half(ram,actor0+0x1E00+0x1C6),half(ram,actor0+0x3C00+0x1C6)};
@@ -45,7 +46,7 @@ inline void neutral_tail(const Module& mod,Memory& ram,const CPUState& seed,u32 
             fail("post-hit tail left the returning neutral layout or produced new contact");
         }
         after_visit(ram,visit);
-        if(probe)retail_remote_landing::observe(mod,previous,ram,seed,visit);
+        if(probe)retail_remote_landing::observe(mod,previous,ram,seed,visit,inspect_program);
     }
 }
 inline void launch_joins(const Module& mod,Memory& retained,const CPUState& seed,unsigned visit,unsigned seat){

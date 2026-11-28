@@ -73,11 +73,12 @@ The lower state remains non-idle until a separate program end at
 **+15**. Use the earlier idle-lane return as pose evidence, not as
 input readiness or a general 15-visit landing timer.
 
-No live landing or pose-offset policy, extracted package, or key
-**19/20** was changed. The [portable flat landing candidate](portable-flat-landing-checkpoint.md)
-now matches the numeric cuts with supplied inputs. A live consumer
-still needs its own stage and pose authority, then separately owned
-recovery and input admission.
+No extracted package or key **19/20** was changed. The
+[portable flat landing candidate](portable-flat-landing-checkpoint.md)
+matches the numeric cuts with supplied inputs. The
+[portable recovery follow-up](portable-landing-recovery-checkpoint.md)
+also isolates the slide and program events, including a fork where the
+idle lane reopens without changing pose mode.
 
 The O1 and O2 modules reproduced the receipt byte-for-byte, including
 with the ASan/UBSan fixture wrapper. The earlier post-hit receipt and
