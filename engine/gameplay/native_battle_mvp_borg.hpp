@@ -387,10 +387,12 @@ public:
         return update_bound_pose(actor,tick,error,terrain);
     }
 private:
-    bool update_bound_pose(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain){
+    bool update_bound_pose(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
+                           std::optional<BattleAreaPoseLease> retention={}){
         package_pose_held_=false;
         if(!ready_||actor.model!=model_id_||actor.source_ground_motion){presentation_ready_=false;if(error)*error="native Borg: accepted source pose required for source movement";return false;}
-        if(package_profile_&&package_profile_->movement!=BorgBattleMovement::NormalGRed)return update_package(actor,tick,error,terrain);
+        if(package_profile_&&package_profile_->movement!=BorgBattleMovement::NormalGRed)
+            return update_package(actor,tick,error,terrain,retention);
         if(provisional_cruise_&&(actor.grounded||actor.attack_ticks||actor.dash_ticks)){
             presentation_ready_=false;if(error)*error="cruise lab requires an airborne no-combat pose";return false;
         }
@@ -477,6 +479,7 @@ public:
     void reset_control_test_pose(){
         presentation_ready_=false;source_pose_active_=false;package_pose_held_=false;source_frame_scope_.reset();
         active_parts_={};mount_turns_={};trailing_chain_={};
+        retained_area_={};retained_local_={};
         ground_inlet_=ground_velocity_=0;
         last_tick_=std::numeric_limits<u32>::max();
     }
@@ -611,14 +614,15 @@ private:
             native_borg_placement_launch_from_pose(scene_.rig(),world,spec,out);
     }
     bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out,
-                                const IBattleMvpTerrain* terrain)const{
+                                 const IBattleMvpTerrain* terrain,std::optional<BattleAreaPoseLease> retention)const{
         if(!ready_||!package_profile_||!presentation_ready_||source_pose_active_||actor.source_ground_motion||
            actor.model!=model_id_||tick!=last_tick_+1u||out.size()!=package_profile_->area_receivers.size())return false;
         CharacterLocalPose local;CharacterWorldPose world;Mat4 actor_base;
-        // Use the live body sampler, not the last displayed sample, the
-        // attack release's forced aim, or decorative bone transforms.
-        if(!sample_package_local(actor,package_clock(actor,tick),&local,nullptr)||
-           !compose_package_world(actor,tick,local,&world,terrain,&actor_base))return false;
+        // Authoritative current body sampling also serves presentation.
+        // A held local source is not the last displayed world geometry.
+        if(!sample_body_local(actor,tick,package_clock(actor,tick),retention,&local,nullptr)||
+           !compose_package_world(actor,tick,local,&world,terrain,&actor_base,retention&&retention->born!=tick))
+            return false;
         for(unsigned i=0;i<out.size();++i){
             const auto& spec=package_profile_->area_receivers[i];
             if(const auto y=spec.collider_root_y;y){
@@ -723,11 +727,22 @@ private:
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
         return character_pose_sample(scene_.rig(),lanes,out,error);
     }
+    bool sample_body_local(const BattleMvpActor& actor,u32 tick,u32 clock,
+                           const std::optional<BattleAreaPoseLease>& retention,CharacterLocalPose* out,
+                           std::string* error)const{
+        if(!retention||retention->born==tick)return sample_package_local(actor,clock,out,error);
+        if(retained_area_!=retention||retained_local_.bones.empty()){
+            if(error)*error="Borg gameplay: retained-local pose needs the exact hit-visit sample";
+            return false;
+        }
+        *out=retained_local_;
+        return true;
+    }
     bool compose_package_world(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterWorldPose* out,
-                               const IBattleMvpTerrain* terrain,Mat4* actor_base=nullptr)const{
+                               const IBattleMvpTerrain* terrain,Mat4* actor_base=nullptr,bool retained=false)const{
         CharacterPoseFrame frame;
         f32 unused=0;
-        if(!build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr))return false;
+        if(!build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr,retained))return false;
         if(actor_base)*actor_base=frame.actor_base;
         return true;
     }
@@ -738,10 +753,11 @@ private:
         return {};
     }
     bool build_package_pose(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterPoseFrame* frame,
-                             CharacterWorldPose* out,f32* velocity,const IBattleMvpTerrain* terrain,std::string* error)const{
+                             CharacterWorldPose* out,f32* velocity,const IBattleMvpTerrain* terrain,std::string* error,
+                             bool retained=false)const{
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(actor.facing.x,actor.facing.z)));
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
-           !apply_package_action(actor,&local,frame,error))return false;
+           (!retained&&!apply_package_action(actor,&local,frame,error)))return false;
         apply_reaction_angles(actor,*frame);
         if(const auto& ground=package_profile_->ground_pose;ground){
             const auto inlet=ground_pose_inlet(tick);
@@ -856,22 +872,24 @@ private:
         }
         return true;
     }
-    bool update_package(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain){
+    bool update_package(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
+                        const std::optional<BattleAreaPoseLease>& retention){
         const auto role=package_locomotion_role(actor);
         if(const auto phase=actor.package_opening_idle_frame;phase&&
            (!package_profile_->opening_pose_supported()||*phase>=package_idle_period()||(!tick&&role!=0))){
             if(error)*error="Borg gameplay: opening idle frame outside the initial bound idle period";
             return false;
         }
-        const bool hold=actor.health&&actor.contact_pose_hold_ticks&&package_profile_->contact_pose_hold_receive&&
+        const bool retained=retention&&retention->born!=tick;
+        const bool hold=!retained&&actor.health&&actor.contact_pose_hold_ticks&&package_profile_->contact_pose_hold_receive&&
             presentation_ready_&&!source_pose_active_&&tick>=last_tick_&&tick-last_tick_<=1&&!displayed_.bones.empty();
         presentation_ready_=false;
         const auto clock=package_clock(actor,tick);
         CharacterLocalPose local;
         CharacterPoseFrame frame;
         f32 velocity=0;
-        if(!sample_package_local(actor,clock,&local,error)||
-           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error))return false;
+        if(!sample_body_local(actor,tick,clock,retention,&local,error)||
+           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error,retained))return false;
         if(hold){
             // Only presentation borrows the last sample. The current root,
             // reaction angles and independent part clocks stay live; world_
@@ -881,8 +899,12 @@ private:
                !present_package_pose(actor,tick,displayed_,frame,held,error,terrain))return false;
         }else{
             if(!present_package_pose(actor,tick,local,frame,world_,error,terrain))return false;
-            displayed_=std::move(local);
         }
+        if(!retention){retained_local_={};retained_area_={};}
+        else if(!retained){
+            retained_local_=local;retained_area_=retention;
+        }
+        if(!hold)displayed_=std::move(local);
         package_pose_held_=hold;
         if(package_profile_->ground_pose){
             // Same-tick republication uses the old inlet, not the new output.
@@ -920,6 +942,8 @@ private:
           provisional_glide_=false,provisional_cruise_=false,provisional_animated_cruise_=false;
     std::weak_ptr<const NativeBorgSourcePoseScope> source_frame_scope_;
     bool package_pose_held_=false;
+    std::optional<BattleAreaPoseLease> retained_area_;
+    CharacterLocalPose retained_local_;
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
     std::array<HsdBoneMotionClip,10> package_locomotion_;

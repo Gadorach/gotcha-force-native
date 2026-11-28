@@ -34,9 +34,11 @@ def smoke(binary, packages):
         authored = authored.replace(b"|20|600|30|ignore-floor\n", b"|20|9|30|ignore-floor\n")
         authored += b"placement-terminal-area=parent|expiry|500|2|510|2|11\n"
         comparison = []
-        for enabled in (False, True):
+        flight_events = []
+        for mode in ("legacy", "flight", "retention"):
             reaction = b"placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n"
-            gameplay.write_bytes(authored+(reaction if enabled else b""))
+            retention = b"placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n"
+            gameplay.write_bytes(authored+(reaction if mode != "legacy" else b"")+(retention if mode == "retention" else b""))
             proc = run([binary, "--battle-roster", roster, "--headless", "--no-audio",
                         "--demo-package-battle", "--trace-package-battle", "--frames", "52"],
                        cwd=root, capture_output=True, text=True, timeout=45)
@@ -48,15 +50,17 @@ def smoke(binary, packages):
             assert len(hits) == 1 and hits[0][-2:] == (1, 11), events
             tick, _, obj, _, _ = hits[0]
             matched = [e for e in events if e[1].startswith("placement-area-reaction-")]
-            if enabled:
+            if mode != "legacy":
                 assert len(matched) == 3, events
                 assert matched[:2] == [(tick, "placement-area-reaction-queued", obj, 1, 0),
                                        (tick+1, "placement-area-reaction-started", obj, 1, 0)], events
                 assert matched[2][0] > tick+2 and matched[2][1:] == ("placement-area-reaction-handoff", obj, 1, 0), events
+                flight_events.append(matched)
             else:
                 assert not matched, events
             comparison.append([e for e in events if e not in matched])
-        assert comparison[0] == comparison[1], comparison
+        assert comparison[0] == comparison[1] == comparison[2], comparison
+        assert flight_events[0] == flight_events[1], flight_events
 
 
 if __name__ == "__main__":
@@ -65,4 +69,4 @@ if __name__ == "__main__":
     parser.add_argument("packages", type=Path)
     opts = parser.parse_args()
     smoke(opts.binary, opts.packages)
-    print("Area reaction: HP then queued, next-tick launch, native floor handoff, unchanged area/stock trace PASS")
+    print("Area reaction: queued HP, next-tick launch, floor handoff, unchanged clocks with retained pose PASS")

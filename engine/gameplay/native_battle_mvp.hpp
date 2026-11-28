@@ -37,6 +37,10 @@ enum class BattleMvpResult:u8 {Fighting,GRedWins,SasukeWins,Draw,ContinuationReq
 enum class BattleMvpRoundRule:u8 {Elimination,ForceExhaustion};
 enum class BattleAreaReactionRefusal:u8 {Receiver,Direction};
 enum class BattleAreaReactionHandoff:u8 {Floor,SpeedLimit,Stage,Contact,Displaced,Superseded,RoundEnded};
+struct BattleAreaPoseLease {
+    u32 area=0,born=0,generation=0;
+    bool operator==(const BattleAreaPoseLease&)const=default;
+};
 inline bool battle_mvp_result_refused(BattleMvpResult result){
     return result==BattleMvpResult::ContinuationRequired||result==BattleMvpResult::ForceTieUnsupported;
 }
@@ -673,7 +677,7 @@ class NativeBattleMvp {
 public:
     static constexpr unsigned tick_rate=60,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
-        if(active_area_receiver_query_||ground_pose_visiting_)return false;
+        if(active_area_receiver_query_||bound_pose_visiting_)return false;
         if(config.solo_model&&config.solo_model!=0x0615&&config.solo_model!=0x000a)return false;
         for(f32 v:{config.arena_half,config.actor_radius,config.actor_height,config.move_speed,config.jump_speed,config.gravity,config.step_height})if(!std::isfinite(v)||v<=0)return false;
         if(config.arena_half>10000||config.actor_radius*4>=config.arena_half||config.actor_height>1000||config.move_speed>config.actor_radius||config.jump_speed>50||config.gravity<.05f||config.gravity>10||config.step_height>config.actor_height||!config.health||config.health>10000)return false;
@@ -736,6 +740,9 @@ public:
         NativeBattleMvp next;next.config_=config;next.team_force_=config.team_force;
         next.ground_pose_terrain_=has_ground_pose?terrain:nullptr;
         next.area_reaction_terrain_=has_area_reaction?terrain:nullptr;
+        next.area_pose_retention_=has_area_reaction&&std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&borg_package_retains_area_pose(*p);
+        });
         next.ko_force_remaining_=config.ko_force_pools;
         next.force_global1f_=config.force_global1f;
         for(unsigned team=0;team<2;++team)next.force_counter10a_[team]=config.team_ledger[team].counter10a;
@@ -829,8 +836,19 @@ public:
     }
     bool has_ground_pose()const{return ground_pose_terrain_!=nullptr;}
     bool has_area_reaction()const{return area_reaction_terrain_!=nullptr;}
+    bool has_area_pose_retention()const{return area_pose_retention_;}
     bool ground_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return ground_pose_terrain_==&terrain;}
-    bool ground_pose_publishable()const{return !ground_pose_visiting_;}
+    bool area_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return area_reaction_terrain_==&terrain;}
+    bool bound_pose_publishable()const{return !bound_pose_visiting_;}
+    // At birth this requests a capture at the exact hit-visit publication.
+    // Later it can name only a started, still-owned above-floor reaction.
+    std::optional<BattleAreaPoseLease> area_retained_pose(unsigned seat)const{
+        if(seat>=actor_count()||!actors_[seat].health)return {};
+        const auto& r=area_reactions_[seat];
+        if(!r||!r->retained_ticks||tick_<r->born||tick_-r->born>r->retained_ticks||
+           (tick_!=r->born&&!r->started))return {};
+        return BattleAreaPoseLease{r->area,r->born,actor_generations_[seat]};
+    }
 private:
     // The reserve trial calls this same scheduler after validating its
     // round, view, renderer and input. The unchecked entry is not public.
@@ -840,11 +858,11 @@ private:
                           const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
                           const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
                           BattleMvpLocalRosterInput local_input){
-        if(!ready_||active_placement_query_||active_area_receiver_query_||ground_pose_visiting_||
+        if(!ready_||active_placement_query_||active_area_receiver_query_||bound_pose_visiting_||
            tick_==std::numeric_limits<u32>::max())return false;
         if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
-        ground_pose_visiting_=has_ground_pose();
-        struct PoseVisit {bool& active;~PoseVisit(){active=false;}} pose_visit{ground_pose_visiting_};
+        bound_pose_visiting_=has_ground_pose()||has_area_pose_retention();
+        struct PoseVisit {bool& active;~PoseVisit(){active=false;}} pose_visit{bound_pose_visiting_};
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
         if(pads.size()<actor_count()||pads.size()>kBattleMvpMaxActors||package_input.size()<actor_count())return false;
@@ -2610,6 +2628,7 @@ private:
         f32 min_vertical_speed=0,floor_reference=0;
         u32 area=0,born=0;
         u8 owner=0,move=0;
+        u8 retained_ticks=0;
         bool started=false;
     };
     void queue_package_area_reaction(u8 owner,u8 move,u32 area,u8 recipient,const BattleMvpVec& centre,
@@ -2632,7 +2651,8 @@ private:
             reject(BattleAreaReactionRefusal::Direction);return;
         }
         area_reactions_[recipient]=LiveAreaReaction{flight,{-spec.planar_loss,-spec.gravity},
-                                                   -spec.max_fall_speed,body.position[1],area,tick_,owner,move};
+                                                   -spec.max_fall_speed,body.position[1],area,tick_,owner,move,
+                                                   spec.retained_pose_ticks};
         record_package(BorgBattleEventKind::PlacementAreaReactionQueued,owner,move,0,area,0,recipient);
     }
     void finish_package_area_reaction(unsigned seat,BattleAreaReactionHandoff why){
@@ -5072,7 +5092,7 @@ private:
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;
     std::array<std::optional<LiveAreaReaction>,kBattleMvpMaxActors> area_reactions_{};
-    bool ground_pose_visiting_=false;
+    bool area_pose_retention_=false,bound_pose_visiting_=false;
     struct ChildRequest {BattleMvpVec position;BattlePoint aim;u32 parent;u8 owner,move,child;bool radial;ChildTrigger trigger;};
     // One carrier may contribute both terminal trigger families in one visit.
     std::array<ChildRequest,2*max_projectiles> child_requests_{};

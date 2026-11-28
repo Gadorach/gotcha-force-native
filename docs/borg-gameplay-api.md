@@ -2059,6 +2059,19 @@ without a partial flight advance; ordinary native movement then owns
 that visit. This does not recreate the original launch parameters,
 retained local pose, or landing/recovery state.
 
+`placement-terminal-area-reaction-pose=parent|retained-local-v1|ticks`
+optionally holds the reaction's [local pose](native-area-retained-pose-checkpoint.md)
+for 1–64 following simulation visits, only while the above-floor
+reaction still owns motion. It requires that parent's authored
+reaction. The view captures the authoritative local pose on the hit
+visit, then recomposes it at the current actor root for rendering
+and current area receiving. The local sample remains fixed; facing,
+the separate collider root, reaction angles, and both motion and
+animation clocks stay current. This is not `contact-pose-hold`.
+The opted round requires a matching bound view from tick zero and
+consecutive publications. A missing or foreign sample is refused,
+not replaced with some other display pose.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

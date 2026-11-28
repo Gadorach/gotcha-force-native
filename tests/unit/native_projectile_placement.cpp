@@ -37,6 +37,7 @@ const std::string combo_area="placement-terminal-area=parent|command-or-area-des
 const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
+const std::string area_retention="placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
 const std::string receiver_root="area-receiver-root-sphere=-16|0|10|20|10|50\n";
@@ -254,6 +255,20 @@ void parser(){
     canary=*flight;
     canary.projectiles[0].placement_terminal_area->reaction_flight->max_fall_speed=0;
     check(!borg_gameplay_profile_valid(canary),"programmatic area reaction needs a positive fall-speed limit");
+    const auto retained=profile(paid+carrier+area_retention+expiry_area+area_reaction);
+    check(borg_package_retains_area_pose(*retained)&&!borg_package_retains_area_pose(*flight)&&
+          retained->projectiles[0].placement_terminal_area->reaction_flight->retained_pose_ticks==4,
+          "retained-local pose is a separate duration on one declared reaction");
+    for(const auto& bad:{paid+carrier+expiry_area+area_retention,
+                         paid+carrier+expiry_area+area_reaction+area_retention+area_retention,
+                         paid+carrier+expiry_area+area_reaction+changed(area_retention,"|4","|0"),
+                         paid+carrier+expiry_area+area_reaction+changed(area_retention,"|4","|65"),
+                         paid+carrier+expiry_area+area_reaction+changed(area_retention,"parent|","missing|"),
+                         paid+carrier+expiry_area+area_reaction+changed(area_retention,"retained-local-v1","other")}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"missing, duplicate or invalid retained-local declaration refused");
+    }
+    canary=*retained;canary.projectiles[0].placement_terminal_area->reaction_flight->retained_pose_ticks=65;
+    check(!borg_gameplay_profile_valid(canary),"programmatic retention uses the same visit budget");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -1198,7 +1213,7 @@ void superseded_area_reaction(){
             *out={0,{0,1,0},0};return true;
         }
     } terrain;
-    const auto config=setup(paid+carrier+command+changed(command_area,"|108|76|200|","|250|10|270|")+area_reaction,
+    const auto config=setup(paid+carrier+command+changed(command_area,"|108|76|200|","|250|10|270|")+area_reaction+area_retention,
                             probe,225);
     NativeBattleMvp world;
     check(world.start(config,&terrain),"start two separate area carriers");
@@ -1211,15 +1226,20 @@ void superseded_area_reaction(){
     const auto* first=event(world,Event::PlacementAreaReactionQueued);
     check(first,"first admitted hit queues a seed");
     const auto source=first->object;
+    const auto retention=world.area_retained_pose(1);
+    check(retention&&retention->area==source&&retention->born==world.tick()&&retention->generation==world.actor_generation(1),
+          "pose capture belongs to the current area hit and receiver body");
     step(command_press);
-    check(event(world,Event::PlacementAreaReactionStarted,source)&&!world.actors()[1].grounded,
+    check(event(world,Event::PlacementAreaReactionStarted,source)&&!world.actors()[1].grounded&&
+          world.area_retained_pose(1)==retention,
           "first flight owns the visit before the second area publishes");
     step();
     const auto* ended=event(world,Event::PlacementAreaReactionHandoff,source);
     const auto* hit=event(world,Event::Hit);
     check(ended&&ended->value==u16(BattleAreaReactionHandoff::Superseded)&&hit&&hit->object!=source&&
           event(world,Event::PlacementAreaReactionRefused,hit->object)&&!event(world,Event::PlacementAreaReactionQueued)&&
-          world.actors()[1].health==78,"later positive debit ends the old flight; currently airborne receiver cannot reseed");
+          !world.area_retained_pose(1)&&world.actors()[1].health==78,
+          "later positive debit ends both owners; currently airborne receiver cannot reseed");
     const auto before=world.actors()[1];
     step();
     check(!event(world,Event::PlacementAreaReactionStarted)&&

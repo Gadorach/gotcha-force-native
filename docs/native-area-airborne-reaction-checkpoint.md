@@ -21,8 +21,10 @@ authored, not a recovered key-20 reaction row.
   independently of the source area, which may already have retired.
   The flight advances once per successful movement visit; steering,
   jumps, dashes and fresh moves do not advance their own movement
-  while flight owns it. Body heading and aim remain separate. This
-  uses the ordinary native air pose, not a retained-local pose.
+  while flight owns it. Body heading and aim remain separate. By
+  default it uses the ordinary native air pose; the optional
+  [retained-local row](native-area-retained-pose-checkpoint.md) has
+  its own publication boundary and duration.
 - Each proposed step must keep the selected flat floor reference,
   cover the same triangle or a verified coplanar crossing, and pass
   the normal native planar bounds, body and partition checks. This

@@ -387,9 +387,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   consumes the above-floor calculation only after native movement
   checks. It queues after HP, leaves landing to the ordinary motor,
   and does not borrow the pose clock.
-- **Next:** qualify a retained-local pose owner and compare landing
-  handoffs separately. A ballistic zero crossing did not identify
-  all three original landings.
+- **Landed:** the [authored retained-local pose](native-area-retained-pose-checkpoint.md)
+  closes the hit-visit publication boundary and feeds the same
+  retained local sample to current receivers and presentation.
+  Expiry and handoff resume the advancing animation clock.
+- **Next:** compare landing and recovery handoffs separately. A
+  ballistic zero crossing did not identify all three original landings.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end

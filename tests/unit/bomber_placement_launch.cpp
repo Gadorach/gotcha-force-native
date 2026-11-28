@@ -786,6 +786,138 @@ void installed_flat_pose(const char* root,const char* art){
     std::puts("Native flat pose: scope repeat restart paid markers and live receivers PASS");
 }
 
+void installed_retained_pose(const char* root,const char* art){
+    const auto catalog=pc::scan_borg_packages(root);
+    std::array<pc::BorgBattlePackageFiles,2> pkg;
+    std::string error;
+    check(pc::load_borg_battle_package(root,catalog,"gg4e08:0107","normal",&pkg[0],&error)&&
+          pc::load_borg_battle_package(root,catalog,"gg4e08:0807","normal",&pkg[1],&error),
+          "installed normal bodies for authored retention witness");
+    const std::array visual{pkg[0].visuals(),pkg[1].visuals()};
+    struct Frame {
+        BattleMvpVec position{},low{},high{};
+        BattlePoint facing{};
+        std::array<BattleMvpAreaReceiverPoints,2> points{};
+        bool received=false,grounded=false;
+    };
+    struct Trace {std::array<Frame,41> frames{};unsigned hit=0,handoff=0;};
+    const auto run=[&](u8 ticks,bool skip_capture=false){
+        Trace out;
+        auto profile=std::make_shared<BorgGameplayProfile>(*pkg[0].definition);
+        profile->area_receivers={{BorgAreaReceiverKind::Capsule,4,{3,0,-2},{1,24,2},14,2},
+                                 {BorgAreaReceiverKind::Sphere,0,{0,80,0},{},14,2,3.f}};
+        auto& p=profile->projectiles[0];
+        p.lifetime=9;
+        p.placement_terminal_area=BorgPlacementTerminalArea{BorgPlacementAreaTrigger::Expiry,{100,1,150,0},
+            30,11,0,0,{4,0},true,BorgPlacementAreaReaction{20,45,1,2,30,ticks}};
+        Files files;
+        auto low=stage_ground_fixture::triangle(0),high=low;
+        for(auto& vertex:high.vertices){vertex[0]=-vertex[0];vertex[2]=-vertex[2];}
+        files.test_floor=stage_ground_fixture::bytes({low,high});
+        headless::Render backend;RenderEngine render(backend);
+        NativeBattleMvpView view;NativeBattleMvp world;
+        BattleMvpConfig c;
+        c.packages={profile,pkg[1].definition};c.spawn={BattlePoint{0,300},BattlePoint{0,620}};
+        if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visual,&error)||
+           !world.start(c,&view)||!view.update(world,&error))check(false,error.c_str());
+        check(world.has_area_pose_retention()==bool(ticks),"author retains only by explicit duration");
+        check(view.package_body_bounds(world,0,&out.frames[0].low,&out.frames[0].high),"tick zero hit-visit baseline");
+        struct Origins final:IBorgBattleOrigins {
+            NativeBattleMvpView& view;
+            Trace& trace;
+            explicit Origins(NativeBattleMvpView& v,Trace& t):view(v),trace(t){}
+            bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+            bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
+                return view.package_placement_launch(q,out);
+            }
+            bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
+                check(q.target()==0&&out.size()==2,"one authored self receiver");
+                auto& row=trace.frames.at(q.world().tick());
+                if(!view.package_area_receivers(q,out))return false;
+                std::copy(out.begin(),out.end(),row.points.begin());
+                std::array<BattleMvpAreaReceiverPoints,2> repeat{};
+                check(view.package_area_receivers(q,repeat)&&repeat[0].first==row.points[0].first&&
+                      repeat[0].last==row.points[0].last&&repeat[1].first==row.points[1].first,
+                      "repeated receiving queries cannot advance the retained pose");
+                row.received=true;
+                return true;
+            }
+        } origins(view,out);
+        for(unsigned n=1;n<out.frames.size();++n){
+            const std::array<BorgBattleInputs,2> input{{n==1?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:
+                                                            BorgBattleInputs{}, {}}};
+            check(world.step({},false,&view,nullptr,nullptr,nullptr,input,&origins),"run authored reaction with live views");
+            const auto& actor=world.actors()[0];
+            auto& row=out.frames[n];
+            row.position=actor.position;row.facing=actor.facing;row.grounded=actor.grounded;
+            for(const auto& e:world.package_events()){
+                if(e.kind==Event::PlacementAreaReactionQueued&&e.recipient==0)out.hit=n;
+                if(e.kind==Event::PlacementAreaReactionHandoff&&e.recipient==0)out.handoff=n;
+            }
+            check(bool(world.area_retained_pose(0))==(ticks&&out.hit&&!out.handoff&&n-out.hit<=ticks),
+                  "logical-pose lease owns its own length and ends on flight handoff");
+            if(skip_capture&&n==out.hit)continue;
+            if(skip_capture&&out.hit&&n==out.hit+1){
+                check(!actor.grounded&&actor.position!=out.frames[out.hit].position&&
+                      !row.received&&!view.update(world,&error)&&error.find("consecutive")!=std::string::npos&&
+                      !view.package_body_bounds(world,0,&row.low,&row.high),
+                      "missing the hit publication does not stop admitted movement but refuses held rendering and receiving");
+                render.shutdown();
+                return out;
+            }
+            if(!view.update(world,&error))check(false,error.c_str());
+            check(view.package_body_bounds(world,0,&row.low,&row.high),"current retained or animated render bounds");
+            BattleMvpVec twice_low{},twice_high{};
+            check(view.update(world,&error)&&view.package_body_bounds(world,0,&twice_low,&twice_high)&&
+                  twice_low==row.low&&twice_high==row.high,"same-tick publication does not consume retention");
+            if(row.received)check(near(row.points[1].first,{row.position[0],row.position[1]+83,row.position[2]}),
+                                  "separate receiver root follows the current actor independently of retention");
+        }
+        check(out.hit&&out.handoff>out.hit+5&&world.hits()==1&&world.actors()[0].health==unsigned(profile->health)-4u&&
+              world.actors()[1].health==pkg[1].definition->health,"same accepted HP and ordinary motor handoff");
+        if(ticks){
+            NativeBattleMvp foreign;
+            check(foreign.start(c,&view)&&foreign.step({},false,&view)&&!view.update(foreign,&error),
+                  "a matching body in a foreign round cannot borrow publication");
+            BattleMvpVec begin_low{},begin_high{};
+            check(world.start(c,&view)&&view.update(world,&error)&&view.package_body_bounds(world,0,&begin_low,&begin_high)&&
+                  begin_low==out.frames[0].low&&begin_high==out.frames[0].high,"restart invalidates retained state and clocks");
+        }
+        render.shutdown();
+        return out;
+    };
+    const auto baseline=run(0);
+    for(const auto ticks:{u8(4),kBorgAreaRetainedPoseMax}){
+        const auto held=run(ticks);
+        check(held.hit==baseline.hit&&held.handoff==baseline.handoff,"retained pose is not a movement clock");
+        const auto& hit=held.frames[held.hit];
+        check(hit.received,"capture-bound hit got an actual current receiving sample");
+        bool differs=false;
+        for(unsigned n=held.hit;n<held.frames.size();++n){
+            const auto& a=held.frames[n];const auto& b=baseline.frames[n];
+            check(a.position==b.position&&a.grounded==b.grounded&&a.facing==b.facing&&a.received==b.received,
+                  "retention cannot change root, grounding, heading or admission schedule");
+            if(n>held.hit&&n-held.hit<=ticks&&n<held.handoff){
+                auto carry=[&](BattleMvpVec point){
+                    for(unsigned k=0;k<3;++k)point[k]+=a.position[k]-hit.position[k];
+                    return point;
+                };
+                check(a.received&&near(a.points[0].first,carry(hit.points[0].first))&&
+                      near(a.points[0].last,carry(hit.points[0].last))&&near(a.low,carry(hit.low))&&near(a.high,carry(hit.high)),
+                      "receivers and rendered body use the retained local sample at the current root");
+                differs|=!near(a.points[0].first,b.points[0].first);
+            }else{
+                check(a.low==b.low&&a.high==b.high&&(!a.received||
+                      (a.points[0].first==b.points[0].first&&a.points[0].last==b.points[0].last)),
+                      "handoff or timer expiry resumes the current animation clock, not its opening sample");
+            }
+        }
+        check(differs,"retained sample differs from the live control");
+    }
+    (void)run(4,true);
+    std::puts("Native retained local pose: moving root, receivers/render, clock, expiry, handoff, stale view and restart PASS");
+}
+
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
                               bool opening_pose=false,bool inspect_feet=false,bool inspect_legs=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
@@ -899,5 +1031,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-ground-spring"){installed_area_receivers(argv[2],argv[3],false,false,true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-leg-pose"){installed_area_receivers(argv[2],argv[3],false,false,true,true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-flat-pose"){installed_flat_pose(argv[2],argv[3]);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-retained-pose"){installed_retained_pose(argv[2],argv[3]);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }

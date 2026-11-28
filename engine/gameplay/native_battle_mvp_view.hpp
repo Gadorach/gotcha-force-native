@@ -396,6 +396,9 @@ private:
             if(error)*error="Borg Battle Test: package/visual count";
             return false;
         }
+        retained_area_view_=std::any_of(definitions.begin(),definitions.end(),[](const auto& p){
+            return p&&borg_package_retains_area_pose(*p);
+        });
         if(body_textures==BattleBodyTextures::OwnedTwoSeat){
             if(render.shared_texture_upload_failed())return false;
             owned_body_mode_=true;
@@ -546,14 +549,15 @@ public:
     }
     bool update(const NativeBattleMvp& world,std::string* error){
         if(!retired_body_world_matches(world))return refuse_owned_view_rebind(error);
-        if(!ground_pose_view_current(world,error))return false;
+        if(!ground_pose_view_current(world,error)||!retained_area_view_current(world,error))return false;
         if(!opening_idle_view_current(world,error))return false;
         if(owned_body_mode_){
             if(world.actor_count()!=2)return refuse_owned_view_rebind(error);
             for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&world.config().packages[i]!=borgs_[i].package_profile_)
                 return refuse_owned_view_rebind(error);
         }
-        const bool new_ground_round=world.has_ground_pose()&&!world.tick()&&!world.owns_motion_scope(rendered_scope_);
+        const bool new_bound_round=(world.has_ground_pose()||world.has_area_pose_retention())&&
+            !world.tick()&&!world.owns_motion_scope(rendered_scope_);
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_||!world.ready()||world.config().provisional_walk!=provisional_walk_view_||
            world.config().provisional_jump!=provisional_jump_view_||world.config().provisional_ground_dash!=provisional_dash_view_||
@@ -564,9 +568,10 @@ public:
             // invalidation. That is not a draw or a receiving publication.
             const bool staged=world.pending_reserve()&&world.pending_reserve()->seat==i;
             auto& borg=borgs_[model_slot(world,i)];
-            if(new_ground_round&&borg.package_profile_&&borg.package_profile_->ground_pose)
+            if(new_bound_round&&(world.has_area_pose_retention()||(borg.package_profile_&&borg.package_profile_->ground_pose)))
                 borg.reset_control_test_pose();
-            if((!reserve_body_hidden(i)||staged)&&!borg.update_bound_pose(world.actors()[i],world.tick(),error,this))return false;
+            if((!reserve_body_hidden(i)||staged)&&
+               !borg.update_bound_pose(world.actors()[i],world.tick(),error,this,world.area_retained_pose(i)))return false;
         }
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         return true;
@@ -611,7 +616,7 @@ public:
            !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(target))return false;
         const auto slot=model_slot(world,target);
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[target]&&
-            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this);
+            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target));
     }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
     bool update_source(const NativeBattleMvp& world,const NativeBorgSourcePose& source,std::string* error){
@@ -620,6 +625,10 @@ public:
     }
     bool update_sources(const NativeBattleMvp& world,std::span<const SourcePoseView> poses,std::string* error){
         if(owned_body_mode_)return refuse_owned_view_rebind(error);
+        if(world.has_area_pose_retention()||retained_area_view_){
+            if(error)*error="Borg gameplay: retained-local poses do not borrow source publication";
+            return false;
+        }
         if(world.has_ground_pose()){
             if(error)*error="Borg gameplay: grounded pose does not use borrowed source publication";
             return false;
@@ -817,7 +826,8 @@ public:
         package_part_draws_={};
         package_body_draws_={};
         if(!ready_||!world.ready()||!retired_body_world_matches(world)||width<=0||height<=0||viewer>=world.actor_count())return 0;
-        if(!ground_pose_view_current(world,error)||(world.has_ground_pose()&&!pose_current(world)))return 0;
+        if(!ground_pose_view_current(world,error)||!retained_area_view_current(world,error)||
+           ((world.has_ground_pose()||world.has_area_pose_retention())&&!pose_current(world)))return 0;
         if(owned_body_mode_){
             if(world.actor_count()!=2||rendered_tick_!=world.tick()||!world.owns_motion_scope(rendered_scope_))return 0;
             for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&!render.owned_texture_handle(owned_body_textures_[i],0))return 0;
@@ -1318,7 +1328,8 @@ public:
     unsigned package_body_draws(unsigned actor)const{return actor<package_body_draws_.size()?package_body_draws_[actor]:0;}
     bool package_body_bounds(const NativeBattleMvp& world,unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{
         if(actor>=world.actor_count()||actor>=borgs_.size()||reserve_body_hidden(actor)||!retired_body_world_matches(world))return false;
-        if(!ground_pose_view_current(world,nullptr)||(world.has_ground_pose()&&!pose_current(world)))return false;
+        if(!ground_pose_view_current(world,nullptr)||!retained_area_view_current(world,nullptr)||
+           ((world.has_ground_pose()||world.has_area_pose_retention())&&!pose_current(world)))return false;
         return borgs_[model_slot(world,actor)].scene_.bounds(low,high);
     }
     std::array<unsigned,3> package_texture_tally(const NativeBattleMvp& world,unsigned actor)const{
@@ -1343,6 +1354,20 @@ public:
         return {};
     }
 private:
+    bool retained_area_view_current(const NativeBattleMvp& world,std::string* error)const{
+        if(!retained_area_view_&&!world.has_area_pose_retention())return true;
+        const auto fail=[&](){
+            if(error)*error="Borg gameplay: retained-local poses need a matching round, rig and consecutive publication";
+            return false;
+        };
+        if(!retained_area_view_||!world.has_area_pose_retention()||!world.area_pose_terrain_is(*this)||
+           !world.bound_pose_publishable()||owned_body_mode_)return fail();
+        for(unsigned i=0;i<world.actor_count();++i)
+            if(world.config().packages[i]!=borgs_[model_slot(world,i)].package_profile_)return fail();
+        if(!world.tick()||(world.owns_motion_scope(rendered_scope_)&&
+           (rendered_tick_==world.tick()-1||rendered_tick_==world.tick())))return true;
+        return fail();
+    }
     bool ground_pose_view_current(const NativeBattleMvp& world,std::string* error)const{
         const auto fail=[&](){
             if(error)*error="Borg gameplay: grounded pose needs a matching stage, rig, round and consecutive view";
@@ -1356,7 +1381,7 @@ private:
             if(((expected&&expected->ground_pose)||(bound&&bound->ground_pose))&&expected!=bound)return fail();
         }
         if(!world.has_ground_pose())return true;
-        if(owned_body_mode_||!world.ground_pose_terrain_is(*this)||!world.ground_pose_publishable())return fail();
+        if(owned_body_mode_||!world.ground_pose_terrain_is(*this)||!world.bound_pose_publishable())return fail();
         if(!world.tick()||(world.owns_motion_scope(rendered_scope_)&&
            (rendered_tick_==world.tick()-1||rendered_tick_==world.tick())))return true;
         return fail();
@@ -1673,6 +1698,7 @@ private:
         package_body_texture_receipts_={};
         source_practice_frame_.reset();rendered_scope_.reset();
         stage_manifest_.reset();
+        retained_area_view_=false;
         ink_ready_=false;
         stage_fades_.clear();
         projectile_records_={};
@@ -1707,7 +1733,7 @@ private:
         default:return "ESC CLOSE";
         }
     }
-    bool ready_=false,source_general_=false,source_interactive_=false,source_vertical_jump_=false;u32 floor_hash_=0,rendered_tick_=0;std::weak_ptr<const NativeBorgMotionScope> rendered_scope_;
+    bool ready_=false,source_general_=false,source_interactive_=false,source_vertical_jump_=false,retained_area_view_=false;u32 floor_hash_=0,rendered_tick_=0;std::weak_ptr<const NativeBorgMotionScope> rendered_scope_;
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,
          provisional_glide_view_=false,provisional_cruise_view_=false;
     struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail;
