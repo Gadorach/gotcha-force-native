@@ -1,12 +1,15 @@
 #include <cstdio>
 #include <cstdlib>
+#include <charconv>
+#include <iomanip>
+#include <iostream>
 #include "engine/gameplay/battle_actor_grounded_world.hpp"
+#include "tests/unit/battle_ground_pose_operands.hpp"
 #include "tests/unit/stage_ground_fixture.hpp"
 namespace {
+using namespace battle_ground_pose_operands;
 unsigned checks=0;void check(bool ok,const char* why){++checks;if(!ok){std::fprintf(stderr,"grounded world: %s\n",why);std::abort();}}
 bool near(float a,float b){return std::abs(a-b)<1e-4f;}
-gf::BattleGroundWorldProfile world_profile(){return {{0,0x3f800000,0x38c90fdb,0x41a00000,0x3f4ccccd,0x40000000,0x3e000000,0x40400000,0x3e800000,0x3f7fbe77,0x3f800000,0xbf800000},true};}
-gf::BattleGroundIkProfile ik_profile(){return {0x2edbe6fe,{0,0,1,2,0,3,4,5,0},{120,121,122},{0x80045fc8,0x80046090,0x80046158,0x80046220,0x800462e4,0x800463ac},true};}
 gf::CharacterPoseRig rig(){
     using namespace gf;CharacterPoseRig r;r.loaded=r.binding.loaded=true;r.lane_mask=1;r.cuts={0,8,8,8,8};r.binding.root_offset=32;r.binding.preorder_slots={0,1,2,3,4,5,6,7};r.order=r.mirror=r.binding.preorder_slots;r.binding.bones.resize(8);
     for(unsigned i=0;i<8;++i)r.binding.bones[i].joint_offset=32+64*i;
@@ -17,8 +20,61 @@ gf::StartupActorSetupProfile setup(){using namespace gf;StartupActorSetupProfile
 gf::ChallengeStageInputs stage(const std::vector<gf::StihTriangle>& triangles){
     using namespace gf;auto floor=stage_ground_fixture::bytes(triangles),empty=stage_ground_fixture::bytes({});std::vector<u8> model(32);store_be32(model.data(),32);ChallengeStageInputRow row;row.model_bytes=32;row.ground=stage_ground_fixture::parameters();ChallengeStageInputs s;std::string error;const std::array<ByteView,4> slots{{{model.data(),model.size()},{floor.data(),floor.size()},{empty.data(),empty.size()},{empty.data(),empty.size()}}};if(!s.load_declared(row,slots,&error))std::abort();return s;
 }
+void remote_leg_pose(){
+    using namespace gf;
+    const auto word=[](){
+        std::string token;
+        check(bool(std::cin>>std::setw(9)>>token)&&token.size()==8,"bounded matrix word");
+        u32 bits=0;
+        const auto r=std::from_chars(token.data(),token.data()+token.size(),bits,16);
+        check(r.ec==std::errc{}&&r.ptr==token.data()+token.size(),"hex matrix word");
+        return bits_to_f32(bits);
+    };
+    const auto point=[&](){return std::array{word(),word(),word()};};
+    const auto matrix=[&](){
+        Mat4 matrix;
+        for(unsigned i=0;i<12;++i)matrix.m[i]=word();
+        return matrix;
+    };
+    const auto axis=[](){
+        int v=0;
+        check(bool(std::cin>>v)&&v>=-3&&v<=3&&v,"bounded signed leg axis");
+        return s8(v);
+    };
+    const auto p=world_profile();
+    const auto ik=ik_profile();
+    for(auto visit:{1u,6u})for(auto hip:{14u,17u}){
+        BattleTwoBoneInput in;
+        in.declared=true;in.primary_axis=axis();in.hint_axis=axis();in.bend_axis=axis();
+        const auto foot_primary=axis(),foot_hint=axis();
+        in.target=point();const auto normal=point();
+        in.root_local=point();in.knee_local=point();const auto foot_local=point();
+        in.parent=matrix();in.hip=matrix();in.knee=matrix();in.foot=matrix();
+        BattleTwoBoneOutput chain;
+        std::string error;
+        if(!battle_ground_two_bone(p,ik,in,&chain,&error))check(false,error.c_str());
+        Mat4 foot;
+        check(battle_ground_ik_detail::align_foot(ik,in.foot,battle_ground_ik_detail::point(chain.knee,foot_local),
+                                                 normal,foot_primary,foot_hint,&foot),"terminal foot normal and current knee");
+        const auto emit=[](f32 value){std::printf(" %08X",std::bit_cast<u32>(value));};
+        std::printf("native-leg-chain: %u %u",visit,hip);
+        for(auto v:{chain.first_length,chain.second_length,chain.target_distance,chain.rotation_distance,
+                    chain.cosines[0],chain.cosines[1],chain.sines[0],chain.sines[1]})emit(v);
+        std::putchar('\n');
+        unsigned slot=hip;
+        for(const auto& m:{chain.hip,chain.knee,foot}){
+            std::printf("native-leg-matrix: %u %u",visit,slot++);
+            for(unsigned i=0;i<12;++i)emit(m.m[i]);
+            std::putchar('\n');
+        }
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"leg pose probe has no trailing input");
 }
-int main(){
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--remote-leg-pose"){remote_leg_pose();return 0;}
+    check(argc==1,"expected no arguments or the declared leg pose probe");
     using namespace gf;const auto p=world_profile();const auto ik=ik_profile();std::string error;
     BattleTwoBoneInput in;in.declared=true;in.knee.at(1,3)=-3;in.foot.at(1,3)=-7;in.knee_local={0,-3,0};in.target={0,-5,0};in.primary_axis=-2;in.hint_axis=3;in.bend_axis=1;BattleTwoBoneOutput chain;
     check(battle_ground_two_bone(p,ik,in,&chain,&error)&&chain.evaluated&&near(chain.first_length,3)&&near(chain.second_length,4)&&near(chain.cosines[0],.6f)&&near(chain.cosines[1],0),"source length/cosine model for3-4-5 chain");

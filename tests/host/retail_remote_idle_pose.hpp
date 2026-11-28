@@ -2,6 +2,7 @@
 #pragma once
 #include "retail_remote_launch_basis.hpp"
 #include "retail_remote_ground_spring.hpp"
+#include "retail_remote_leg_pose.hpp"
 
 namespace retail_remote_idle_pose {
 using namespace retail_remote_launch_basis;
@@ -59,7 +60,7 @@ struct PaidPose {
     }
 };
 inline void paid(const Module& mod,PaidPose& inlet,Memory& initializer,CPUState launch_seed,
-                 u32 cell,unsigned visit,unsigned slot,u32 scene,bool inspect_spring=false){
+                 u32 cell,unsigned visit,unsigned slot,u32 scene,bool inspect_spring=false,bool inspect_legs=false){
     const auto owner=inlet.owner,p=owner+0x8D4+0x30*slot;
     if(inlet.ram.empty())fail("Remote paid launch lost its preceding actor pose publisher");
     const auto stamp=[&](Memory& ram,const char* tag){
@@ -104,6 +105,7 @@ inline void paid(const Module& mod,PaidPose& inlet,Memory& initializer,CPUState 
     call(fork,look);
     stamp(fork,"final");
     if(inspect_spring)retail_remote_ground_spring::matrices(fork,owner,visit,1);
+    if(inspect_legs)retail_remote_leg_pose::observe_legs(mod,no_ground_y,fork,inlet.seed,owner,visit);
     auto full=inlet.ram;call(full,publisher);
     if(inspect_spring)for(unsigned bone=0;bone<20;++bone)
         if(const auto address=owner+0x8D4+0x30*bone;

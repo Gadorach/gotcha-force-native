@@ -359,10 +359,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   the warmed installed height on supplied flat-floor operands. The
   exact original Y-only fork rules out a translation-only match for
   Remote's two leg capsules.
-- **Next:** qualify leg composition and velocity ownership separately
-  from floor contact. Compare current receiver poses and terminal
-  overlap before binding keys 19/20; don't treat the warmed diagnostic
-  as an original startup rule.
+- **Landed:** the [Remote leg-pose check](remote-leg-pose-checkpoint.md)
+  joins both leg chains and foot constraints to exact paid matrices.
+  The warmed installed probe reproduces the two knee capsule projections
+  within 0.00005 units on supplied flat-floor operands.
+- **Next:** qualify velocity ownership and portable leg-pose declarations
+  separately from floor contact. Compare current receiver publication and
+  terminal overlap before binding keys 19/20; don't treat the warmed
+  diagnostic as an original startup rule.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -3,8 +3,9 @@
 #include <fstream>
 #include <iostream>
 #include "engine/core/headless_backends.hpp"
-#include "engine/gameplay/battle_ground_spring.hpp"
+#include "engine/gameplay/battle_actor_grounded_world.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
+#include "tests/unit/battle_ground_pose_operands.hpp"
 
 namespace {
 using namespace gf;
@@ -442,7 +443,39 @@ struct InstalledLaunchBasis {
               "evaluate the exact selected launch query operands");
         return out;
     }
-    void ground_probe(const BattleMvpActor& actor,const BorgBattleProjectileDefinition& projectile)const{
+    void legs_probe(unsigned visit,const CharacterLocalPose& local,const CharacterWorldPose& first,
+                    const CharacterWorldPose& second,f32 clearance)const{
+        const auto p=battle_ground_pose_operands::world_profile();
+        const auto ik=battle_ground_pose_operands::ik_profile();
+        const auto& bones=scene.rig().binding.bones;
+        for(auto hip:{14u,17u}){
+            check(bones[hip].parent==13&&bones[hip].child==hip+1&&bones[hip+1].child==hip+2,
+                  "exact installed leg topology");
+            BattleTwoBoneInput in;
+            in.declared=true;in.parent=second.matrices[13];in.hip=first.matrices[hip];
+            in.knee=first.matrices[hip+1];in.foot=first.matrices[hip+2];
+            const auto translate=[&](unsigned bone){
+                const auto* v=local.bones[bone].translation;
+                return BattleMvpVec{v[0],v[1],v[2]};
+            };
+            in.root_local=translate(hip);in.knee_local=translate(hip+1);
+            in.target={in.foot.at(0,3),clearance,in.foot.at(2,3)};
+            in.primary_axis=-2;in.hint_axis=3;in.bend_axis=1;
+            BattleTwoBoneOutput chain;
+            std::string error;
+            if(!battle_ground_two_bone(p,ik,in,&chain,&error))check(false,error.c_str());
+            Mat4 foot;
+            check(battle_ground_ik_detail::align_foot(ik,in.foot,battle_ground_ik_detail::point(chain.knee,translate(hip+2)),
+                                                     {0,1,0},2,3,&foot),"installed constrained foot on supplied flat normal");
+            unsigned bone=hip;
+            for(const auto& m:{chain.hip,chain.knee,foot}){
+                std::printf("installed-leg-matrix: %u %u",visit,bone++);
+                for(unsigned j=0;j<12;++j)std::printf(" %08X",std::bit_cast<u32>(m.m[j]));
+                std::putchar('\n');
+            }
+        }
+    }
+    void ground_probe(const BattleMvpActor& actor,const BorgBattleProjectileDefinition& projectile,bool inspect_legs)const{
         // Diagnostic only: the installed package has no pose spring. Supply
         // the measured static floor/operands, not any original prior velocity.
         constexpr unsigned period=116;
@@ -483,6 +516,7 @@ struct InstalledLaunchBasis {
                 for(auto v:{step.lift,step.velocity,first.matrices[1].at(1,3),adjusted.matrices[1].at(1,3)})emit(v);
                 std::putchar('\n');
                 if(n==2||n==7){
+                    if(warm&&inspect_legs)legs_probe(unsigned(n-1),local,first,adjusted,clearance);
                     const auto& spec=n==2?*projectile.placement_launch:*projectile.placement_launch_even;
                     BattleMvpPlacementLaunch launch;
                     check(native_borg_placement_launch_from_pose(scene.rig(),adjusted,spec,&launch),
@@ -578,7 +612,7 @@ void opening_pose_controls(NativeBattleMvp& world,NativeBattleMvpView& view,cons
 }
 
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
-                              bool opening_pose=false,bool inspect_feet=false){
+                              bool opening_pose=false,bool inspect_feet=false,bool inspect_legs=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
     constexpr std::array<unsigned,3> models{0x000A,0x0107,0x0807};
     const auto catalog=pc::scan_borg_packages(root);
@@ -643,7 +677,7 @@ void installed_area_receivers(const char* root,const char* art,bool inspect_basi
     if(inspect_feet){
         InstalledLaunchBasis feet;
         feet.load(packages[1],false);
-        feet.ground_probe(world.actors()[1],remote.projectiles[0]);
+        feet.ground_probe(world.actors()[1],remote.projectiles[0],inspect_legs);
     }
     PoseProvider provider(view);
     constexpr auto b=BorgBattleInputs::b;
@@ -688,5 +722,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-idle-wrap"){installed_area_receivers(argv[2],argv[3],true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-opening-pose"){installed_area_receivers(argv[2],argv[3],false,false,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-ground-spring"){installed_area_receivers(argv[2],argv[3],false,false,true,true);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-leg-pose"){installed_area_receivers(argv[2],argv[3],false,false,true,true,true);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }

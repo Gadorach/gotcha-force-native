@@ -57,6 +57,8 @@ receiver capsules **4** and **5** select bones **15** and **18**.
 Using those exact descriptors with the spring-only matrices leaves
 endpoint errors up to approximately **0.0992** units in this layout.
 These are endpoint projections, not newly observed pair hits.
+The later [leg-pose checkpoint](remote-leg-pose-checkpoint.md) qualifies
+the two-bone and foot-basis computation on the same paid poses.
 
 No package defaults, installed assets, runtime release behavior, or
 retail keys **19/20** changed. Qualify current leg composition and

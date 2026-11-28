@@ -18,6 +18,13 @@ using Vec=std::array<f32,3>;
 inline Vec position(const Mat4& m){return {m.at(0,3),m.at(1,3),m.at(2,3)};}
 inline Vec point(const Mat4& m,const Vec& v){Vec p;mat4_transform_point(m,v.data(),p.data());return p;}
 inline void position(Mat4* m,const Vec& p){for(unsigned k=0;k<3;++k)m->at(k,3)=p[k];}
+// The old foot supplies its basis; its origin is obtained with the
+// solved knee. Surface selection happens independently at that origin.
+inline bool align_foot(const BattleGroundIkProfile& ik,Mat4 old,const Vec& origin,const Vec& normal,
+                       s8 primary,s8 hint,Mat4* out,SourceBasisTrace* trace=nullptr){
+    position(&old,origin);
+    return source_basis_align(old,normal,primary,hint,ik.axis_pairs,bits_to_f32(ik.cross_threshold_bits),out,trace);
+}
 inline bool rotation(u8 axis,f32 sine,f32 cosine,Mat4* out){
     if(!std::isfinite(sine)||!std::isfinite(cosine))return false;
     Mat4 m;switch(axis){case 120:m.at(1,1)=m.at(2,2)=cosine;m.at(1,2)=-sine;m.at(2,1)=sine;break;case 121:m.at(0,0)=m.at(2,2)=cosine;m.at(0,2)=sine;m.at(2,0)=-sine;break;case 122:m.at(0,0)=m.at(1,1)=cosine;m.at(0,1)=-sine;m.at(1,0)=sine;break;default:return false;}*out=m;return true;
@@ -87,8 +94,8 @@ inline bool battle_actor_grounded_world(const BattleGroundWorldProfile& p,const 
             }
             record=0;for(;record<next.contacts.constraints.size();++record)if(next.contacts.constraints[record].bone==current)break;
             if(record<next.contacts.constraints.size()){
-                auto m=next.world.matrices[current];const Vec origin=point(next.world.matrices[parent],{local.bones[current].translation[0],local.bones[current].translation[1],local.bones[current].translation[2]});position(&m,origin);StartupActorInitialSetup dimensions;if(!startup_actor_dimensions(setup,ground.scalar_b4,&dimensions))return fail("constraint dimensions");
-                BattleGroundedConstraintTrace trace;trace.bone=current;if(!stage_ground_surface_normal({stage.grid(0),stage.grid(1),stage.grid(2)},stage.parameters(),ground.ground,origin,dimensions.field670,&trace.surface,error))return false;const auto& desc=next.contacts.constraints[record];if(!source_basis_align(m,trace.surface.normal,std::bit_cast<s8>(desc.axis4),std::bit_cast<s8>(desc.axis5),ik.axis_pairs,bits_to_f32(ik.cross_threshold_bits),&m,&trace.alignment))return fail("constraint source basis domain");next.world.matrices[current]=m;next.constraints.push_back(trace);next.steps.push_back({BattleGroundedWorldOperation::Constraint,current,parent,u8(record)});
+                auto& m=next.world.matrices[current];const Vec origin=point(next.world.matrices[parent],{local.bones[current].translation[0],local.bones[current].translation[1],local.bones[current].translation[2]});StartupActorInitialSetup dimensions;if(!startup_actor_dimensions(setup,ground.scalar_b4,&dimensions))return fail("constraint dimensions");
+                BattleGroundedConstraintTrace trace;trace.bone=current;if(!stage_ground_surface_normal({stage.grid(0),stage.grid(1),stage.grid(2)},stage.parameters(),ground.ground,origin,dimensions.field670,&trace.surface,error))return false;const auto& desc=next.contacts.constraints[record];if(!align_foot(ik,m,origin,trace.surface.normal,std::bit_cast<s8>(desc.axis4),std::bit_cast<s8>(desc.axis5),&m,&trace.alignment))return fail("constraint source basis domain");next.constraints.push_back(trace);next.steps.push_back({BattleGroundedWorldOperation::Constraint,current,parent,u8(record)});
             }else{
                 auto base=next.world.matrices[parent];if(current==1)base=mat4_multiply(base,character_pose_detail::angles(modifiers.bone1_look_angles,true));Mat4 local_matrix_value;const Vec* adjustment=current==1?&next.contacts.adjust1d54:nullptr;if(!local_matrix(local,modifiers,current,adjustment,&local_matrix_value))return fail("ordinary local matrix domain");const auto m=mat4_multiply(base,local_matrix_value);if(!character_pose_detail::matrix(m))return fail("ordinary second world domain");next.world.matrices[current]=m;next.steps.push_back({BattleGroundedWorldOperation::Ordinary,current,parent,255});
             }
