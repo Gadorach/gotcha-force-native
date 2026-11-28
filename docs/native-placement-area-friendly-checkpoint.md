@@ -30,9 +30,10 @@ requires an owner who is still participating.
 This is an authored policy motivated by the
 [loaded Remote recipient receipt](remote-area-policy-checkpoint.md).
 The declared base values are **not** a retail damage multiplier.
-No extracted package uses the row; keys **19/20** and the
-[later second-area body gate](remote-area-cascade-checkpoint.md)
-remain unbound.
+No extracted package uses the row; keys **19/20** remain unbound.
+The [second-area narrow replay](remote-area-narrow-checkpoint.md)
+qualifies capsule misses in one loaded layout, not a native receiver
+binding.
 
 The headless desktop smoke records a single self hit on the first
 published visit and no other change in Time's trace. Unit tests cover

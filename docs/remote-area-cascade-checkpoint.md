@@ -52,7 +52,9 @@ published shape has radius 387.5. The original relationship and broad
 geometry helpers both pass four Sasuke receiving descriptors and four
 Remote descriptors; no Tau descriptor passes both. This does
 not qualify a narrow contact or settle which later gate caused the
-no-hit result.
+no-hit result on its own. The [follow-up narrow replay](remote-area-narrow-checkpoint.md)
+shows those candidates reach the capsule kernel and miss on all
+published visits in both arms.
 
 Time's [prior zero-HP cascade](api-map/gg4e08-scene-bomb-cascade.json)
 has the same relative paid-parent return schedule, but does record

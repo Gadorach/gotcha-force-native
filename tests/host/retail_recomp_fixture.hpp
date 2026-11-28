@@ -23,6 +23,8 @@ struct CallObservation {
     u32 third_arguments[8]{};
     u32 samples[8]{};
     u32 (*sample)(const CPUState&)=nullptr;
+    void (*visit)(const CPUState&,void*)=nullptr;
+    void* context=nullptr;
 };
 
 inline u32 be32(const u8* p){return u32(p[0])<<24|u32(p[1])<<16|u32(p[2])<<8|p[3];}
@@ -65,6 +67,7 @@ class Module {
     static bool cut(CPUState* cpu,u32 address){
         auto& mark=*static_cast<Boundary*>(cpu->external_user_data);
         if(auto* obs=mark.observe;obs&&address==obs->entry){
+            if(obs->visit)obs->visit(*cpu,obs->context);
             if(!obs->count){
                 obs->caller=cpu->lr-4;
                 for(unsigned i=0;i<6;++i)obs->arguments[i]=cpu->gpr[3+i];

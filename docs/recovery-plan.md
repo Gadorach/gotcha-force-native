@@ -311,10 +311,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   opts self and ally body contact into independent bases and
   ledgers, preserving the opponent query and victim-owned KO Force.
   Neither placement HP nor extracted packages changed.
-- **Next:** locate the original key-20 second area's narrow or later
-  body-contact rejection. Keep that decision separate from the
-  now-independent native clocks, recipient scope and sibling HP;
-  leave keys 19/20 unbound until the source gate is qualified.
+- **Landed:** the [loaded Remote narrow replay](remote-area-narrow-checkpoint.md)
+  explains the second area's no-hit window with original capsule misses.
+  Moving only the published centre in a discarded fork admits a hit from
+  the same token, with the earlier body hit still in history.
+- **Next:** qualify shared current-pose sphere/capsule body receivers for
+  portable area contact. Keep the broad bound separate from the narrow
+  shape; prove both a broad-pass/narrow-miss and accepted contact.
+  Leave keys 19/20 unbound while native areas still use the authored
+  proxy and exact receiver publication/placement geometry is unmatched.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
