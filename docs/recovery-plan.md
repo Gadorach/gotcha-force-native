@@ -256,10 +256,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins SDK point slots 4/8 and direction slot 1 to the exact loaded
   record-zero joints and validated native package bone identities.
   Tagged source controls prove the mapping without assuming pose parity.
-- **Next:** qualify a portable launch query that keeps the point and
-  direction samples separate, then test a scoped placement release
-  without borrowing an authored close-B or terminal area. Keep
-  source cooldown, Remote commands, and pose parity explicit.
+- **Landed:** the [split launch query](placement-launch-pose-checkpoint.md)
+  samples point and direction from one authorized native release pose.
+  It refuses stale or foreign views without a proxy fallback and
+  exercises three authored releases on the exact installed rigs.
+- **Next:** qualify one opt-in normal Time Bomber B in an extracted
+  package, without borrowing the authored close-B pose or binding a
+  terminal area. Keep source cooldown, Remote commands, and pose parity
+  explicit.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

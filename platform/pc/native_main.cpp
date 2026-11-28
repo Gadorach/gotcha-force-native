@@ -2027,7 +2027,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "extra-emit","extra-emit-refused","walk-pulse-created","walk-pulse-refused","field-shot-pulled",
         "field-actor-pulled","field-actor-pull-refused","fence-recoil","fence-recoil-refused","entry-stock-refused","field-replaced",
         "launch-sound","release-sound","impact-sound","action-sound","contact-sound","projectile-shape-refused","projectile-contact-closed",
-        "placement-published","placement-hit","placement-closed"};
+        "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2036,6 +2036,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     BattleMvpVec* out)const override{
             return view.package_socket(owner,actor,tick,move,frame,spec,
                 owner<source_local.size()?source_local[owner]:nullptr,out);
+        }
+        bool placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const override{
+            return view.package_placement_launch(query,out);
         }
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};

@@ -82,6 +82,31 @@ struct NativeBorgSourcePose {
 // Diagnostic copy from an accepted normal G-Red movement frame. It is not
 // the source combat actor's world, a muzzle receipt, or permission to fire.
 struct NativeGRedPracticeWorldMatrices {u32 tick=0;Mat4 key0,key7;};
+inline bool native_borg_placement_launch_from_pose(const CharacterPoseRig& rig,const CharacterWorldPose& world,
+                                                   const BorgBattlePlacementLaunch& spec,BattleMvpPlacementLaunch* out){
+    if(!out||!rig.loaded||!rig.binding.loaded||!borg_placement_launch_valid(spec)||world.matrices.size()!=rig.binding.bones.size()||
+       world.joint_offsets.size()!=world.matrices.size())return false;
+    const auto matches=[&](unsigned bone){
+        return rig.binding.has_identity(bone)&&world.joint_offsets[bone]==rig.binding.bones[bone].joint_offset&&
+            character_pose_detail::matrix(world.matrices[bone]);
+    };
+    if(!matches(spec.point_bone)||!matches(spec.direction_bone))return false;
+    BattleMvpPlacementLaunch next;
+    mat4_transform_point(world.matrices[spec.point_bone],spec.local_point.data(),next.point.data());
+    // Apply signed local Y to +Z, then transform as a vector. The direction
+    // bone's translation must never contribute to velocity.
+    const auto yaw=mat4_rotation_y(f32(spec.yaw)*bits_to_f32(0x38c90fdbu));
+    const BattleMvpVec local{yaw.at(0,2),yaw.at(1,2),yaw.at(2,2)};
+    mat4_transform_direction(world.matrices[spec.direction_bone],local.data(),next.direction.data());
+    const auto length=std::hypot(next.direction[0],next.direction[1],next.direction[2]);
+    if(!std::isfinite(length)||length<=1e-6f||
+       !std::all_of(next.point.begin(),next.point.end(),[](f32 v){return std::isfinite(v)&&std::abs(v)<=1e5f;}))
+        return false;
+    for(auto& axis:next.direction)axis/=length;
+    *out=next;
+    return true;
+}
+
 //Presentation for a native MVP gameplay actor, using the shared bone sampler,
 //pose evaluation, skinning and renderer. No source constructor/callback receipt.
 class NativeBattleMvpBorg {
@@ -264,9 +289,13 @@ public:
                 parts.push_back(std::move(clip));
             }
         }
-        for(const auto& shot:profile->projectiles)
+        for(const auto& shot:profile->projectiles){
             if(shot.socket&&shot.socket->bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: unbound origin bone for "+shot.id);
+            if(const auto& p=shot.placement_launch;p&&(!scene_.rig().binding.has_identity(p->point_bone)||
+                                                       !scene_.rig().binding.has_identity(p->direction_bone)))
+                return fail("Borg gameplay: unbound placement point or direction bone for "+shot.id);
+        }
         for(const auto& fx:profile->movement_fx)
             if(fx.bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: unbound movement effect bone for "+fx.id);
@@ -527,17 +556,9 @@ public:
     }
     bool package_socket(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,const BorgBattleSocket& spec,
                         const CharacterLocalPose* accepted_movement,BattleMvpVec* out)const{
-        if(!out||!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
-           spec.bone>=scene_.rig().binding.bones.size()||
-           bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
-        auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
-        candidate.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
-        CharacterLocalPose local;CharacterWorldPose world;
-        if(accepted_movement){
-            local=*accepted_movement;
-            if(!compose_package_world(candidate,local,&world,nullptr))return false;
-        }else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr)||
-                !compose_package_world(candidate,local,&world,nullptr))return false;
+        CharacterWorldPose world;
+        if(!out||spec.bone>=scene_.rig().binding.bones.size()||
+           !sample_release_world(actor,tick,move,frame,accepted_movement,&world))return false;
         mat4_transform_point(world.matrices[spec.bone],spec.local.data(),out->data());return true;
     }
     bool bounds(BattleMvpVec* low,BattleMvpVec* high)const{
@@ -549,6 +570,23 @@ public:
     bool package_pose_held()const{return presentation_ready_&&package_pose_held_;}
 private:
     friend class NativeBattleMvpView;
+    bool sample_release_world(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
+                              const CharacterLocalPose* accepted_movement,CharacterWorldPose* out)const{
+        if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
+           bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
+        auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
+        candidate.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
+        CharacterLocalPose local;
+        if(accepted_movement)local=*accepted_movement;
+        else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr))return false;
+        return compose_package_world(candidate,local,out,nullptr);
+    }
+    bool package_placement_launch(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
+                                  const BorgBattlePlacementLaunch& spec,BattleMvpPlacementLaunch* out)const{
+        CharacterWorldPose world;
+        return out&&sample_release_world(actor,tick,move,frame,nullptr,&world)&&
+            native_borg_placement_launch_from_pose(scene_.rig(),world,spec,out);
+    }
     bool load_package_clip(BorgBattleClip choice,HsdBoneMotionClip* out,std::string* error,
                            HsdBoneMotionLoadMode mode=HsdBoneMotionLoadMode::Strict)const{
         CharacterMotionSelection selected;

@@ -1796,6 +1796,13 @@ plain direct shot opts in to target opposing placements using
 `placement-hit=projectile`. This does not enable general object contact
 or change the defaults above.
 
+`placement-launch=projectile|point-bone|x|y|z|direction-bone|signed-yaw`
+optionally requires a [current split release pose](placement-launch-pose-checkpoint.md).
+The point uses its bone's transform; direction uses the other bone's
+basis after a signed local Y turn, without translation. This cannot be
+combined with an `origin` socket, `launch-heading`, or an extra rise
+operand. A refused sample does not fall back to a proxy launch.
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

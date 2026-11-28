@@ -145,11 +145,37 @@ struct BattleMvpActor {
     u16 package_boost_age=0;
     bool package_boosting=false;
 };
+class NativeBattleMvp;
+struct BattleMvpPlacementLaunch {
+    BattleMvpVec point{},direction{}; // direction is a unit vector, never a second point
+};
+// Borrowed only for the paid marker callback. It is not a pose seed or
+// an authority that a provider can retain for a later marker.
+class BattleMvpPlacementQuery {
+    friend class NativeBattleMvp;
+    BattleMvpPlacementQuery(const NativeBattleMvp& world,unsigned owner,u8 move,u16 frame,
+                            const BorgBattlePlacementLaunch& spec):world_(world),owner_(owner),
+                            move_(move),frame_(frame),spec_(spec){}
+    const NativeBattleMvp& world_;
+    unsigned owner_;
+    u8 move_;
+    u16 frame_;
+    const BorgBattlePlacementLaunch& spec_;
+public:
+    BattleMvpPlacementQuery(const BattleMvpPlacementQuery&)=delete;
+    BattleMvpPlacementQuery& operator=(const BattleMvpPlacementQuery&)=delete;
+    const NativeBattleMvp& world()const{return world_;}
+    unsigned owner()const{return owner_;}
+    u8 move()const{return move_;}
+    u16 frame()const{return frame_;}
+    const BorgBattlePlacementLaunch& spec()const{return spec_;}
+};
 class IBorgBattleOrigins {
 public:
     virtual ~IBorgBattleOrigins()=default;
     virtual bool socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
+    virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
 };
 struct BattleMvpAnchor {BattleMvpVec position{};u32 id=0,born=0;u8 return_stock=255;};
 struct BattleMvpAnchorPath {std::array<BattleMvpAnchor,kBorgBattleAnchors> points{};u8 count=0;};
@@ -719,7 +745,7 @@ private:
                           const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
                           const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
                           BattleMvpLocalRosterInput local_input){
-        if(!ready_||tick_==std::numeric_limits<u32>::max())return false;
+        if(!ready_||active_placement_query_||tick_==std::numeric_limits<u32>::max())return false;
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
         if(pads.size()<actor_count()||pads.size()>kBattleMvpMaxActors||package_input.size()<actor_count())return false;
@@ -2309,6 +2335,12 @@ public:
         paused_=paused;return true;
     }
     const auto& actors()const{return actors_;}const auto& projectiles()const{return projectiles_;}const auto& impacts()const{return impacts_;}
+    bool placement_query_current(const BattleMvpPlacementQuery& query)const{
+        const auto owner=query.owner();
+        return &query.world()==this&&active_placement_query_==&query&&!paused_&&result_==BattleMvpResult::Fighting&&
+            actor_participating(owner)&&actors_[owner].grounded&&
+            package_actions_[owner].move==query.move()&&package_actions_[owner].frame==query.frame();
+    }
     // One object/shape identity serves both the outgoing and receiving queries.
     std::optional<BattleMvpPlacementShape> placement_shape(u32 object)const{
         if(!ready_||!object)return {};
@@ -3405,7 +3437,26 @@ private:
             actor.position[1]+config_.actor_height*.6f,actor.position[2]+aim.z*(config_.actor_radius+12)};
         f32 additional_rise=0;
         const auto frame=package_actions_[owner].frame;
-        if(definition.socket){
+        std::optional<BattleMvpVec> placement_velocity;
+        if(const auto& spec=definition.placement_launch;spec){
+            BattleMvpPlacementLaunch sample;
+            bool accepted=false;
+            if(origins&&actor.grounded){
+                const BattleMvpPlacementQuery query(*this,owner,move,frame,*spec);
+                struct Clear {const BattleMvpPlacementQuery*& active;~Clear(){active=nullptr;}} clear{active_placement_query_};
+                active_placement_query_=&query;
+                accepted=origins->placement_launch(query,&sample)&&placement_query_current(query);
+            }
+            const auto& d=sample.direction;
+            const auto length=std::hypot(d[0],d[1],d[2]);
+            if(!accepted||!std::isfinite(length)||std::abs(length-1.f)>.001f||
+               !std::all_of(sample.point.begin(),sample.point.end(),[](f32 v){return std::isfinite(v)&&std::abs(v)<=1e5f;})){
+                record_package(BorgBattleEventKind::PlacementPoseRefused,owner,move,frame,0,0);
+                return 0;
+            }
+            muzzle=sample.point;
+            placement_velocity=BattleMvpVec{d[0]*definition.speed,d[1]*definition.speed,d[2]*definition.speed};
+        }else if(definition.socket){
             const auto& spec=*definition.socket;
             if(!origins||!origins->socket(owner,actor,tick_,move,frame,spec,&muzzle)||
                !std::all_of(muzzle.begin(),muzzle.end(),[](f32 x){return std::isfinite(x)&&std::abs(x)<=1e5f;})){
@@ -3439,7 +3490,13 @@ private:
             aim={aim.x*c-aim.z*s,aim.z*c+aim.x*s};
         }
         const u32 first=allocate_package_volley(owner,move,definition,muzzle,aim,return_stock,0,path,additional_rise,
-                                                /*radial=*/false,/*direct_release=*/true);
+                                                /*radial=*/false,/*direct_release=*/true,
+                                                placement_velocity?&*placement_velocity:nullptr);
+        if(first&&definition.placement_launch){
+            const auto& spec=*definition.placement_launch;
+            record_package(BorgBattleEventKind::PlacementPoseLaunch,owner,move,frame,first,
+                           u16((unsigned(spec.point_bone)<<8)|spec.direction_bone));
+        }
         if(first&&!definition.launch_sound.empty()){
             const auto& definitions=config_.packages[owner]->projectiles;
             record_package(BorgBattleEventKind::LaunchSound,owner,move,frame,first,u16(&definition-definitions.data()));
@@ -3472,8 +3529,8 @@ private:
     }
     u32 allocate_package_volley(unsigned owner,u8 move,const BorgBattleProjectileDefinition& definition,
                                 const BattleMvpVec& muzzle,BattlePoint aim,u8 return_stock,u32 emitter=0,
-                                 const BattleMvpAnchorPath* rewind_path=nullptr,f32 additional_rise=0,
-                                 bool radial=false,bool direct_release=false){
+                                const BattleMvpAnchorPath* rewind_path=nullptr,f32 additional_rise=0,
+                                bool radial=false,bool direct_release=false,const BattleMvpVec* velocity=nullptr){
         unsigned free=0;for(const auto& shot:projectiles_)free+=shot.slot_free();
         if(!definition.count||free<definition.count||next_id_>std::numeric_limits<u32>::max()-definition.count)return 0;
         const u8 target=direct_release?package_aim_target(owner):actor_target(owner);
@@ -3490,7 +3547,8 @@ private:
             shot={true,++next_id_,u8(owner),definition.visual==BorgAttackVisual::Beam?BattleMvpWeapon::EnergyBeam:
                   definition.visual==BorgAttackVisual::Shuriken?BattleMvpWeapon::Shuriken:
                   definition.visual==BorgAttackVisual::Orb?BattleMvpWeapon::Orb:BattleMvpWeapon::Bullet,
-                  muzzle,muzzle,{definition.speed*(aim.x*c-aim.z*s),definition.rise+additional_rise,definition.speed*(aim.z*c+aim.x*s)},definition.lifetime,false,
+                   muzzle,muzzle,velocity?*velocity:BattleMvpVec{definition.speed*(aim.x*c-aim.z*s),
+                       definition.rise+additional_rise,definition.speed*(aim.z*c+aim.x*s)},definition.lifetime,false,
                     damage,definition.gravity,definition.radius,move,definition.floor,
                    definition.walk_percent,definition.walk_ticks,definition.pull_units,true,definition.ignore_actors,definition.blast,
                    u8(&definition-config_.packages[owner]->projectiles.data()),return_stock};
@@ -4518,6 +4576,7 @@ private:
     struct FenceRecoil {BattlePoint step;u32 object=0;u8 owner=0;};
     std::array<FenceRecoil,kBattleMvpMaxActors> fence_recoil_{};
     std::array<BorgBattleEvent,max_projectiles*9+64> package_events_{};std::size_t package_event_count_=0;
+    const BattleMvpPlacementQuery* active_placement_query_=nullptr;
     struct ChildRequest {BattleMvpVec position;BattlePoint aim;u32 parent;u8 owner,move,child;bool radial;ChildTrigger trigger;};
     // One carrier may contribute both terminal trigger families in one visit.
     std::array<ChildRequest,2*max_projectiles> child_requests_{};

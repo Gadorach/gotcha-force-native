@@ -42,6 +42,10 @@ pose, including Remote's signed parity route. This checkpoint does
 not port the source animation frame, cooldown, remote command,
 terminal contact, or graphics hardware.
 
+The later [split launch query](placement-launch-pose-checkpoint.md)
+uses these bones in authored release controls, not in the extracted
+retail gameplay rows.
+
 All seven publication cases matched across O0/O1/O2. The instrumented
 original fixture and installed native check reproduced the receipt
 under ASan/UBSan. The preceding B context and placement receipts

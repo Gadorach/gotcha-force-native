@@ -45,6 +45,10 @@ or terminal area logic. It does not recover general projectile
 receivers, remote detonation, or hardware behavior. Both extracted
 close-B moves and the existing release policies are unchanged.
 
+The [split launch pose follow-up](placement-launch-pose-checkpoint.md)
+adds an optional separate point and direction query; this checkpoint's
+default authored launch remains available.
+
 The native controls passed under ASan/UBSan, including full carrier
 capacity, one-shape contention, incoming and outgoing contact, and
 earlier stage contact. The desktop placement, portable stage, reserve

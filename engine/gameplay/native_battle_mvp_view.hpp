@@ -590,6 +590,15 @@ public:
         return ready_&&owner<borgs_.size()&&!reserve_body_hidden(owner)&&
             borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out);
     }
+    bool package_placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const{
+        const auto& world=query.world();
+        const auto owner=query.owner();
+        if(!out||!ready_||!world.placement_query_current(query)||!world.owns_motion_scope(rendered_scope_)||
+           world.tick()==0||rendered_tick_!=world.tick()-1||reserve_body_hidden(owner))return false;
+        const auto slot=model_slot(world,owner);
+        if(slot>=borgs_.size()||borgs_[slot].package_profile_!=world.config().packages[owner])return false;
+        return borgs_[slot].package_placement_launch(world.actors()[owner],world.tick(),query.move(),query.frame(),query.spec(),out);
+    }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
     bool update_source(const NativeBattleMvp& world,const NativeBorgSourcePose& source,std::string* error){
         const SourcePoseView one{0,&source};

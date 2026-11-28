@@ -22,6 +22,7 @@ const std::string probe=base+
     "move=shoot|b|10|grounded|4|1:0\nrelease=shoot|1|none|0|probe\n";
 const std::string carrier="projectile-placement=parent|dual-role-v1|7\n";
 const std::string receive="placement-hit=probe\n";
+const std::string launch="placement-launch=parent|8|32.116|25.874|0|1|-16384\n";
 
 std::shared_ptr<const BorgGameplayProfile> profile(std::string_view text){
     auto result=std::make_shared<BorgGameplayProfile>();
@@ -40,6 +41,10 @@ void parser(){
     auto parsed=profile(paid+carrier);
     check(parsed->projectiles[0].placement_hp==7&&!parsed->projectiles[0].hits_placements&&
           profile(probe+receive)->projectiles[0].hits_placements,"two explicit roles parsed independently");
+    const auto pose=profile(paid+carrier+launch);
+    check(pose->projectiles[0].placement_launch&&pose->projectiles[0].placement_launch->point_bone==8&&
+          pose->projectiles[0].placement_launch->direction_bone==1&&pose->projectiles[0].placement_launch->yaw==-16384,
+          "launch roles and signed yaw remain separate profile inputs");
     BorgGameplayProfile canary=*parsed;
     for(auto bad:{paid+carrier+carrier,paid+carrier+"placement-hit=parent\n",paid+"placement-hit=unknown\n",
                   paid+"projectile-placement=parent|wrong|1\n",paid+"projectile-placement=parent|dual-role-v1|0\n",
@@ -56,6 +61,15 @@ void parser(){
     }
     canary.projectiles[0].hits_placements=true;
     check(!borg_gameplay_profile_valid(canary),"programmatically contradictory roles also refuse");
+    for(auto bad:{paid+"return-stock=parent|expiry\n"+launch,paid+carrier+launch+launch,
+                  paid+carrier+changed(launch,"parent","unknown"),paid+carrier+changed(launch,"|8|","|32|"),
+                  paid+carrier+changed(launch,"|1|-16384","|32|-16384"),
+                  paid+carrier+changed(launch,"32.116","nan"),paid+carrier+changed(launch,"32.116","501"),
+                  paid+carrier+changed(launch,"-16384","-32769"),paid+carrier+changed(launch,"-16384","32768"),
+                  changed(paid,"|5|0|0|0|28","|5|1|0|0|28")+carrier+launch,
+                  paid+carrier+launch+"launch-heading=parent|body\n"}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"invalid launch spec or conflicting launch policy refused");
+    }
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -198,6 +212,43 @@ void stage_precedes_receiving(){
     check(shape&&shape->hp==7&&event(world,Event::StageImpact)&&!event(world,Event::PlacementHit)&&world.hits()==0,
           "an earlier stage contact occludes the shared shape and cannot debit its HP");
 }
+
+void launch_policy(){
+    struct Origins final:IBorgBattleOrigins {
+        BattleMvpPlacementLaunch sample{{3,60,10},{0,.6f,.8f}};
+        mutable unsigned calls=0;
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{
+            check(false,"placement query must not silently use an ordinary socket");return false;
+        }
+        bool placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const override {
+            check(query.world().placement_query_current(query)&&query.world().tick()==2&&query.owner()==0&&
+                  query.move()==0&&query.frame()==1&&query.spec().yaw==-16384,"exact paid marker grants a current query");
+            ++calls;*out=sample;return true;
+        }
+    } origins;
+    NativeBattleMvp world;
+    const auto config=setup(paid+carrier+launch,probe,800);
+    const auto attempt=[&](const IBorgBattleOrigins* provider){
+        check(world.start(config),"start exact placement launch definition");
+        tick(world,true);
+        check(world.step({},false,nullptr,nullptr,nullptr,nullptr,{},provider),"ordinary paid marker dispatch");
+    };
+    attempt(&origins);
+    const auto& shot=world.projectiles()[0];
+    const auto* bound=event(world,Event::PlacementPoseLaunch,shot.id);
+    check(origins.calls==1&&shot.placement_published()&&shot.previous==origins.sample.point&&
+          shot.velocity==BattleMvpVec{0,3,4}&&bound&&bound->value==2049&&
+          ordered(world,{Event::StockSpent,Event::PlacementPoseLaunch,Event::Emitted,Event::PlacementPublished})&&
+          world.package_action(0).stocks[0].current==1,"full normalized pose direction drives the real shared carrier");
+    for(bool missing:{false,true}){
+        origins.sample.direction={0,0,2};
+        attempt(missing?nullptr:&origins);
+        check(!world.shots_spawned()&&!event(world,Event::PlacementPublished)&&
+              ordered(world,{Event::StockSpent,Event::PlacementPoseRefused,Event::EmitRefused,Event::StockReturned})&&
+              world.package_action(0).stocks[0].current==2,
+              "invalid or missing pose creates no carrier and returns the paid unit without a proxy fallback");
+    }
+}
 }
 
 int main(){
@@ -207,4 +258,5 @@ int main(){
     receives(false);receives(true);
     outgoing_and_expiry();
     stage_precedes_receiving();
+    launch_policy();
 }
