@@ -187,7 +187,7 @@ struct BattleMvpBallisticFlight {
     bool launch_pending=false;
 };
 enum class BattlePlacementPhase:u8 {None,Opening,Published,StockDue,CellDue};
-enum class BattlePlacementAreaPhase:u8 {None,Bound,Published,ShapeRefused,CellDue};
+enum class BattlePlacementAreaPhase:u8 {None,Bound,Published,ShapeRefused,CellDue,Tail};
 struct BattleMvpPlacementShape {
     u32 object=0;
     u8 owner=0;
@@ -241,7 +241,8 @@ struct BattleMvpProjectile {
     // or receivers. The paid parent's identity outlives its storage slot.
     BattlePlacementAreaPhase placement_area=BattlePlacementAreaPhase::None;
     u32 placement_area_parent=0;
-    f32 placement_area_gain=0,placement_area_cap=0;
+    BorgPlacementAreaClock placement_area_clock{};
+    u16 placement_area_tail_left=0;
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
     bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
     bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
@@ -3853,8 +3854,8 @@ private:
         area={};
         area.id=++next_id_;area.owner=parent.owner;area.package_move=parent.package_move;area.from_package=true;
         area.position=area.previous=parent.position;area.born_tick=tick_;area.life=spec.queries;
-        area.package_radius=spec.initial_radius;area.package_damage=spec.damage;
-        area.placement_area_gain=spec.gain;area.placement_area_cap=spec.cap;area.placement_area_parent=parent.id;
+        area.placement_area_clock=spec.clock;area.package_radius=spec.clock.radius(spec.clock.value);
+        area.package_damage=spec.damage;area.placement_area_tail_left=spec.retire_delay;area.placement_area_parent=parent.id;
         ++shots_;
         record_package(BorgBattleEventKind::PlacementAreaAllocated,area.owner,area.package_move,0,area.id,0);
         // The parent is still published here; neither its carrier cell nor
@@ -3867,22 +3868,25 @@ private:
     void step_package_placement_areas(){
         using Phase=BattlePlacementAreaPhase;
         for(auto& area:projectiles_)if(area.placement_area!=Phase::None&&area.born_tick!=tick_){
-            if(area.placement_area==Phase::CellDue){
+            const bool tail=area.placement_area==Phase::Tail;
+            const bool owner_live=actor_participating(area.owner);
+            if(tail&&owner_live&&--area.placement_area_tail_left)continue;
+            if(area.placement_area==Phase::CellDue||tail){
                 record_package(BorgBattleEventKind::PlacementAreaRetired,area.owner,area.package_move,0,area.id,0);
                 area.placement_area=Phase::None;
             }else if(area.placement_area==Phase::ShapeRefused){
                 // Hold the unattached cell for one visit, with no shape or stock.
                 area.placement_area=Phase::CellDue;
-            }else if(!area.life||!actor_participating(area.owner)){
+            }else if(!area.life||!owner_live){
                 if(std::exchange(area.package_impact_shape,false))defer_package_impact_shape(area.id,false);
-                area.placement_area=Phase::CellDue;
+                area.placement_area=owner_live&&area.placement_area_tail_left?Phase::Tail:Phase::CellDue;
                 record_package(BorgBattleEventKind::PlacementAreaClosed,area.owner,area.package_move,0,area.id,0);
             }else{
                 if(area.placement_area==Phase::Bound){
                     area.placement_area=Phase::Published;
                     record_package(BorgBattleEventKind::PlacementAreaPublished,area.owner,area.package_move,0,area.id,u16(area.life));
                 }
-                area.package_radius=std::min(area.placement_area_cap,area.package_radius+area.placement_area_gain);
+                area.package_radius=area.placement_area_clock.advance();
                 step_package_expanding_area(area.position,area.owner,area.package_move,area.id,area.package_damage,
                                             area.package_radius,0,area.package_hit_recipients);
                 --area.life;

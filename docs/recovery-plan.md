@@ -295,9 +295,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches the key-20 scale clock and separates shape return from
   carrier/view return. It joins self, ally, opponent and first
   sibling contact without binding a native recipient policy.
-- **Next:** qualify a separate native scale clock and non-attacking
-  carrier tail. Keep original keys 19/20 unbound until the recipient
-  and sibling terminal/return policies can be matched separately.
+- **Landed:** the [native area clock](native-placement-area-clock-checkpoint.md)
+  matches the bound-radius samples with an explicit scale accumulator
+  and a separate inert carrier tail. Extraction and native recipient
+  policy are unchanged.
+- **Next:** join the loaded Remote sibling's terminal choice and
+  return after the recorded area hit. Keep child admission, body
+  credit, and sibling HP/token bookkeeping separate before binding
+  original keys 19 or 20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

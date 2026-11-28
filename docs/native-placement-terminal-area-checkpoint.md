@@ -35,6 +35,8 @@ The [loaded area follow-up](remote-area-policy-checkpoint.md) shows
 why this contract cannot silently stand in for those source rows:
 the original separates shape from view lifetime and reaches self,
 allied bodies and a sibling receiver in the tested scene.
+The [native scale clock and tail](native-placement-area-clock-checkpoint.md)
+are separate opt-ins; they do not change the contract above by default.
 
 ASan/UBSan verified both triggers, carrier and shape exhaustion,
 next-visit publication, single opposing contact and separate cleanup.

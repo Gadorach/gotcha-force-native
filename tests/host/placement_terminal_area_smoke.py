@@ -1,5 +1,6 @@
 """Exercise authored terminal areas on both installed Bomber rigs without editing the source packages."""
 from argparse import ArgumentParser
+from collections import Counter
 from pathlib import Path
 import re
 from shutil import copytree
@@ -7,7 +8,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 
-def smoke(binary, packages, art):
+def smoke(binary, packages, art, scaled=False):
     binary, packages, art = (p.resolve(strict=True) for p in (binary, packages, art))
     with TemporaryDirectory(prefix="gf-placement-area-",
                             dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
@@ -18,7 +19,7 @@ def smoke(binary, packages, art):
                 copytree(packages / package, root / "borgs" / package)
             profile = root / "borgs" / folder / "gameplay.txt"
             base = profile.read_bytes()
-            assert b"placement-terminal-area=" not in base and b"release=set-bomb|1|placement-stock|1|parent\n" in base
+            assert b"placement-terminal-area" not in base and b"release=set-bomb|1|placement-stock|1|parent\n" in base
             if trigger == "expiry":
                 # Short authored countdown, not a retail lifetime replay.
                 old = b"projectile=parent|orb|1|5|0|0|0|20|180|30|ignore-floor\n"
@@ -26,11 +27,18 @@ def smoke(binary, packages, art):
                 base = base.replace(old, old.replace(b"|180|", b"|3|"))
             else:
                 assert b"placement-command=x|placement-stock|parent|first-placed-v1\n" in base
-            profile.write_bytes(base + f"placement-terminal-area=parent|{trigger}|24|12|60|2|5\n".encode("ascii"))
+            if scaled:
+                rows = (f"placement-terminal-area-scaled=parent|{trigger}|310|0.01|0.1|1.25|16|5\n"
+                        "placement-terminal-area-tail=parent|33\n")
+                queries, return_delay, frames = 16, 33, 78
+            else:
+                rows = f"placement-terminal-area=parent|{trigger}|24|12|60|2|5\n"
+                queries, return_delay, frames = 2, 1, 30
+            profile.write_bytes(base + rows.encode("ascii"))
             cmd = (binary, "--headless", "--no-audio", "--battle-mvp-assets", art,
                    "--battle-borg", f"gg4e08:{model}", "--borg-variant", "normal",
                    "--against-borg", "gg4e08:0807", "--against-variant", "normal",
-                   "--package-battle-distance", "900", "--demo-package-battle", "--trace-package-battle", "--frames", "30")
+                   "--package-battle-distance", "900", "--demo-package-battle", "--trace-package-battle", "--frames", str(frames))
             p = run(cmd, cwd=root, capture_output=True, text=True, timeout=30)
             assert p.returncode == 0, p.stderr
             log = p.stderr
@@ -48,20 +56,21 @@ def smoke(binary, packages, art):
             else:
                 assert requests == select("placement-command"), rows
             assert select("placement-area-bound") == allocations, rows
-            visible = []
+            visible = Counter()
             for (t, parent), (allocated, child) in zip(requests, allocations, strict=True):
                 assert allocated == t and child != parent, rows
                 assert [(tick, event) for tick, event, obj in rows if obj == child] == [
                     (t, "placement-area-allocated"), (t, "placement-area-bound"),
-                    (t+1, "placement-area-published"), (t+3, "placement-area-closed"), (t+4, "placement-area-retired")
+                    (t+1, "placement-area-published"), (t+queries+1, "placement-area-closed"),
+                    (t+queries+1+return_delay, "placement-area-retired")
                 ], rows
                 assert [(tick, event) for tick, event, obj in rows if obj == parent and event in (
                     "placement-area-requested", "placement-closed", "stock-returned", "retire"
                 )] == [(t, "placement-area-requested"), (t, "placement-closed"),
                        (t+1, "stock-returned"), (t+2, "retire")], rows
-                visible += [t+1, t+2]
+                visible.update(range(t+1, t+queries+1))
             draws = re.findall(r"placement-area-draw: round=0 tick=(\d+) areas=(\d+)", log)
-            assert draws == [(str(t), "1") for t in visible], log
+            assert draws == [(str(t), str(n)) for t, n in sorted(visible.items())], log
             assert not select("placement-area-refused") and not select("blast-triggered") and f"shots={2*count} hits=0" in log, log
 
 
@@ -69,6 +78,7 @@ if __name__ == "__main__":
     cli = ArgumentParser(description=__doc__)
     for name in ("binary", "packages", "art"):
         cli.add_argument(name, type=Path)
+    cli.add_argument("--scaled", action="store_true", help="exercise scale-first growth and a 33-visit inert tail")
     args = cli.parse_args()
-    smoke(args.binary, args.packages, args.art)
-    print("Authored expiry and command areas: separate bind, next-visit draw, and parent/child returns PASS")
+    smoke(args.binary, args.packages, args.art, args.scaled)
+    print(f"Authored {'scaled/tail' if args.scaled else 'linear'} expiry and command areas: next-visit draw and separate returns PASS")

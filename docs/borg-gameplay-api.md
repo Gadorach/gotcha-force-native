@@ -1866,6 +1866,23 @@ published, closed and retired events name the child.
 `placement-area-refused` names the parent for no carrier (**1**)
 or the allocated child for no shape (**2**).
 
+`placement-terminal-area-scaled=parent|expiry|base radius|initial scale|scale gain|scale cap|queries|damage`
+is an alternative to the linear row. The same exact-parent rule
+applies to the `command` trigger. Base radius is 1–1200, scale is
+0–8, positive gain and cap are 0.0001–8, and the cap exceeds the
+initial scale. The resulting world gain and cap must also fit the
+0.01–100 and 0.01–1200 budgets respectively. At bind, radius is
+base times initial scale; each query adds and clamps the scale in
+binary32 before computing the radius in binary32.
+
+`placement-terminal-area-tail=parent|return delay` optionally keeps
+the cell for **2–120** visits from normal shape closure to carrier
+return. The effect is inert during this interval, and the shared
+shape returns on the usual closure visit. Without the row the
+carrier returns on the next visit. Opening refusal bypasses the
+tail; owner loss closes normally without a tail or releases an
+already-inert cell. See the [area clock checkpoint](native-placement-area-clock-checkpoint.md).
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

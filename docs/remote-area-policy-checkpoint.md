@@ -55,9 +55,10 @@ incoming latch. No additional body credit is written. Stock stays at
 7 on that visit. The replay stops there; it does not qualify the
 sibling's later terminal choice or return.
 
-The native authored area still attacks opponents only and uses a
-single authored query budget and procedural art. No extracted
-package or native rule changed here. The source replay does not
+The native authored area still attacks opponents only and uses
+procedural art. The later [native clock comparison](native-placement-area-clock-checkpoint.md)
+checks shape and carrier timing without binding these recipients or
+editing the extracted packages. The source replay does not
 qualify original rendering, other layouts, changed-rate clocks,
 hardware, or whole-game equivalence.
 

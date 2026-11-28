@@ -91,10 +91,29 @@ struct BorgImpactArea {
     bool shared_shape=false;
 };
 enum class BorgPlacementAreaTrigger:u8 {Expiry,Command};
+struct BorgPlacementAreaClock {
+    // Value/gain/cap are world radii unless a scale base is declared.
+    f32 value=0,gain=0,cap=0,base_radius=0;
+    f32 radius(f32 v)const{return base_radius?f32(v*base_radius):v;}
+    f32 advance(){
+        value=std::min(cap,f32(value+gain));
+        return radius(value);
+    }
+};
+inline bool borg_placement_area_clock_valid(const BorgPlacementAreaClock& clock){
+    const auto bounded=[](f32 v,f32 low,f32 high){return std::isfinite(v)&&v>=low&&v<=high;};
+    if(!clock.base_radius)
+        return bounded(clock.value,0,1200)&&bounded(clock.gain,.01f,100)&&bounded(clock.cap,.01f,1200)&&
+               clock.cap>clock.value;
+    return bounded(clock.base_radius,1,1200)&&bounded(clock.value,0,8)&&bounded(clock.gain,.0001f,8)&&
+           bounded(clock.cap,.0001f,8)&&clock.cap>clock.value&&bounded(clock.radius(clock.gain),.01f,100)&&
+           bounded(clock.radius(clock.cap),.01f,1200);
+}
+inline constexpr u16 kBorgPlacementAreaTailMax=120;
 struct BorgPlacementTerminalArea {
     BorgPlacementAreaTrigger trigger=BorgPlacementAreaTrigger::Expiry;
-    f32 initial_radius=0,gain=0,cap=0;
-    u16 queries=0,damage=0;
+    BorgPlacementAreaClock clock{};
+    u16 queries=0,damage=0,retire_delay=0; // 0: default next-visit retirement
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
@@ -826,8 +845,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !a.placement_hp||unsigned(area->trigger)>1||
            (area->trigger==BorgPlacementAreaTrigger::Command&&
             (!p.placement_command||p.placement_command->projectile!=&a-p.projectiles.data()))||
-           !finite(area->initial_radius,0,1200)||!finite(area->gain,.01f,100)||!finite(area->cap,.01f,1200)||
-           area->cap<=area->initial_radius||!area->queries||area->queries>60||!area->damage||area->damage>10000))
+            !borg_placement_area_clock_valid(area->clock)||!area->queries||area->queries>60||!area->damage||area->damage>10000||
+            (area->retire_delay&&(area->retire_delay<2||area->retire_delay>kBorgPlacementAreaTailMax))))
             return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.guidance||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
@@ -1356,6 +1375,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::optional<PlacementCommandRef> placement_command;
     struct PlacementAreaRef {unsigned line;std::string projectile;BorgPlacementTerminalArea spec;};
     std::vector<PlacementAreaRef> placement_areas;
+    struct PlacementAreaTailRef {unsigned line;std::string projectile;u16 delay;};
+    std::vector<PlacementAreaTailRef> placement_area_tails;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -2028,13 +2049,29 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             placement_command=PlacementCommandRef{line,std::string(a[1]),std::string(a[2])};
         }else if(key=="placement-terminal-area"){
             std::array<std::string_view,7> a;BorgPlacementTerminalArea spec;
+            auto& clock=spec.clock;
             if(placement_areas.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
-               (a[1]!="expiry"&&a[1]!="command")||!scalar(a[2],0,1200,&spec.initial_radius)||
-               !scalar(a[3],.01f,100,&spec.gain)||!scalar(a[4],.01f,1200,&spec.cap)||spec.cap<=spec.initial_radius||
+               (a[1]!="expiry"&&a[1]!="command")||!scalar(a[2],0,1200,&clock.value)||
+               !scalar(a[3],.01f,100,&clock.gain)||!scalar(a[4],.01f,1200,&clock.cap)||!borg_placement_area_clock_valid(clock)||
                !number(a[5],1,60,&spec.queries)||!number(a[6],1,10000,&spec.damage))
                 return fail("invalid placement-terminal-area binding");
             spec.trigger=a[1]=="expiry"?BorgPlacementAreaTrigger::Expiry:BorgPlacementAreaTrigger::Command;
             placement_areas.push_back({line,std::string(a[0]),spec});
+        }else if(key=="placement-terminal-area-scaled"){
+            std::array<std::string_view,8> a;BorgPlacementTerminalArea spec;
+            auto& clock=spec.clock;
+            if(placement_areas.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               (a[1]!="expiry"&&a[1]!="command")||!scalar(a[2],1,1200,&clock.base_radius)||
+               !scalar(a[3],0,8,&clock.value)||!scalar(a[4],.0001f,8,&clock.gain)||!scalar(a[5],.0001f,8,&clock.cap)||
+               !borg_placement_area_clock_valid(clock)||!number(a[6],1,60,&spec.queries)||!number(a[7],1,10000,&spec.damage))
+                return fail("invalid placement-terminal-area-scaled binding");
+            spec.trigger=a[1]=="expiry"?BorgPlacementAreaTrigger::Expiry:BorgPlacementAreaTrigger::Command;
+            placement_areas.push_back({line,std::string(a[0]),spec});
+        }else if(key=="placement-terminal-area-tail"){
+            std::array<std::string_view,2> a;u16 delay=0;
+            if(placement_area_tails.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],2,kBorgPlacementAreaTailMax,&delay))return fail("invalid placement-terminal-area-tail binding");
+            placement_area_tails.push_back({line,std::string(a[0]),delay});
         }else if(key=="placement-launch"||key=="placement-launch-even"){
             std::array<std::string_view,7> a;BorgBattlePlacementLaunch spec;
             u16 point=0,direction=0;
@@ -3123,6 +3160,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             (!next.placement_command||next.placement_command->projectile!=pi)))
             return fail("terminal area needs one declared paid parent and a matching command for the command trigger");
         next.projectiles[pi].placement_terminal_area=ref.spec;
+    }
+    for(const auto& ref:placement_area_tails){
+        line=ref.line;const auto pi=index(next.projectiles,ref.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_terminal_area||
+           next.projectiles[pi].placement_terminal_area->retire_delay)
+            return fail("placement-terminal-area-tail needs one declared area");
+        next.projectiles[pi].placement_terminal_area->retire_delay=ref.delay;
     }
     for(const auto& g:guards){
         line=g.line;const auto mi=index(next.moves,g.move);

@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstdlib>
+#include <bit>
 #include "engine/gameplay/native_battle_mvp.hpp"
 
 namespace {
@@ -29,6 +30,8 @@ const std::string cooldown="placement-cooldown=place|5\n";
 const std::string command="placement-command=x|stock|parent|first-placed-v1\n";
 const std::string expiry_area="placement-terminal-area=parent|expiry|108|76|200|2|11\n";
 const std::string command_area="placement-terminal-area=parent|command|108|76|200|2|11\n";
+const std::string scaled_area="placement-terminal-area-scaled=parent|command|310|0.01|0.1|1.25|16|11\n";
+const std::string area_tail="placement-terminal-area-tail=parent|33\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -136,6 +139,26 @@ void parser(){
     canary=*with_area;
     canary.placement_command.reset();
     check(!borg_gameplay_profile_valid(canary),"an in-memory terminal command cannot bypass its exact X binding");
+    const auto shape_clock=profile(paid+carrier+command+area_tail+scaled_area);
+    const auto& spec=*shape_clock->projectiles[0].placement_terminal_area;
+    check(spec.clock.base_radius==310&&spec.clock.value==.01f&&spec.clock.gain==.1f&&spec.clock.cap==1.25f&&
+          spec.retire_delay==33&&spec.queries==16,"scaled area and independent tail bind in either row order");
+    check(profile(paid+carrier+expiry_area+area_tail)->projectiles[0].placement_terminal_area->retire_delay==33,
+          "an authored linear-radius row can also opt into the tail without changing its clock");
+    for(const auto& bad:{paid+carrier+scaled_area,paid+carrier+area_tail,
+                        paid+carrier+command+scaled_area+command_area,paid+carrier+command+scaled_area+scaled_area,
+                        paid+carrier+command+scaled_area+area_tail+area_tail,
+                        paid+carrier+command+scaled_area+changed(area_tail,"|33","|1"),
+                        paid+carrier+command+scaled_area+changed(area_tail,"|33","|121"),
+                        paid+carrier+command+changed(scaled_area,"|310|","|0|"),
+                        paid+carrier+command+changed(scaled_area,"|310|","|1200|"),
+                        paid+carrier+command+changed(scaled_area,"|0.1|","|1|"),
+                        paid+carrier+command+changed(scaled_area,"|1.25|","|4|")}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"unbound, duplicate or out-of-budget area clock refused");
+    }
+    canary=*shape_clock;
+    canary.projectiles[0].placement_terminal_area->retire_delay=121;
+    check(!borg_gameplay_profile_valid(canary),"an in-memory tail cannot evade its visit budget");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -550,8 +573,9 @@ void terminal_area_lifecycle(bool via_command){
           world.package_action(0).stocks[0].current==2&&!event(world,Event::StockReturned),"only the child cell remains to return");
 }
 
-void terminal_area_no_shape(bool via_command){
-    const auto route=via_command?paid+command+command_area:changed(paid,"|28|60|","|28|3|")+expiry_area;
+void terminal_area_no_shape(bool via_command,bool scaled_tail=false){
+    const auto route=via_command?paid+command+(scaled_tail?scaled_area+area_tail:command_area):
+                                 changed(paid,"|28|60|","|28|3|")+expiry_area;
     auto cfg=setup(route+carrier,probe,225);
     cfg.impact_shape_slots=1;
     NativeBattleMvp world;
@@ -626,6 +650,57 @@ void terminal_area_trigger_refusals(){
     check(event(world,Event::ProjectileShapeRefused)&&!event(world,Event::PlacementAreaRequested)&&world.shots_spawned()==2,
           "only already-published parents are eligible for a terminal request");
 }
+
+void terminal_area_scaled_clock(){
+    // Complete key-20 bound-radius sequence from the original loaded receipt.
+    constexpr std::array<u32,17> radii{
+        0x40466666,0x42086666,0x42823334,0x42C03333,0x42FE3333,0x431E1999,0x433D199A,0x435C199A,
+        0x437B199B,0x438D0CCE,0x439C8CCE,0x43AC0CCE,0x43BB8CCE,0x43C1C000,0x43C1C000,0x43C1C000,0x43C1C000};
+    auto config=setup(paid+carrier+command+scaled_area+area_tail,probe,520);
+    config.impact_shape_slots=2;
+    NativeBattleMvp world;
+    check(world.start(config),"start authored scale clock and inert carrier tail");
+    command_tick(world,press);command_tick(world);command_tick(world,command_press);
+    const auto origin=world.tick();
+    const auto& parent=world.projectiles()[0];
+    const auto& area=world.projectiles()[1];
+    const auto parent_id=parent.id,area_id=area.id;
+    check(area.placement_area==AreaPhase::Bound&&std::bit_cast<u32>(area.package_radius)==radii[0]&&
+          area.life==16&&area.placement_area_tail_left==33&&!area.placement_area_published(),
+          "bound visit uses initial scaled radius, no query or tail decrement");
+    for(unsigned n=2;n<=17;++n){
+        command_tick(world);
+        check(world.tick()==origin+n-1&&area.placement_area_published()&&area.life==17-n&&
+              std::bit_cast<u32>(area.package_radius)==radii[n-1]&&area.placement_area_tail_left==33&&
+              !event(world,Event::Hit)&&!world.placement_shape(area_id),
+              "all sixteen published radii use binary32 scale growth and one radius multiply, not world addition");
+        if(n==2)check(event(world,Event::StockReturned,parent_id)&&!parent.slot_free(),
+                      "child publication leaves the parent stock return unchanged");
+        if(n==3)check(event(world,Event::Retired,parent_id)&&parent.slot_free(),"parent retires even with child published");
+    }
+    command_tick(world); // visit 18
+    check(event(world,Event::PlacementAreaClosed,area_id)&&area.placement_area==AreaPhase::Tail&&
+          !area.package_impact_shape&&!area.slot_free()&&area.placement_area_tail_left==33,
+          "shape drops on visit 18; the inert tail keeps only its occupied carrier cell");
+    for(unsigned n=19;n<=51;++n){
+        std::array<GamePadState,2> pads{};
+        pads[1].dpad_up=true; // this opponent enters the old radius during the tail
+        const auto input=n==19||n==24?press:BorgBattleInputs{};
+        check(world.step(pads,false,nullptr,nullptr,nullptr,nullptr,{input,{}}),"advance the inert tail control");
+        check(!event(world,Event::Hit)&&!event(world,Event::StockReturned,area_id)&&!area.placement_area_published()&&
+              !area.package_impact_shape&&area.placement_area_parent==parent_id,"tail neither participates nor changes credit");
+        if(n<51)check(area.placement_area==AreaPhase::Tail&&!area.slot_free()&&area.placement_area_tail_left==51-n&&
+                      !event(world,Event::PlacementAreaRetired,area_id),"inert tail holds exactly its declared visits");
+        if(n==25)check(world.projectiles()[0].placement_published()&&world.projectiles()[2].placement_published()&&
+                       parent.id!=parent_id&&area.id==area_id,
+                       "two fresh parents reuse both released shapes, but cannot reuse the tail's carrier cell");
+    }
+    const auto& opponent=world.actors()[1];
+    check(event(world,Event::PlacementAreaRetired,area_id)&&world.tick()==origin+50&&area.slot_free()&&
+          std::hypot(opponent.position[0]-area.position[0],opponent.position[2]-area.position[2])<area.package_radius&&
+          opponent.health==100&&world.shots_spawned()==4&&world.package_action(0).stocks[0].current==0,
+          "visit 51 releases only the inert cell after a living opponent has entered its old radius");
+}
 }
 
 int main(){
@@ -642,6 +717,8 @@ int main(){
     command_refusals_and_owner();
     terminal_area_lifecycle(false);terminal_area_lifecycle(true);
     terminal_area_no_shape(false);terminal_area_no_shape(true);
+    terminal_area_no_shape(true,true);
     terminal_area_no_carrier();
     terminal_area_trigger_refusals();
+    terminal_area_scaled_clock();
 }
