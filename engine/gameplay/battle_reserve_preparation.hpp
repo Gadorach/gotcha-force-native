@@ -35,6 +35,7 @@ struct BattleReservePendingBinding {
 // One explicit reserve for a two-seat Force trial. Binding, fresh input,
 // receiving publication and resuming are separately checked transitions.
 class BattleReservePreparation {
+    friend class BattleReserveRound;
 public:
     BattleReservePreparation()=default;
     BattleReservePreparation(const BattleReservePreparation&)=delete;
@@ -68,17 +69,7 @@ public:
                       ByteView pose,ByteView motions,std::string* error=nullptr){
         if(!at_boundary(world)||body_)return fail(error,"current unprepared continuation seat required");
         if(id!=reserve_id_||profile!=reserve_)return fail(error,"delivery is not the declared reserve");
-        const std::array<ByteView,4> roles{model,prefix,pose,motions};
-        constexpr std::array<std::size_t,4> limits{16u<<20,1u<<16,1u<<16,32u<<20};
-        for(unsigned i=0;i<roles.size();++i)
-            if(!roles[i].data||!roles[i].size||roles[i].size>limits[i])
-                return fail(error,"missing or oversized reserve body role");
-        auto body=std::make_unique<NativeBattleMvpBorg>();
-        if(!body->load_package(profile,model,prefix,pose,motions,error))return false;
-        // Do not upload textures, call update() or attach at this stage.
-        body_=std::move(body);
-        if(error)error->clear();
-        return true;
+        return load_detached_body(model,prefix,pose,motions,error);
     }
 
     bool body_prepared(const NativeBattleMvp& world)const{return body_&&(at_boundary(world)||gameplay_return_current(world));}
@@ -392,7 +383,8 @@ public:
     // this trial's view and renderer; ordinary desktop stepping cannot
     // enter this path, and a second KO never authorizes another reserve.
     bool resume_reserve(NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
-                        const GamePadState& survivor_pad,const BorgBattleInputs& survivor_buttons,std::string* error=nullptr){
+                        const GamePadState& survivor_pad,const BorgBattleInputs& survivor_buttons,std::string* error=nullptr,
+                        const NativeBorgMovementFrame* movement=nullptr){
         if(!first_input_||!stopped_readiness_current(world,view,render)||!world.pending_reserve_->receiving_published||
            !trial_pad(survivor_pad)||!survivor_buttons.valid())
             return fail(error,"both readiness gates and valid survivor input required to resume");
@@ -401,7 +393,7 @@ public:
         pads[seat_]=first_input_->pad;buttons[seat_]=first_input_->buttons;
         pads[1-seat_]=survivor_pad;buttons[1-seat_]=survivor_buttons;
         world.result_=BattleMvpResult::Fighting;
-        if(!visit(world,view,pads,buttons)){
+        if(!visit(world,view,pads,buttons,movement)){
             world.result_=BattleMvpResult::ContinuationRequired;
             return fail(error,"reserve's first shared visit was refused");
         }
@@ -412,17 +404,31 @@ public:
     }
 
     bool step_resumed_reserve(NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
-                              const std::array<GamePadState,2>& pads,const std::array<BorgBattleInputs,2>& buttons){
+                              const std::array<GamePadState,2>& pads,const std::array<BorgBattleInputs,2>& buttons,
+                              const NativeBorgMovementFrame* movement=nullptr){
         return bound_&&!world.pending_reserve()&&world.result()==BattleMvpResult::Fighting&&
                view.published_reserve_generation_==world.actor_generation(seat_)&&
                closed_current_view(world,view,render)&&
-               std::all_of(pads.begin(),pads.end(),trial_pad)&&visit(world,view,pads,buttons);
+               std::all_of(pads.begin(),pads.end(),trial_pad)&&visit(world,view,pads,buttons,movement);
     }
 
     u8 seat()const{return seat_;}
     std::string_view reserve_id()const{return reserve_id_;}
 
 private:
+    bool load_detached_body(ByteView model,ByteView prefix,ByteView pose,ByteView motions,std::string* error){
+        const std::array<ByteView,4> roles{model,prefix,pose,motions};
+        constexpr std::array<std::size_t,4> limits{16u<<20,1u<<16,1u<<16,32u<<20};
+        for(unsigned i=0;i<roles.size();++i)
+            if(!roles[i].data||!roles[i].size||roles[i].size>limits[i])
+                return fail(error,"missing or oversized reserve body role");
+        auto body=std::make_unique<NativeBattleMvpBorg>();
+        if(!body->load_package(reserve_,model,prefix,pose,motions,error))return false;
+        // Do not upload textures or attach at this stage.
+        body_=std::move(body);
+        if(error)error->clear();
+        return true;
+    }
     struct FirstInput {GamePadState pad;BorgBattleInputs buttons;};
     static bool trial_pad(const GamePadState& pad){
         const auto stick=[](s32 v){return v>=-128&&v<=127;};
@@ -431,8 +437,8 @@ private:
             stick(pad.cstick_x)&&stick(pad.cstick_y)&&trigger(pad.trigger_l)&&trigger(pad.trigger_r);
     }
     static bool visit(NativeBattleMvp& world,const NativeBattleMvpView& view,const std::array<GamePadState,2>& pads,
-                      const std::array<BorgBattleInputs,2>& buttons){
-        return world.step_roster_impl(pads,buttons,false,&view,{},nullptr,nullptr,nullptr,{},{});
+                      const std::array<BorgBattleInputs,2>& buttons,const NativeBorgMovementFrame* movement){
+        return world.step_roster_impl(pads,buttons,false,&view,{},movement,nullptr,nullptr,{},{movement});
     }
     bool bound_view_current(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
         return world.owns_motion_scope(round_)&&world.config().packages[seat_]==reserve_&&

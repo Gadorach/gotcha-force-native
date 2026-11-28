@@ -93,4 +93,21 @@ int main(){
     const auto admitted=direct;
     check(!battle_read_damage_indices("7,7:0,0:0",&direct)&&direct==admitted,
           "failed bank parse must not publish a partial row");
+    const auto pair=text.substr(0,text.find("\r\nfighter=1|example:jump-stick|normal"));
+    const auto normal_pair=std::string(pair).replace(pair.find("|clear|"),7,"|normal|");
+    const std::string pools="\nko-force=180,180",reserve="\nreserve=p2|example:spare|normal|neutral-attack-v1";
+    check(battle_roster_read_preset(normal_pair+pools+reserve,&parsed,&error)&&parsed.fighters.size()==2&&
+          parsed.reserve==BattleRosterPresetReserve{1,"example:spare","normal"}&&parsed.ko_force==BattleKoForcePools{180,180},
+          "two live fighters plus one exact detached reserve use the named startup policy");
+    const auto reserve_preset=parsed;
+    for(const auto& invalid:{normal_pair+pools,normal_pair+reserve,pair+pools+reserve,text+pools+reserve,
+                             normal_pair+pools+reserve+reserve,normal_pair+pools+pools+reserve,
+                             normal_pair+pools+reserve+"\nlocals=1",normal_pair+pools+reserve+"\nround-seconds=3",
+                             normal_pair+pools+reserve+"\nrounds-to-win=2",normal_pair+pools+reserve+"\ndamage-indices=7,7:0,0",
+                             normal_pair+pools+"\nreserve=p2|example:jump-stick|normal|neutral-attack-v1",
+                             normal_pair+pools+"\nreserve=p3|example:spare|normal|neutral-attack-v1",
+                             normal_pair+pools+"\nreserve=p1|example:spare|normal|immediate",
+                             normal_pair+pools+"\nreserve=p1|example:spare|clear|neutral-attack-v1"})
+        check(!battle_roster_read_preset(invalid,&parsed,&error)&&parsed==reserve_preset,
+              "refuse unsupported reserve shape without mutation");
 }

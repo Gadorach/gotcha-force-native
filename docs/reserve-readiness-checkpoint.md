@@ -34,6 +34,9 @@ Ordinary desktop stepping still cannot enter a retired-seat trial. This
 checkpoint does not enable physical pad input, repeated replacement,
 asynchronous loading, bombs/refill, Story, Challenge, or save handling.
 
+The later [authored reserve preset](authored-reserve-checkpoint.md)
+opts into that path through the standalone desktop Battle Test.
+
 Both installed controls reproduced under sanitizers. The prior four
 native reserve receipts reproduced byte-for-byte. Desktop Force smoke
 and the native battle, pair targeting, roster series and portable host

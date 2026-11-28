@@ -3,7 +3,7 @@
 #include <set>
 #include <tuple>
 #include "engine/core/headless_backends.hpp"
-#include "engine/gameplay/battle_reserve_preparation.hpp"
+#include "engine/gameplay/battle_reserve_round.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
 
 namespace {
@@ -560,6 +560,26 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
     render.shutdown();
 }
 
+void authored_round_refusals(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePackageFiles& bomber){
+    const auto c=config(tau.definition,tau.definition,180);
+    NativeBattleMvp world;
+    BattleReserveRound round,wrong_id;
+    const BattleRosterPresetReserve wrong_seat{0,bomber.identity.id,"normal"};
+    check(world.start(c)&&!wrong_id.arm(wrong_seat,tau.identity.id,bomber.definition,bomber.visuals(),world)&&
+          round.arm(wrong_seat,bomber.identity.id,bomber.definition,bomber.visuals(),world),
+          "only the exact installed reserve can be staged at tick zero");
+    fight(world); // Seat 1 loses, but only seat 0 has a declaration.
+    const auto stopped=world.tick();
+    auto view=std::make_unique<NativeBattleMvpView>();
+    AuditRender backend;RenderEngine render(backend);
+    round.poll(world,*view,render,{});
+    check(round.phase()==BattleReserveRound::Phase::Blocked&&round.refusal()=="no declared reserve for this KO"&&
+          world.result()==BattleMvpResult::ContinuationRequired&&
+          world.tick()==stopped&&world.actor_generation(1)==1&&!world.pending_reserve()&&!world.retired_gameplay_seat()&&
+          *world.ko_force_remaining()==BattleKoForcePools{180,90}&&!backend.releases,
+          "a wrong-seat KO cannot borrow the other seat's declaration");
+}
+
 void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false,
                PendingCase pending=PendingCase::None){
     const auto catalogue=pc::scan_borg_packages(root);
@@ -576,6 +596,7 @@ void installed(const char* root,const char* art=nullptr,bool owned=false,bool ga
         owned_release(tau,bomber,art,0,false,true,pending);
         owned_release(tau,bomber,art,1,false,true,pending);
         if(pending==PendingCase::Bind)owned_release(tau,bomber,art,1,false,true,PendingCase::UploadRefused);
+        if(pending==PendingCase::Readiness)authored_round_refusals(tau,bomber);
         return;
     }
     if(art&&owned){

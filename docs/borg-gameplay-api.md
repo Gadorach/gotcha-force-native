@@ -240,8 +240,10 @@ requires that presentation receipt and leaves a frozen vacancy. Neither
 receipt activates a reserve. The [pending reserve trial](pending-reserve-checkpoint.md)
 uses both to bind a new generation, but still refuses input and receiving
 queries until the [scoped readiness trial](reserve-readiness-checkpoint.md)
-opens those gates separately and resumes the shared tick. None of these
-trials is a desktop gameplay option.
+opens those gates separately and resumes the shared tick. The standalone
+desktop Battle Test can opt in with an [authored reserve preset](authored-reserve-checkpoint.md)
+that names the exact package and startup policy. Positive Force alone
+does not enable that path.
 In a preset, `damage-indices=7,7:0,0,0:0,0,1` stores the same selection
 for both direct and browser launches. Supply one source, not both.
 Explicit rosters do not combine with the mirrored `--demo-roster-battle`,

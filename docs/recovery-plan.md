@@ -223,11 +223,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   on the shared melee tick. A second KO uses Time Bomber's own cost
   without overwriting the retired Tau debit. Original timings are not
   used as a native startup clock.
-- **Next:** qualify a portable, authored round plan for one declared
-  reserve and its explicit startup gates. Keep the default desktop
-  refusal until the host can supply and test that plan without hard-coded
-  retail IDs, carrying over old input, or silently falling back on a
-  result. Keep save writes and multi-entry replacement out of this slice.
+- **Landed:** the [authored reserve preset](authored-reserve-checkpoint.md)
+  lets a two-local standalone Battle Test name one exact reserve,
+  explicit Force pools and its fresh-input startup policy. The host
+  shares the stage and battle paths; no retail ID is needed in the
+  scheduler. Ordinary Force rounds still refuse continuation.
+- **Next:** qualify how the engine selects a subsequent eligible entry
+  from a bounded authored queue. Keep entry choice, Force accounting,
+  and the two readiness permissions separate; do not add Story/Challenge
+  save writes or infer a retail queue policy from this single-reserve test.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

@@ -332,7 +332,8 @@ public:
         *config=std::move(next);if(error)error->clear();return true;
     }
     bool load_packages(RenderEngine& render,std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
-                       std::span<const BorgBattleVisualAssets> assets,std::string* error){
+                       std::span<const BorgBattleVisualAssets> assets,std::string* error,
+                       BattleBodyTextures body_textures=BattleBodyTextures::Shared){
         if(owned_body_mode_)return refuse_owned_view_rebind(error);
         ready_=false;
         if(!stage_manifest_){
@@ -347,7 +348,11 @@ public:
             if(error)*error="unsupported stage projectile capability: declare projectile-stage, secondary and tertiary";
             return false;
         }
-        return bind_package_borgs(render,definitions,assets,error);
+        if(body_textures==BattleBodyTextures::OwnedTwoSeat&&!owned_body_scope(definitions,assets)){
+            if(error)*error="owned body textures: two grounded melee incumbents without parts or effects required";
+            return false;
+        }
+        return bind_package_borgs(render,definitions,assets,error,body_textures);
     }
 private:
     static bool owned_body_scope(std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
@@ -772,7 +777,7 @@ public:
     }
     unsigned draw(RenderEngine& render,const NativeBattleMvp& world,s32 width,s32 height,std::string* error,
                    bool practice_input_refused=false,unsigned viewer=0,const Camera* viewer_camera=nullptr,
-                   bool shared_roster_view=false,const BattleRosterSeries* series=nullptr){
+                   bool shared_roster_view=false,const BattleRosterSeries* series=nullptr,const char* reserve_notice=nullptr){
         projectile_record_draws_=0;
         projectile_trail_draws_=0;
         impact_record_draws_=0;
@@ -1156,21 +1161,21 @@ public:
                                             [=](const auto& move){return move.button==button;});
             };
             status=std::string("PACKAGE BATTLE TEST / TEST COMBAT\n")+
-                (has_move(BorgBattleButton::B)?"SPACE B":"B NOT IMPLEMENTED")+"   Q RESTART\n"+
+                (has_move(BorgBattleButton::B)?"SPACE B":"B NOT IMPLEMENTED")+(reserve_notice?"   ESC EXIT\n":"   Q RESTART\n")+
                 (has_move(BorgBattleButton::X)?"E: X MOVE":"X NOT IMPLEMENTED");
             if(world.config().local_aim_cycle){
                 status+="   Z TARGET";
                 if(locals==2)status+="\nP2: IJK/SEMI  U B  H JUMP  O X  . TARGET";
             }
-            else if(world.actor_count()>2)status+="\nP2: I J K ; MOVE   U B   H JUMP   O X";
+            else if(world.actor_count()>2||reserve_notice)status+="\nP2: I J K ; MOVE   U B   H JUMP   O X";
         }
         if(battle_mvp_result_refused(round_result)){
             status+=round_result==BattleMvpResult::ContinuationRequired?
-                (world.pending_reserve()?
+                (reserve_notice&&*reserve_notice?std::string("\n")+reserve_notice:world.pending_reserve()?
                     (world.pending_reserve()->receiving_published?"\nRESERVE READY - BATTLE STOPPED":"\nRESERVE BOUND - NOT READY"):
                     "\nREPLACEMENT REQUIRED - NOT SUPPORTED"):
                 "\nBOTH FORCES EXHAUSTED - RESULT NOT SUPPORTED";
-            status+="\nQ RESTART";
+            if(!reserve_notice)status+="\nQ RESTART";
         }else if(round_result!=BattleMvpResult::Fighting){
             if(world.config().round_rule==BattleMvpRoundRule::ForceExhaustion)status+="\nFORCE EXHAUSTED";
             if(series){
@@ -1186,7 +1191,8 @@ public:
                 status+=winner!=255?" REMATCH":series->keeps_score()?" NEXT ROUND":" RESTART";
             }else status+="\n"+std::string(
                 round_result==BattleMvpResult::GRedWins?(roster_view?"TEAM 0 WINS":package?"PLAYER 1 WINS":"G-RED WINS"):
-                round_result==BattleMvpResult::SasukeWins?(roster_view?"TEAM 1 WINS":package?"PLAYER 2 WINS":"SASUKE WINS"):"DRAW")+" - Q TO RESTART";
+                round_result==BattleMvpResult::SasukeWins?(roster_view?"TEAM 1 WINS":package?"PLAYER 2 WINS":"SASUKE WINS"):"DRAW")+
+                (reserve_notice?" - ESC TO EXIT":" - Q TO RESTART");
         }
         else if(world.paused())status+=source_practice_?"\nPAUSED AT TICK "+std::to_string(world.tick()):"\nPAUSED";
         if(roster_view)draws+=draw_roster_health(render,world,width,height,style,series);
@@ -1264,7 +1270,7 @@ public:
     unsigned package_part_draws(unsigned actor)const{return actor<package_part_draws_.size()?package_part_draws_[actor]:0;}
     unsigned package_body_draws(unsigned actor)const{return actor<package_body_draws_.size()?package_body_draws_[actor]:0;}
     bool package_body_bounds(const NativeBattleMvp& world,unsigned actor,BattleMvpVec* low,BattleMvpVec* high)const{
-        if(actor>=world.actor_count()||actor>=borgs_.size())return false;
+        if(actor>=world.actor_count()||actor>=borgs_.size()||reserve_body_hidden(actor)||!retired_body_world_matches(world))return false;
         return borgs_[model_slot(world,actor)].scene_.bounds(low,high);
     }
     std::array<unsigned,3> package_texture_tally(const NativeBattleMvp& world,unsigned actor)const{

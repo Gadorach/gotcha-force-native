@@ -478,11 +478,21 @@ public:
     // Admission helper for one pending normal reserve. Static hierarchy
     // parts, animated/material parts and effect owners need their own
     // declared lease and are not treated as ordinary rigid records.
-    bool upload_pending_reserve_textures(RenderEngine& render,RenderOwnedTextureLease& lease){
+    bool pending_reserve_texture_scope()const{
         if(!ready_||!package_profile_||!reserve_body_profile(*package_profile_)||
            !package_profile_->body_mounts.empty()||!package_profile_->movement_fx.empty()||package_profile_->walk_pulse||
            package_profile_->trailing_chain||!animated_parts_.empty()||!static_parts_.empty()||
            !package_profile_->part_materials.empty()||!package_profile_->static_part_hierarchies.empty())return false;
+        if(part_records_.size()>=16)return false;
+        auto textures=scene_.asset().scene.textures.size();
+        for(const auto& [record,part]:part_records_){
+            (void)record;
+            textures+=part.scene_.scene().textures.size();
+        }
+        return textures&&textures<=2000;
+    }
+    bool upload_pending_reserve_textures(RenderEngine& render,RenderOwnedTextureLease& lease){
+        if(!pending_reserve_texture_scope())return false;
         std::vector<MenuScene*> scenes{&scene_.scene_};
         for(auto& [record,part]:part_records_){
             (void)record;

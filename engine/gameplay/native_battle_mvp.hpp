@@ -742,7 +742,7 @@ private:
             }
         }
         const auto* peer_frame=local_input.peer_frame;
-        if(peer_frame&&(local_count!=2||!package||actor_count()<=2||config_.allow_multi_source||
+        if(peer_frame&&(local_count!=2||!package||config_.allow_multi_source||
            config_.packages[0]->movement==BorgBattleMovement::NormalGRed||source_offer||!source_offers.empty()||
            !native_borg_movement_frame_valid(*peer_frame)))return false;
         for(unsigned i=0;i<muzzles.size();++i)if(muzzles[i])for(f32 v:*(muzzles[i]))if(!std::isfinite(v)||std::abs(v)>1e5f)return false;
