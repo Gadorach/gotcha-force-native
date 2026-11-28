@@ -69,9 +69,10 @@ on Y. Its ordinary slot-3 receiver and bone-zero matrix stay unchanged.
 
 This comparison changed no gameplay, packages, or keys **19/20**.
 The later [authored collider root](native-area-collider-root-checkpoint.md)
-uses the separate basis without binding any retail descriptor. Post-hit
-motion, pose-retention ownership, broad gates and ordered damage still
-need separate live checks.
+uses the separate basis without binding any retail descriptor. A
+[returning post-hit trace](remote-post-hit-checkpoint.md) now separates
+root flight, pose retention and landing on the same loaded layout;
+do not infer live native motion or damage admission from these cuts.
 
 The terminal receipt reproduced with ASan/UBSan and GCC `-O2`; the
 earlier area geometry receipt reproduced byte-for-byte. Python:

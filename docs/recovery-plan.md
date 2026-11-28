@@ -375,8 +375,13 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** an [authored collider-root sphere](native-area-collider-root-checkpoint.md)
   applies a separate world-Y offset without aliasing logical bone zero.
   Its live receiver query follows a turned, moving actor.
-- **Next:** qualify post-hit motion and pose-retention ownership across
-  shared actor paths.
+- **Landed:** the [post-hit trace](remote-post-hit-checkpoint.md) joins
+  the three accepted hits to the same late launch handler, matches
+  141 above-floor root updates, and separates local retention, pose
+  damping, landing and idle return over 100 visits.
+- **Next:** qualify a portable airborne reaction step and retained-local
+  pose owner. Keep landing selection separate; a ballistic zero crossing
+  did not identify all three original handoffs.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
