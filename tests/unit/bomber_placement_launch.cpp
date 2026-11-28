@@ -148,15 +148,9 @@ BattleMvpPlacementLaunch live(const pc::BorgBattlePackageFiles& body,const pc::B
     return accepted;
 }
 
-void remote_sequence(const pc::BorgBattlePackageFiles& body,const pc::BorgBattlePackageFiles& opponent,const char* art){
-    const BorgBattlePlacementLaunch odd{4,1,{-32.116f,25.874f,0},-16384};
-    const BorgBattlePlacementLaunch even{8,1,{32.116f,25.874f,0},16384};
-    auto p=authored(body,odd);
-    p->stocks[0].capacity=8;
-    p->moves[0].entry_stock=BorgBattleEntryStock{0,1};
-    p->moves[0].placement_cooldown=5;
-    p->projectiles[0].placement_launch_even=even;
-    check(borg_gameplay_profile_valid(*p),"installed Remote rig with authored parity and input rows");
+void remote_sequence(const pc::BorgBattlePackageFiles& body,const pc::BorgBattlePackageFiles& opponent,
+                     std::shared_ptr<const BorgGameplayProfile> p,const char* art,bool extracted){
+    check(borg_gameplay_profile_valid(*p),"installed Remote rig with parity and input rows");
     const auto source=body.visuals();
     std::string error;
     for(bool bad_point:{true,false}){
@@ -175,29 +169,76 @@ void remote_sequence(const pc::BorgBattlePackageFiles& body,const pc::BorgBattle
     c.spawn={BattlePoint{0,0},BattlePoint{0,800}};
     c.packages={p,opponent.definition};
     const std::array visuals{source,opponent.visuals()};
-    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error)||
-       !world.start(c,&view)||!view.update(world,&error))check(false,error.c_str());
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error))
+        check(false,error.c_str());
+    const auto open=[&]{return world.start(c,&view)&&view.update(world,&error);};
+    check(open(),"open the installed Remote control");
     PoseProvider provider(view);
     const auto tick=[&](BorgBattleInputs in={}){
         if(!world.step({},false,&view,nullptr,nullptr,nullptr,{in,{}},&provider)||!view.update(world,&error))
             check(false,error.c_str());
     };
-    constexpr auto b=BorgBattleInputs::b;
+    constexpr auto b=BorgBattleInputs::b,x=BorgBattleInputs::x;
     const auto launch_seen=[&](u16 bones){
         return std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& event){
             return event.kind==Event::PlacementPoseLaunch&&event.value==bones;
         });
     };
+    const auto event=[&](Event kind){
+        return std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& e){return e.kind==kind;});
+    };
+    if(extracted){
+        tick({x,x,0});
+        check(!event(Event::Started)&&!world.shots_spawned()&&world.package_action(0).stocks[0].current==8,
+              "the extracted retail X remains unbound");
+    }
     tick({b,b,0});tick();
     const auto first=provider.sample;
     check(provider.accepted==1&&launch_seen(1025)&&world.package_action(0).stocks[0].current==7,
           "odd post-debit stock uses point bone 4 on the installed rig");
+    if(extracted)check(world.projectiles()[0].life==600,"native parent starts with the declared 600-visit expiry budget");
     tick();tick();tick();tick({b,b,0});tick();
     const auto second=provider.sample;
     check(provider.accepted==2&&launch_seen(2049)&&world.package_action(0).stocks[0].current==6&&
           !near(first.point,second.point)&&near(first.direction,{-second.direction[0],-second.direction[1],-second.direction[2]})&&
           world.shots_spawned()==2&&world.projectiles()[0].placement_published()&&world.projectiles()[1].placement_published(),
           "fresh press at reopening uses the other rig bone and direction, retaining two independent shapes");
+    if(extracted){
+        const auto next=[&]{tick();tick();tick();tick({b,b,0});tick();};
+        for(unsigned n=2;n<8;++n){
+            next();
+            check(world.shots_spawned()==n+1&&world.package_action(0).stocks[0].current==7-int(n)&&
+                  launch_seen(n%2?2049:1025),"each remaining paid release uses the stock parity");
+        }
+        tick();tick();tick();tick({b,b,0});
+        check(event(Event::PlacementCooldownArmed)&&event(Event::EntryStockRefused)&&!event(Event::Started)&&
+              provider.accepted==8&&world.shots_spawned()==8,"empty stock arms without requesting a pose or falling back to close B");
+        for(unsigned i=0;i<605&&std::any_of(world.projectiles().begin(),world.projectiles().end(),[](const auto& shot){
+            return !shot.slot_free();
+        });++i){
+            tick();
+            check(!event(Event::BlastTriggered)&&world.shots_spawned()==8&&!world.hits(),
+                  "ending the native parent lifecycle does not request an area or child");
+        }
+        check(std::all_of(world.projectiles().begin(),world.projectiles().end(),[](const auto& shot){return shot.slot_free();})&&
+              world.package_action(0).stocks[0].current==8,"all eight ending carriers returned their original stock and cells");
+
+        c.impact_shape_slots=1;
+        check(open(),"open the exact extracted profile with one shape");
+        tick({b,b,0});tick();
+        next();
+        const auto first_id=world.projectiles()[0].id;
+        const auto refused_id=world.projectiles()[1].id;
+        check(first_id!=refused_id&&world.placement_shape(first_id)&&!world.placement_shape(refused_id)&&
+              launch_seen(2049)&&event(Event::ProjectileShapeRefused)&&world.package_action(0).stocks[0].current==6,
+              "the even branch pays but cannot publish into an occupied shape pool");
+        tick();
+        check(event(Event::StockReturned)&&!world.projectiles()[1].slot_free()&&world.package_action(0).stocks[0].current==7,
+              "returning the refused even payment does not free its cell on the same visit");
+        tick();tick();tick({b,b,0});tick();
+        check(launch_seen(2049)&&event(Event::ProjectileShapeRefused)&&world.placement_shape(first_id)&&
+              world.package_action(0).stocks[0].current==6,"the next payment repeats even while the first parent remains active");
+    }
     render.shutdown();
 }
 
@@ -214,8 +255,36 @@ void installed(const char* root,const char* art){
     const auto b=live(remote,time,right,art,false);
     check(!near(a.point,b.point)&&near(a.direction,{-b.direction[0],-b.direction[1],-b.direction[2]}),
           "authored Remote probes use opposite signed directions with different point bones");
-    remote_sequence(remote,time,art);
+    auto p=authored(remote,left);
+    p->stocks[0].capacity=8;
+    p->moves[0].entry_stock=BorgBattleEntryStock{0,1};
+    p->moves[0].placement_cooldown=5;
+    p->projectiles[0].placement_launch_even=right;
+    remote_sequence(remote,time,p,art,false);
     std::puts("Bomber launch: three authored poses, pose authority, both alternate bones, and installed Remote parity PASS");
+}
+
+void installed_remote_package(const char* root,const char* art){
+    const auto catalog=pc::scan_borg_packages(root);
+    pc::BorgBattlePackageFiles remote,tau;
+    std::string error;
+    if(!pc::load_borg_battle_package(root,catalog,"gg4e08:0107","normal",&remote,&error)||
+       !pc::load_borg_battle_package(root,catalog,"gg4e08:0807","normal",&tau,&error))check(false,error.c_str());
+    const auto& p=*remote.definition;
+    check(p.moves.size()==1&&p.moves[0].id=="set-bomb"&&p.moves[0].static_pose&&!p.moves[0].melee&&
+          p.moves[0].button==BorgBattleButton::B&&p.moves[0].context==BorgBattleContext::Grounded&&p.moves[0].placement_cooldown==5&&
+          p.health==220&&p.body_immutable_highlight&&p.stocks.size()==1&&p.stocks[0].capacity==8&&
+          !p.stocks[0].refill_ticks&&!p.ko_force_cost&&p.projectiles.size()==1,"exact extracted Remote B only; normal presentation, no reserve");
+    const auto& shot=p.projectiles[0];
+    check(shot.placement_hp==1&&shot.count==1&&shot.radius==20&&shot.lifetime==600&&shot.record_look&&shot.record_look->record==5&&
+          !shot.blast&&!shot.impact_area&&shot.placement_launch&&shot.placement_launch_even,
+          "one parent/projectile and record 5, without terminal branches");
+    const auto& odd=*shot.placement_launch;const auto& even=*shot.placement_launch_even;
+    check(odd.point_bone==4&&odd.direction_bone==1&&odd.yaw==-16384&&near(odd.local_point,{-32.116f,25.874f,0})&&
+          even.point_bone==8&&even.direction_bone==1&&even.yaw==16384&&near(even.local_point,{32.116f,25.874f,0}),
+          "independent extracted launch rows are the qualified Remote poses");
+    remote_sequence(remote,tau,remote.definition,art,true);
+    std::puts("Installed Remote Bomber B: both paid poses, empty stock, unbound X, refusal retry and no terminal area PASS");
 }
 
 void installed_time_package(const char* root,const char* art){
@@ -304,5 +373,6 @@ int main(int argc,char** argv){
     math();
     if(argc==4&&std::string_view(argv[1])=="--installed"){installed(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-time-package"){installed_time_package(argv[2],argv[3]);return 0;}
-    check(argc==1,"expected --installed or --installed-time-package with BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--installed-remote-package"){installed_remote_package(argv[2],argv[3]);return 0;}
+    check(argc==1,"expected --installed, --installed-time-package, or --installed-remote-package with BORGS_ROOT ART_ROOT");
 }

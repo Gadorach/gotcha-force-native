@@ -23,11 +23,11 @@ point bone 4 and negative yaw at 8→7, then point bone 8 and positive
 yaw at 7→6. In native pool controls, both refusal refunds make the
 next payment choose the same odd branch again.
 
-No default paid releases or retail-ID runtime branches changed.
-Remote's extracted gameplay and the Time Bomber reserve are unchanged.
-The Remote test is an authored native placement over the installed
-normal rig, not a retail action, flight, damage, X, or terminal-area
-binding.
+No default paid releases or retail-ID runtime branches changed. This
+checkpoint's Remote rig test used an authored in-memory placement.
+The later [Remote extraction opt-in](remote-bomber-placement-package-checkpoint.md)
+uses these launch rows without claiming original action, flight,
+damage, X, or terminal-area parity.
 
 The ASan/UBSan run covered the native scheduler, placement pools,
 installed launch poses, the extracted Time Bomber package, and reserve

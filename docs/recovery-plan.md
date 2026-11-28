@@ -272,9 +272,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   binds the unit-rate input gate to the Time Bomber opt-in. The
   shared post-debit launch choice is tested on Remote's installed rig
   without enabling an extracted Remote move.
-- **Next:** qualify a separate extracted normal Remote Bomber B
-  opt-in using both launch pairs. Keep slowed source visits, Remote X,
-  terminal callbacks, and pose parity separate.
+- **Landed:** the [normal Remote Bomber B opt-in](remote-bomber-placement-package-checkpoint.md)
+  binds both post-debit launch pairs on the exact installed rig.
+  Time Bomber placement and its separate melee reserve are unchanged.
+- **Next:** join Remote X to the loaded scene with two live paid
+  parents. Verify the command edge, sibling selection, allocation
+  refusals and stock return as separate decisions before binding a
+  native command or terminal area. Keep slowed visits and pose parity
+  separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -908,7 +908,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
              contact_audio=None,contact_visuals=None,contact_indices=None,contact_floor=None,contact_pause=False,
                continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,
                   sasuke_air_source=None,blue_striker_boost_source=None,ko_force_source=None,time_bomber_reserve_source=None,
-                  time_bomber_placement_source=None):
+                  bomber_placements=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -931,7 +931,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     shot_pilot = basic_shot and (row.model in BASIC_SHOT_COHORT or cruise_pilot or clocked_pilot or static_ground_pilot or
                                 dragon_pilot or worm_pilot or tank_pilot or pair_pilot or single_shot_pilot or breath_pilot)
     held_pilot = basic_shot and row.model==gatling.MODEL
-    placement_pilot = time_bomber_placement_source is not None and row.id==time_bomber_placement_source["borg"]
+    placement_source = bomber_placements.get(row.id) if bomber_placements else None
+    placement_pilot = placement_source is not None
     melee_pilot = basic_melee and row.model in knight.PILOTS and not placement_pilot
     ninja_bomb_pilot=ninja_bomb_source is not None and row.model in ninja_bomb.PILOTS
     if ninja_bomb_pilot and (not shot_pilot or melee_pilot):
@@ -1450,14 +1451,16 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if placement_pilot:
         # Standalone policy: don't attach the separate preview's action,
         # melee/shot effects, combo damage modifiers, or authored audio.
-        from tools.analyze import retail_time_bomber_placement as time_placement
-        if battle_receipt is not None or "gameplay.txt" in files or time_bomber_reserve_source is not None:
-            raise ValueError("Time Bomber placement cannot replace another gameplay or reserve binding")
+        from tools.analyze import retail_bomber_placement as bomber_placement
+        scope=bomber_placement.SCOPES[row.id]
+        if (battle_receipt is not None or "gameplay.txt" in files or member.entries[1]["size"] or
+                (row.model==time_bomber_reserve.MODEL and time_bomber_reserve_source is not None)):
+            raise ValueError(f"{scope.name} placement needs the exact normal body without another gameplay or reserve binding")
         hit,_=member.read(2,reaction_emit.HIT_BYTES)
-        gameplay,pose,battle_receipt=time_placement.battle_test(
+        gameplay,pose,battle_receipt=bomber_placement.battle_test(
             row.model,member_index,member_digest,prefix=prefix,body=model,motion=motion,actor=actor,hit=hit,
             joints=joints,parts=parts,mounts=mounts,candidates=candidates,pace=pace,level=level[0],
-            clips=clips,timing=timing,source=time_bomber_placement_source)
+            clips=clips,timing=timing,source=placement_source,scope=scope)
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest+="gameplay=gameplay.txt\n"
     files["catalog.txt"] = catalog.encode("ascii")
@@ -1545,7 +1548,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if cruise_pace and raw_preview:
         summary["lab_cruise_pace"]=cruise_pace
     if battle_receipt:
-        summary["time_bomber_placement_test" if placement_pilot else "basic_melee_battle_test" if melee_pilot else
+        summary[scope.test_key if placement_pilot else "basic_melee_battle_test" if melee_pilot else
                 "held_fire_battle_test" if held_pilot else "basic_shot_battle_test"]=battle_receipt
     if battle_receipt and (budget_rule:=battle_receipt.get("air_action_budget")):
         summary["air_action_budget"]=budget_rule
@@ -1598,7 +1601,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
               contact_art_test=False,contact_index_test=False,contact_floor_test=False,contact_pause_test=False,
                projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,
                  projectile_contact_tail_test=False,sasuke_air_points_test=False,blue_striker_boost_test=False,
-                  ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False):
+                  ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
+                  remote_bomber_placement_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -1630,11 +1634,11 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--ko-force-cost-test requires --basic-melee-test")
     if time_bomber_reserve_test and not ko_force_cost_test:
         raise ValueError("--time-bomber-reserve-test requires --ko-force-cost-test")
-    if time_bomber_placement_test:
-        if time_bomber_reserve_test:
-            raise ValueError("--time-bomber-placement-test conflicts with --time-bomber-reserve-test")
-        if not (source_pace and action_clips):
-            raise ValueError("--time-bomber-placement-test requires --source-pace and --action-clips")
+    if time_bomber_placement_test and time_bomber_reserve_test:
+        raise ValueError("--time-bomber-placement-test conflicts with --time-bomber-reserve-test")
+    if (time_bomber_placement_test or remote_bomber_placement_test) and not (source_pace and action_clips):
+        flag="--time-bomber-placement-test" if time_bomber_placement_test else "--remote-bomber-placement-test"
+        raise ValueError(f"{flag} requires --source-pace and --action-clips")
     if shot_audio_decoder is not None and not basic_shot:
         raise ValueError("--basic-shot-audio requires --basic-shot-test")
     if dragon_impact_audio and shot_audio_decoder is None:
@@ -1660,10 +1664,16 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     if contact_pause_test and not (basic_shot or basic_melee):
         raise ValueError("--contact-pause-test requires an authored shot or melee Battle Test")
     rows = read_catalog(catalog)
-    if time_bomber_placement_test:
-        from tools.analyze import retail_time_bomber_placement as time_placement
-        if not any(row.model==time_placement.MODEL for row in rows):
-            raise ValueError("--time-bomber-placement-test requires normal Time Bomber in the catalogue")
+    placement_scopes=[]
+    if time_bomber_placement_test or remote_bomber_placement_test:
+        from tools.analyze import retail_bomber_placement as bomber_placement
+        for enabled,scope in ((time_bomber_placement_test,bomber_placement.TIME),
+                              (remote_bomber_placement_test,bomber_placement.REMOTE)):
+            if enabled:
+                if not any(row.id==scope.borg for row in rows):
+                    flag="--"+scope.test_key.replace("_","-")
+                    raise ValueError(f"{flag} requires normal {scope.name} in the catalogue")
+                placement_scopes.append(scope)
     labels = ()
     if spec_text is not None:
         with open_regular(spec_text) as stream:
@@ -1691,16 +1701,18 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     blue_striker_boost_source=blue_striker_boost.qualify(dol) if blue_striker_boost_test else None
     ko_force_source=ko_force_cost.qualify(dol) if ko_force_cost_test else None
     time_bomber_reserve_source=time_bomber_reserve.qualify(dol) if time_bomber_reserve_test else None
-    time_bomber_placement_source=time_placement.qualify(dol) if time_bomber_placement_test else None
+    bomber_placements={}
+    if placement_scopes:
+        bomber_placements={scope.borg:bomber_placement.qualify(dol,scope) for scope in placement_scopes}
     ninja_bomb_source=ninja_bomb.qualify(dol) if ninja_bomb_test else None
     contact_roles = None
     if contact_scale_test:
         contact_roles = damage_contact_roles.recover(dol), _normal_receiver_proofs(
             NORMAL_DAMAGE_RECORDS, NORMAL_DAMAGE_RECORDS_SHA256, "gf-retail-normal-receiver-factors", rows)
     with open_regular(afs_path) as stream:
-        if any(source is not None for source in (
+        if bomber_placements or any(source is not None for source in (
                 continuation_source,speed_ramp_source,contact_tail_source,ninja_bomb_source,
-                 sasuke_air_source,blue_striker_boost_source,ko_force_source,time_bomber_placement_source)):
+                 sasuke_air_source,blue_striker_boost_source,ko_force_source)):
             from tools.analyze.retail_action_input import verify_archive
             verify_archive(stream)
         archive = RetailArchive(stream)
@@ -1741,8 +1753,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             shared_index["ko_force_cost_test"]={**ko_force_source,"borg":"gg4e08:0807"}
         if time_bomber_reserve_source is not None:
             shared_index["time_bomber_reserve_test"]={**time_bomber_reserve_source,"borg":"gg4e08:0106"}
-        if time_bomber_placement_source is not None:
-            shared_index["time_bomber_placement_test"]=time_bomber_placement_source
+        for scope in placement_scopes:
+            shared_index[scope.test_key]=bomber_placements[scope.borg]
         pcm=None
         if landing_decoder is not None:
             pcm=decode_lab_landing_pcm(landing_decoder,shared_files,shared_index)
@@ -1921,7 +1933,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                                 blue_striker_boost_source=blue_striker_boost_source,
                                                 ko_force_source=ko_force_source,
                                                  time_bomber_reserve_source=time_bomber_reserve_source,
-                                                 time_bomber_placement_source=time_bomber_placement_source)
+                                                 bomber_placements=bomber_placements)
             if contact_tail_source is not None and row.model in contact_tail_source and (
                     "projectile_contact_tail_test" not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"type-0 contact-tail route did not enter its authored shot package: {row.id}")
@@ -2134,6 +2146,8 @@ def main():
                          help="declare normal Time Bomber reserve operands; requires --ko-force-cost-test")
     parser.add_argument("--time-bomber-placement-test", action="store_true",
                          help="use the scoped normal Time Bomber B placement instead of melee; requires --source-pace and --action-clips")
+    parser.add_argument("--remote-bomber-placement-test", action="store_true",
+                         help="use the scoped normal Remote Bomber B placement instead of melee; requires --source-pace and --action-clips")
     parser.add_argument("--contact-scale-test", action="store_true",
                          help="use the authored paired settings-7/rank-0 damage snapshot in Battle Test packages")
     parser.add_argument("--contact-index-test", action="store_true",
@@ -2180,7 +2194,8 @@ def main():
                                                 blue_striker_boost_test=args.blue_striker_boost_test,
                                                 ko_force_cost_test=args.ko_force_cost_test,
                                                  time_bomber_reserve_test=args.time_bomber_reserve_test,
-                                                 time_bomber_placement_test=args.time_bomber_placement_test)
+                                                  time_bomber_placement_test=args.time_bomber_placement_test,
+                                                  remote_bomber_placement_test=args.remote_bomber_placement_test)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"retail roster extraction: {exc}\n")
     print(f"GG4E08: {normal} normal asset packages, {previews} preview declarations (not runtime-validated)")

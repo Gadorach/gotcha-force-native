@@ -1473,7 +1473,13 @@ equate the authored pose with the source visit.
 [scoped normal Time Bomber placement](time-bomber-placement-package-checkpoint.md)
 instead of the close-B test for that one package. It requires
 `--source-pace` and `--action-clips`, conflicts with the Time Bomber
-reserve opt-in, and binds neither Remote Bomber nor a terminal area.
+reserve opt-in, and binds no terminal area.
+
+`--remote-bomber-placement-test` separately selects the
+[normal Remote Bomber B placement](remote-bomber-placement-package-checkpoint.md)
+with both post-debit launch pairs. It has the same extraction
+prerequisites and can accompany either Time Bomber opt-in. It does
+not bind X, terminal areas, or non-normal variants.
 
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),

@@ -1,4 +1,4 @@
-"""Play the extracted normal Time Bomber B policy in the shared desktop battle."""
+"""Play an extracted normal Bomber B policy in the shared desktop battle."""
 from argparse import ArgumentParser
 from pathlib import Path
 import re
@@ -7,17 +7,19 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 
-def smoke(binary, packages, art, control=None):
+def smoke(binary, packages, art, control=None, remote=False):
     binary, packages, art = (p.resolve(strict=True) for p in (binary, packages, art))
     if control is not None:
         control = control.resolve(strict=True)
-    with TemporaryDirectory(prefix="gf-time-bomber-placement-",
+    borg = "0107" if remote else "0106"
+    first_remaining, first_bones = ("7", "1025") if remote else ("9", "2049")
+    with TemporaryDirectory(prefix="gf-bomber-placement-",
                             dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         root = Path(scratch)
-        for model in ("gg4e08-0106", "gg4e08-0807"):
+        for model in (f"gg4e08-{borg}", "gg4e08-0807"):
             copytree(packages / model, root / "borgs" / model)
         cmd = (binary, "--headless", "--no-audio", "--battle-mvp-assets", art,
-               "--battle-borg", "gg4e08:0106", "--borg-variant", "normal",
+               "--battle-borg", f"gg4e08:{borg}", "--borg-variant", "normal",
                "--against-borg", "gg4e08:0807", "--against-variant", "normal",
                "--demo-package-battle", "--trace-package-battle", "--frames", "28")
         for distance in (100, 900):
@@ -36,16 +38,16 @@ def smoke(binary, packages, art, control=None):
             assert [r[2] for r in ordered] == ["debit", "placement-pose-launch", "emit", "placement-published"], rows
             assert all(r[0] == ordered[0][0] for r in ordered), rows
             assert int(ordered[0][0]) == int(moves[0][0]) + 1, rows
-            assert ordered[0][3:] == ("0", "9") and ordered[1][3:] == ("1", "2049"), rows
+            assert ordered[0][3:] == ("0", first_remaining) and ordered[1][3:] == ("1", first_bones), rows
             assert ordered[2][3:] == ("1", "1") and ordered[3][3:] == ("1", "1"), rows
             if distance == 900:
                 # In the isolated far case the accepted parent has not
-                # contacted a body. Shared rendering submits record 3.
+                # contacted a body. Shared rendering submits its record.
                 assert re.search(rf"projectile-record: round=0 tick={ordered[0][0]} draws=[1-9]\d*", log), log
                 assert "shots=1 hits=0" in log, log
         if control is not None:
             ordinary = root / "control"
-            for model in ("gg4e08-0106", "gg4e08-0807"):
+            for model in (f"gg4e08-{borg}", "gg4e08-0807"):
                 copytree(control / model, ordinary / "borgs" / model)
             p = run((*cmd, "--package-battle-distance", "100"), cwd=ordinary,
                     capture_output=True, text=True, timeout=30)
@@ -59,6 +61,7 @@ if __name__ == "__main__":
     for name in ("binary", "packages", "art"):
         cli.add_argument(name, type=Path)
     cli.add_argument("--control", type=Path, help="matching extraction without the placement flag")
+    cli.add_argument("--remote", action="store_true", help="test normal Remote instead of normal Time Bomber")
     args = cli.parse_args()
-    smoke(args.binary, args.packages, args.art, args.control)
-    print("Installed Time Bomber B: cooldown on input, later paid marker, held B and record 3 PASS")
+    smoke(args.binary, args.packages, args.art, args.control, args.remote)
+    print(f"Installed {'Remote' if args.remote else 'Time'} Bomber B: cooldown, paid marker, held B and record draw PASS")

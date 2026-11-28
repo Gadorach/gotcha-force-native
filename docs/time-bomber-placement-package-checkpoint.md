@@ -33,7 +33,8 @@ level-one stock, hand parts, and the preceding receipts. It refuses
 `--time-bomber-reserve-test` in the same run: that earlier package
 is a melee-only reserve, while this one has a live carrier. The
 placement profile has no KO Force cost or reserve permission.
-Remote Bomber and campaign paths are unchanged.
+This flag does not select the [separate Remote Bomber package](remote-bomber-placement-package-checkpoint.md)
+or affect campaign paths.
 
 The [native schedule checkpoint](native-placement-schedule-checkpoint.md)
 describes the current cooldown binding and the authored Remote rig test.
