@@ -42,13 +42,14 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence,remote_area_policy};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence,remote_area_policy,remote_area_cascade};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
+constexpr bool remote_team_world(Run mode){return mode==Run::remote_area_policy||mode==Run::remote_area_cascade;}
 constexpr bool remote_world(Run mode){
     return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||
-           mode==Run::remote_b_sequence||mode==Run::remote_x_sequence||mode==Run::remote_area_policy;
+           mode==Run::remote_b_sequence||mode==Run::remote_x_sequence||remote_team_world(mode);
 }
 constexpr bool placement_world(Run mode){
     return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode)||b_sequence_world(mode);
@@ -916,7 +917,7 @@ class Replay {
             }
         }
     }
-    void world_remote_area_policy(){
+    void world_remote_area_policy(bool cascade){
         constexpr std::array<u16,3> expected_models{0x000A,0x0107,0x0807},health{180,220,60};
         constexpr std::array<u8,3> teams{0,1,1};
         constexpr u32 owner=fighter(1),stock=owner+0x774,common=common_view_owner+32;
@@ -947,12 +948,13 @@ class Replay {
             std::printf("remote-area-body: %u %04X %u %u %08X %08X %08X\n",i,half(body+0x3E8),f(i,0x88),half(body+0x1C6),
                         word(body+0x20),word(body+0x24),word(body+0x28));
         }
+        if(cascade){remote_area_policy_arm(receivers,free_views,true,true);return;}
         const auto saved=ram;
         remote_area_policy_arm(receivers,free_views,false);
         ram=saved;
         remote_area_policy_arm(receivers,free_views,true);
     }
-    void remote_area_policy_arm(unsigned receivers,unsigned free_views,bool sibling){
+    void remote_area_policy_arm(unsigned receivers,unsigned free_views,bool sibling,bool cascade=false){
         constexpr std::array<u16,3> health{180,220,60};
         constexpr u32 owner=fighter(1),stock=owner+0x774,common=common_view_owner+32;
         constexpr std::array<u32,3> cells{bomb,child,next_area},shapes{bomb_shape,child_shape,next_shape};
@@ -1073,7 +1075,10 @@ class Replay {
                            amounts.third_arguments[i]!=hits.first_arguments[i])
                             fail("Remote key-20 HP writer used a different collision row or owner");
                 }
-                if(struck_sibling)return; // The sibling's subsequent terminal branch is not joined here.
+                if(struck_sibling){
+                    if(cascade)probe_remote_area_cascade(n,receivers,free_views);
+                    return;
+                }
                 if(!sibling&&!relabelled&&(accepted_seats&4)){
                     // Same exact published geometry and pair inlet; only the
                     // Tau receiver's relation changes in this discarded fork.
@@ -1103,6 +1108,188 @@ class Replay {
             }
         }
         if(!retired||!relabelled||accepted_seats!=7)fail("Remote area did not reach all three contacts and return boundary");
+    }
+    void probe_remote_area_cascade(unsigned struck,unsigned receivers,unsigned free_views){
+        constexpr u32 owner=fighter(1),stock=owner+0x774,common=common_view_owner+32,latch=owner+0x6F7;
+        constexpr u32 descriptor=common_hits+0x400+247*80,amount=0x802C49E8;
+        constexpr std::array<u32,3> bodies{fighter(0),fighter(1),fighter(2)};
+        if(struck!=5||half(stock)!=7||byte(child+0x18)!=1||half(child+0x1C6)||byte(child+0x1DA)!=1||
+           half(child+0x20C)!=3||half(child+0x26C)!=2||half(next_area+0x26C)!=3||
+           !byte(child_shape)||!byte(next_shape)||byte(bomb)||byte(bomb_shape)||
+           word(contact::free_head+12)!=bomb||word(contact::free_head+16)!=bomb_shape||
+           word(contact::free_tail+12)!=bomb||word(contact::free_tail+16)!=bomb_shape||
+           word(bomb+4)||word(bomb_shape+4)||half(contact::free_count+6)!=1||half(contact::free_count+8)!=1||
+           half(pools+18)!=free_views-3||word(owner+0x418)||word(owner+0x42C)!=4)
+            fail("Remote cascade needs the exact completed zero-HP sibling inlet");
+        std::printf("remote-cascade-inlet: %u %u %u %u %u %u %u\n",struck,half(stock),half(child+0x152),
+                    half(child+0x20C),half(child+0x26C),byte(child+0x1DA),half(pools+18));
+        const auto saved=ram;
+        for(unsigned arm=0;arm<5;++arm){
+            ram=saved;
+            const bool without_cell=arm==1,without_views=arm==2,without_shape=arm==3,fresh_x=arm==4;
+            const bool allocated=!without_cell&&!without_views,bound=allocated&&!without_shape;
+            if(without_cell){
+                store(contact::free_head+12,0);store(contact::free_tail+12,0);store16(contact::free_count+6,0);
+            }
+            if(without_views){
+                const auto free=word(pools+12);
+                if(free<0x81066000||free>=0x81066000+44*96||!word(free))fail("no spare view descriptor to retain");
+                store(free,0);store16(pools+18,1);
+            }
+            if(without_shape){
+                store(contact::free_head+16,0);store(contact::free_tail+16,0);store16(contact::free_count+8,0);
+            }
+            std::array before_hp{180u,216u,56u};
+            std::array credited{0u,4u};
+            std::array tokens_seen{6u,0u}; // the first area already hit self and the allied body
+            for(unsigned n=struck+1;n<=(bound?56u:51u);++n){
+                store(pad+32,fresh_x&&n==6?0x400:0);
+                const auto previous=n<=23?ram:std::vector<u8>{};
+                if(n==6){
+                    auto fork=ram;
+                    auto edge=seeded_cpu();
+                    const auto body=mod.run_to_or_return(edge,fork,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20);
+                    const unsigned armed=contact::at(fork,latch)[0];
+                    if(body!=body_pass_end||edge.lr!=0x80029490||contact::half(fork,stock)!=7||
+                       be32(contact::at(fork,owner+0x5BC))!=(fresh_x?0x400u:0u)||armed>1)
+                        fail("Remote cascade actor input did not reach its terminal-ready pass");
+                    fork=ram;auto request=seeded_cpu();
+                    const auto where=mod.run_to_or_return(request,fork,scheduler::dispatch,{area_factory,0x80264290},nullptr,1u<<20);
+                    if(where!=area_factory||(request.lr!=0x800E0B1C&&request.lr!=0x800E0AB0)||request.gpr[3]!=child||
+                       request.gpr[4]!=child+0x20||request.gpr[5]!=20||contact::half(fork,child+0x1C6)||
+                       !contact::half(fork,child+0x152)||contact::half(fork,stock)!=7||!contact::at(fork,child_shape)[0])
+                        fail("Remote sibling did not request its exact key-20 child before releasing its shape");
+                    std::printf("remote-cascade-request: %u %u %08X %u %u %u %u %u %u %u\n",arm,n,request.lr-4,request.gpr[5],
+                                contact::half(fork,child+0x152),armed,unsigned(contact::at(fork,latch)[0]),
+                                contact::half(fork,contact::free_count+6),contact::half(fork,pools+18),contact::half(fork,contact::free_count+8));
+                    if(allocated){
+                        fork=ram;auto init=seeded_cpu();
+                        const auto cut=mod.run_to_or_return(init,fork,scheduler::dispatch,{0x80086084,0x80264290},nullptr,1u<<20);
+                        if(cut!=0x80086084||init.gpr[3]!=bomb||!contact::at(fork,child_shape)[0]||!contact::at(fork,next_shape)[0]||
+                           !contact::at(fork,child+0x1D8)[0]||contact::half(fork,contact::free_count+8)!=unsigned(bound))
+                            fail("Remote cascade child initializer did not retain the sibling and first area shapes");
+                        std::printf("remote-cascade-init: %u %u %u\n",arm,n,contact::half(fork,contact::free_count+8));
+                    }
+                }
+                if(n<=8){
+                    auto fork=ram;auto cpu=seeded_cpu();CallObservation writer{0x8006DE10};
+                    writer.sample=[](const CPUState& state){
+                        const auto p=state.ram+(stock-GC_RAM_BASE);return u32(p[0])*256+p[1];
+                    };
+                    if(mod.run_to_or_return(cpu,fork,scheduler::dispatch,{0x80264290},&writer,1u<<20)||
+                       writer.count!=unsigned(n==7)||(writer.count&&(writer.caller!=0x800E0E7C||writer.arguments[0]!=owner||
+                       writer.arguments[1]||writer.samples[0]!=7||contact::half(fork,stock)!=8)))
+                        fail("Remote cascade did not return the sibling stock at the exact original writer");
+                    if(writer.count)std::printf("remote-cascade-stock: %u %u %08X 0 7 8\n",arm,n,writer.caller);
+                }
+                auto cpu=seeded_cpu();CallObservation hits{contact::hp_write};
+                hits.sample=[](const CPUState& state){
+                    const auto body=state.gpr[3];
+                    if(body!=fighter(0)&&body!=fighter(1)&&body!=fighter(2))fail("Remote cascade hit outside its three bodies");
+                    const auto p=state.ram+(body+0x1C6-GC_RAM_BASE);return u32(p[0])*256+p[1];
+                };
+                const std::array counters{word(scene+168),word(scene+172),word(scene+176)};
+                if(mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&hits,1u<<20)||
+                   word(scene+168)!=counters[0]+1||word(scene+172)!=counters[1]+1||word(scene+176)!=counters[2]+1||
+                   hits.count>6||half(attack_count)>2||half(contact::receiver_count)!=receivers||half(stock)!=(n==6?7:8)||
+                   byte(child_shape)||byte(child)!=unsigned(n<=7)||(n<=7&&(half(child+0x1C6)||half(child+0x26C)!=2))||byte(latch))
+                    fail("Remote cascade crossed a coordinator, stock, or recipient boundary");
+                const auto phase=[&](u32 cell){return byte(cell)?byte(cell+0x18):0;};
+                const auto check_area=[&](u32 cell,u32 shape_id,u32 parent,unsigned token){
+                    if(byte(cell)&&(byte(cell+0x10)!=5||byte(cell+0x11)!=20||word(cell+0x8C)!=parent||
+                       word(cell+0x90)!=owner||half(cell+0x26C)!=token))
+                        fail("Remote cascade area lost distinct caster, parent address or token");
+                    if(byte(shape_id)&&(word(shape_id+0x20)!=cell||word(shape_id+0x24)!=owner||word(shape_id+0x28)!=descriptor||
+                       word(shape_id+0x2C)!=0x802C4760||byte(shape_id+0x11)!=27||byte(shape_id+0x14)!=180))
+                        fail("Remote cascade area lost common descriptor 247 and group 180");
+                    unsigned published=0;
+                    for(unsigned i=0;i<half(attack_count);++i)published+=word(attack_list+4*i)==shape_id;
+                    for(unsigned i=0;i<half(contact::receiver_count);++i)if(word(contact::receiver_registry+4*i)==shape_id)
+                        fail("Remote cascade area became an ordinary receiver");
+                    if(published>1||(published&&!byte(shape_id)))fail("Remote cascade has a stale or double attack publication");
+                    return published;
+                };
+                const auto first=check_area(next_area,next_shape,bomb,3);
+                const auto second=check_area(bomb,bomb_shape,child,bound?4:0);
+                if(n==6&&(byte(bomb)!=unsigned(allocated)||byte(bomb_shape)!=unsigned(bound)||second||
+                   (allocated&&std::memcmp(at(bomb+0x20),at(child+0x20),12))))
+                    fail("Remote cascade allocation or origin did not respect the offered independent resources");
+                if(n==6&&bound){
+                    const auto visual=word(bomb+0xE0);
+                    if(visual<0x81066000||visual>=0x81066000+44*96||word(visual+20)!=22)
+                        fail("Remote cascade child did not bind its own record-22 view");
+                    std::printf("remote-cascade-root: %u %08X %08X %08X %u %u\n",arm,
+                                word(bomb+0x20),word(bomb+0x24),word(bomb+0x28),word(visual+20),half(bomb+0x26C));
+                }
+                if(n==19&&bound){
+                    auto pair=previous;auto inlet=seeded_cpu();
+                    if(mod.run_to_or_return(inlet,pair,scheduler::dispatch,{contact::pair_pass,0x80264290},nullptr,1u<<20)!=contact::pair_pass||
+                       contact::half(pair,attack_count)!=1||be32(contact::at(pair,attack_list))!=bomb_shape||
+                       contact::half(pair,contact::receiver_count)!=receivers)
+                        fail("Remote cascade pair probe needs the sole published second area");
+                    std::array<unsigned,3> broad{},eligible{},both{};
+                    for(unsigned j=0;j<receivers;++j){
+                        const auto shape_id=be32(contact::at(pair,contact::receiver_registry+4*j));
+                        const auto target=be32(contact::at(pair,shape_id+0x20));
+                        const auto it=std::find(bodies.begin(),bodies.end(),target);
+                        if(it==bodies.end())fail("Remote cascade pair probe reached a foreign receiver");
+                        const auto seat=unsigned(it-bodies.begin());
+                        auto relation=seeded_cpu();relation.gpr[3]=bomb_shape;relation.gpr[4]=shape_id;relation.gpr[5]=2;
+                        mod.run(relation,pair,0x8002FD7C,4096);
+                        auto geometry=seeded_cpu();geometry.gpr[3]=bomb_shape+0x58;geometry.gpr[4]=shape_id+0x58;
+                        mod.run(geometry,pair,0x80039F6C,4096);
+                        broad[seat]+=bool(geometry.gpr[3]);eligible[seat]+=bool(relation.gpr[3]);
+                        both[seat]+=bool(geometry.gpr[3]&&relation.gpr[3]);
+                    }
+                    std::printf("remote-cascade-pair: %u %u %08X",arm,n,be32(contact::at(pair,bomb_shape+0x7C)));
+                    for(unsigned i=0;i<3;++i)std::printf(" %u %u %u",broad[i],eligible[i],both[i]);
+                    std::puts("");
+                }
+                if(n<=8||n==18||n==23||n>=49||hits.count){
+                    std::printf("remote-cascade-visit: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
+                                arm,n,half(stock),phase(child),phase(next_area),phase(bomb),byte(bomb_shape),first,second,
+                                half(fighter(0)+0x1C6),half(owner+0x1C6),half(fighter(2)+0x1C6),word(owner+0x418),word(owner+0x42C),
+                                half(contact::free_count+6),half(contact::free_count+8),half(pools+18));
+                }
+                if(hits.count){
+                    auto fork=previous;auto sample=seeded_cpu();
+                    CallObservation calc{contact::amount_entry};
+                    calc.sample=[](const CPUState& state){
+                        const auto source=state.gpr[4];
+                        if(source!=next_area&&source!=bomb)fail("Remote cascade HP amount did not come from either area");
+                        const auto p=state.ram+(source+0x26C-GC_RAM_BASE);return u32(p[0])*256+p[1];
+                    };
+                    if(fork.empty()||mod.run_to_or_return(sample,fork,scheduler::dispatch,{0x80264290},&calc,1u<<20)||
+                       calc.count!=hits.count||calc.caller!=0x8002F108||hits.caller!=0x8002F1D8)
+                        fail("Remote cascade did not join the original amount and HP writer order");
+                    for(unsigned i=0;i<hits.count;++i){
+                        const auto target=std::find(bodies.begin(),bodies.end(),hits.first_arguments[i]);
+                        if(target==bodies.end()||calc.third_arguments[i]!=*target||calc.first_arguments[i]!=amount)
+                            fail("Remote cascade amount crossed its intended receiver and common row");
+                        const unsigned seat=unsigned(target-bodies.begin()),source=calc.second_arguments[i]==bomb,bit=1u<<seat;
+                        const unsigned request=hits.second_arguments[i],before=hits.samples[i];
+                        if((tokens_seen[source]&bit)||calc.samples[i]!=3+source||before!=before_hp[seat]||!request||request>before)
+                            fail("Remote cascade repeated a token or lost the exact receiver HP inlet");
+                        tokens_seen[source]|=bit;
+                        before_hp[seat]-=request;
+                        if(seat!=1)credited[unsigned(seat==2)]+=request;
+                        std::printf("remote-cascade-hit: %u %u %u %u %u %u\n",arm,n,calc.samples[i],seat,before,request);
+                    }
+                }
+                for(unsigned i=0;i<3;++i){
+                    const auto body=bodies[i];
+                    if(half(body+0x1C6)!=before_hp[i]||word(body+0x41C)!=std::array{180u,220u,60u}[i]-before_hp[i]||
+                       word(body+0x420)||word(body+0x424))
+                        fail("Remote cascade changed a body HP, received ledger or knockout path out of scope");
+                }
+                if(word(owner+0x418)!=credited[0]||word(owner+0x42C)!=credited[1])
+                    fail("Remote cascade body subtype credit did not match the joined receivers");
+            }
+            if(byte(bomb)||byte(child)||byte(next_area)||byte(bomb_shape)||byte(child_shape)||byte(next_shape)||
+               half(contact::free_count+6)!=3-unsigned(without_cell)||half(contact::free_count+8)!=3-unsigned(without_shape)||
+               half(pools+18)!=(without_views?4:free_views)||word(archive::source_globals)!=common)
+                fail("Remote cascade did not reach its separately returned carrier, shape and view cells");
+        }
     }
     void world_bomb(unsigned delay){
         const auto saved=ram;
@@ -2077,7 +2264,7 @@ public:
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
-        area_team(mode==Run::remote_area_policy),ally(team_ally),near_context(near){
+        area_team(remote_team_world(mode)),ally(team_ally),near_context(near){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence||area_team;
         if(explicit_layout){
             // The original boot initializes the signed-angle format.
@@ -2092,7 +2279,7 @@ public:
         setup(assets,area,explicit_layout,third);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
-        if(area_team){world_remote_area_policy();return;}
+        if(area_team){world_remote_area_policy(mode==Run::remote_area_cascade);return;}
         if(moving_world(mode)){
             if(!grids||queued_world(mode)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
             observe_moving_receiver(*grids,next,mode);return;
@@ -2196,6 +2383,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-sequence"))mode=Run::remote_b_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-x-sequence"))mode=Run::remote_x_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-policy"))mode=Run::remote_area_policy;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-cascade"))mode=Run::remote_area_cascade;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);
@@ -2219,7 +2407,7 @@ int main(int argc,char** argv){
     AreaAssets common{};
     if(area){read(common.collision);common.view=archive::read_source();}
     Assets third{};
-    if(mode==Run::remote_area_policy){
+    if(remote_team_world(mode)){
         third.motion.resize(melee_motion_sizes[0]);third.view.resize(melee_view_sizes[0]);
         read(third.spec);read(third.hit);read(third.motion);read(third.view);
     }
@@ -2237,6 +2425,6 @@ int main(int argc,char** argv){
     }else if(context_world(mode)){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
-                 mode==Run::remote_area_policy?&third:nullptr)
+                 remote_team_world(mode)?&third:nullptr)
         .observe(mode,(emperor||hover||moving)?&grids:nullptr,next.get());
 }

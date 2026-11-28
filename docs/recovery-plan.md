@@ -299,10 +299,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches the bound-radius samples with an explicit scale accumulator
   and a separate inert carrier tail. Extraction and native recipient
   policy are unchanged.
-- **Next:** join the loaded Remote sibling's terminal choice and
-  return after the recorded area hit. Keep child admission, body
-  credit, and sibling HP/token bookkeeping separate before binding
-  original keys 19 or 20.
+- **Landed:** the [loaded Remote cascade](remote-area-cascade-checkpoint.md)
+  joins the sibling's zero-HP or fresh-X choice to its independent
+  stock and cell returns, including all three child resource refusals.
+  The admitted second area produced no body HP writes here.
+- **Next:** qualify a reusable area-to-placement contact and terminal
+  contract without enabling retail keys 19/20. Keep sibling HP,
+  body credit, and any unresolved later body-contact gate separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

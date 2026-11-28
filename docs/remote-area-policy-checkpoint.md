@@ -53,7 +53,9 @@ publication, but **hits the still-receiving sibling** on visit **5**:
 the HP writer requests 4, removes the sibling's 1 HP, and sets its
 incoming latch. No additional body credit is written. Stock stays at
 7 on that visit. The replay stops there; it does not qualify the
-sibling's later terminal choice or return.
+sibling's later terminal choice or return. The
+[cascade follow-up](remote-area-cascade-checkpoint.md) joins those
+later visits without changing this receipt.
 
 The native authored area still attacks opponents only and uses
 procedural art. The later [native clock comparison](native-placement-area-clock-checkpoint.md)
