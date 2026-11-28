@@ -150,6 +150,10 @@ struct BorgPlacementAreaFriendly {
     u16 self_damage=0,ally_damage=0;
     bool enabled()const{return self_damage||ally_damage;}
 };
+struct BorgPlacementAreaAmount {
+    f32 carrier_relative=1;
+    bool tier_exempt=false,quarter_exempt=false;
+};
 struct BorgPlacementFlight {
     f32 deceleration=0,amplitude=0,floor_margin=0,anchor_fall=0;
     u16 initial_phase=0,phase_step=0;
@@ -178,6 +182,7 @@ struct BorgPlacementTerminalArea {
     BorgPlacementAreaFriendly friendly{};
     bool pose_receivers=false; // no fallback to the authored body proxy
     std::optional<BorgPlacementAreaReaction> reaction_flight{};
+    std::optional<BorgPlacementAreaAmount> ordered_amount{};
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
@@ -561,6 +566,7 @@ struct BorgGameplayProfile {
     BorgDamageIndexedRole damage_credit_indexed,damage_receive_indexed;
     BorgDamageLadderRows damage_credit_hp,damage_credit_force;
     BorgDamageLadderRows damage_receive_hp,damage_receive_force;
+    std::optional<f32> area_damage_receive_relative;
     std::optional<BorgDamageTierTable> damage_tier_receive{};
     u16 damage_tier_reset_capacity=0;
     std::optional<u8> contact_sound_band{};
@@ -601,6 +607,11 @@ inline bool borg_package_retains_area_pose(const BorgGameplayProfile& p){
     return std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& shot){
         return shot.placement_terminal_area&&shot.placement_terminal_area->reaction_flight&&
                shot.placement_terminal_area->reaction_flight->retained_pose_ticks;
+    });
+}
+inline bool borg_package_orders_area_amount(const BorgGameplayProfile& p){
+    return std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& shot){
+        return shot.placement_terminal_area&&shot.placement_terminal_area->ordered_amount;
     });
 }
 inline bool borg_battle_has_indirect_contact(const BorgBattleMove& move){
@@ -709,6 +720,7 @@ inline bool borg_damage_roles_valid(const BorgGameplayProfile& p){
         return true;
     };
     const bool outgoing=p.damage_credit_hp.declared||p.damage_credit_force.declared;
+    const bool area_amount=borg_package_orders_area_amount(p);
     const auto indexed_valid=[&](const BorgDamageIndexedRole& indexed,const BorgDamageRoleRows& role){
         if(!indexed.setting.declared&&!indexed.rank.declared)return true;
         return role.declared==3&&indexed.complete()&&valid(indexed.setting)&&valid(indexed.rank);
@@ -718,9 +730,13 @@ inline bool borg_damage_roles_valid(const BorgGameplayProfile& p){
     if(!valid(p.damage_credit)||!valid(p.damage_receive)||!valid(p.damage_credit_hp)||
        !valid(p.damage_credit_force)||!valid(p.damage_receive_hp)||
        !valid(p.damage_receive_force)||((p.damage_receive_hp.declared||p.damage_receive_force.declared)&&
-                                      !p.damage_receive.declared)||(outgoing&&!p.damage_credit.declared)||
-       outgoing!=std::any_of(p.moves.begin(),p.moves.end(),[](const auto& move){return move.damage_credit_ladders;}))
+                                       !p.damage_receive.declared)||(outgoing&&!p.damage_credit.declared)||
+       outgoing!=(area_amount||std::any_of(p.moves.begin(),p.moves.end(),[](const auto& move){return move.damage_credit_ladders;})))
         return false;
+    if(area_amount&&(!p.damage_credit_indexed.complete()||!p.damage_credit_hp.declared||!p.damage_credit_force.declared))
+        return false;
+    if(const auto r=p.area_damage_receive_relative;r&&(!p.damage_receive_indexed.complete()||
+       !std::isfinite(*r)||*r<0||*r>16||p.variant!="normal"||p.damage_kind||p.movement==BorgBattleMovement::NormalGRed))return false;
     for(const auto& move:p.moves)if(move.damage_credit_ladders&&
         !borg_battle_direct_melee(move)&&!borg_battle_direct_releases(p,move))return false;
     if(const auto& tier=p.damage_tier_receive;tier){
@@ -978,10 +994,11 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             (!p.placement_command||p.placement_command->projectile!=&a-p.projectiles.data()))||
            (borg_placement_area_on_damage(area->trigger)&&!can_start_area_hits)||
            !borg_placement_area_clock_valid(area->clock)||!area->queries||area->queries>60||!area->damage||area->damage>10000||
-           area->owned_placement_damage>kBorgPlacementHpMax||
-            area->friendly.self_damage>10000||area->friendly.ally_damage>10000||
-            (area->reaction_flight&&!borg_placement_area_reaction_valid(*area->reaction_flight))||
-            (area->retire_delay&&(area->retire_delay<2||area->retire_delay>kBorgPlacementAreaTailMax))))
+            area->owned_placement_damage>kBorgPlacementHpMax||
+             area->friendly.self_damage>10000||area->friendly.ally_damage>10000||
+             (area->reaction_flight&&!borg_placement_area_reaction_valid(*area->reaction_flight))||
+             (area->ordered_amount&&(!finite(area->ordered_amount->carrier_relative,0,16)||p.damage_kind))||
+             (area->retire_delay&&(area->retire_delay<2||area->retire_delay>kBorgPlacementAreaTailMax))))
             return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.guidance||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
@@ -1522,6 +1539,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementAreaFriendlyRef> placement_area_friendly;
     struct PlacementAreaBodyRef {unsigned line;std::string projectile;};
     std::vector<PlacementAreaBodyRef> placement_area_bodies;
+    struct PlacementAreaAmountRef {unsigned line;std::string projectile;BorgPlacementAreaAmount amount;};
+    std::vector<PlacementAreaAmountRef> placement_area_amounts;
     struct PlacementAreaReactionRef {unsigned line;std::string projectile;BorgPlacementAreaReaction spec;};
     std::vector<PlacementAreaReactionRef> placement_area_reactions;
     struct PlacementAreaPoseRef {unsigned line;std::string projectile;u8 ticks;};
@@ -1865,6 +1884,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="damage-tier-reset"){
             if(next.damage_tier_reset_capacity||!number(value,1,32767,&next.damage_tier_reset_capacity))
                 return fail("invalid or duplicate damage tier reset capacity");
+        }else if(key=="area-damage-receive-relative"){
+            f32 factor=0;
+            if(next.area_damage_receive_relative||!scalar(value,0,16,&factor))
+                return fail("invalid or duplicate area defense relative scale");
+            next.area_damage_receive_relative=factor;
         }else if(key=="damage-matchup-group"){
             if(!id(value)||!next.damage_matchup_group.empty())return fail("invalid or duplicate damage matchup group");
             next.damage_matchup_group=value;
@@ -2289,6 +2313,15 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(placement_area_bodies.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="pose-v1")
                 return fail("invalid placement-terminal-area-body binding");
             placement_area_bodies.push_back({line,std::string(a[0])});
+        }else if(key=="placement-terminal-area-amount"){
+            std::array<std::string_view,5> a;
+            BorgPlacementAreaAmount amount;
+            if(placement_area_amounts.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               a[1]!="ordered-v1"||!scalar(a[2],0,16,&amount.carrier_relative)||
+               (a[3]!="tier"&&a[3]!="tier-exempt")||(a[4]!="quarter"&&a[4]!="quarter-exempt"))
+                return fail("invalid placement-terminal-area-amount binding");
+            amount.tier_exempt=a[3]=="tier-exempt";amount.quarter_exempt=a[4]=="quarter-exempt";
+            placement_area_amounts.push_back({line,std::string(a[0]),amount});
         }else if(key=="placement-terminal-area-reaction"){
             std::array<std::string_view,7> a;
             BorgPlacementAreaReaction spec;
@@ -3471,6 +3504,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
            next.projectiles[pi].placement_terminal_area->pose_receivers)
             return fail("placement-terminal-area-body needs one declared area");
         next.projectiles[pi].placement_terminal_area->pose_receivers=true;
+    }
+    for(const auto& ref:placement_area_amounts){
+        line=ref.line;const auto pi=index(next.projectiles,ref.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_terminal_area||
+           next.projectiles[pi].placement_terminal_area->ordered_amount)
+            return fail("placement-terminal-area-amount needs one declared area");
+        next.projectiles[pi].placement_terminal_area->ordered_amount=ref.amount;
     }
     for(const auto& ref:placement_area_reactions){
         line=ref.line;const auto pi=index(next.projectiles,ref.projectile);

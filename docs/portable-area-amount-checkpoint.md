@@ -27,6 +27,10 @@ authority, actual HP removal, credit, contact history, KO or Force debit.
 Conditional boost/half and divisor lanes were not ported. Existing
 authored damage and retail keys **19/20** are unchanged.
 
+The [authored live opt-in](native-area-ordered-amount-checkpoint.md)
+supplies the round-owned mirrors and banks to this operation and
+keeps the existing native HP writer separate.
+
 ## Matched scope
 
 The probe feeds the original selected ladder rows and original mirror

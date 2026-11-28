@@ -39,6 +39,7 @@ const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
 const std::string area_retention="placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n";
 const std::string area_landing="area-reaction-landing=flat-pose-v1|12|16|19|0|0|1\n";
+const std::string area_amount="placement-terminal-area-amount=parent|ordered-v1|1|tier|quarter\n";
 const std::string area_recovery="area-reaction-recovery=flat-program-v1|0:0|5|9|0:1|10|15|0:2|20|30|23|25\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
@@ -1004,6 +1005,126 @@ void area_body_recipients(bool self,bool ally,bool masked=false,bool guarded=fal
     check(!event(world,Event::Hit)&&!event(world,Event::GuardBlocked,area),"a blocked or accepted body is not retried");
 }
 
+std::string area_amount_rows(bool credit,bool tier=true){
+    std::string text;
+    for(std::string_view role:{"receive","credit"}){
+        if(role=="credit"&&!credit)continue;
+        const auto base="damage-"+std::string(role);
+        for(unsigned bank=0;bank<2;++bank){
+            const auto header="="+std::to_string(bank);
+            text+=base+header+"|1|1\n";
+            for(const auto& [suffix,cells]:{std::pair{"-setting",kBorgDamageSettings},
+                                            std::pair{"-rank",kBorgDamageRanks},std::pair{"-hp",kBorgDamageLadderCells},
+                                            std::pair{"-force",kBorgDamageLadderCells}}){
+                text+=base+suffix+header;
+                for(unsigned i=0;i<cells;++i)text+="|1";
+                text+='\n';
+            }
+        }
+    }
+    if(tier){
+        text+="damage-tier-receive=30";
+        for(unsigned i=0;i<kBorgDamageTierCells;++i)text+=i?"|0.5":"|1";
+        text+='\n';
+    }
+    return text;
+}
+
+enum class AmountCase {Ordinary,Guard,Overflow};
+void ordered_area_amount(AmountCase mode){
+    const auto rich=area_amount_rows(true),defender=area_amount_rows(false);
+    const auto source=paid+changed(carrier,"|7\n","|1\n")+command+
+        "placement-terminal-area=parent|command|500|1|510|4|20\n"
+        "placement-terminal-area-hit=parent|owned|20\n"
+        "placement-terminal-area-friendly=parent|20|0\n";
+    if(mode==AmountCase::Ordinary){
+        BorgGameplayProfile canary;
+        for(const auto& bad:{source+area_amount, paid+carrier+rich+area_amount, source+rich+area_amount+area_amount,
+                             source+rich+changed(area_amount,"|tier|","|fallback|"),
+                             source+rich+changed(area_amount,"|1|","|17|")}){
+            check(!borg_read_gameplay_profile(bad,&canary,nullptr)&&canary.projectiles.empty(),
+                  "ordered amount needs one parent area, complete rows and bounded explicit options");
+        }
+    }
+    auto a=std::make_shared<BorgGameplayProfile>(*profile(source+area_amount+rich+
+        "damage-matchup-group=area-source\ndamage-matchup-from=area-source|2\n"));
+    auto b=std::make_shared<BorgGameplayProfile>(*profile(changed(probe,"health=100\n","health=4\n")+defender+
+        (mode==AmountCase::Guard?"move=brace|x|11|grounded|4|1:0\nguard=brace|1|1|3.14|1|all\n":"")));
+    auto c=std::make_shared<BorgGameplayProfile>(*profile(probe+defender+"area-damage-receive-relative=2\n"));
+    a->damage_credit_indexed.setting.sides[1][5]=1.25f;
+    for(auto& cell:a->damage_credit_hp.sides[1])cell=2;
+    a->damage_credit_hp.sides[1][0]=1;
+    b->damage_receive_indexed.setting.sides[0][11]=2;
+    b->damage_receive_indexed.rank.sides[0][2]=.5f;
+    c->damage_receive_hp.sides[1][7]=1.5f;
+    c->damage_receive_indexed.rank.sides[1][3]=2;
+    c->damage_receive_force.sides[1].fill(2);
+    c->damage_receive_force.sides[1][0]=1;
+    if(mode==AmountCase::Overflow){
+        const auto high=[](auto& table){for(auto& row:table.sides)row.fill(4);};
+        high(a->damage_credit_indexed.setting);high(a->damage_credit_indexed.rank);
+        high(a->damage_credit_hp);high(a->damage_credit_force);
+        for(const auto& receiver:{a,b,c}){
+            high(receiver->damage_receive_indexed.setting);high(receiver->damage_receive_indexed.rank);
+            high(receiver->damage_receive_hp);high(receiver->damage_receive_force);
+        }
+    }
+    BattleMvpConfig config;
+    config.packages={a,b,c};config.declared_actors=3;config.teams_declared=true;config.teams={0,1,1};
+    config.spawn={BattlePoint{0,0},BattlePoint{0,225},BattlePoint{200,0}};
+    config.damage_indices=BattleMvpDamageIndices{{5,11},{1,2,3},3,{1,0,1},3};
+    config.team_force={100,100};
+    NativeBattleMvp world;
+    if(mode==AmountCase::Ordinary){
+        auto bad=config;bad.damage_indices->bank_count=0;
+        check(!world.start(bad),"area amount never infers an actor bank from its team");
+        bad=config;bad.team_force[1]=0;
+        check(!world.start(bad),"untracked Force cap cannot become a neutral row");
+        bad=config;bad.packages[2]=profile(probe+area_amount_rows(false,false));
+        check(!world.start(bad),"missing live tier profile refuses a nonexempt route");
+        bad=config;bad.packages[2]=profile(probe);
+        check(!world.start(bad),"no defense fallback on a declared route");
+    }
+    check(world.start(config)&&world.has_ordered_area_amount(),"start ordered area with explicit actor and team sources");
+    area_body_tick(world,press);
+    for(unsigned n=0;n<4;++n)area_body_tick(world);
+    area_body_tick(world,press);area_body_tick(world);
+    const auto sibling=world.projectiles()[1].id;
+    area_body_tick(world,command_press,mode==AmountCase::Guard?command_press:BorgBattleInputs{});
+    const auto area=world.projectiles()[2].id;
+    check(world.projectiles()[2].placement_area==AreaPhase::Bound&&!event(world,Event::PlacementAreaAmountRequested),
+          "binding an area does not request damage");
+    area_body_tick(world);
+    std::vector<std::pair<u8,u16>> body;
+    for(const auto& e:world.package_events())if(e.kind==Event::PlacementAreaAmountRequested&&e.object==area)
+        body.emplace_back(e.recipient,e.value);
+    if(mode==AmountCase::Overflow){
+        const auto refusals=[&](){return std::count_if(world.package_events().begin(),world.package_events().end(),
+            [](const auto& e){return e.kind==Event::PlacementAreaAmountRefused;});};
+        check(body.empty()&&refusals()==4&&!world.hits()&&world.placement_shape(sibling)->hp==1,
+              "overflow cannot write HP or fall back to authored raw damage");
+        area_body_tick(world);
+        check(refusals()==4&&!world.hits(),"refusal did not spend body contact or a placement hit token");
+        return;
+    }
+    const bool guarded=mode==AmountCase::Guard;
+    using Hit=std::pair<u8,u16>;
+    check(body==(guarded?std::vector<Hit>{{0,12},{2,50}}:std::vector<Hit>{{0,12},{1,25},{2,50}})&&
+          bool(event(world,Event::GuardBlocked,area))==guarded,
+          "actor banks and ranks use seat, settings and frozen Force use team, and guard precedes the numeric request");
+    const auto* linked=event(world,Event::PlacementAreaAmountRequested,sibling);
+    const auto* write=event(world,Event::PlacementAreaHit,sibling);
+    check(linked&&linked->value==6&&linked->recipient==0&&linked->source_object==area&&write&&write->value==1&&
+          world.placement_shape(sibling)->hp==0,"owned placement reads linked defense without fighter matchup or body HP");
+    check(world.actors()[0].health==88&&world.actors()[1].health==(guarded?4u:0u)&&world.actors()[2].health==50&&
+          world.actors()[0].damage_credited==(guarded?50u:54u)&&!world.actors()[0].ally_damage_credited&&
+          world.actors()[1].damage_taken==(guarded?0u:4u)&&world.team_force()==std::array<unsigned,2>{100,guarded?50u:46u},
+          "split request from live HP clamp and preserve native removed-HP ledger and Force");
+    area_body_tick(world);
+    check(!event(world,Event::PlacementAreaAmountRequested)&&!event(world,Event::Hit),
+          "accepted and guarded contacts keep the existing once-per-area token");
+}
+
 void area_body_ko(){
     const auto owner=changed(paid,"health=100\n","health=3\n")+carrier+command+command_area+area_friendly+"ko-force-cost=40\n";
     const auto ally=changed(probe,"health=100\n","health=2\n")+"ko-force-cost=70\n";
@@ -1461,6 +1582,7 @@ int main(){
     owned_area_hit_recycled_slot();
     area_body_recipients(false,false);area_body_recipients(true,false);area_body_recipients(false,true);
     area_body_recipients(true,true);area_body_recipients(true,true,true);area_body_recipients(true,true,false,true);
+    for(auto mode:{AmountCase::Ordinary,AmountCase::Guard,AmountCase::Overflow})ordered_area_amount(mode);
     area_body_ko();
     pose_receiver_geometry();
     using Mode=AreaReceiverOrigins;

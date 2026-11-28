@@ -1811,6 +1811,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             return fail("KO Force accounting refused");
         }
     }
+    if(!battle_mvp_area_amount_round_valid(config,config.declared_actors)){
+        error="ordered placement area damage requires explicit actor banks, complete defense rows and nonzero Force caps";
+        return fail("ordered area amount refused");
+    }
     config.package_strafe=selection||options.exercise_battle_mobility||explicit_roster;
     if(!hosted&&!explicit_roster&&options.package_battle_distance){
         const auto scale=f32(options.package_battle_distance)/std::hypot(config.spawn[0].x-config.spawn[1].x,config.spawn[0].z-config.spawn[1].z);
@@ -2041,7 +2045,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-flight-stopped","placement-flight-floor-refused","placement-shape-changed",
         "placement-area-reaction-queued","placement-area-reaction-refused","placement-area-reaction-started",
         "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
-        "placement-area-recovery-handoff"};
+        "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;

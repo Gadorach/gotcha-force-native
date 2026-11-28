@@ -9,6 +9,19 @@ from tempfile import TemporaryDirectory
 from tools.extract.portable_stage_example import prepare_stage
 
 
+def amount_rows(credit):
+    rows = []
+    for role in ("receive", "credit") if credit else ("receive",):
+        for bank in (0, 1):
+            rows.append(f"damage-{role}={bank}|1|1")
+            for suffix, count in (("setting", 32), ("rank", 8), ("hp", 32), ("force", 32)):
+                values = ["1"]*count
+                if (role, bank, suffix) == ("credit", 1, "setting"):
+                    values[5] = "1.25"
+                rows.append(f"damage-{role}-{suffix}={bank}|"+"|".join(values))
+    return ("\n".join(rows)+"\n").encode("ascii")
+
+
 def smoke(binary, packages):
     binary, packages = (p.resolve(strict=True) for p in (binary, packages))
     with TemporaryDirectory(prefix="gf-area-reaction-", dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
@@ -90,6 +103,25 @@ def smoke(binary, packages):
             target.write_bytes(target_base+landing+bad)
             proc = run([*args, "1"], cwd=root, capture_output=True, text=True, timeout=45)
             assert proc.returncode and reason in proc.stderr, proc.stderr
+        power = authored.replace(b"placement-terminal-area=parent|expiry|500|2|510|2|11\n",
+                                 b"placement-terminal-area=parent|expiry|500|2|510|2|20\n")
+        if b"ko-force-cost=" not in power:
+            power += b"ko-force-cost=220\n"
+        gameplay.write_bytes(power+amount_rows(True)+
+                             b"placement-terminal-area-amount=parent|ordered-v1|1|tier-exempt|quarter\n")
+        target.write_bytes(target_base+amount_rows(False))
+        witness = root / "borgs/gg4e08-000a/gameplay.txt"
+        witness.write_bytes(witness.read_bytes()+amount_rows(False)+b"ko-force-cost=90\n")
+        damage_args = [*args, "52", "--package-ko-force", "300,300", "--package-damage-indices"]
+        refused = run([*damage_args, "5,11:0,0,0"], cwd=root, capture_output=True, text=True, timeout=45)
+        assert refused.returncode and "ordered area amount refused" in refused.stderr, refused.stderr
+        admitted = run([*damage_args, "5,11:0,0,0:1,0,1"], cwd=root, capture_output=True, text=True, timeout=45)
+        assert admitted.returncode == 0, admitted.stderr
+        amounts = re.findall(
+            r"tick=(\d+) actor=0 move=\S+ event=(placement-area-amount-requested|hit) frame=\d+"
+            r" object=(\d+) recipient=(\d+) value=(\d+)", admitted.stderr)
+        assert len(amounts) == 2 and amounts[0][1] == "placement-area-amount-requested" and amounts[1][1] == "hit", amounts
+        assert amounts[0][0] == amounts[1][0] and amounts[0][2:] == amounts[1][2:] and amounts[0][3:] == ("1", "25"), amounts
 
 
 if __name__ == "__main__":
@@ -98,4 +130,4 @@ if __name__ == "__main__":
     parser.add_argument("packages", type=Path)
     opts = parser.parse_args()
     smoke(opts.binary, opts.packages)
-    print("Area reaction: ordinary and pose-derived landing, retained pose, exact recovery windows and markers PASS")
+    print("Area smoke: phase and pose recovery, exact ordered damage request and explicit bank refusal PASS")

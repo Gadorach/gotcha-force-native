@@ -419,10 +419,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches the selected original requests with independent credit and
   effective defender banks. Visit mirrors choose cells; the calculator
   cannot admit a pair, decrement HP or credit an actor.
-- **Next:** qualify live sources for the separate credit/defender inputs
-  and revisit the release/receiver pose joins. Keep publication, pair
-  admission, ordered damage, and HP writes separate before binding keys
-  19/20.
+- **Landed:** the [authored ordered amount opt-in](native-area-ordered-amount-checkpoint.md)
+  supplies visit-start HP and Force mirrors and explicit indexed banks
+  to accepted area contacts. The native writer still owns actual removal
+  and the existing credit/Force policy.
+- **Next:** revisit the paid release and receiver pose joins. Keep
+  publication, pair admission, ordered damage, and HP/credit writes
+  separate before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

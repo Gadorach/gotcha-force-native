@@ -759,9 +759,10 @@ release=arc-twin|6|arc-stock|1|arc
   It is selected by the attacking package's group, not by team, model ID,
   or roster index. Up to 20 distinct incoming rows are allowed, with
   finite factors in `[0.01, 4]`. Missing matches use 1. A matchup applies
-  only on a direct hit with both split roles present and both actors
-  alive. It is multiplied after credit/rank and before receiver
-  class/rank. Legacy attack rows and indirect hits never borrow it.
+  on direct hits with both split roles present and both actors alive.
+  It is multiplied after credit/rank and before receiver class/rank.
+  The separate ordered-area opt-in can use the same rows for a body
+  contact; ordinary indirect hits and linked placements do not.
 - `damage-receive-hp=bank|cell0|...|cell31` and
   `damage-receive-force=bank|cell0|...|cell31` optionally refine the split
   receiving role. Each declared ladder requires both banks and exactly
@@ -771,14 +772,16 @@ release=arc-twin|6|arc-stock|1|arc
   `min(31, 32 - floor(32 * probe / min(maxHP, 200)))` with probe floored at
   zero. The force ladder uses `min(31, 32 - floor(32 * remaining / cap))`
   from the receiving team's pre-hit ledger; no configured cap is neutral.
-  These factors do not run without both split roles or on indirect hits.
+  Ordinary indirect hits do not use these rows. The ordered-area
+  opt-in selects them against its visit-start mirrors instead.
 - `damage-credit-hp=bank|cell0|...|cell31` and
   `damage-credit-force=bank|cell0|...|cell31` declare the outgoing
   equivalents. The HP probe uses current attacker HP without subtracting
   the hit base; the force probe uses the attacking team's pre-hit ledger.
   A package can bind one set of outgoing curves and must opt individual
-  direct moves in with `damage-credit-ladders=move`. Unmarked moves,
-  defeated attackers and indirect hits do not borrow the rows. Each
+  direct moves in with `damage-credit-ladders=move`, or use an explicit
+  ordered-area declaration. Unmarked moves, defeated attackers on
+  the direct route, and ordinary indirect hits do not borrow the rows. Each
   declared curve needs both banks and a complete `damage-credit` role.
   Outgoing curves are applied after credit difficulty and before
   attacker rank, matchup and receiving factors.
@@ -2090,6 +2093,14 @@ their endpoints and the two recovery markers produce program events.
 The native engine checks contact before publishing a slide, and keeps
 input closed through the final sample. The row requires
 `area-reaction-landing` and cannot be combined with `ground-pose`.
+
+`placement-terminal-area-amount=parent|ordered-v1|carrier-relative|tier|quarter`
+opts only this terminal area into [ordered damage](native-area-ordered-amount-checkpoint.md).
+The last two fields can instead be `tier-exempt` and `quarter-exempt`.
+`area-damage-receive-relative=scale` supplies an optional defense scale.
+Both relative inputs accept `[0,16]`. Explicit banks, complete indexed
+rows and nonzero Force caps are required. The amount uses visit-start
+HP and Force; the existing native HP writer still reports actual removal.
 
 ### Independent extra releases
 
