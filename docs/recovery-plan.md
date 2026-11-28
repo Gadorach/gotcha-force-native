@@ -193,11 +193,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   eliminated with Force remaining. The native rule is independently
   selected, leaves default elimination alone, and refuses continuation
   or a simultaneous-exhaustion tiebreak instead of guessing.
-- **Next:** define the declared replacement capability at that refusal.
-  Use one exact same-seat Tau → Time Bomber handoff to separate reserve
-  admission, old ownership release, new generation and readiness. Do not
-  infer a reserve from a positive Force balance or reactivate a defeated
-  slot without a separately admitted package.
+- **Landed:** the [funded handoff comparison](funded-handoff-checkpoint.md)
+  follows the explicit Tau → Time Bomber queue after a real Force debit.
+  Ninety Force remains through startup even though the incoming fighter's
+  future KO cost is 220. The native refusal can validate and prepare the
+  exact declared reserve body off-world, without creating an actor.
+- **Next:** qualify a native same-seat release/commit boundary. Audit
+  actor-local and cross-seat owners, including contacts and queued effects,
+  input, view bindings and textures. Refuse live dependencies. Prove the
+  old generation is unreachable before publishing a successor; keep
+  unsupported continuation frozen until then.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

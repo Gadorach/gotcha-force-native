@@ -55,6 +55,10 @@ The [one-row queue contrast](world-match-end-checkpoint.md) separately follows
 Force exhaustion through result selection and records the first missing owner
 on the ending path.
 
+The [funded queue follow-up](funded-handoff-checkpoint.md) enables the
+KO debit and observes 90 Force remaining throughout the original
+replacement, despite the incoming actor's 220 future KO cost.
+
 **No gameplay change.** The authored native control ends the round immediately
 on its lethal hit and does not reload or advance the seat. Native damage
 credit in that control is the **1 HP removed**, not the original request.

@@ -38,9 +38,10 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff};
+constexpr bool queued_world(Run mode){return mode==Run::world_ko||mode==Run::funded_handoff;}
 constexpr bool moving_world(Run mode){
-    return mode==Run::moving_receiver||mode==Run::world_ko||mode==Run::match_end||
+    return mode==Run::moving_receiver||queued_world(mode)||mode==Run::match_end||
            mode==Run::team_pair||mode==Run::allied_ko||mode==Run::force_unspent;
 }
 constexpr u32 fighter(unsigned seat){return actors+seat*actor_stride;}
@@ -1241,7 +1242,7 @@ class Replay {
             put_float(at(scene+5636+12*seat),seat?226.f:150.f);
             put_float(at(scene+5644+12*seat),seat==2?retail_world_team_pair::receiver_z:300.f);
         }
-        if(next)retail_world_body_exit::roster(ram);
+        if(next)retail_world_body_exit::roster(ram,kind==Run::funded_handoff);
         if(kind==Run::match_end||kind==Run::force_unspent)
             retail_world_match_end::roster(ram,kind==Run::force_unspent?180:90);
         unsigned opening=0;
@@ -1255,7 +1256,7 @@ class Replay {
         else if(ally)retail_world_team_pair::observe(mod,ram,opening,ally);
         else if(kind==Run::match_end||kind==Run::force_unspent)
             retail_world_match_end::observe(mod,ram,opening,kind==Run::force_unspent);
-        else if(next)retail_world_body_exit::observe(mod,ram,opening,*next);
+        else if(next)retail_world_body_exit::observe(mod,ram,opening,*next,kind==Run::funded_handoff);
         else retail_world_moving_receiver::observe(mod,ram,opening);
     }
 public:
@@ -1266,7 +1267,7 @@ public:
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
         if(moving_world(mode)){
-            if(!grids||(mode==Run::world_ko)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
+            if(!grids||queued_world(mode)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
             observe_moving_receiver(*grids,next,mode);return;
         }
         if(melee){observe_melee();return;}
@@ -1352,8 +1353,9 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-team-pair"))mode=Run::team_pair;
     if(argc==4&&!std::strcmp(argv[3],"--world-allied-ko"))mode=Run::allied_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-force-unspent"))mode=Run::force_unspent;
+    if(argc==4&&!std::strcmp(argv[3],"--world-funded-handoff"))mode=Run::funded_handoff;
     if(argc!=3&&mode==Run::entry)
-        fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [--world-bomb|--world-area|--world-reaction|--world-cascade|--world-terminal|--melee-interrupt|--sasuke-air-points|--emperor-pin|--hover-floor|--world-moving-receiver|--world-ko|--world-match-end|--world-team-pair|--world-allied-ko|--world-force-unspent] < qualified-roles");
+        fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [--world-bomb|--world-area|--world-reaction|--world-cascade|--world-terminal|--melee-interrupt|--sasuke-air-points|--emperor-pin|--hover-floor|--world-moving-receiver|--world-ko|--world-match-end|--world-team-pair|--world-allied-ko|--world-force-unspent|--world-funded-handoff] < qualified-roles");
     const bool moving=moving_world(mode);
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
@@ -1374,7 +1376,7 @@ int main(int argc,char** argv){
     retail_stage_grid_replay::Grids grids{};
     if(emperor||hover||moving)grids=retail_stage_grid_replay::input();
     auto next=std::unique_ptr<retail_world_body_exit::Delivery>{};
-    if(mode==Run::world_ko){
+    if(queued_world(mode)){
         next=std::make_unique<retail_world_body_exit::Delivery>();
         retail_world_body_exit::read(*next);
     }

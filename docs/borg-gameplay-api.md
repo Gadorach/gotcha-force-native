@@ -225,6 +225,11 @@ with unspent Force and simultaneous exhaustion stop without a winner or a
 replacement. This selector is not implicit in a cost row or accounting
 flag, and cannot be combined with a timed roster preset. See the
 [Force result contract](force-round-result-checkpoint.md).
+
+The [reserve body preparation trial](funded-handoff-checkpoint.md) is an
+internal boundary check, not a new gameplay row or live host option.
+It binds detached assets only; it cannot advance a seat or resume a
+refused round.
 In a preset, `damage-indices=7,7:0,0,0:0,0,1` stores the same selection
 for both direct and browser launches. Supply one source, not both.
 Explicit rosters do not combine with the mirrored `--demo-roster-battle`,

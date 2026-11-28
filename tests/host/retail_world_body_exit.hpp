@@ -7,6 +7,7 @@ using namespace retail_world_moving_receiver;
 inline constexpr u32 view=0x803BB4C0+3120,owner=view+0x600,resources=0x803C4D94+4,motion=0x803C4D7C+4;
 inline constexpr u32 scene=schedule::scene,queue=scene+488+840,disc=0x8000B07C;
 inline constexpr u32 requests=0x81050000,pools=0x81063000;
+inline constexpr u32 team_force=scene+60+0x118;
 struct Delivery {
     contact::ActorSpec spec;
     contact::HitBlock hit;
@@ -20,10 +21,14 @@ inline void read(Delivery& assets){
     role(assets.spec);role(assets.hit);role(assets.motion);role(assets.view);
 }
 
-inline void roster(Memory& ram){
+inline void roster(Memory& ram,bool funded=false){
     *at(ram,scene+91)=2;*at(ram,scene+85)=0;*at(ram,scene+5577)=1;
     put16(at(ram,queue),0x0807);put16(at(ram,queue+28),0x0106);
     put32(at(ram,0x8043B5A0-21068),requests); // empty original KO model request buffer
+    if(funded){
+        put32(at(ram,team_force-4),180);put32(at(ram,team_force),180);
+        *at(ram,team_force-16)=1;
+    }
 }
 
 inline void deliver(const Module& mod,Memory& ram,const Delivery& next,u32 old){
@@ -73,18 +78,23 @@ inline u32 first_poll(const CallObservation& poll){
     return poll.count==2;
 }
 
-inline void finish_request(const Module& mod,Memory& ram,unsigned after,const Delivery& next,u32 old){
+inline void finish_request(const Module& mod,Memory& ram,unsigned after,const Delivery& next,u32 old,bool funded){
     for(unsigned i=1;i<=63;++i){
         CallObservation poll{0x80056900};
         visit(mod,ram,1,after+i,&poll);
         if(first_poll(poll)||word(ram,owner)||*at(ram,actor1+0x3F0)!=1||
            !*at(ram,actor1)||*at(ram,actor1+0x18)!=(i<60?3u:0u)||half(ram,actor1+0x1C6)||
-           half(ram,actor1+0x1C)!=(i<60?60u-i:0u)||receiving(ram))
+           half(ram,actor1+0x1C)!=(i<60?60u-i:0u)||receiving(ram)||
+           (funded&&(word(ram,team_force)!=90||*at(ram,scene+31))))
             fail("queued phase-zero body became ready without the replacement owner");
         if(i==1||i==59||i==60||i==63)trace(ram,"wait",i,0);
     }
     deliver(mod,ram,next,old);
     trace(ram,"delivery",0,0);
+    if(funded){
+        if(word(ram,team_force)!=90||*at(ram,scene+31))fail("declared reserve delivery must not debit Force");
+        std::puts("world-ko-funded-delivery: 90 0");
+    }
     for(unsigned i=1;i<=141;++i){
         if(i==83){
             // The neutral accepted path is retained. This fork shows the
@@ -103,7 +113,8 @@ inline void finish_request(const Module& mod,Memory& ram,unsigned after,const De
            *at(ram,actor1+0x3F0)!=2||half(ram,actor1+0x3E8)!=0x0106||half(ram,actor1+0x1C6)!=220||
            half(ram,actor1+0x774)!=10||half(ram,actor1+0x784)!=3||word(ram,owner)!=old||
            receiving(ram)!=(i>=140?0x3EF0u:0u)||*at(ram,actor1+0x743)!=unsigned(i>=81)||
-           half(ram,actor1+0x272)!=(i<21?0xEF:i<82?0xC3:0))
+           half(ram,actor1+0x272)!=(i<21?0xEF:i<82?0xC3:0)||
+           (funded&&(word(ram,team_force)!=90||*at(ram,scene+31))))
             fail("loaded replacement actor lost its original readiness/receiver sequence");
         if(i==1){
             unsigned descriptors=0;
@@ -124,10 +135,12 @@ inline void finish_request(const Module& mod,Memory& ram,unsigned after,const De
         }
         if(i==1||i==21||i==80||i==81||i==82||i==83||i==139||i==140)
             trace(ram,"restart",i,poll.count-1);
+        if(funded&&(i==1||i==83||i==140))
+            std::printf("world-ko-funded-ready: %u %u %u %u\n",i,word(ram,team_force),half(ram,actor1+0x4AA),*at(ram,scene+31));
     }
 }
 
-inline void observe(const Module& mod,Memory& ram,unsigned opening,const Delivery& next){
+inline void observe(const Module& mod,Memory& ram,unsigned opening,const Delivery& next,bool funded=false){
     for(unsigned n=1;n<=26;++n){
         put32(at(ram,pad),n==8?0x200:0);
         *at(ram,pad+32+22)=n>=22?63:0;
@@ -147,6 +160,11 @@ inline void observe(const Module& mod,Memory& ram,unsigned opening,const Deliver
         wrappers[2*i+j]=ptr;
     }
     std::printf("world-ko-open: %u %u %u 90\n",opening,roots,half(ram,contact::free_count+8));
+    if(funded){
+        if(word(ram,team_force)!=180||!*at(ram,team_force-16)||*at(ram,team_force-15)||
+           *at(ram,scene+31))fail("funded handoff requires the enabled Force debit, not a reserve spend");
+        std::printf("world-ko-funded-open: %u %u\n",word(ram,team_force),*at(ram,team_force-16));
+    }
     for(unsigned arm=0;arm<2;++arm){
         ram=saved;
         if(arm)put16(at(ram,actor1+0x1C6),1);
@@ -161,7 +179,7 @@ inline void observe(const Module& mod,Memory& ram,unsigned opening,const Deliver
                    word(fork,actor1+0x41C)!=request)fail("KO writer inlet lost its amount, credit, or receiver");
                 mod.finish_stopped_leaf(hp,contact::hp_write,164);
                 if(hp.gpr[3]!=arm||half(fork,actor1+0x1C6)!=(arm?0u:43u)||*at(fork,actor1+0x18)!=1||
-                   word(fork,owner)!=old||word(fork,scene+60+0x118)!=300)
+                   word(fork,owner)!=old||word(fork,team_force)!=(funded?180u:300u))
                     fail("the HP leaf itself did more than change health");
                 std::printf("world-ko-writer: %u %u %u %u %u\n",arm,n,before,request,arm?1u:17u);
             }
@@ -180,7 +198,8 @@ inline void observe(const Module& mod,Memory& ram,unsigned opening,const Deliver
             if(cut!=(n==65?disc:0)||write.count!=unsigned(n==27)||half(ram,actor1+0x1C6)!=(arm?0u:43u)||
                (n==27&&(write.caller!=0x8002F1D8||write.arguments[0]!=actor1||write.arguments[1]!=(arm?14u:17u)))||
                (!cut&&(word(ram,scene+168)!=turns+1||word(ram,scene+172)!=combat+1||word(ram,scene+176)!=world+1))||
-               !*at(ram,actor1)||half(ram,actor0+0x1C6)!=60||word(ram,owner)!=(n==65?0:old)||*at(ram,scene+69)!=4)
+               !*at(ram,actor1)||half(ram,actor0+0x1C6)!=60||word(ram,owner)!=(n==65?0:old)||*at(ram,scene+69)!=4||
+               (funded&&(word(ram,team_force)!=(arm?90u:180u)||*at(ram,scene+31))))
                 fail("world KO left its complete or declared disc boundary");
             unsigned freed=0;
             for(u32 f=word(ram,contact::free_head+16),hops=0;f;f=word(ram,f+4)){
@@ -198,6 +217,8 @@ inline void observe(const Module& mod,Memory& ram,unsigned opening,const Deliver
                     unsigned(word(ram,owner)!=0),*at(ram,actor1+0x3F0),half(ram,actor1+0x1C6),
                     word(ram,actor0+0x418),word(ram,actor1+0x41C),*at(ram,actor1+0x435),*at(ram,scene+5594));
             }
+            if(funded&&(n==27||n==65))
+                std::printf("world-ko-funded-old: %u %u %u %u\n",arm,n,word(ram,team_force),*at(ram,scene+31));
             if(cut==disc){
                 if(cpu.lr!=0x80041EE4||cpu.gpr[3]!=504||cpu.gpr[4]!=0x803B07AC+56||
                    word(ram,resources)||word(ram,motion)||*at(ram,old+9)||
@@ -208,7 +229,7 @@ inline void observe(const Module& mod,Memory& ram,unsigned opening,const Deliver
                 for(unsigned i=0;i<2*roots;++i)
                     if(*at(ram,wrappers[i]+9))fail("old loaded view wrapper is still active after archive release");
                 std::printf("world-ko-request: 65 504 %u 1 0 1\n",2*roots);
-                finish_request(mod,ram,n,next,old);break;
+                finish_request(mod,ram,n,next,old,funded);break;
             }
         }
     }

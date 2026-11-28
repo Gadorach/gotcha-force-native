@@ -1,0 +1,26 @@
+{
+  "declared_queue": ["0807","0106"],
+  "force_before_hit": 180,
+  "force_debit_enabled": true,
+  "kind": "gf-retail-funded-handoff",
+  "native_exact_package_preparation": {"admitted_roster_slots":2,"body_prepared":true,"declared_reserve":"gg4e08:0106/normal","frozen_update":145,"new_generation_committed":false,"old_hp_at_boundary":0,"old_hp_before_round":60,"old_owner_released":false,"outgoing":"gg4e08:0807/normal","reserve_pad_or_collision_published":false,"reserve_profile_hp":220,"result":"continuation-required","seat":1,"team_force_after_ko":90},
+  "notes": [
+    "Both loaded Tau arms use the same two-row queue and enabled Force gate. The lethal fork changes only current HP. The old body's cost debit belongs to the returning KO visit, not the HP leaf, the request, or the replacement delivery.",
+    "The original queue admits the replacement with Force 90 although its own cached future KO cost is 220. This does not define initial roster purchase or a universal reserve budget rule.",
+    "The native preparation only binds the exact installed reserve's detached body through the shared loader. It does not release the old live ownership, upload a new slot, or provide a readiness event."
+  ],
+  "opening_visit": 174,
+  "original_declared_delivery": {"disc_call_resumed":false,"first_ordinary_receivers_visit":140,"first_processed_input_visit":83,"force_after_ready":90,"force_at_delivery":90,"incoming_cached_future_ko_cost":220,"incoming_hp":220,"incoming_stock":[10,3],"new_generation":2,"no_owner_wait":[{"actor_phase":3,"archive_owner_bound":false,"completed_dispatches_after_disc_cut":1,"old_ready_byte_still_set":true,"processed_pad_read":false,"seat_active":true,"seat_generation":1,"wait_remaining":59},{"actor_phase":3,"archive_owner_bound":false,"completed_dispatches_after_disc_cut":59,"old_ready_byte_still_set":true,"processed_pad_read":false,"seat_active":true,"seat_generation":1,"wait_remaining":1},{"actor_phase":0,"archive_owner_bound":false,"completed_dispatches_after_disc_cut":60,"old_ready_byte_still_set":true,"processed_pad_read":false,"seat_active":true,"seat_generation":1,"wait_remaining":0},{"actor_phase":0,"archive_owner_bound":false,"completed_dispatches_after_disc_cut":63,"old_ready_byte_still_set":true,"processed_pad_read":false,"seat_active":true,"seat_generation":1,"wait_remaining":0}],"old_generation":1,"restart_observations":[{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":false,"ready_byte":false,"role_mask":"00EF","subphase":0,"visit_after_declared_delivery":1},{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":false,"ready_byte":false,"role_mask":"00C3","subphase":0,"visit_after_declared_delivery":21},{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":false,"ready_byte":false,"role_mask":"00C3","subphase":0,"visit_after_declared_delivery":80},{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":false,"ready_byte":true,"role_mask":"00C3","subphase":1,"visit_after_declared_delivery":81},{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":false,"ready_byte":true,"role_mask":"0000","subphase":2,"visit_after_declared_delivery":82},{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":true,"ready_byte":true,"role_mask":"0000","subphase":2,"visit_after_declared_delivery":83},{"ordinary_receiver_descriptor_mask":"0000","processed_pad_read":true,"ready_byte":true,"role_mask":"0000","subphase":2,"visit_after_declared_delivery":139},{"ordinary_receiver_descriptor_mask":"3EF0","processed_pad_read":true,"ready_byte":true,"role_mask":"0000","subphase":2,"visit_after_declared_delivery":140}]},
+  "original_ko": {"archive_owner_return_and_request_visit":65,"force_after_world_visit_27":90,"force_after_writer_leaf":180,"removed_hp":1,"requested_hp":14,"requested_member":504},
+  "original_survivor": {"force_after":180,"remaining_hp":43},
+  "prior_receipts": {"gg4e08-world-force-result.json":"f5349d4c53539f605d44f83e16135eddb8f6d1c0092151eca68414dd6a27d9d9","gg4e08-world-ko-handoff.json":"ccdd39596629ed41d71caa2d3540b5a380a581bcae10abb5e59d8c11a2f71408"},
+  "reserve_spend_enabled": false,
+  "result_mask_through_first_replacement_receivers": 0,
+  "revision": 1,
+  "same_physical_seat": 1,
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836",
+  "source_trace_sha256": "72b33c8964b099b86f4331f1b850a601c73fdf31ee11be2f0e29671116b3c70b",
+  "tau_member_sha256": "d4c2344652087957bd1a71205c928083191f78eeefc13b956814e5803f45a7d0",
+  "time_bomber_member_sha256": "115a623e6f06c7edb5b9e03004247e3f6abc43af2f44b66742c01f4fff80caab"
+}

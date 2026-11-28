@@ -35,6 +35,10 @@ roster series can award a point for a single-team exhaustion win only.
 Timed roster presets are refused with this rule; it does not silently
 switch to a vitality tiebreaker.
 
+The [reserve preparation follow-up](funded-handoff-checkpoint.md) can
+validate a declared body's assets at this refusal. It does not authorize
+live replacement or resume the stopped round.
+
 The option does not change hit rules, damage, KO costs, default round
 behavior, Story, Challenge, or saves.
 
