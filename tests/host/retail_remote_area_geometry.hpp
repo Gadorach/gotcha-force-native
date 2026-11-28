@@ -9,7 +9,7 @@ namespace retail_remote_area_geometry {
 using namespace retail_world_moving_receiver;
 
 inline void launch(const Module& mod,Memory fork,CPUState cpu,u32 owner,u32 cell,unsigned visit,
-                   bool inspect_basis=false,bool inspect_idle=false){
+                   bool inspect_basis=false,bool inspect_idle=false,bool inspect_spring=false){
     constexpr u32 init=0x800E075C,before_random=0x800055FC;
     const unsigned point_slot=visit==1?4:8;
     const auto prior=inspect_basis?retail_remote_launch_basis::previous(fork,owner,point_slot):
@@ -21,7 +21,7 @@ inline void launch(const Module& mod,Memory fork,CPUState cpu,u32 owner,u32 cell
        cpu.gpr[3]!=cell||word(fork,cell+0x90)!=owner||cpu.gqr[5]!=0x00070007)
         fail("loaded geometry lost the original paid placement initializer");
     if(inspect_basis)retail_remote_launch_basis::observe(mod,fork,cpu,prior,owner,cell,visit,point_slot);
-    if(inspect_idle)retail_remote_idle_pose::paid(mod,paid,fork,cpu,cell,visit,point_slot,schedule::scene);
+    if(inspect_idle)retail_remote_idle_pose::paid(mod,paid,fork,cpu,cell,visit,point_slot,schedule::scene,inspect_spring);
     if(mod.run_to_or_return(cpu,fork,init,{before_random},nullptr,65536)!=before_random||
        cpu.lr!=0x800E096C||cpu.gpr[28]!=cell||cpu.gpr[31]!=owner)
         fail("loaded geometry did not reach the bounded point/direction cut");

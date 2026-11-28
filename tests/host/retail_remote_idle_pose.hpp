@@ -1,6 +1,7 @@
 // Neutral source continuation and exact-matrix cuts for the two paid B visits.
 #pragma once
 #include "retail_remote_launch_basis.hpp"
+#include "retail_remote_ground_spring.hpp"
 
 namespace retail_remote_idle_pose {
 using namespace retail_remote_launch_basis;
@@ -58,7 +59,7 @@ struct PaidPose {
     }
 };
 inline void paid(const Module& mod,PaidPose& inlet,Memory& initializer,CPUState launch_seed,
-                 u32 cell,unsigned visit,unsigned slot,u32 scene){
+                 u32 cell,unsigned visit,unsigned slot,u32 scene,bool inspect_spring=false){
     const auto owner=inlet.owner,p=owner+0x8D4+0x30*slot;
     if(inlet.ram.empty())fail("Remote paid launch lost its preceding actor pose publisher");
     const auto stamp=[&](Memory& ram,const char* tag){
@@ -90,17 +91,38 @@ inline void paid(const Module& mod,PaidPose& inlet,Memory& initializer,CPUState 
     if(flags&0x20000000u)fail("Remote pose did not select the indexed grounded callback");
     const u32 handler=word(fork,0x802D0D60+4*index);
     std::printf("source-idle-ground: %u %u %08X\n",visit,index,handler);
+    Memory only_ground_y;
+    if(inspect_spring){
+        retail_remote_ground_spring::observe(mod,fork,inlet.seed,owner,visit);
+        retail_remote_ground_spring::matrices(fork,owner,visit,0);
+        only_ground_y=fork;
+    }
     call(fork,contacts);
     auto no_ground_y=fork;
     call(fork,world_matrices,1);
     stamp(fork,"before-look");
     call(fork,look);
     stamp(fork,"final");
+    if(inspect_spring)retail_remote_ground_spring::matrices(fork,owner,visit,1);
     auto full=inlet.ram;call(full,publisher);
+    if(inspect_spring)for(unsigned bone=0;bone<20;++bone)
+        if(const auto address=owner+0x8D4+0x30*bone;
+           matrix(full,address)!=matrix(fork,address)||matrix(initializer,address)!=matrix(fork,address))
+            fail("Remote ground spring published a foreign full-rig matrix");
     if(matrix(full,p)!=matrix(fork,p)||matrix(full,owner+0x904)!=matrix(fork,owner+0x904))
         fail("Remote staged pose differs from the full original publisher");
     if(matrix(fork,p)!=matrix(initializer,p)||matrix(fork,owner+0x904)!=matrix(initializer,owner+0x904))
         fail("Remote paid initializer is not using the ordinary final published matrices");
+    if(inspect_spring){
+        // The complementary control: keep the first-world state and use only
+        // the new adjustment. Clear the retained contact/constraint counts
+        // too, so the second pass cannot consume records from the prior visit.
+        *at(only_ground_y,owner+0x1D96)=0;
+        *at(only_ground_y,owner+0x1D97)=0;
+        put32(at(only_ground_y,owner+0x1D58),word(fork,owner+0x1D58));
+        call(only_ground_y,world_matrices,1);call(only_ground_y,look);
+        retail_remote_ground_spring::matrices(only_ground_y,owner,visit,2);
+    }
     // Change only the one grounded adjustment out of that pass. Its prior
     // value is the original first-pass value, not an injected pose sample.
     put32(at(no_ground_y,owner+0x1D58),old_adjust);

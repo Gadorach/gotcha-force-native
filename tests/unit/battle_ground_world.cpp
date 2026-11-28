@@ -10,8 +10,40 @@ gf::ByteView view(const std::vector<gf::u8>& b){return {b.data(),b.size()};}
 gf::BattleGroundWorldProfile profile(){return {{0,0x3f800000,0x38c90fdb,0x41a00000,0x3f4ccccd,0x40000000,0x3e000000,0x40400000,0x3e800000,0x3f7fbe77,0x3f800000,0xbf800000},true};}
 gf::StartupActorSetupProfile setup(){using namespace gf;StartupActorSetupProfile p;p.loaded=true;p.model_id=0x615;p.one=p.size_divisor=1;p.actor_data[0xa1]=31;for(auto& r:p.ranks)r={1,1,1};store_be16(p.actor_data.data()+4,100);for(unsigned at:{0x44u,0x48u,0x4cu,0x50u,0x54u})store_be_f32(p.class_config.data()+at,2);const u8 feet[]{1,0xfe,3,1,2,3,0,0};std::copy_n(feet,8,p.class_config.begin()+0x22);p.class_config[0x2a]=0xff;return p;}
 gf::ChallengeStageInputs stage(float y=0){using namespace gf;auto floor=stage_ground_fixture::bytes({stage_ground_fixture::triangle(y)}),second=stage_ground_fixture::bytes({}),third=second;std::vector<u8> model(32);store_be32(model.data(),32);ChallengeStageInputRow row;row.model_bytes=32;row.ground=stage_ground_fixture::parameters();ChallengeStageInputs s;std::string error;const std::array<ByteView,4> slots{{view(model),view(floor),view(second),view(third)}};if(!s.load_declared(row,slots,&error))std::abort();return s;}
+void observed_remote_spring(){
+    using namespace gf;
+    struct Observation {
+        u32 first_y,prior,foot16,foot19;
+        std::array<u32,5> adjusted,velocity;
+    };
+    // Both feet, only 19, only 16, neither, both with prior velocity cleared.
+    constexpr Observation visits[]{
+        {0x42C8A080,0xBC37DE14,0x417DDB70,0x417D3A14,
+         {0x42C89B6A,0x42C8A075,0x42C89B6A,0x42C89C31,0x42C89FB9},
+         {0xBC22C78F,0xB8B5C780,0xBC22C78F,0xBC09E68F,0xBAC70800}},
+        {0x42C9CA00,0xBC334A30,0x417E1290,0x417D9CC0,
+         {0x42C9C34C,0x42C9C6FB,0x42C9C34C,0x42C9C5CC,0x42C9C780},
+         {0xBC5678A4,0xBBC15148,0xBC5678A4,0xBC0677A4,0xBBA00200}},
+    };
+    const auto p=profile();
+    const auto clearance=bits_to_f32(0x417DC28F);
+    for(const auto& visit:visits)for(unsigned arm=0;arm<5;++arm){
+        BattleGroundSpringContacts feet;
+        if(arm!=1&&arm!=3)feet.accept(f32(clearance-bits_to_f32(visit.foot16)));
+        if(arm!=2&&arm!=3)feet.accept(f32(clearance-bits_to_f32(visit.foot19)));
+        BattleGroundSpringStep step;
+        check(battle_ground_spring_step(feet,arm==4?0:bits_to_f32(visit.prior),bits_to_f32(visit.first_y),
+                                        1,40,p.value(6),p.value(7),p.value(8),&step)&&
+              std::bit_cast<u32>(step.adjusted_y)==visit.adjusted[arm]&&
+              std::bit_cast<u32>(step.velocity)==visit.velocity[arm],"joined mode-zero scalar spring words");
+    }
+    BattleGroundSpringStep step{1,2,3};
+    check(!battle_ground_spring_step({},0,0,0,40,.125f,3,.25f,&step)&&step.adjusted_y==3,
+          "invalid spring operands cannot publish a different adjustment");
+}
 }
 int main(){
+    observed_remote_spring();
     using namespace gf;const auto p=profile();auto bytes=character_model_fixture::archive(),prefix=character_model_fixture::prefix(),pose=character_model_fixture::profile();CharacterModelScene model;std::string error;check(model.load(view(bytes),view(prefix),view(pose),&error),"owned same body rig");const auto& rig=model.rig();HsdBoneMotionSample rest;rest.bones.resize(rig.binding.bones.size());for(unsigned i=0;i<rest.bones.size();++i)rest.bones[i].joint_offset=rig.binding.bones[i].joint_offset;std::array<CharacterPoseLane,4> lanes;for(auto& l:lanes)l.current=&rest;CharacterLocalPose local;CharacterPoseFrame mods;check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,{},&mods,&error),"old local/world helpers");
     BattleActorWorldInput actor;actor.declared=actor.retained1dbc_declared=true;actor.position20={-200,0,-200};actor.retained1dbc={2,3,4};actor.offset6d0=15;BattleActorFirstWorld first;check(battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&first.field1d54==std::array<f32,3>{3,3,4}&&first.world.matrices[1].at(0,3)==-197&&first.world.matrices[1].at(1,3)==3,"46754 ADD plus localT once, not subtract/double add");check(first.actor114.at(1,3)==0&&first.collider1aa4.at(1,3)==15&&first.world.matrices[0].at(1,3)==0&&first.grounded_second_pass_pending&&first.look_tail_pending&&!model.ready(),"1AA4 adds6D0 but bone0 does not; first pass not published actor world");
     actor.angles70[1]=32767;actor.spin6b8=1;check(battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&first.effective_yaw72==-31745,"spin yaw signed16 wrap");actor.field4a1=1;check(battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&first.effective_yaw72==32767,"4A1 skips spin addition");actor.mode4a0=2;check(!battle_actor_first_world(p,rig,local,mods,actor,&first,&error)&&!first.evaluated,"retained world mode cannot fabricate a new frame");actor.mode4a0=0;actor.flags48a=2;check(!battle_actor_first_world(p,rig,local,mods,actor,&first,&error),"retained48A XZ branch remains unsupported");actor.flags48a=0;auto free_anchor=mods;free_anchor.actor_base.at(0,3)=3;check(!battle_actor_first_world(p,rig,local,free_anchor,actor,&first,&error),"caller cannot substitute free matrix anchor");

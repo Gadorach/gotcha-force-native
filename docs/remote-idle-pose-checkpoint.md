@@ -64,6 +64,9 @@ This replay made no gameplay, package, receiver sampling, or key
 qualifies heading and phase at the paid marker without adding this
 grounded pose adjustment. Keep current receiver geometry and accepted
 damage separate from both.
+The [ground-spring checkpoint](remote-ground-spring-checkpoint.md)
+identifies the foot lifts and prior velocity, and shows which receiver
+bases the adjustment alone cannot match.
 
 The receipt reproduces across O0/O1/O2 and the ASan/UBSan test
 fixtures. The previous launch-basis receipt reproduced byte-for-byte.

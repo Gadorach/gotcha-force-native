@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include "engine/core/headless_backends.hpp"
+#include "engine/gameplay/battle_ground_spring.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
 
 namespace {
@@ -422,19 +423,76 @@ struct InstalledLaunchBasis {
             std::printf("native-idle-local: %u %08X\n",frame,std::bit_cast<u32>(local.bones[1].translation[1]));
         }
     }
-    BattleMvpPlacementLaunch sample(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
-                                    BattlePoint facing,unsigned sample)const{
-        const auto local=local_pose(sample);
+    CharacterWorldPose world_pose(const BattleMvpActor& actor,BattlePoint facing,const CharacterLocalPose& local,
+                                  f32 adjust_y=0)const{
         CharacterPoseFrame frame;
         CharacterWorldPose world;
         const auto& rig=scene.rig();
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(facing.x,facing.z)));
         std::string error;
-        if(!character_pose_initial_frame(rig,root,&frame,&error)||
-           !character_pose_direct_world(rig,local,frame,&world,&error))check(false,error.c_str());
+        if(!character_pose_initial_frame(rig,root,&frame,&error))check(false,error.c_str());
+        frame.bone1_translation_adjust[1]=adjust_y;
+        if(!character_pose_direct_world(rig,local,frame,&world,&error))check(false,error.c_str());
+        return world;
+    }
+    BattleMvpPlacementLaunch sample(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
+                                     BattlePoint facing,unsigned sample)const{
         BattleMvpPlacementLaunch out;
-        check(native_borg_placement_launch_from_pose(rig,world,spec,&out),"evaluate the exact selected launch query operands");
+        check(native_borg_placement_launch_from_pose(scene.rig(),world_pose(actor,facing,local_pose(sample)),spec,&out),
+              "evaluate the exact selected launch query operands");
         return out;
+    }
+    void ground_probe(const BattleMvpActor& actor,const BorgBattleProjectileDefinition& projectile)const{
+        // Diagnostic only: the installed package has no pose spring. Supply
+        // the measured static floor/operands, not any original prior velocity.
+        constexpr unsigned period=116;
+        check(idle.end_frame==period&&actor.position[1]==0&&actor.grounded,"qualified flat neutral pose");
+        constexpr f32 clearance=std::bit_cast<f32>(0x417DC28Fu),scale=1,limit=40,threshold=10;
+        const auto emit=[](f32 word){std::printf(" %08X",std::bit_cast<u32>(word));};
+        for(auto frame:{11u,16u}){
+            const auto pose=world_pose(actor,{0,1},local_pose(frame));
+            std::printf("native-spring-feet: %u",frame);
+            for(unsigned bone:{0u,1u,16u,19u})for(unsigned k=0;k<3;++k)emit(pose.matrices[bone].at(k,3));
+            std::putchar('\n');
+        }
+        for(unsigned warm:{0u,1u}){
+            f32 velocity=0;
+            // Phase 9 at the native opening; source cursor 126/phase 10
+            // is placed on our visit 1. A whole prior loop gives the warm arm.
+            for(int n=-int(warm*period);n<=int(warm?124:7);++n){
+                const auto frame=unsigned(n+int(period)+9)%period;
+                const auto local=local_pose(frame);
+                const auto first=world_pose(actor,{0,1},local);
+                BattleGroundSpringContacts contacts;
+                for(auto bone:{16u,19u}){
+                    const f32 y=first.matrices[bone].at(1,3);
+                    const f32 lift=f32(clearance-y); // supplied flat height is 0
+                    check(f32(f32(y-clearance)-first.matrices[0].at(1,3))<=threshold&&lift>=-limit,
+                          "the first-world foot stays inside the qualified query/admission bands");
+                    contacts.accept(lift);
+                }
+                BattleGroundSpringStep step;
+                check(battle_ground_spring_step(contacts,velocity,local.bones[1].translation[1],
+                                                scale,limit,.125f,3,.25f,&step),"native pose spring");
+                velocity=step.velocity;
+                if(n<1)continue;
+                const auto adjusted=world_pose(actor,{0,1},local,velocity);
+                check(adjusted.matrices[0].at(1,3)==first.matrices[0].at(1,3)&&
+                      adjusted.matrices[1].at(1,3)==step.adjusted_y,"adjust the shared bone-one pose, not the actor root");
+                std::printf("native-spring-visit: %u %d %u",warm,n,frame);
+                for(auto v:{step.lift,step.velocity,first.matrices[1].at(1,3),adjusted.matrices[1].at(1,3)})emit(v);
+                std::putchar('\n');
+                if(n==2||n==7){
+                    const auto& spec=n==2?*projectile.placement_launch:*projectile.placement_launch_even;
+                    BattleMvpPlacementLaunch launch;
+                    check(native_borg_placement_launch_from_pose(scene.rig(),adjusted,spec,&launch),
+                          "split sample from the diagnostically adjusted shared pose");
+                    std::printf("native-spring-projection: %u %d",warm,n);
+                    for(const auto& triple:{launch.point,launch.direction})for(auto v:triple)emit(v);
+                    std::putchar('\n');
+                }
+            }
+        }
     }
     void observe(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
                  unsigned tick,const BattleMvpPlacementLaunch& actual)const{
@@ -520,7 +578,7 @@ void opening_pose_controls(NativeBattleMvp& world,NativeBattleMvpView& view,cons
 }
 
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
-                              bool opening_pose=false){
+                              bool opening_pose=false,bool inspect_feet=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
     constexpr std::array<unsigned,3> models{0x000A,0x0107,0x0807};
     const auto catalog=pc::scan_borg_packages(root);
@@ -582,6 +640,11 @@ void installed_area_receivers(const char* root,const char* art,bool inspect_basi
         check(false,error.c_str());
     if(opening_pose)opening_pose_controls(world,view,c,packages[1]);
     if(!world.start(c)||!view.update(world,&error))check(false,error.c_str());
+    if(inspect_feet){
+        InstalledLaunchBasis feet;
+        feet.load(packages[1],false);
+        feet.ground_probe(world.actors()[1],remote.projectiles[0]);
+    }
     PoseProvider provider(view);
     constexpr auto b=BorgBattleInputs::b;
     const std::array<GamePadState,3> pads{};
@@ -624,5 +687,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-launch-basis"){installed_area_receivers(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-idle-wrap"){installed_area_receivers(argv[2],argv[3],true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-opening-pose"){installed_area_receivers(argv[2],argv[3],false,false,true);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-ground-spring"){installed_area_receivers(argv[2],argv[3],false,false,true,true);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }

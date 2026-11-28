@@ -354,9 +354,15 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [native opening pose opt-in](native-opening-pose-checkpoint.md)
   matches heading and idle-frame diagnostics through the actual
   paid markers and the idle seam without changing aim or defaults.
-- **Next:** qualify the grounded pose translation as an independent
-  shared capability. Compare current receiver poses and terminal
-  overlap before binding keys 19/20.
+- **Landed:** the [Remote grounded spring check](remote-ground-spring-checkpoint.md)
+  verifies the smaller-foot-lift and prior-velocity inputs, and matches
+  the warmed installed height on supplied flat-floor operands. The
+  exact original Y-only fork rules out a translation-only match for
+  Remote's two leg capsules.
+- **Next:** qualify leg composition and velocity ownership separately
+  from floor contact. Compare current receiver poses and terminal
+  overlap before binding keys 19/20; don't treat the warmed diagnostic
+  as an original startup rule.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
