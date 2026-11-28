@@ -42,13 +42,13 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,remote_x_sequence,remote_area_policy};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool remote_world(Run mode){
     return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones||
-           mode==Run::remote_b_sequence||mode==Run::remote_x_sequence;
+           mode==Run::remote_b_sequence||mode==Run::remote_x_sequence||mode==Run::remote_area_policy;
 }
 constexpr bool placement_world(Run mode){
     return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode)||b_sequence_world(mode);
@@ -84,6 +84,7 @@ class Replay {
     bool emperor=false;
     bool hover=false;
     bool remote=false;
+    bool area_team=false;
     unsigned ally=0;
     bool near_context=false;
     u8* at(u32 a){return contact::at(ram,a);}
@@ -112,7 +113,7 @@ class Replay {
     }
     void offer_pools(bool area){
         constexpr u32 bases[]{0x81066000,0x81064000,0x81069000,0x81120000};
-        const unsigned bytes[]{44*64,32*((area||ally)?3u:2u),16*32,16*8};
+        const unsigned bytes[]{44*(area_team?96u:64u),32*(area_team?4u:(area||ally)?3u:2u),16*32,16*8};
         archive::Setup sdk(mod,ram);
         sdk.init_heap(archive::arena+0x100000);
         store(0x8043B5A0-21352,basis);store(0x8043B5A0-21024,pools);
@@ -122,7 +123,8 @@ class Replay {
             std::memcpy(at(row+16),at(0x8036F5B8+28*kind+16),12);
             call(0x80197950,kind);
         }
-        const unsigned cells=(emperor||hover)?64:melee?48:32;
+        // The exact area-team bodies reserve 16 + 16 + 3 cells at opening.
+        const unsigned cells=(emperor||hover)?64:melee?48:area_team?35:32;
         const u32 shapes=(emperor||hover)?0x81110000:shape;
         for(unsigned i=0;i<cells;++i){
             const auto cell=shapes+shape_stride*i;
@@ -161,7 +163,8 @@ class Replay {
         }
     }
     void common_area_archive(const AreaAssets& area){
-        constexpr u32 globals=archive::source_globals,bank=archive::source_bank,owner=common_view_owner;
+        constexpr u32 globals=archive::source_globals,bank=archive::source_bank;
+        const u32 owner=common_view_owner+(area_team?32:0);
         if(area.view.slot!=1||byte(mode+41)||word(globals))fail("world area needs the exact normal common archive");
         store(archive::source_bank_basis,bank-archive::source_bank_delta);
         CPUState open{};
@@ -169,7 +172,7 @@ class Replay {
         if(open.lr!=0x80042904||open.gpr[3]!=697||open.gpr[4]!=0x803B0760||
            word(0x803B0764)!=bank||word(globals+4)!=bank)
             fail("world area selected the wrong normal common archive");
-        store(archive::source_bank_basis,basis); // Preserve the two cold actor owners and their pool.
+        store(archive::source_bank_basis,basis); // Preserve the cold actor owners and their pool.
         std::memcpy(at(bank),area.view.bytes.data(),area.view.bytes.size());
         call(0x80042954);
         if(word(globals)!=owner||byte(owner+8)!=1||byte(owner+9)!=1||byte(owner+10)!=1||
@@ -178,11 +181,11 @@ class Replay {
         std::memcpy(at(common_hits),area.collision.data(),area.collision.size());
         store(scene+152,common_hits);
     }
-    void setup(const std::array<Assets,2>& assets,const AreaAssets* area,bool context){
+    void setup(const std::array<Assets,2>& assets,const AreaAssets* area,bool context,const Assets* third){
         store(0x8043B5A0-31852,scene);store(scheduler::mode_ptr,mode);
         store(0x8043B5A0-31824,0x81079000);
-        const unsigned count=ally?3:2;
-        at(mode+2)[0]=ally?7:3;at(mode+12)[0]=1;
+        const unsigned count=(ally||area_team)?3:2;
+        at(mode+2)[0]=count==3?7:3;at(mode+12)[0]=1;
         at(0x803D3AE8+852)[0]=1;
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
         const auto& pair=hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
@@ -200,6 +203,13 @@ class Replay {
             at(scene+204)[0]=u8(ally!=1);
             at(scene+205)[0]=u8(ally!=2);
         }
+        if(area_team){
+            if(!third||!area)fail("loaded Remote area needs a separate Tau and common archive");
+            at(scene+28)[0]=3;at(scene+204)[0]=at(scene+205)[0]=1;
+            store(scene+120+0x114,300);store(scene+120+0x118,300);
+            put_float(at(scene+5636+24),360.f);
+            put_float(at(scene+5644+24),190.f);
+        }
         call(0x800536B0,actors);
         for(unsigned i=0;i<6;++i){
             if(word(0x803C4E84+4*i)!=fighter(i)||f(i,0)!=unsigned(i<count)||f(i,0x18)||
@@ -212,7 +222,7 @@ class Replay {
             }
         }
         stage_grid();offer_pools(area!=nullptr);
-        for(unsigned i=0;i<count;++i)deliver(i,assets[i%2]);
+        for(unsigned i=0;i<count;++i)deliver(i,i==2&&area_team?*third:assets[i%2]);
         if(area)common_area_archive(*area);
         call(0x80254288);
         scheduler::prepare(ram);
@@ -905,6 +915,194 @@ class Replay {
                 }
             }
         }
+    }
+    void world_remote_area_policy(){
+        constexpr std::array<u16,3> expected_models{0x000A,0x0107,0x0807},health{180,220,60};
+        constexpr std::array<u8,3> teams{0,1,1};
+        constexpr u32 owner=fighter(1),stock=owner+0x774,common=common_view_owner+32;
+        unsigned opening=0;
+        for(unsigned n=1;n<=210;++n){
+            auto cpu=seeded_cpu();CallObservation bodies{present_body};
+            const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},&bodies,1u<<20);
+            if(cut!=body_pass_end||cpu.lr!=0x80029490||bodies.count!=3)
+                fail("Remote area team did not complete all three source actor prefixes");
+            call(0x8008A28C);call(0x80089AEC);
+            if(byte(scene+69)==4){opening=n;break;}
+        }
+        const auto receivers=half(contact::receiver_count),free_views=half(pools+18);
+        if(opening!=174||word(archive::source_globals)!=common||word(scene+152)!=common_hits||half(stock)!=8||
+           !receivers||receivers>32||half(contact::free_count+6)||half(contact::free_count+8)||word(bomb_bucket)){
+            std::fprintf(stderr,"area open=%u common=%08X bank=%08X stock=%u receiving=%u free=%u/%u bucket=%08X\n",
+                         opening,word(archive::source_globals),word(scene+152),half(stock),receivers,
+                         half(contact::free_count+6),half(contact::free_count+8),word(bomb_bucket));
+            fail("Remote team fixture needs a clean open source scene and empty effect pools");
+        }
+        std::printf("remote-area-open: %u %u %u %08X\n",opening,receivers,free_views,gqr[5]);
+        for(unsigned i=0;i<3;++i){
+            const auto body=fighter(i);
+            if(half(body+0x3E8)!=expected_models[i]||half(body+0x1C6)!=health[i]||f(i,0x88)!=teams[i]||
+               f(i,0x18)!=1||f(i,0x3E6)||f(i,0x3F0)!=1||word(body+0x3FC)!=word(scene+128+4*i)||
+               word(body+0x5BC)||word(body+0x5B4)||word(body+0x418)||word(body+0x41C)||word(body+0x42C))
+                fail("Remote team fixture did not retain the declared normal bodies, teams and stock");
+            std::printf("remote-area-body: %u %04X %u %u %08X %08X %08X\n",i,half(body+0x3E8),f(i,0x88),half(body+0x1C6),
+                        word(body+0x20),word(body+0x24),word(body+0x28));
+        }
+        const auto saved=ram;
+        remote_area_policy_arm(receivers,free_views,false);
+        ram=saved;
+        remote_area_policy_arm(receivers,free_views,true);
+    }
+    void remote_area_policy_arm(unsigned receivers,unsigned free_views,bool sibling){
+        constexpr std::array<u16,3> health{180,220,60};
+        constexpr u32 owner=fighter(1),stock=owner+0x774,common=common_view_owner+32;
+        constexpr std::array<u32,3> cells{bomb,child,next_area},shapes{bomb_shape,child_shape,next_shape};
+        constexpr u32 amount=0x802C49E8,descriptor=common_hits+0x400+247*80;
+        const u32 area=sibling?next_area:child,area_shape=sibling?next_shape:child_shape;
+        const unsigned area_token=sibling?3:2;
+        const auto seat=[](u32 body){
+            for(unsigned i=0;i<3;++i)if(body==fighter(i))return i;
+            fail("Remote area effect crossed the loaded actor and single sibling scope");
+        };
+        at(stage)[0]=at(stage+8)[0]=1;
+        for(unsigned i=0;i<3;++i){
+            at(cells[i]+2)[0]=3;at(shapes[i]+2)[0]=4;
+            store(cells[i]+4,i+1<3?cells[i+1]:0);store(shapes[i]+4,i+1<3?shapes[i+1]:0);
+        }
+        store(contact::free_head+12,cells[0]);store(contact::free_tail+12,cells[2]);store16(contact::free_count+6,3);
+        store(contact::free_head+16,shapes[0]);store(contact::free_tail+16,shapes[2]);store16(contact::free_count+8,3);
+        const auto step=[&](CallObservation& seen){
+            const std::array before{word(scene+168),word(scene+172),word(scene+176)};
+            auto cpu=seeded_cpu();
+            const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&seen,1u<<20);
+            if(cut||word(scene+168)!=before[0]+1||word(scene+172)!=before[1]+1||word(scene+176)!=before[2]+1)
+                fail("Remote team area left the original coordinator before returning");
+        };
+        for(unsigned n=1;n<=6;++n){
+            const bool later=sibling&&n==6,fresh=n==1||later;
+            store(pad+32,fresh?0x200:0);
+            CallObservation placement{factory};
+            step(placement);
+            if(placement.count!=unsigned(fresh)||(fresh&&(placement.caller!=0x801305E8||placement.arguments[0]!=owner||
+               placement.arguments[1]!=3||placement.arguments[2]!=(later?11:12)))||
+               half(stock)!=7-unsigned(later)||half(attack_count)!=1+unsigned(later))
+                fail("Remote area team changed the natural paid placement prelude");
+            for(unsigned i=0;i<3;++i)if(half(fighter(i)+0x1C6)!=health[i]||half(fighter(i)+0x20C))
+                fail("Remote team area had an unrelated parent hit before X");
+        }
+        if(word(bomb_bucket)!=bomb||word(bomb+8)!=(sibling?child:0)||
+           half(contact::receiver_count)!=receivers+1+unsigned(sibling))
+            fail("Remote team area did not retain the selected paid parent shapes");
+        std::printf("remote-area-ready: %u %u %u %u %u\n",unsigned(sibling),half(stock),half(bomb+0x152),
+                    sibling?half(child+0x152):0,half(pools+18));
+        bool relabelled=false,retired=false;
+        unsigned accepted_seats=0;
+        for(unsigned n=1;n<=60;++n){
+            store(pad+32,n==1?0x400:0);
+            const auto previous=n<=18?ram:std::vector<u8>{};
+            CallObservation hits{contact::hp_write};
+            hits.sample=[](const CPUState& state){
+                const auto target=state.gpr[3];
+                if(target!=fighter(0)&&target!=fighter(1)&&target!=fighter(2)&&target!=child)
+                    fail("Remote area HP writer reached an unpublished recipient");
+                const auto* p=state.ram+(target+0x1C6-GC_RAM_BASE);
+                return u32(p[0])*256+p[1];
+            };
+            step(hits);
+            const bool bound=byte(area_shape);
+            unsigned published=0;
+            if(half(attack_count)>1+unsigned(sibling)||half(contact::receiver_count)!=receivers+unsigned(sibling))
+                fail("Remote key-20 area exceeded its attack/receiver publication scope");
+            for(unsigned i=0;i<half(attack_count);++i)published+=word(attack_list+4*i)==area_shape;
+            for(unsigned i=0;i<half(contact::receiver_count);++i)if(word(contact::receiver_registry+4*i)==area_shape)
+                fail("key-20 area appeared as an ordinary receiver");
+            const auto phase=byte(area)?byte(area+0x18):0;
+            const auto token=half(area+0x26C);
+            if(published>1||(published&&!bound)||(bound&&(word(area_shape+0x20)!=area||
+               word(area_shape+0x24)!=owner||word(area_shape+0x28)!=descriptor||word(area_shape+0x2C)!=0x802C4760||
+               byte(area_shape+0x14)!=180||byte(area_shape+0x11)!=27))||
+               (phase&&(byte(area+0x10)!=5||byte(area+0x11)!=20||word(area+0x8C)!=bomb||
+                        word(area+0x90)!=owner||token!=area_token))||
+               (sibling&&(!byte(child)||byte(child+0x18)!=1||!byte(child_shape)))||byte(owner+0x6F7)||
+               word(owner+0x5BC)!=(n==1?0x400u:0u)||
+               half(stock)!=8-unsigned(n==1)-unsigned(sibling)||hits.count>4||(hits.count&&(hits.caller!=0x8002F1D8||!published)))
+                fail("Remote key-20 observation crossed its parent, sibling, stock or hit boundary");
+            std::printf("remote-area-visit: %u %u %u %u %u %08X %u %u %u\n",n,half(stock),
+                        byte(bomb)?byte(bomb+0x18):0,phase,published,bound?word(area_shape+0x7C):0,
+                        half(contact::free_count+6),half(contact::free_count+8),half(pools+18));
+            if(n==1){
+                const auto visual=word(area+0xE0);
+                if(phase!=1||!bound||published||visual<0x81066000||visual>=0x81066000+44*96||word(visual+20)!=22||
+                   std::memcmp(at(area+0x20),at(bomb+0x20),12))
+                    fail("Remote X did not open its attack-only child at the real parent root and view record");
+                std::printf("remote-area-root: %08X %08X %08X %u %u\n",
+                            word(area+0x20),word(area+0x24),word(area+0x28),word(visual+20),token);
+            }
+            if(hits.count){
+                auto pair=previous;
+                auto inlet=seeded_cpu();
+                if(pair.empty()||mod.run_to_or_return(inlet,pair,scheduler::dispatch,{contact::pair_pass,0x80264290},nullptr,1u<<20)!=contact::pair_pass)
+                    fail("Remote area hit did not come from the source pair pass");
+                bool struck_sibling=false;
+                for(unsigned j=0;j<hits.count;++j){
+                    const auto body=hits.first_arguments[j],loss=hits.second_arguments[j];
+                    if(sibling&&body==child){
+                        if(struck_sibling||hits.samples[j]!=1||half(child+0x1C6)||!loss)
+                            fail("key-20 sibling contact did not consume the original parent HP");
+                        struck_sibling=true;
+                        std::printf("remote-area-sibling-hit: %u %u %u %u %u %u\n",n,loss,half(child+0x1C6),byte(child+0x1DA),
+                                    word(owner+0x418),word(owner+0x42C));
+                        continue;
+                    }
+                    const auto i=seat(body);
+                    if((accepted_seats&(1u<<i))||!loss||hits.samples[j]!=health[i]||half(body+0x20C)!=token||
+                       half(body+0x1C6)+loss!=health[i]||
+                       word(body+0x41C)!=loss||word(body+0x420)||word(body+0x424))
+                        fail("Remote key-20 hit did not keep independent token, HP and receiver credit");
+                    accepted_seats|=1u<<i;
+                    std::printf("remote-area-hit: %u %u %u %u %u %u\n",n,i,loss,half(body+0x1C6),word(owner+0x418),word(owner+0x42C));
+                }
+                // Observe the exact amount attached to every retained HP writer.
+                {
+                    auto fork=pair;auto sample=inlet;
+                    CallObservation amounts{contact::amount_entry};
+                    mod.run_observed(sample,fork,contact::pair_pass,amounts,1u<<20);
+                    if(amounts.count!=hits.count||amounts.caller!=0x8002F108)
+                        fail("Remote key-20 amount fork did not retain the same accepted hits");
+                    for(unsigned i=0;i<hits.count;++i)
+                        if(amounts.first_arguments[i]!=amount||amounts.second_arguments[i]!=area||
+                           amounts.third_arguments[i]!=hits.first_arguments[i])
+                            fail("Remote key-20 HP writer used a different collision row or owner");
+                }
+                if(struck_sibling)return; // The sibling's subsequent terminal branch is not joined here.
+                if(!sibling&&!relabelled&&(accepted_seats&4)){
+                    // Same exact published geometry and pair inlet; only the
+                    // Tau receiver's relation changes in this discarded fork.
+                    contact::at(pair,fighter(2)+0x88)[0]=0;
+                    auto sample=inlet;CallObservation changed{contact::hp_write};
+                    mod.run_observed(sample,pair,contact::pair_pass,changed,1u<<20);
+                    if(changed.count!=hits.count||changed.caller!=hits.caller)
+                        fail("Remote area relation probe changed the set of visible recipients");
+                    for(unsigned i=0;i<hits.count;++i){
+                        if(changed.first_arguments[i]!=hits.first_arguments[i]||
+                           (changed.first_arguments[i]!=fighter(2)&&changed.second_arguments[i]!=hits.second_arguments[i]))
+                            fail("Remote area relation probe changed an unrelated hit");
+                        if(changed.first_arguments[i]==fighter(2))
+                            std::printf("remote-area-opponent-fork: %u %u %u %u %u %u\n",n,2,changed.second_arguments[i],
+                                        contact::half(pair,fighter(2)+0x1C6),
+                                        be32(contact::at(pair,owner+0x418)),be32(contact::at(pair,owner+0x42C)));
+                    }
+                    relabelled=true;
+                }
+            }
+            if(n>3&&!phase){
+                if(sibling||bound||published||half(contact::free_count+6)!=3||half(contact::free_count+8)!=3||
+                   half(pools+18)!=free_views||word(archive::source_globals)!=common||byte(bomb))
+                    fail("Remote area did not return its own resources after the single-parent replay");
+                retired=true;
+                break;
+            }
+        }
+        if(!retired||!relabelled||accepted_seats!=7)fail("Remote area did not reach all three contacts and return boundary");
     }
     void world_bomb(unsigned delay){
         const auto saved=ram;
@@ -1875,11 +2073,13 @@ class Replay {
         else retail_world_moving_receiver::observe(mod,ram,opening);
     }
 public:
-    Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,Run mode,unsigned team_ally=0,bool near=false):
+    Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
+           Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
-        ally(team_ally),near_context(near){
-        if(context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence){
+        area_team(mode==Run::remote_area_policy),ally(team_ally),near_context(near){
+        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence||area_team;
+        if(explicit_layout){
             // The original boot initializes the signed-angle format.
             // Keep its registers, not its unrelated arena/console state.
             auto scratch=original;
@@ -1889,9 +2089,10 @@ public:
                 fail("Bomber context source GQR setup");
             std::copy(std::begin(boot.gqr),std::end(boot.gqr),gqr.begin());
         }
-        setup(assets,area,context_world(mode)||b_sequence_world(mode)||mode==Run::remote_x_sequence);
+        setup(assets,area,explicit_layout,third);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
+        if(area_team){world_remote_area_policy();return;}
         if(moving_world(mode)){
             if(!grids||queued_world(mode)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
             observe_moving_receiver(*grids,next,mode);return;
@@ -1994,6 +2195,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-time-b-sequence"))mode=Run::time_b_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-sequence"))mode=Run::remote_b_sequence;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-x-sequence"))mode=Run::remote_x_sequence;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-policy"))mode=Run::remote_area_policy;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);
@@ -2016,6 +2218,11 @@ int main(int argc,char** argv){
     }
     AreaAssets common{};
     if(area){read(common.collision);common.view=archive::read_source();}
+    Assets third{};
+    if(mode==Run::remote_area_policy){
+        third.motion.resize(melee_motion_sizes[0]);third.view.resize(melee_view_sizes[0]);
+        read(third.spec);read(third.hit);read(third.motion);read(third.view);
+    }
     retail_stage_grid_replay::Grids grids{};
     if(emperor||hover||moving)grids=retail_stage_grid_replay::input();
     auto next=std::unique_ptr<retail_world_body_exit::Delivery>{};
@@ -2029,6 +2236,7 @@ int main(int argc,char** argv){
         for(unsigned ally:{1u,2u})Replay(mod,original,assets,nullptr,mode,ally).observe(mode,&grids,nullptr);
     }else if(context_world(mode)){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
-    }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0)
+    }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
+                 mode==Run::remote_area_policy?&third:nullptr)
         .observe(mode,(emperor||hover||moving)?&grids:nullptr,next.get());
 }

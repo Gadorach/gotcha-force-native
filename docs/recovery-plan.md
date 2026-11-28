@@ -291,9 +291,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates the child carrier, shape bind and next-visit publication
   from parent closure, stock and cell return. It reuses the shared
   area contact and renderer; neither extracted Bomber binds it.
-- **Next:** qualify safe exact area operands and recipient policy before
-  binding original keys 19 or 20. Keep self/ally credit, original
-  area lifetime, slowed visits and pose parity separate.
+- **Landed:** the [loaded area policy receipt](remote-area-policy-checkpoint.md)
+  matches the key-20 scale clock and separates shape return from
+  carrier/view return. It joins self, ally, opponent and first
+  sibling contact without binding a native recipient policy.
+- **Next:** qualify a separate native scale clock and non-attacking
+  carrier tail. Keep original keys 19/20 unbound until the recipient
+  and sibling terminal/return policies can be matched separately.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

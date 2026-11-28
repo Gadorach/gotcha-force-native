@@ -47,6 +47,10 @@ one **4 HP** self hit (`220 → 216`), credited to the owner's *received*
 ledger only. This is a bounded observation, not a portable area damage
 or lifetime rule.
 
+The [loaded area follow-up](remote-area-policy-checkpoint.md) joins
+the full single-parent resource return, three body relations, and
+the first hit on a second paid parent.
+
 The initialized empty stage, muted audio, and offered resources are
 fixture controls. No physical pad reads, real arena, simultaneous B+X,
 other owners or forms, full child lifetime, or original hardware are

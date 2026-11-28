@@ -31,6 +31,11 @@ bound. Neither original area key **19** nor **20** is installed.
 Existing B, Remote close-only X, legacy detonation and legacy
 impact areas keep their previous behavior.
 
+The [loaded area follow-up](remote-area-policy-checkpoint.md) shows
+why this contract cannot silently stand in for those source rows:
+the original separates shape from view lifetime and reaches self,
+allied bodies and a sibling receiver in the tested scene.
+
 ASan/UBSan verified both triggers, carrier and shape exhaustion,
 next-visit publication, single opposing contact and separate cleanup.
 The installed B-only and reserve readiness controls also passed. A
