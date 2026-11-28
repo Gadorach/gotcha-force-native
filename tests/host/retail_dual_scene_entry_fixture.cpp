@@ -7,6 +7,7 @@
 #include "retail_world_match_end.hpp"
 #include "retail_world_team_pair.hpp"
 #include "retail_world_allied_ko.hpp"
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -40,8 +41,10 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context};
-constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context;}
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones};
+constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
+constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
+constexpr bool remote_world(Run mode){return mode==Run::remote_placement||mode==Run::remote_context||mode==Run::remote_bones;}
 constexpr bool placement_world(Run mode){return mode==Run::time_placement||mode==Run::remote_placement||context_world(mode);}
 constexpr bool queued_world(Run mode){return mode==Run::world_ko||mode==Run::funded_handoff;}
 constexpr bool moving_world(Run mode){
@@ -416,7 +419,88 @@ class Replay {
             }
         }
     }
-    void world_b_context(unsigned opening){
+    void source_b_pose_binding(unsigned model,unsigned path,unsigned origin_slot,const CPUState& inlet){
+        constexpr u32 owner=fighter(1),bones=20,ctx=0x803BB4C0+3120;
+        constexpr std::array<unsigned,3> focal{1,4,8};
+        struct Link {u32 joint,offset;unsigned preorder;};
+        std::array<Link,bones> bound{};
+        const auto runtime=[](u32 a){return a>=archive::payload&&a<=archive::arena+0x100000-0x84&&!(a&3);};
+        auto lookup=seeded_cpu();lookup.gpr[3]=owner;
+        mod.run(lookup,ram,0x80006F98);
+        if(lookup.gpr[3]!=ctx||word(owner+0x1DB4)!=ctx+0x608||byte(owner+0x1D90)!=bones||word(owner+0x720)||
+           byte(owner+0x59A))fail("Bomber pose bind needs the normal style-zero view of the paying actor");
+        const auto header=word(ctx+0x600),wrapper=word(ctx+0x604),outer=word(ctx+0x708);
+        const u32 expected_wrapper=basis+0x270000+0x58000-0x4400;
+        if(header!=0x81064020||wrapper!=expected_wrapper||word(header+20)!=wrapper+256||
+           outer<0x81066000||outer>=0x81066000+44*64||word(outer+20)){
+            std::fprintf(stderr,"Bomber view model=%04X header=%08X wrapper=%08X expected=%08X outer=%08X "
+                         "header-source=%08X outer-key=%08X\n",model,header,wrapper,expected_wrapper,outer,
+                         header?word(header+20):0,outer?word(outer+20):0);
+            fail("Bomber pose bind crossed the normal record-zero archive owner");
+        }
+        const auto prefix=word(wrapper),links=word(wrapper+4),order=word(wrapper+8);
+        if(prefix!=256||links<12||links>prefix-bones*4||order<12||order>prefix-bones)
+            fail("Bomber wrapper bone table extent");
+        const auto block=wrapper+prefix+32,extent=word(wrapper+prefix+4),symbol=word(header+16);
+        const auto source=[&](u32 a){return a>=block&&a-block<=extent&&extent-(a-block)>=4&&!(a&3);};
+        if(extent<64||extent>(256u<<10)||!source(symbol))fail("Bomber scene symbol extent");
+        const auto records=word(symbol);
+        if(!source(records)||!source(word(records)))fail("Bomber model record-zero extent");
+        const auto descriptor=word(word(records)),root=word(outer+12);
+        unsigned n=0;
+        const auto walk=[&](auto&& self,u32 desc,u32 joint,u32 sdk_parent,unsigned parent)->void{
+            if(!desc||!joint){
+                if(desc||joint)fail("paired Bomber descriptor and live JObj topology changed");
+                return;
+            }
+            if(n>=bones||!source(desc)||extent-(desc-block)<64||!runtime(joint)||word(joint+12)!=sdk_parent)
+                fail("Bomber descriptor/JObj walk extent or parent");
+            const unsigned ordinal=n++,slot=byte(wrapper+order+ordinal);
+            if(slot>=bones||bound[slot].joint||word(ctx+0x608+4*slot)!=joint)
+                fail("Bomber wrapper ordinal does not select the actual logical JObj");
+            const auto table=owner+0x1994+4*slot;
+            if(std::memcmp(at(table),at(wrapper+links+4*slot),3)||byte(table+2)!=parent||byte(table+3)!=slot)
+                fail("loaded Bomber actor did not retain the exact logical link row");
+            bound[slot]={joint,desc-block,ordinal};
+            self(self,word(desc+8),word(joint+16),joint,slot);
+            self(self,word(desc+12),word(joint+8),sdk_parent,parent);
+        };
+        walk(walk,descriptor,root,0,255);
+        if(n!=bones||bound[0].joint!=root)fail("Bomber pose bind did not cover the normal record-zero body");
+        for(unsigned i=0;i<bones;++i){
+            const auto table=owner+0x1994+4*i;
+            const auto live=[&](unsigned k){return k==255?0:bound.at(k).joint;};
+            if(word(bound[i].joint+16)!=live(byte(table))||word(bound[i].joint+8)!=live(byte(table+1)))
+                fail("Bomber logical links do not point to the live normal hierarchy");
+        }
+        for(bool tag:{false,true}){
+            auto fork=ram;
+            if(tag)for(unsigned slot:focal)
+                put_float(contact::at(fork,owner+0x8D4+48*slot+12),1000.f+slot);
+            auto cpu=inlet;cpu.gpr[3]=owner;
+            if(mod.run_to_or_return(cpu,fork,0x80056AA8,{0x800097B4,0x80264290},nullptr,65536)!=0x800097B4||
+               cpu.lr!=0x80056CA8||cpu.gpr[3]!=outer||cpu.gpr[4]!=0x47)
+                fail("Bomber joint matrix publication did not reach the body-only queue boundary");
+            for(unsigned slot=0;slot<bones;++slot){
+                const auto in=contact::at(fork,owner+0x8D4+48*slot),out=contact::at(fork,bound[slot].joint+0x44);
+                if(std::memcmp(in,out,48))fail("Bomber publisher reached a different logical matrix or JObj");
+                if(tag){
+                    const auto old=contact::at(ram,owner+0x8D4+48*slot);
+                    const bool marked=std::find(focal.begin(),focal.end(),slot)!=focal.end();
+                    if((std::memcmp(old,out,48)!=0)!=marked)fail("Bomber tagged matrix published to an unrelated slot");
+                }
+            }
+        }
+        std::printf("b-pose-map: %04X %u %u %u %08X %u %u %u\n",model,unsigned(near_context),path,
+                    origin_slot,descriptor-block,bones,bones,unsigned(focal.size()));
+        for(unsigned slot:focal){
+            const auto table=owner+0x1994+4*slot;
+            const auto bind=bound[slot];
+            std::printf("b-pose-joint: %04X %u %u %u %u %08X %u %u %u\n",model,unsigned(near_context),path,
+                        slot,bind.preorder,bind.offset,byte(table),byte(table+1),byte(table+2));
+        }
+    }
+    void world_b_context(unsigned opening,bool bind_pose){
         constexpr u32 selector=0x80069DD0,owner_hook=0x801304B8,close=0x80131598;
         constexpr u32 initialize=0x800E075C,before_countdown_random=0x800055FC;
         const u32 owner=fighter(1),other=fighter(0),site=remote?0x801305E8:0x80130580;
@@ -537,6 +621,7 @@ class Replay {
                     fail("unset angle format control did not separate origin and direction");
                 std::printf("b-context-unset-gqr: %08X %08X %08X\n",unset_direction[0],unset_direction[1],unset_direction[2]);
             }
+            if(bind_pose)source_b_pose_binding(model,path,origin_slot,visit);
         }
     }
     void world_bomb(unsigned delay){
@@ -1510,7 +1595,7 @@ class Replay {
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,Run mode,unsigned team_ally=0,bool near=false):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
-        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(mode==Run::remote_placement||mode==Run::remote_context),
+        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
         ally(team_ally),near_context(near){
         if(context_world(mode)){
             // The original boot initializes the signed-angle format.
@@ -1543,7 +1628,7 @@ public:
                 at(scene+0xD2)[0]=u8(visit>=2&&visit<2+delay?2:0);
                 const unsigned before=f(0,0x743)+2*f(1,0x743);
                 if(world&&visit==opens+1){
-                    if(context_world(mode)){world_b_context(opens);return;}
+                    if(context_world(mode)){world_b_context(opens,bone_world(mode));return;}
                     if(placement_world(mode))world_placement(delay,opens);
                     else if(mode==Run::bomb)world_bomb(delay);
                     else world_area(delay,mode);
@@ -1620,13 +1705,15 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-placement"))mode=Run::remote_placement;
     if(argc==4&&!std::strcmp(argv[3],"--world-time-b-context"))mode=Run::time_context;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-context"))mode=Run::remote_context;
+    if(argc==4&&!std::strcmp(argv[3],"--world-time-b-bones"))mode=Run::time_bones;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-b-bones"))mode=Run::remote_bones;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
-    const bool remote=mode==Run::remote_placement||mode==Run::remote_context;
+    const bool remote=remote_world(mode);
     const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!placement_world(mode);
     std::array<Assets,2> assets{};
     const auto read=[](auto& field){

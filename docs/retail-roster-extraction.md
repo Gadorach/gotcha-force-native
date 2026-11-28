@@ -1466,6 +1466,9 @@ The [context and origin check](bomber-b-context-checkpoint.md) finds
 placement at both tested separations, with close B disabled in the
 installed normal configs. The authored rows above are not that
 original input route.
+The [pose-slot binding](bomber-pose-binding-checkpoint.md) verifies
+the point and direction bones in both converted bodies; it does not
+add a launch rule or equate the authored pose with the source visit.
 
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),

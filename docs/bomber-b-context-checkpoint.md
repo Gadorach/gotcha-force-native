@@ -65,6 +65,10 @@ existing authored close B and native placement opt-in stay separate
 until that mapping is qualified. Remote commands, terminal areas,
 full arena contact, and physical hardware remain out of scope.
 
+The [pose-binding follow-up](bomber-pose-binding-checkpoint.md) maps
+these slots to exact installed bones without claiming that their native
+animation samples match this original visit.
+
 All **11 controls**, including **7 initializer cases**, matched
 across O0/O1/O2. ASan/UBSan reproduced the receipt byte-for-byte.
 The previous loaded placement, dual-scene entry, and Time Bomber

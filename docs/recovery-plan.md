@@ -252,9 +252,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   in both installed normal configs, and observes the cooldown and stock
   guards. The point uses owner matrix slot 4 or 8; direction uses slot 1
   with a signed boot-initialized yaw.
-- **Next:** prove how those SDK pose slots map to portable package
-  bindings, then qualify a scoped placement release without borrowing
-  an authored close-B or terminal area. Keep remote input separate.
+- **Landed:** the [Bomber pose binding](bomber-pose-binding-checkpoint.md)
+  joins SDK point slots 4/8 and direction slot 1 to the exact loaded
+  record-zero joints and validated native package bone identities.
+  Tagged source controls prove the mapping without assuming pose parity.
+- **Next:** qualify a portable launch query that keeps the point and
+  direction samples separate, then test a scoped placement release
+  without borrowing an authored close-B or terminal area. Keep
+  source cooldown, Remote commands, and pose parity explicit.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
