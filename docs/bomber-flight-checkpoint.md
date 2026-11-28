@@ -70,8 +70,10 @@ installed B tests and the close-only Remote X smoke passed. Python:
 
 This replay made no gameplay or extraction changes. The later
 [native placement motion opt-in](native-placement-flight-checkpoint.md)
-matches carrier motion on supplied inputs without binding the swept
-shape or the retail areas. Real-stage floor ownership,
+matches carrier motion on supplied inputs. The independent
+[swept shape opt-in](native-placement-swept-shape-checkpoint.md)
+matches publication on those inputs without binding the retail areas.
+Real-stage floor ownership,
 changed-rate updates, late expiry, hardware and whole-game parity
 are not qualified.
 

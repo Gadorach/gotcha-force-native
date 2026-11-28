@@ -267,9 +267,10 @@ void no_carrier(bool placement){
           "only placement returns a refused debit on the same visit, naming no object");
 }
 
-void no_shape(){
+void no_shape(bool swept=false){
     NativeBattleMvp world;
-    auto c=setup(paid+carrier,paid+carrier,800);
+    const auto rules=paid+carrier+(swept?"placement-shape=parent|swept-sphere-v1|0.5\n":"");
+    auto c=setup(rules,rules,800);
     c.impact_shape_slots=1;
     check(world.start(c),"same shape pool for both paid carriers");
     tick(world,true,true);tick(world);
@@ -277,7 +278,9 @@ void no_shape(){
     const auto& refused=world.projectiles()[1];
     const auto a=accepted.id,b=refused.id;
     const auto shape=world.placement_shape(a);
-    check(shape&&shape->object==a&&shape->hp==7&&shape->radius==28&&shape->owner==0&&shape->centre==accepted.position&&
+    check(shape&&shape->object==a&&shape->hp==7&&shape->radius==28&&shape->owner==0&&
+          (swept?shape->kind==NativePlacementShapeKind::Capsule&&shape->endpoints[1]==accepted.position:
+                 shape->centre==accepted.position)&&!refused.placement_publication&&
           !world.placement_shape(b)&&refused.placement==Phase::StockDue&&!refused.active&&!refused.slot_free()&&
           world.package_action(1).stocks[0].current==1&&world.shots_spawned()==2&&
           event(world,Event::PlacementPublished,a)&&event(world,Event::ProjectileShapeRefused,b)&&
@@ -1044,7 +1047,7 @@ void placement_area_pose_receivers(bool opt_in,bool has_rows,bool has_provider,A
 int main(){
     parser();
     no_carrier(false);no_carrier(true);
-    no_shape();
+    no_shape();no_shape(true);
     receives(false);receives(true);
     outgoing_and_expiry();
     stage_precedes_receiving();

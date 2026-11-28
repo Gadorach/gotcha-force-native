@@ -20,6 +20,7 @@
 #include "engine/gameplay/native_battle_reaction.hpp"
 #include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/native_placement_flight.hpp"
+#include "engine/gameplay/native_placement_shape.hpp"
 #include "engine/gameplay/projectile_ballistics.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
@@ -215,6 +216,9 @@ struct BattleMvpPlacementShape {
     BattleMvpVec centre{};
     f32 radius=0;
     u16 hp=0;
+    NativePlacementShapeKind kind=NativePlacementShapeKind::Sphere;
+    f32 broad_radius=0;
+    std::array<BattleMvpVec,2> endpoints{};
 };
 struct BattleMvpProjectile {
     bool active=false;u32 id=0;u8 owner=0;BattleMvpWeapon weapon=BattleMvpWeapon::Bullet;
@@ -268,6 +272,7 @@ struct BattleMvpProjectile {
     BorgPlacementAreaFriendly placement_area_friendly{};
     bool placement_area_pose_receivers=false;
     std::optional<NativePlacementFlight> placement_motion{};
+    std::optional<NativePlacementPublication> placement_publication{};
     bool placement_published()const{return active&&placement==BattlePlacementPhase::Published&&package_impact_shape;}
     bool placement_area_published()const{return placement_area==BattlePlacementAreaPhase::Published&&package_impact_shape;}
     bool slot_free()const{return !active&&!package_contact_return_left&&placement==BattlePlacementPhase::None&&
@@ -2272,7 +2277,11 @@ private:
         // can query them. A failed Opening is still carrier custody only.
         if(package)for(auto& shot:projectiles_){
             if(shot.placement==BattlePlacementPhase::Opening)publish_package_placement(shot);
-            if(shot.placement_published())shot.previous=shot.position;
+            if(shot.placement_published()){
+                shot.previous=shot.position;
+                if(auto& publication=shot.placement_publication;publication)
+                    publication->pair_inlet=publication->current;
+            }
         }
         for(auto& shot:projectiles_)if(!shot.slot_free()){
             if(shot.placement_area!=BattlePlacementAreaPhase::None)continue; // separate attack-only area pass
@@ -2295,6 +2304,7 @@ private:
                     const auto& pad=pads[shot.owner];
                      step_sustained_beam(shot,std::clamp(axis(pad.stick_x)+f32(pad.dpad_right)-f32(pad.dpad_left),-1.f,1.f),terrain);
                 }else if(!consume_package_remote(shot,terrain))step_package_shot(shot,terrain);
+                if(shot.placement_published()&&shot.placement_publication)republish_package_placement(shot);
                 if(shot.active&&!shot.landed){
                     const auto& t=config_.packages[shot.owner]->projectiles[shot.package_projectile].record_trail;
                     const auto age=tick_-shot.born_tick;
@@ -2398,8 +2408,12 @@ public:
     // One object/shape identity serves both the outgoing and receiving queries.
     std::optional<BattleMvpPlacementShape> placement_shape(u32 object)const{
         if(!ready_||!object)return {};
-        for(const auto& shot:projectiles_)if(shot.id==object&&shot.placement_published())
-            return BattleMvpPlacementShape{shot.id,shot.owner,shot.position,shot.package_radius,shot.placement_hp};
+        for(const auto& shot:projectiles_)if(shot.id==object&&shot.placement_published()){
+            const auto shape=shot.placement_publication?shot.placement_publication->current:
+                native_placement_sphere(shot.position,shot.package_radius);
+            return BattleMvpPlacementShape{shot.id,shot.owner,shape.centre,shape.radius,shot.placement_hp,
+                                          shape.kind,shape.broad_radius,shape.endpoints};
+        }
         return {};
     }
     u8 target_of(unsigned actor)const{
@@ -3888,7 +3902,20 @@ private:
         }
         shot.package_impact_shape=shot.active=true;
         shot.placement=BattlePlacementPhase::Published;
+        const auto& definition=config_.packages[shot.owner]->projectiles[shot.package_projectile];
+        if(definition.placement_sweep_threshold){
+            const auto sphere=native_placement_sphere(shot.position,shot.package_radius);
+            shot.placement_publication=NativePlacementPublication{sphere,sphere};
+        }
         record_package(BorgBattleEventKind::PlacementPublished,shot.owner,shot.package_move,0,shot.id,shot.placement_hp);
+    }
+    void republish_package_placement(BattleMvpProjectile& shot){
+        auto& shape=shot.placement_publication->current;
+        const auto before=shape.kind;
+        const auto threshold=*config_.packages[shot.owner]->projectiles[shot.package_projectile].placement_sweep_threshold;
+        shape=native_placement_geometry(shot.previous,shot.position,shot.package_radius,threshold);
+        if(before!=shape.kind)
+            record_package(BorgBattleEventKind::PlacementShapeChanged,shot.owner,shot.package_move,0,shot.id,u16(shape.kind));
     }
     void step_package_placement_return(BattleMvpProjectile& shot){
         if(tick_==shot.placement_closed_tick)return;
@@ -3948,8 +3975,11 @@ private:
         for(unsigned i=0;i<projectiles_.size();++i){
             auto& target=projectiles_[i];
             if(!target.placement_published()||!target.placement_hp||target.owner!=area.owner||
-               target.id==area.placement_area_parent||shape->placement_hits[i]==target.id||
-               !placement_entry(area.position,{},target.position,area.package_radius+target.package_radius))continue;
+               target.id==area.placement_area_parent||shape->placement_hits[i]==target.id)continue;
+            const auto t=target.placement_publication?
+                native_placement_shape_entry(area.position,{},target.placement_publication->current,area.package_radius):
+                native_placement_sphere_entry(area.position,{},target.position,area.package_radius+target.package_radius);
+            if(!t)continue;
             shape->placement_hits[i]=target.id;
             const auto removed=debit_package_placement_hp(target,area.placement_area_owned_damage);
             if(!target.placement_hp)target.placement_area_zero_pending=true;
@@ -4133,6 +4163,7 @@ private:
                 }
             }
             if(std::exchange(shot.package_impact_shape,false))defer_package_impact_shape(shot.id,false);
+            shot.placement_publication.reset();
             shot.active=shot.placement_area_zero_pending=false;
             shot.placement_exit=u16(reason);shot.placement_closed_tick=tick_;
             shot.placement=BattlePlacementPhase::StockDue;
@@ -4304,19 +4335,6 @@ private:
             return false;
         *entry=std::lerp(t,leave,fraction);return true;
     }
-    static std::optional<f32> placement_entry(const BattleMvpVec& from,const BattleMvpVec& step,
-                                               const BattleMvpVec& centre,f32 radius){
-        f64 a=0,b=0,c=-f64(radius)*radius;
-        for(unsigned k=0;k<3;++k){
-            const f64 d=f64(from[k])-centre[k];
-            a+=f64(step[k])*step[k];b+=d*step[k];c+=d*d;
-        }
-        if(c<=0)return 0.f;
-        const auto disc=b*b-a*c;
-        if(a<=0||b>=0||disc<0)return {};
-        const f64 t=c/(-b+std::sqrt(disc)); // first root without subtractive cancellation
-        return t<=1?std::optional{f32(t)}:std::nullopt;
-    }
     bool hit_package_placement(BattleMvpProjectile& shot,const BattleMvpVec& step,f32 limit,bool body_or_stage){
         BattleMvpProjectile* receiver=nullptr;
         f32 earliest=limit;
@@ -4324,9 +4342,11 @@ private:
         for(auto& candidate:projectiles_){
             if(!candidate.placement_published()||!candidate.placement_hp||actors_[candidate.owner].team==team||
                !actors_[candidate.owner].health)continue;
-            // Beginning-of-pass pose of the same shape used for outgoing
-            // contact. A shot does not get a second hit on its owning actor.
-            const auto t=placement_entry(shot.position,step,candidate.previous,shot.package_radius+candidate.package_radius);
+            // Freeze receiving geometry before moving any slot. Neither slot
+            // order nor an outgoing sweep earlier in this pass can replace it.
+            const auto t=candidate.placement_publication?
+                native_placement_shape_entry(shot.position,step,candidate.placement_publication->pair_inlet,shot.package_radius):
+                native_placement_sphere_entry(shot.position,step,candidate.previous,shot.package_radius+candidate.package_radius);
             if(!t||*t>earliest||(*t==earliest&&(receiver?candidate.id>receiver->id:body_or_stage)))continue;
             earliest=*t;receiver=&candidate;
         }

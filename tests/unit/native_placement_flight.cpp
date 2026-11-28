@@ -28,6 +28,7 @@ constexpr std::string_view placed="projectile-placement=parent|dual-role-v1|1\n"
 constexpr std::string_view launch="placement-launch=parent|0|0|0|0|0|0\n";
 const std::string flight="placement-flight=parent|speed-first-bob-v1|0.1|0|384|40|150|0.125\n";
 const std::string quick="placement-flight=parent|speed-first-bob-v1|5|4096|384|40|150|0.125\n";
+const std::string swept="placement-shape=parent|swept-sphere-v1|0.5\n";
 constexpr u8 b=BorgBattleInputs::b,x=BorgBattleInputs::x;
 constexpr BorgBattleInputs press{b,b,0},command{x,x,0};
 
@@ -61,11 +62,13 @@ const BorgBattleEvent* event(const NativeBattleMvp& world,Event kind,u32 object=
 }
 struct Poses final:IBorgBattleOrigins {
     BattleMvpPlacementLaunch payload{{300,144,40},{1,0,0}};
+    std::optional<BattleMvpPlacementLaunch> second;
+    unsigned owner=0;
     mutable unsigned launches=0;
     bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
     bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
-        check(q.world().placement_query_current(q)&&q.frame()==1&&q.owner()==0,"current owned launch only");
-        ++launches;*out=payload;return true;
+        check(q.world().placement_query_current(q)&&q.frame()==1&&q.owner()==owner,"current owned launch only");
+        *out=launches&&second?*second:payload;++launches;return true;
     }
 };
 struct Terrain final:IBattleMvpTerrain {
@@ -110,6 +113,18 @@ void parser(){
     auto invalid=*data;
     invalid.projectiles[0].placement_flight->phase_step=0;
     check(!borg_gameplay_profile_valid(invalid),"programmatic zero phase step refused");
+    check(read_profile(root+swept+std::string(placed))->projectiles[0].placement_sweep_threshold==.5f&&
+          !read_profile(plain)->projectiles[0].placement_sweep_threshold,
+          "shape publication opts in independently of the motion row");
+    for(const auto& bad:{root+swept,plain+swept+swept,plain+changed(swept,"parent","missing"),
+                        plain+changed(swept,"swept-sphere-v1","swept-sphere-v2"),
+                        plain+changed(swept,"0.5","0"),plain+changed(swept,"0.5","33"),plain+changed(swept,"0.5","nan")}){
+        BorgGameplayProfile result;
+        check(!borg_read_gameplay_profile(bad,&result,nullptr),"unsupported swept publication binding refused");
+    }
+    invalid=*read_profile(plain+swept);
+    invalid.projectiles[0].placement_sweep_threshold=0.f;
+    check(!borg_gameplay_profile_valid(invalid),"programmatic zero shape threshold refused");
     constexpr auto slow="slow-field=probe|1|128|10|0|0|100|75|keep-guidance\n";
     constexpr auto pull="field=probe|1|sphere|128|128|128|10|0|0|0|0|0|80\nfield-shot-pull=probe|all|2\n";
     NativeBattleMvp world;
@@ -120,8 +135,8 @@ void parser(){
     check(world.start(config(plain+flight,changed(slow,"|100|75|","|75|100|"))),
           "actor-only fields do not modify the placement speed clock");
 }
-void stop_and_command(bool before_stop){
-    const auto rules=attack()+std::string(placed)+std::string(launch)+quick+
+void stop_and_command(bool before_stop,bool publish_sweep=false){
+    const auto rules=attack()+std::string(placed)+std::string(launch)+quick+(publish_sweep?swept:"")+
         "placement-command=x|stock|parent|first-placed-v1\n"
         "placement-terminal-area=parent|command|10|5|20|2|11\n";
     NativeBattleMvp world;Poses poses;Terrain terrain;terrain.stop_height=-100;
@@ -142,16 +157,19 @@ void stop_and_command(bool before_stop){
         const f32 old_anchor=state.anchor_y;
         terrain.stop_height=200; // No requery, even if the stage answer changes.
         tick(world,poses,&terrain);
+        const auto shape=world.placement_shape(id);
         check(state.phase==4480&&state.anchor_y==old_anchor-.125f&&state.minimum_anchor_y==50&&
               shot.position[1]==std::fma(40.f,native_placement_phase_sine(4480),old_anchor)&&
-              shot.position!=original&&terrain.queries==1&&world.placement_shape(id)->centre==shot.position,
-              "bob outputs from the old anchor and retains one floor threshold; the authored sphere follows the root");
+              shot.position!=original&&terrain.queries==1&&shape&&
+              (publish_sweep?shape->kind==NativePlacementShapeKind::Capsule&&shape->centre!=shot.position&&
+                   shape->endpoints[0]==original&&shape->endpoints[1]==shot.position:shape->centre==shot.position),
+              "bob uses the old anchor and one floor threshold; only opted geometry publishes the segment");
     }
     const auto root=shot.position;
     tick(world,poses,&terrain,command);
     check(event(world,Event::PlacementCommand,id)&&event(world,Event::PlacementAreaBound)&&
           !event(world,Event::PlacementFlightStopped,id)&&shot.placement==Placement::StockDue&&
-          world.projectiles()[1].position==root,
+          world.projectiles()[1].position==root&&!world.placement_shape(id)&&!shot.placement_publication,
           "command takes priority over the next flight update and passes only the committed root");
     check(terrain.queries==unsigned(!before_stop),"a command before stop makes no speculative floor query");
     tick(world,poses,&terrain);
@@ -182,18 +200,98 @@ void refusal(Terrain::Result result,bool no_terrain=false){
           "floor failure never retries or returns stock twice");
 }
 
-void direct_contact(){
-    auto c=config(attack()+std::string(placed)+std::string(launch)+flight);
+void direct_contact(bool publish_sweep){
+    auto c=config(attack()+std::string(placed)+std::string(launch)+flight+(publish_sweep?swept:""));
     c.spawn[1]={100,0};
     NativeBattleMvp world;Poses poses;
     poses.payload.point={33,60,0}; // born outside the padded body, reaches it at the second advance
     check(world.start(c),"open shared outgoing contact control");
     open(world,poses,nullptr);
     tick(world,poses,nullptr);
-    check(!world.hits(),"new motion is tested through the normal segment, not a larger proxy");
+    check(!world.hits()&&bool(event(world,Event::PlacementShapeChanged))==publish_sweep,
+          "publication cannot add an outgoing body hit");
     tick(world,poses,nullptr);
     check(world.hits()==1&&world.actors()[1].health==89&&world.projectiles()[0].placement==Placement::StockDue&&
           event(world,Event::Hit)&&!event(world,Event::PlacementFlightFloorRefused),"existing body contact still closes a moving placement");
+}
+
+void swept_geometry(){
+    using Kind=NativePlacementShapeKind;
+    const BattleMvpVec origin{0,0,0},end{10,0,0};
+    const auto rest=native_placement_geometry(origin,origin,1,.5f);
+    const auto edge=native_placement_geometry(origin,{.5f,0,0},1,.5f);
+    const auto beyond=native_placement_geometry(origin,{std::nextafter(.5f,1.f),0,0},1,.5f);
+    const auto cap=native_placement_geometry(origin,end,1,.5f);
+    check(rest.kind==Kind::Sphere&&rest.broad_radius==1&&edge.kind==Kind::Sphere&&edge.broad_radius==1.5f&&
+          beyond.kind==Kind::Capsule&&cap.kind==Kind::Capsule&&cap.centre==BattleMvpVec{5,0,0}&&cap.broad_radius==6&&
+          cap.radius==1&&cap.endpoints[0]==origin&&cap.endpoints[1]==end,"threshold and broad field are independent of the core");
+    const auto side=native_placement_shape_entry({5,-5,0},{0,10,0},cap,1);
+    const auto along=native_placement_shape_entry({-4,0,0},{13,0,0},cap,1);
+    check(side&&*side==.3f&&along&&*along==2.f/13.f&&native_placement_shape_entry({5,2,0},{},cap,1)==0.f&&
+          !native_placement_shape_entry({5,3,0},{},cap,1)&&!native_placement_shape_entry({-4,3,0},{14,0,0},cap,1),
+          "cap, side and inclusive contact use the core, not the generous published broad field");
+}
+
+void receive_sweep(bool enabled,unsigned owner){
+    const auto receiver=changed(changed(attack(),"|orb|1|5|","|orb|1|60|"),"|20|180|","|1|180|")+
+        std::string(placed)+std::string(launch)+changed(flight,"|0.1|","|10|")+(enabled?swept:"");
+    BattleMvpConfig c;
+    c.packages[owner]=read_profile(receiver);
+    c.packages[1-owner]=read_profile(std::string(base)+changed(std::string(probe),"|bullet|1|1|0|0|0|3|","|bullet|1|1.5|0|0|0|1|")+
+                                     "placement-hit=probe\n");
+    c.spawn[owner]={0,0};c.spawn[1-owner]={800,0};
+    NativeBattleMvp world;Poses poses;poses.payload={{740,60,0},{-1,0,0}};poses.owner=owner;
+    check(world.start(c),"admit velocity and dual-role contact controls");
+    const auto step=[&](BorgBattleInputs input={}){
+        check(world.step({},false,nullptr,nullptr,nullptr,nullptr,{input,input},&poses),"advance simultaneous projectile pass");
+    };
+    step(press);step();step();
+    const auto& target=world.projectiles()[owner];
+    const auto id=target.id;
+    const auto shape=world.placement_shape(id);
+    check(target.owner==owner&&target.position[0]==690&&shape&&shape->hp==1&&!world.hits()&&
+          shape->kind==(enabled?NativePlacementShapeKind::Capsule:NativePlacementShapeKind::Sphere),
+          "incoming direct shot has not reached the published placement");
+    step();
+    const auto* hit=event(world,Event::PlacementHit,id);
+    check(bool(hit)==enabled&&!world.hits()&&(enabled?
+          (hit->value==1&&target.placement==Placement::StockDue&&!world.placement_shape(id)&&
+           world.projectiles()[1-owner].position[0]==742):
+          (target.placement_published()&&target.position[0]==650)),
+          "direct shot sees the old capsule cap, never the post-motion root, in either carrier cell order");
+    step();
+    check(bool(event(world,Event::StockReturned,id))==enabled,"receiving HP closure keeps its existing deferred return");
+}
+
+void current_area_receiver(bool enabled){
+    const auto rules=changed(changed(attack(),"|orb|1|5|","|orb|1|50|"),"|20|180|","|1|180|")+
+        "projectile-placement=parent|dual-role-v1|7\n"+std::string(launch)+(enabled?swept:"")+
+        "placement-command=x|stock|parent|first-placed-v1\n"
+        "placement-terminal-area=parent|command|5|1|8|2|11\nplacement-terminal-area-hit=parent|owned|4\n";
+    NativeBattleMvp world;Poses poses;
+    poses.payload={{-180,150,0},{1,0,0}};poses.second=BattleMvpPlacementLaunch{{10,150,0},{1,0,0}};
+    check(world.start(config(rules)),"admit area-to-owned-placement with constant motion");
+    open(world,poses,nullptr);
+    for(unsigned i=0;i<3;++i)tick(world,poses,nullptr);
+    tick(world,poses,nullptr,press);tick(world,poses,nullptr);
+    const auto& parent=world.projectiles()[0];
+    const auto& sibling=world.projectiles()[1];
+    const auto first=parent.id,second=sibling.id;
+    check(poses.launches==2&&parent.position[0]==120&&sibling.position[0]==60,"known roots before command");
+    tick(world,poses,nullptr,command);
+    const auto& area=world.projectiles()[2];
+    const auto area_id=area.id;
+    check(area.position[0]==120&&sibling.position[0]==110&&!event(world,Event::PlacementAreaHit),
+          "area binds to carrier root without querying while unpublished");
+    tick(world,poses,nullptr);
+    const auto* hit=event(world,Event::PlacementAreaHit,second);
+    check(sibling.position[0]==160&&area.placement_area_published()&&sibling.placement_hp==(enabled?3:7)&&
+          (enabled?(hit&&hit->source_object==area_id&&hit->value==4):!hit)&&event(world,Event::StockReturned,first)&&
+          !world.hits()&&world.package_action(0).stocks[0].current==1,
+          "area uses the newly published capsule, not the old inlet or current endpoint alone");
+    tick(world,poses,nullptr);
+    check(!event(world,Event::PlacementAreaHit,second)&&sibling.placement_hp==(enabled?3:7),
+          "area and carrier keep independent one-hit and HP custody");
 }
 
 void expiry_and_wrap(){
@@ -222,7 +320,7 @@ void expiry_and_wrap(){
           "phase advances across wrap with no extra stop/floor transition");
 }
 
-void source_motion_report(){
+void source_motion_report(bool publish_sweep){
     Poses poses;unsigned life=0;
     check(bool(std::cin>>life)&&(life==180||life==600),"bounded source timer");
     for(auto* vector:{&poses.payload.point,&poses.payload.direction})for(auto& field:*vector){
@@ -232,7 +330,10 @@ void source_motion_report(){
     }
     std::string extra;
     check(!(std::cin>>extra)&&std::cin.eof(),"end of bounded motion input");
-    NativeBattleMvp world;Terrain terrain;check(world.start(config(attack(life)+std::string(placed)+std::string(launch)+flight),&terrain),
+    NativeBattleMvp world;Terrain terrain;
+    auto c=config(attack(life)+std::string(placed)+std::string(launch)+flight+(publish_sweep?swept:""));
+    c.impact_shape_slots=1;
+    check(world.start(c,&terrain),
                                                "open supplied motion replay");
     open(world,poses,&terrain);
     const auto& shot=world.projectiles()[0];
@@ -241,13 +342,22 @@ void source_motion_report(){
     for(unsigned n=1;n<=160;++n){
         if(n!=1)tick(world,poses,&terrain);
         const auto shape=world.placement_shape(id);
-        check(shape&&shape->centre==shot.position&&shape->radius==20&&shot.previous==previous&&!world.hits(),
-              "published sphere remains separate from pre-motion root and shared collision");
+        check(shape&&shape->radius==20&&shot.previous==previous&&!world.hits()&&
+              (publish_sweep?shape->endpoints[1]==shot.position:shape->centre==shot.position),
+              "one slot sustains both publication roles without changing the matched root");
         const auto& state=*shot.placement_motion;
         std::printf("native-placement-motion: %u %u %u %04X %08X",n,shot.life,unsigned(state.bobbing),state.phase,
                     std::bit_cast<u32>(state.speed));
         for(auto value:shot.position)std::printf(" %08X",std::bit_cast<u32>(value));
         std::printf(" %08X %08X\n",std::bit_cast<u32>(state.anchor_y),std::bit_cast<u32>(state.minimum_anchor_y));
+        if(publish_sweep){
+            std::printf("native-placement-shape: %u %u",n,unsigned(shape->kind));
+            for(auto value:shape->centre)std::printf(" %08X",std::bit_cast<u32>(value));
+            std::printf(" %08X %08X",std::bit_cast<u32>(shape->radius),std::bit_cast<u32>(shape->broad_radius));
+            if(shape->kind==NativePlacementShapeKind::Capsule)
+                for(const auto& end:shape->endpoints)for(auto value:end)std::printf(" %08X",std::bit_cast<u32>(value));
+            std::putchar('\n');
+        }
         previous=shot.position;
     }
     check(terrain.queries==1&&poses.launches==1&&world.package_action(0).stocks[0].current==1,"no extra floor, pose or stock authority");
@@ -255,10 +365,15 @@ void source_motion_report(){
 }
 
 int main(int argc,char** argv){
-    if(argc==2&&std::string_view(argv[1])=="--motion-report"){source_motion_report();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--motion-report"){source_motion_report(false);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--shape-report"){source_motion_report(true);return 0;}
     check(argc==1,"unsupported native placement flight operation");
-    parser();stop_and_command(true);stop_and_command(false);
+    parser();stop_and_command(true);stop_and_command(false);stop_and_command(false,true);
     for(const auto result:{Terrain::Result::Unknown,Terrain::Result::Unwritten,Terrain::Result::Nonfinite})refusal(result);
     refusal(Terrain::Result::Good,true);
-    direct_contact();expiry_and_wrap();
+    direct_contact(false);direct_contact(true);expiry_and_wrap();
+    swept_geometry();
+    for(const bool enabled:{false,true}){
+        receive_sweep(enabled,0);receive_sweep(enabled,1);current_area_receiver(enabled);
+    }
 }

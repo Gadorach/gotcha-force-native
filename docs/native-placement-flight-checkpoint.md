@@ -38,8 +38,9 @@ speed, stop substate, phase, vertical anchor, threshold and countdown
 on all **320** observed original visits with those supplied inputs.
 This does not match native release animation,
 draw poses, original randomness, stage-floor selection, expiry, or
-damage. The native shape is still the authored proxy, not the original
-role-preserving sphere/capsule publication.
+damage. The default native shape is still the authored sphere proxy.
+The later [swept publication opt-in](native-placement-swept-shape-checkpoint.md)
+is independent of this motion row.
 
 The installed headless test separately enables the policy on a disposable
 Time Bomber. It checks one stop at the expected visit with a nonzero
@@ -68,11 +69,3 @@ observed source visits, pass `--original-reports` with `time.report`
 and `remote.report` from the qualified `--world-time-b-flight` and
 `--world-remote-b-flight` fixture runs. The script checks both raw
 report digests before comparing, and never installs the source reports.
-
-## Next boundary
-
-Match swept placement publication separately from motion so that the
-same carrier, outgoing segment and receiving shape keep their exact
-ownership. Prove threshold, midpoint, endpoints, and terminal root
-with the same motion, and don't infer accepted damage from publication.
-Retail keys **19/20** and package extraction stay unchanged.

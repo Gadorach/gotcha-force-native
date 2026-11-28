@@ -228,6 +228,7 @@ struct BorgBattleProjectileDefinition {
     std::optional<BorgBattlePlacementLaunch> placement_launch;
     std::optional<BorgBattlePlacementLaunch> placement_launch_even;
     std::optional<BorgPlacementFlight> placement_flight;
+    std::optional<f32> placement_sweep_threshold; // published shape, independent of flight
     std::optional<BorgPlacementTerminalArea> placement_terminal_area;
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
@@ -901,6 +902,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                                       !borg_placement_launch_valid(*a.placement_launch_even)))return false;
         if(const auto& f=a.placement_flight;f&&
            (!a.placement_hp||a.rise||a.gravity||!borg_placement_flight_valid(*f)||f->deceleration>a.speed))return false;
+        if(const auto& n=a.placement_sweep_threshold;n&&(!a.placement_hp||!finite(*n,.01f,32.f)))return false;
         if(const auto& area=a.placement_terminal_area;area&&(
            !a.placement_hp||unsigned(area->trigger)>unsigned(BorgPlacementAreaTrigger::CommandOrAreaDestroyed)||
            (borg_placement_area_needs_command(area->trigger)&&
@@ -1436,6 +1438,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementLaunchRef> placement_launches;
     struct PlacementFlightRef {unsigned line;std::string projectile;BorgPlacementFlight spec;};
     std::vector<PlacementFlightRef> placement_flights;
+    struct PlacementShapeRef {unsigned line;std::string projectile;f32 threshold;};
+    std::vector<PlacementShapeRef> placement_shapes;
     struct PlacementCommandRef {unsigned line;std::string stock,projectile;};
     std::optional<PlacementCommandRef> placement_command;
     struct PlacementAreaRef {unsigned line;std::string projectile;BorgPlacementTerminalArea spec;};
@@ -2179,6 +2183,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(!scalar(a[radius],.01f,1000,&shape.radius)||!scalar(a[radius+1],0,1000,&shape.broad_padding)||
                !borg_area_receiver_valid(shape))return fail("invalid area receiver geometry");
             next.area_receivers.push_back(shape);
+        }else if(key=="placement-shape"){
+            std::array<std::string_view,3> a;f32 threshold=0;
+            if(placement_shapes.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               a[1]!="swept-sphere-v1"||!scalar(a[2],.01f,32.f,&threshold))
+                return fail("invalid placement-shape binding");
+            placement_shapes.push_back({line,std::string(a[0]),threshold});
         }else if(key=="placement-flight"){
             std::array<std::string_view,8> a;BorgPlacementFlight spec;
             if(placement_flights.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
@@ -2994,6 +3004,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(pi==next.projectiles.size()||!next.projectiles[pi].placement_hp||next.projectiles[pi].placement_flight)
             return fail("placement-flight needs one explicitly declared placement projectile");
         next.projectiles[pi].placement_flight=r.spec;
+    }
+    for(const auto& r:placement_shapes){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_hp||next.projectiles[pi].placement_sweep_threshold)
+            return fail("placement-shape needs one explicitly declared placement projectile");
+        next.projectiles[pi].placement_sweep_threshold=r.threshold;
     }
     for(const auto& r:sustained){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);

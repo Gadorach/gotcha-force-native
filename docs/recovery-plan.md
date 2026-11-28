@@ -332,10 +332,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates the speed-first stop, one authorized height query and
   explicitly seeded bob. Carrier motion matches the tested supplied
   source inputs; authored shape publication and extraction are unchanged.
-- **Next:** qualify opt-in sphere/capsule publication for the same
-  paid placement without substituting its broad midpoint for the carrier
-  root or inferring HP from publication. Keep exact receiver descriptors
-  and release pose separate; leave keys 19/20 unbound.
+- **Landed:** the [swept placement publication opt-in](native-placement-swept-shape-checkpoint.md)
+  reuses one shape cell across sphere and capsule updates and keeps
+  the broad midpoint separate from the terminal root. Native direct
+  shots query frozen receiving geometry; owned-area hits use current
+  publication. This does not bind original outgoing damage.
+- **Next:** qualify the exact receiver descriptor policy and current
+  native release/receiving poses against the loaded area witnesses.
+  Keep pose identity, overlap and HP independent; leave keys 19/20
+  unbound until there is a scoped match rather than a broader proxy.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

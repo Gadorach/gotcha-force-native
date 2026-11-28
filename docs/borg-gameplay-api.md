@@ -1834,7 +1834,26 @@ emits `placement-flight-floor-refused`: the parent closes and follows
 its usual stock and cell returns without requesting a terminal area.
 This unit-visit policy cannot share a battle with shot-speed or shot-pull
 fields. The existing native contact proxy, command ordering, and normal
-expiry policy still apply. There is no swept shape declaration here.
+expiry policy still apply. It does not select a shape policy.
+
+`placement-shape=projectile|swept-sphere-v1|threshold` opts a paid
+dual-role placement into [swept publication](native-placement-swept-shape-checkpoint.md),
+independently of `placement-flight`. The threshold is 0.01–32 units.
+Displacement greater than the threshold publishes a capsule with the
+previous and current committed roots as endpoints, their midpoint as
+centre, and core radius plus half displacement as broad radius. At or
+below threshold, publish a sphere at the current root with core radius
+plus full displacement as broad radius. The core radius and shape cell
+do not change merely because the kind changes.
+
+The initial admission supplies a sphere at the launch point; if the
+flight policy moves on the paid visit, the usual post-move publication
+can update it that visit. `placement-shape-changed` names the existing
+carrier and reports effective kind **0** (sphere) or **2** (capsule).
+Direct `placement-hit` checks the frozen beginning-of-pass shape;
+`placement-terminal-area-hit` checks the latest publication after
+movement. Both use the core, not the broad radius, for contact. The
+outgoing native body sweep and terminal area root are unchanged.
 
 `placement-cooldown=move|visits` opts an exclusive button route into a
 fresh-input gate. It requires one paid placement release and
