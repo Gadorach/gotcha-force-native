@@ -85,6 +85,7 @@ struct NativeGRedPracticeWorldMatrices {u32 tick=0;Mat4 key0,key7;};
 //Presentation for a native MVP gameplay actor, using the shared bone sampler,
 //pose evaluation, skinning and renderer. No source constructor/callback receipt.
 class NativeBattleMvpBorg {
+    friend class BattleReservePreparation;
 public:
     bool load(u16 model,ByteView hsd,ByteView prefix,ByteView pose,ByteView motions,std::string* error){
         package_profile_.reset();provisional_walk_=provisional_jump_=provisional_dash_=provisional_air_dash_=provisional_glide_=provisional_cruise_=false;

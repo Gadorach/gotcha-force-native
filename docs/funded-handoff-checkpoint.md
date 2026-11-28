@@ -45,6 +45,10 @@ or gameplay clock is published for the reserve. Positive Force does not
 open a replacement path by itself. The existing desktop refusal stays in
 force.
 
+The [native release audit](reserve-release-audit-checkpoint.md) verifies
+which old owners remain at this refusal. Prepared body data is still
+not authority to retire them.
+
 All 36 source observations matched across O0/O1/O2, and the earlier
 handoff, Force result and match-end receipts reproduced byte-for-byte.
 The installed reserve preparation and two native regression tests

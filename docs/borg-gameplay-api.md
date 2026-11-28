@@ -230,6 +230,8 @@ The [reserve body preparation trial](funded-handoff-checkpoint.md) is an
 internal boundary check, not a new gameplay row or live host option.
 It binds detached assets only; it cannot advance a seat or resume a
 refused round.
+Its [release audit](reserve-release-audit-checkpoint.md) can report remaining
+incumbent owners. It does not make a new generation available.
 In a preset, `damage-indices=7,7:0,0,0:0,0,1` stores the same selection
 for both direct and browser launches. Supply one source, not both.
 Explicit rosters do not combine with the mirrored `--demo-roster-battle`,

@@ -565,6 +565,7 @@ public:
     u32 tick()const{return tick_;}u64 serial()const{return serial_;}
 };
 class NativeBattleMvp {
+    friend class BattleReservePreparation;
 public:
     static constexpr unsigned tick_rate=60,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){

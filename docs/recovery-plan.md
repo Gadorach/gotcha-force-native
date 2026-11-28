@@ -198,11 +198,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   Ninety Force remains through startup even though the incoming fighter's
   future KO cost is 220. The native refusal can validate and prepare the
   exact declared reserve body off-world, without creating an actor.
-- **Next:** qualify a native same-seat release/commit boundary. Audit
-  actor-local and cross-seat owners, including contacts and queued effects,
-  input, view bindings and textures. Refuse live dependencies. Prove the
-  old generation is unreachable before publishing a successor; keep
-  unsupported continuation frozen until then.
+- **Landed:** the [native release audit](reserve-release-audit-checkpoint.md)
+  verifies that a prepared reserve leaves the old seat's action windows,
+  slot-indexed history, model binding and shared textures in place.
+  It refuses foreign views and still detects carriers from either side.
+  Dropping the whole view or renderer is not a per-seat release.
+- **Next:** add a scoped retirement boundary for a body-only texture
+  owner, followed by explicit invalidation of the old seat's gameplay
+  references. Keep the surviving fighter and round current. Do not publish
+  a successor without matching release receipts from both owners.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

@@ -33,6 +33,7 @@ inline bool borg_impact_record_fade_supported(const HsdMeshProperties& mesh){
                                mesh.texture_alpha_mode==0||mesh.texture_alpha_mode==3);
 }
 class NativeBattleMvpView final:public IBattleMvpTerrain {
+    friend class BattleReservePreparation;
 public:
     NativeBattleMvpView()=default;
     NativeBattleMvpView(const NativeBattleMvpView&)=delete;
@@ -344,6 +345,7 @@ public:
 private:
     bool bind_package_borgs(RenderEngine& render,std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
                             std::span<const BorgBattleVisualAssets> assets,std::string* error){
+        package_body_texture_receipts_={};
         projectile_records_={};
         impact_record_scenes_={};
         u32 next_projectile_texture=118000;
@@ -370,7 +372,14 @@ private:
         for(unsigned i=0;i<definitions.size();++i){
             const auto& a=assets[i];
             if(!borgs_[i].load_package(definitions[i],a.model,a.prefix,a.pose,a.motions,error))return false;
-            borgs_[i].upload(render,10000+i*2000);
+            const auto base=package_body_texture_base(i);
+            borgs_[i].upload(render,base);
+            const auto textures=borgs_[i].scene_.asset().scene.textures.size();
+            if(definitions[i]->part_slots.empty()&&textures<=2000){
+                auto& receipts=package_body_texture_receipts_[i];
+                receipts.reserve(textures);
+                for(unsigned t=0;t<textures;++t)receipts.push_back(render.shared_texture_receipt(base+t));
+            }
             HsdRecordAnimationBank projectile_bank,impact_bank;
             const auto bind_impact=[&](u8 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
@@ -1502,6 +1511,7 @@ private:
     }
     void clear_stage(){
         ready_=false;provisional_walk_view_=provisional_jump_view_=provisional_dash_view_=provisional_air_dash_view_=provisional_glide_view_=provisional_cruise_view_=false;projectile_stage_ready_=false;projectile_source_stage_=false;
+        package_body_texture_receipts_={};
         source_practice_frame_.reset();rendered_scope_.reset();
         stage_manifest_.reset();
         ink_ready_=false;
@@ -1616,6 +1626,8 @@ private:
     std::vector<StageViewObstacle> stage_fades_;
     static constexpr u32 ink_texture_=30000;
     static constexpr u32 field_texture(unsigned owner,unsigned move){return 30200+owner*32+move;}
+    static constexpr u32 package_body_texture_base(unsigned slot){return 10000+slot*2000;}
+    std::array<std::vector<RenderSharedTextureReceipt>,kBattleMvpMaxActors> package_body_texture_receipts_{};
     bool ink_ready_=false;
     static constexpr u32 source_floor_hash_=0x0d913901u,source_stage_hash_=0xbdf8e542u;
     static constexpr std::array<u32,2> source_grid_hashes_{0x01859c01u,0xfe083e8fu};

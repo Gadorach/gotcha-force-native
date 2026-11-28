@@ -1,0 +1,45 @@
+{
+  "authored_carrier_blocker_controls": [
+    "carrier_owned_by_survivor",
+    "carrier_owned_by_defeated_actor"
+  ],
+  "installed_control": {
+    "declared_reserve": "gg4e08:0106/normal",
+    "frozen_update": 145,
+    "gameplay": {
+      "contact_windows": 1,
+      "deferred_effect_work": false,
+      "incumbent_still_bound": true,
+      "ko_debit_is_historical": true,
+      "neutral_pad_clears_input_not_history": true,
+      "published_event_edges_to_seat": 1,
+      "retained_carriers": 0,
+      "spent_melee_windows": 1,
+      "survivor_numeric_history_edges_to_seat": 5
+    },
+    "outgoing": "gg4e08:0807/normal",
+    "presentation": {
+      "current_incumbent_model_binding": true,
+      "foreign_renderer_with_same_handle_refused": true,
+      "interior_handle_reuse_does_not_preserve_receipt": true,
+      "open_frame_detected": true,
+      "private_release_refuses_shared_handle": true,
+      "renderer_shutdown_is_not_seat_retirement": true,
+      "retained_shared_body_textures": 10,
+      "strong_model_borrow_detected": true,
+      "whole_view_drop_expires_both_model_bindings": true,
+      "whole_view_drop_leaves_cached_texture": true
+    },
+    "reserve_body_prepared": true,
+    "result": "continuation-required",
+    "seat": 1,
+    "successor_committed": false
+  },
+  "kind": "gf-native-reserve-release-audit",
+  "prior_receipt": {
+    "path": "docs/api-map/gg4e08-world-funded-handoff.json",
+    "sha256": "3c0fdde847ed1fd66784b0d28f45193b7723011f462d195707570a6655e5c521"
+  },
+  "revision": 1,
+  "scope": "Native CPU evaluation with a recording renderer, not hardware or a release/commit receipt"
+}
