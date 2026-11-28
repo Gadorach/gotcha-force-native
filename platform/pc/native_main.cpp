@@ -125,7 +125,7 @@ struct Options {
     unsigned package_battle_distance=0;
     std::optional<gf::BattleMvpDamageIndices> package_damage_indices;
     std::optional<gf::BattleKoForcePools> package_ko_force;
-    std::optional<gf::BattleRosterPresetReserve> reserve_plan;
+    std::vector<gf::BattleRosterPresetReserve> reserve_plan;
     bool package_force_result=false;
     bool practice_from_picker=false;
     std::string selected_save_root,retail_force_catalogue;
@@ -262,9 +262,9 @@ struct Options {
 
 bool apply_battle_roster_preset(Options& options,gf::BattleRosterPreset preset){
     static_assert(gf::kBattleRosterPresetMaxActors<=gf::kBattleMvpMaxActors);
-    if(preset.reserve){
+    if(!preset.reserves.empty()){
         if(options.package_ko_force||options.package_force_result||options.package_damage_indices)return false;
-        options.reserve_plan=std::move(preset.reserve);
+        options.reserve_plan=std::move(preset.reserves);
         options.package_ko_force=preset.ko_force;
         options.package_force_result=true;
     }
@@ -935,7 +935,7 @@ bool parse(int argc, char** argv, Options* options) {
         if(!gf::pc::load_battle_roster_preset(options->battle_roster_file,&preset,&error)){
             std::fprintf(stderr,"Borg Battle Test preset: %s\n",error.c_str());return false;
         }
-        const bool reserve=preset.reserve.has_value();
+        const bool reserve=!preset.reserves.empty();
         if(!apply_battle_roster_preset(*options,std::move(preset))){
             std::fputs(reserve?"Borg Battle Test preset: reserve Force and damage rules belong to the preset\n":
                 "Borg Battle Test preset: damage indices supplied by both the preset and the command line\n",stderr);
@@ -1674,7 +1674,7 @@ struct PackageBattleFiles {
     std::array<gf::pc::BorgBattlePackageFiles,2> first;
     std::vector<gf::pc::BorgBattlePackageFiles> extra;
     std::shared_ptr<const gf::StagePackageSnapshot> stage;
-    std::unique_ptr<gf::pc::BorgBattlePackageFiles> reserve;
+    std::vector<gf::pc::BorgBattlePackageFiles> reserves;
 };
 
 bool load_package_battle_files(const Options& options,const gf::BorgPackageCatalog& catalog,
@@ -1691,10 +1691,9 @@ bool load_package_battle_files(const Options& options,const gf::BorgPackageCatal
         }
         next.extra.push_back(std::move(candidate));
     }
-    if(options.reserve_plan){
-        const auto& plan=*options.reserve_plan;
-        next.reserve=std::make_unique<gf::pc::BorgBattlePackageFiles>();
-        if(!gf::pc::load_borg_battle_package("borgs",catalog,plan.borg,plan.variant,next.reserve.get(),&error)){
+    next.reserves.reserve(options.reserve_plan.size());
+    for(const auto& plan:options.reserve_plan){
+        if(!gf::pc::load_borg_battle_package("borgs",catalog,plan.borg,plan.variant,&next.reserves.emplace_back(),&error)){
             error="reserve "+plan.borg+": "+error;return false;
         }
     }
@@ -1708,7 +1707,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                         gf::pc::PortableBattleHost* hosted=nullptr,gf::pc::PortableBattleHostReport* report=nullptr,
                          BattlePickerSession* selection=nullptr,
                          std::span<const gf::pc::BorgBattlePackageFiles> extra_packages={},std::string* probe_error=nullptr,
-                         const gf::pc::BorgBattlePackageFiles* reserve_package=nullptr){
+                         std::span<const gf::pc::BorgBattlePackageFiles> reserve_packages={}){
     using namespace gf;
     NativeBattleMvp world;NativeGRedGroundDashDemo source,source2;
     std::string error;
@@ -1718,8 +1717,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         render.shutdown();return 2;
     };
     const auto* accepted=hosted?hosted->accepted():nullptr;
-    const bool authored_reserve=options.reserve_plan.has_value();
-    if(authored_reserve!=bool(reserve_package)||(authored_reserve&&(!stage||hosted||selection||
+    const bool authored_reserve=!options.reserve_plan.empty();
+    if(options.reserve_plan.size()!=reserve_packages.size()||(authored_reserve&&(!stage||hosted||selection||
        !options.roster_borgs.empty()||options.demo_roster_battle))){
         error="reserve requires its pinned package and standalone stage preset";
         return fail("reserve admission refused");
@@ -1945,8 +1944,15 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         return true;
     };
     if(!restart())return fail("actor admission refused");
-    if(authored_reserve&&!reserve_round.arm(*options.reserve_plan,reserve_package->identity.id,reserve_package->definition,
-                                            reserve_package->visuals(),world,&error))return fail("reserve admission refused");
+    if(authored_reserve){
+        std::vector<BattleReserveRound::Candidate> detached;
+        detached.reserve(reserve_packages.size());
+        for(unsigned i=0;i<reserve_packages.size();++i){
+            const auto& package=reserve_packages[i];
+            detached.push_back({options.reserve_plan[i],package.identity.id,package.definition,package.visuals()});
+        }
+        if(!reserve_round.arm_queue(detached,world,&error))return fail("reserve admission refused");
+    }
     if(options.check_battle_roster){
         // Use the identical prepared world and first draw as play, but
         // never enter the event loop or advance its simulation clock.
@@ -1969,8 +1975,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     actor_package(i).identity.id.c_str(),config.packages[i]->variant.c_str(),options.battle_stage_spawns[i].c_str(),
                     double(p[0]),double(p[1]),double(p[2]),view.package_body_draws(i));
             }
-            if(authored_reserve)std::printf("reserve=p%u id=%s variant=%s policy=neutral-attack-v1 force=%u,%u (detached)\n",
-                unsigned(reserve_round.seat()+1),reserve_package->identity.id.c_str(),reserve_package->definition->variant.c_str(),
+            for(const auto& package:reserve_packages)std::printf("reserve=p%u id=%s variant=%s policy=neutral-attack-v1 force=%u,%u (detached)\n",
+                unsigned(reserve_round.seat()+1),package.identity.id.c_str(),package.definition->variant.c_str(),
                 unsigned((*config.ko_force_pools)[0]),unsigned((*config.ko_force_pools)[1]));
         }else probe_error->clear();
         render.shutdown();
@@ -1998,7 +2004,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         if(explicit_roster&&stage)gf::log_info(context,"borg-stage-spawn","actor=%u marker=%s",i,options.battle_stage_spawns[i].c_str());
     }
     gf::log_info(context,"package-battle",authored_reserve?
-         "authored single reserve, not retail-equivalent; two local players; release controls and press attack to enter; Esc exits":
+         "authored reserve queue, not retail-equivalent; two local players; release controls and press attack to enter; Esc exits":
          hosted?
          "authored duel, not retail-equivalent; arrows move, Alt+Arrow dash, Shift jump, Space B, E X if available, Q cancel":
          "native test combat, not retail-equivalent; arrows move, Alt+Arrow dash, Shift jump, Space B, E X if available, Q restart");
@@ -2157,8 +2163,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 pads[seat].a=pads[seat].r=reserve_hold_samples++<2;
             }else if(startup==ReservePhase::AwaitAttack||startup==ReservePhase::InputAccepted||startup==ReservePhase::Ready)
                 pads[seat].a=true;
-            else if(startup==ReservePhase::Resumed)
+            else if(startup==ReservePhase::Resumed){
+                pads[seat].r=true;
                 pads[other].a=t%32==7;
+            }
         }else if(options.demo_package_battle){
             pads={};pads[0].a=(frame>=6&&frame<43)||frame==93;pads[0].x=frame==41||(frame>=126&&frame<138);
             if(demo_charge_hold)
@@ -2234,9 +2242,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         const auto log_reserve_phase=[&](){
             if(!options.trace_package_battle&&reserve_round.phase()!=ReservePhase::Blocked)return;
             const auto seat=reserve_round.seat();
-            log_info(context,"borg-reserve","frame=%u tick=%u seat=%u generation=%u phase=%s receiver=%u%s%s",
+            const auto id=reserve_round.bound_id();
+            log_info(context,"borg-reserve","frame=%u tick=%u seat=%u generation=%u phase=%s receiver=%u entry=%u id=%.*s%s%s",
                 frame,world.tick(),unsigned(seat),world.actor_generation(seat),reserve_round.phase_name(),
-                unsigned(world.actor_participating(seat)),reserve_round.refusal().empty()?"":" reason=",
+                unsigned(world.actor_participating(seat)),reserve_round.entries_bound(),int(id.empty()?1:id.size()),
+                id.empty()?"-":id.data(),reserve_round.refusal().empty()?"":" reason=",
                 reserve_round.refusal().c_str());
         };
         bool reserve_transition=false;
@@ -2245,6 +2255,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             const auto& startup_pads=options.demo_package_battle?pads:raw_pads;
             reserve_round.poll(world,view,render,startup_pads[reserve_round.seat()]);
             reserve_transition=reserve_round.phase()!=prior;
+            if(reserve_transition&&reserve_round.phase()==ReservePhase::AwaitNeutral)reserve_hold_samples=0;
             if(reserve_transition)log_reserve_phase();
         }
         // The CPU seat must never consume P2's physical pad or aim edge.
@@ -2592,6 +2603,12 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         log_info(context,"borg-ko-force","round=%u tick=%u remaining=%u,%u",restarts,world.tick(),
                  unsigned((*force)[0]),unsigned((*force)[1]));
     }
+    if(authored_reserve&&options.trace_package_battle)
+        for(unsigned generation=1;generation<=kBattleMvpRetiredSeatCapacity;++generation)
+            if(const auto* retired=world.retired_gameplay_generation(reserve_round.seat(),generation))
+                log_info(context,"borg-reserve-history","seat=%u generation=%u tick=%u hp=%u cost=%u before=%u after=%u",
+                    unsigned(retired->seat),retired->generation,retired->tick,unsigned(retired->maximum_health),
+                    unsigned(retired->ko_debit.cost),unsigned(retired->ko_debit.before),unsigned(retired->ko_debit.after));
     if(options.trace_package_battle&&world.actor_count()>2)for(unsigned i=0;i<world.actor_count();++i){
         const auto& actor=world.actors()[i];const auto& history=actor.hit_history;
         const auto& last=history[(actor.hit_history_index+history.size()-1)%history.size()];
@@ -2641,7 +2658,7 @@ bool probe_browser_roster(const Options& next,const PackageBattleFiles& files,st
     auto check=next;
     check.headless=check.no_audio=check.check_battle_roster=true;
     return run_package_battle(probe_context,probe,check,files.first,files.stage.get(),nullptr,nullptr,nullptr,files.extra,&error,
-                              files.reserve.get())==0;
+                              files.reserves)==0;
 }
 
 int run_roster_browser(gf::Context& context,gf::RenderEngine& render,const Options& options,
@@ -2781,7 +2798,7 @@ int run_roster_browser(gf::Context& context,gf::RenderEngine& render,const Optio
                 log_info(context,"roster-browser","selected %s menu-frames=%u",entry.filename.c_str(),menu_frames);
                 context.window().set_title("Borg API Battle Test (Esc / Back: Presets)");render.state()={};
                 const int code=run_package_battle(context,render,next,files.first,files.stage.get(),nullptr,nullptr,nullptr,
-                                                 files.extra,nullptr,files.reserve.get());
+                                                 files.extra,nullptr,files.reserves);
                 if(!code)++matches;
                 // Battle Test has released its renderer and audio by here.
                 if(context.window().should_close()||expired())return code?code:matches<expected_matches?2:0;
@@ -5266,7 +5283,7 @@ int main(int argc, char** argv) {
     if(roster_browser)return run_roster_browser(context,render,options,borg_packages);
     if(!options.battle_borg.empty())return options.battle_picker?run_battle_picker(context,render,options,borg_packages,battle_files.first):
         run_package_battle(context,render,options,battle_files.first,battle_files.stage.get(),nullptr,nullptr,nullptr,
-                           battle_files.extra,nullptr,battle_files.reserve.get());
+                           battle_files.extra,nullptr,battle_files.reserves);
     if(options.borg_controls)return options.walk_borg.empty()?run_borg_controls(context,render,options):
         run_borg_walk_controls(context,render,options,borg_packages);
     if(options.battle_mvp)return run_battle_mvp(context,render,options,package,owned_practice.get());

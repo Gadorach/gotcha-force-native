@@ -10,12 +10,12 @@ from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
 
-def melee(hp, cost, name):
+def melee(hp, cost, name, damage=12):
     return (f"GFBORG-GAMEPLAY 1\nvariant=normal\nhealth={hp}\nko-force-cost={cost}\n"
             "movement=grounded-v1|5|13|15\nrig-prefix=body.prefix\npose-profile=body.pose\n"
             "body-record=0\nidle=0:0\nwalk=0:1\nair=0:2\ndash=0:3\n"
             f"move={name}|b|10|grounded|24|0:4\nrange={name}|150\n"
-            f"melee={name}|9|14|88|38|52|44|12\n")
+            f"melee={name}|9|14|88|38|52|44|{damage}\n")
 
 
 def fixture(root, installed):

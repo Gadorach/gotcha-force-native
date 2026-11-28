@@ -97,11 +97,18 @@ int main(){
     const auto normal_pair=std::string(pair).replace(pair.find("|clear|"),7,"|normal|");
     const std::string pools="\nko-force=180,180",reserve="\nreserve=p2|example:spare|normal|neutral-attack-v1";
     check(battle_roster_read_preset(normal_pair+pools+reserve,&parsed,&error)&&parsed.fighters.size()==2&&
-          parsed.reserve==BattleRosterPresetReserve{1,"example:spare","normal"}&&parsed.ko_force==BattleKoForcePools{180,180},
+          parsed.reserves==std::vector<BattleRosterPresetReserve>{{1,"example:spare","normal"}}&&
+          parsed.ko_force==BattleKoForcePools{180,180},
           "two live fighters plus one exact detached reserve use the named startup policy");
+    const auto tail="\nreserve=p2|example:tail|normal|neutral-attack-v1";
+    check(battle_roster_read_preset(normal_pair+pools+reserve+tail,&parsed,&error)&&
+          parsed.reserves==std::vector<BattleRosterPresetReserve>{{1,"example:spare","normal"},{1,"example:tail","normal"}},
+          "two rows preserve authored FIFO order on one physical seat");
     const auto reserve_preset=parsed;
     for(const auto& invalid:{normal_pair+pools,normal_pair+reserve,pair+pools+reserve,text+pools+reserve,
                              normal_pair+pools+reserve+reserve,normal_pair+pools+pools+reserve,
+                             normal_pair+pools+reserve+tail+"\nreserve=p2|example:third|normal|neutral-attack-v1",
+                             normal_pair+pools+reserve+"\nreserve=p1|example:tail|normal|neutral-attack-v1",
                              normal_pair+pools+reserve+"\nlocals=1",normal_pair+pools+reserve+"\nround-seconds=3",
                              normal_pair+pools+reserve+"\nrounds-to-win=2",normal_pair+pools+reserve+"\ndamage-indices=7,7:0,0",
                              normal_pair+pools+"\nreserve=p2|example:jump-stick|normal|neutral-attack-v1",

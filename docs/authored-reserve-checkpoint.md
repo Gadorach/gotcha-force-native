@@ -4,6 +4,9 @@ A standalone `GFROSTER 1` preset can now name one exact reserve. The
 desktop Battle Test uses the shared battle, stage, package, and renderer
 paths. It does not contain a Tau or Time Bomber selector.
 
+The [two-entry queue follow-up](authored-reserve-queue-checkpoint.md)
+extends this single-row case with a second row on the same seat.
+
 ```text
 GFROSTER 1
 stage=example:workshop

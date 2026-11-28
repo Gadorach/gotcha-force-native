@@ -228,10 +228,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   explicit Force pools and its fresh-input startup policy. The host
   shares the stage and battle paths; no retail ID is needed in the
   scheduler. Ordinary Force rounds still refuse continuation.
-- **Next:** qualify how the engine selects a subsequent eligible entry
-  from a bounded authored queue. Keep entry choice, Force accounting,
-  and the two readiness permissions separate; do not add Story/Challenge
-  save writes or infer a retail queue policy from this single-reserve test.
+- **Landed:** the [two-entry authored queue](authored-reserve-queue-checkpoint.md)
+  selects the next row on the same seat after a second qualifying KO.
+  Both retirements keep their own history; each new generation needs fresh
+  readiness. Missing entries, a partial second return, and an empty queue
+  stop without fallback. The intermediate incumbent must be body-only.
+- **Next:** qualify the consumer of an authored battle result across the
+  continuation boundary. Distinguish a stopped round from an actual win
+  or loss, with no save writes on refusal. Keep arbitrary rig teardown,
+  cross-seat queues and original match-end return unqualified.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

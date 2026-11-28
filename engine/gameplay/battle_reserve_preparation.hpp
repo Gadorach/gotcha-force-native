@@ -43,24 +43,13 @@ public:
 
     bool declare(const NativeBattleMvp& world,u8 seat,std::string_view id,
                  std::shared_ptr<const BorgGameplayProfile> profile,std::string* error=nullptr){
-        if(declared_||!world.ready()||world.tick()||world.result()!=BattleMvpResult::Fighting||
-           world.actor_count()!=2||seat>=world.actor_count()||
-           world.config().round_rule!=BattleMvpRoundRule::ForceExhaustion||!world.ko_force_remaining())
-            return fail(error,"declare one exact reserve at an unopened two-seat Force round");
-        if(!borg_package_id_valid(id)||!profile||!NativeBattleMvpBorg::reserve_body_profile(*profile)||
-           !borg_gameplay_profile_valid(*profile)||profile==world.config().packages[seat])
-            return fail(error,"reserve needs its own normal grounded melee package");
-        auto scope=world.presentation_scope();
-        if(!world.owns_motion_scope(scope)||!world.config().packages[seat])
-            return fail(error,"the physical seat is not owned by this round");
-        reserve_id_=id;reserve_=std::move(profile);outgoing_=world.config().packages[seat];
-        round_=std::move(scope);seat_=seat;team_=world.actors()[seat].team;declared_=true;
-        if(error)error->clear();
-        return true;
+        return declare_entry(world,seat,id,std::move(profile),1,
+                             seat<world.actor_count()?world.config().packages[seat]:nullptr,error);
     }
 
     bool at_boundary(const NativeBattleMvp& world)const{
-        return frozen_ko_boundary(world)&&!world.retired_gameplay_seat_&&world.config().packages[seat_]&&
+        return frozen_ko_boundary(world)&&world.retired_gameplay_count_==generation_-1&&
+            (generation_==1||world.retired_gameplay_generation(seat_,generation_-1))&&world.config().packages[seat_]&&
             world.config().packages[seat_]==outgoing_.lock();
     }
 
@@ -168,8 +157,10 @@ public:
     bool retire_presentation(const NativeBattleMvp& world,NativeBattleMvpView& view,RenderEngine& render,
                              std::string* error=nullptr){
         const auto audit=audit_presentation(world,view,render);
+        const bool current_view=generation_==1?view.retired_body_seat_==255:
+            view.retired_body_seat_==seat_&&view.published_reserve_generation_==generation_&&view.retired_body_world_matches(world);
         if(!body_prepared(world)||!audit||!audit->owned_body_textures||!audit->model_binding||
-           audit->external_model_borrow||audit->frame_open||view.retired_body_seat_!=255||
+           audit->external_model_borrow||audit->frame_open||!current_view||
            presentation_release_.count()||!render.owned_texture_release_ready(view.owned_body_textures_[seat_]))
             return fail(error,"current unborrowed owned body at a closed frame required");
         auto scope=std::make_shared<const u8>(0);
@@ -177,6 +168,8 @@ public:
         // Remove the old draw owner before the first backend delete. On a
         // failed delete the view remains frozen; a partial return is not a receipt.
         view.retired_body_seat_=seat_;view.retired_body_tick_=world.tick();view.retired_body_round_=round_;
+        view.published_reserve_generation_=0;
+        view.body_retirement_scope_.reset();
         view.borgs_[seat_]=NativeBattleMvpBorg{};
         if(!old_binding.expired()||!render.release_owned_textures(view.owned_body_textures_[seat_],&presentation_release_))
             return fail(error,"partial presentation retirement; no successor may bind");
@@ -210,9 +203,9 @@ public:
                 return fail(error,"gameplay retirement supports grounded melee packages only");
         auto scope=std::make_shared<const u8>(0);
         const auto& old=world.actors_[seat_];
-        world.retired_gameplay_seat_=BattleMvpRetiredSeat{
+        world.retired_gameplay_history_[world.retired_gameplay_count_++]=BattleMvpRetiredSeat{
             seat_,team_,world.config_.packages[seat_]->health,world.tick(),
-            old.damage_taken,old.damage_credited,old.hits_taken,old.hits_dealt,*world.ko_force_debits_[seat_]};
+            old.damage_taken,old.damage_credited,old.hits_taken,old.hits_dealt,*world.ko_force_debits_[seat_],generation_};
         BattleMvpActor vacant;
         vacant.team=team_;vacant.health=0;vacant.action=BattleMvpAction::Defeated;
         vacant.position=old.position;vacant.facing=old.facing; // stopped view's spatial reference, not an active body
@@ -283,7 +276,7 @@ public:
            !render.owned_texture_count(view.owned_body_textures_[1-seat_]))
             return fail(error,"matching retirements and a current closed view required");
         if(!reserve_->ko_force_cost||!battle_ko_force_value_valid(*reserve_->ko_force_cost)||
-           world.actor_generations_[seat_]!=1)
+           world.actor_generations_[seat_]!=generation_)
             return fail(error,"reserve needs its own KO cost and an unused successor generation");
 
         // Revalidate the existing authored spawn before installing anything.
@@ -327,7 +320,8 @@ public:
             const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
         const auto& entry=world.pending_reserve();
         if(!bound_||!entry||entry->seat!=seat_||entry->tick!=world.tick()||
-           entry->generation!=world.actor_generation(seat_)||world.result()!=BattleMvpResult::ContinuationRequired||
+           entry->generation!=generation_+1||entry->generation!=world.actor_generation(seat_)||
+           world.result()!=BattleMvpResult::ContinuationRequired||
            !bound_view_current(world,view,render))return std::nullopt;
         const auto& bound=view.borgs_[seat_];
         const unsigned textures=render.owned_texture_count(view.owned_body_textures_[seat_]);
@@ -381,7 +375,7 @@ public:
 
     // Resume once with the accepted sample. Subsequent visits still need
     // this trial's view and renderer; ordinary desktop stepping cannot
-    // enter this path, and a second KO never authorizes another reserve.
+    // enter this path; a later declaration needs its own retirement proofs.
     bool resume_reserve(NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render,
                         const GamePadState& survivor_pad,const BorgBattleInputs& survivor_buttons,std::string* error=nullptr,
                         const NativeBorgMovementFrame* movement=nullptr){
@@ -416,6 +410,24 @@ public:
     std::string_view reserve_id()const{return reserve_id_;}
 
 private:
+    bool declare_entry(const NativeBattleMvp& world,u8 seat,std::string_view id,
+                       std::shared_ptr<const BorgGameplayProfile> profile,u32 generation,
+                       const std::shared_ptr<const BorgGameplayProfile>& outgoing,std::string* error){
+        if(declared_||!world.ready()||world.tick()||world.result()!=BattleMvpResult::Fighting||
+           world.actor_count()!=2||seat>=world.actor_count()||!generation||generation>kBattleMvpRetiredSeatCapacity||
+           world.config().round_rule!=BattleMvpRoundRule::ForceExhaustion||!world.ko_force_remaining())
+            return fail(error,"declare an exact reserve at an unopened two-seat Force round");
+        if(!borg_package_id_valid(id)||!profile||!NativeBattleMvpBorg::reserve_body_profile(*profile)||
+           !borg_gameplay_profile_valid(*profile)||profile==outgoing||profile==world.config().packages[seat])
+            return fail(error,"reserve needs its own normal grounded melee package");
+        auto scope=world.presentation_scope();
+        if(!world.owns_motion_scope(scope)||!outgoing||!world.config().packages[seat])
+            return fail(error,"the physical seat is not owned by this round");
+        reserve_id_=id;reserve_=std::move(profile);outgoing_=outgoing;
+        round_=std::move(scope);seat_=seat;team_=world.actors()[seat].team;generation_=generation;declared_=true;
+        if(error)error->clear();
+        return true;
+    }
     bool load_detached_body(ByteView model,ByteView prefix,ByteView pose,ByteView motions,std::string* error){
         const std::array<ByteView,4> roles{model,prefix,pose,motions};
         constexpr std::array<std::size_t,4> limits{16u<<20,1u<<16,1u<<16,32u<<20};
@@ -459,7 +471,8 @@ private:
     }
     bool frozen_ko_boundary(const NativeBattleMvp& world)const{
         if(!declared_||!world.owns_motion_scope(round_)||world.actor_count()!=2||
-           world.result()!=BattleMvpResult::ContinuationRequired||!world.ko_force_remaining())return false;
+           world.actor_generation(seat_)!=generation_||world.result()!=BattleMvpResult::ContinuationRequired||
+           !world.ko_force_remaining())return false;
         const auto& old=world.actors()[seat_];
         const auto& debit=world.ko_force_debits()[seat_];
         const auto& force=*world.ko_force_remaining();
@@ -468,8 +481,8 @@ private:
                world.actors()[1-seat_].health&&force[0]&&force[1];
     }
     bool gameplay_return_current(const NativeBattleMvp& world)const{
-        return frozen_ko_boundary(world)&&world.retired_gameplay_seat_&&world.retired_gameplay_seat_->seat==seat_&&
-            world.retired_gameplay_seat_->tick==world.tick()&&!world.config().packages[seat_]&&
+        const auto* retired=world.retired_gameplay_generation(seat_,generation_);
+        return frozen_ko_boundary(world)&&retired&&retired->tick==world.tick()&&!world.config().packages[seat_]&&
             world.gameplay_retirement_scope_&&world.gameplay_retirement_scope_==gameplay_retirement_scope_.lock();
     }
     static bool fail(std::string* error,const char* reason){
@@ -486,6 +499,7 @@ private:
     std::weak_ptr<const u8> gameplay_retirement_scope_;
     std::string reserve_id_;
     u8 seat_=255,team_=0;
+    u32 generation_=0;
     bool declared_=false,upload_attempted_=false,bound_=false;
     bool input_open_=false;
     std::optional<FirstInput> first_input_;

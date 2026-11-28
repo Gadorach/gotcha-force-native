@@ -10,6 +10,7 @@ namespace gf {
 
 inline constexpr std::size_t kBattleRosterPresetBytes=4096;
 inline constexpr unsigned kBattleRosterPresetMaxActors=kPackageBattleActorCapacity;
+inline constexpr unsigned kBattleRosterReserveCapacity=2;
 inline constexpr u8 kBattleRosterSeriesMaxWins=5;
 inline constexpr u16 kBattleRosterMaxRoundSeconds=600;
 
@@ -33,7 +34,7 @@ struct BattleRosterPreset {
     u16 round_seconds=0; // omitted leaves rounds untimed
     std::optional<BattleMvpDamageIndices> damage_indices{};
     std::optional<BattleKoForcePools> ko_force;
-    std::optional<BattleRosterPresetReserve> reserve;
+    std::vector<BattleRosterPresetReserve> reserves;
     bool operator==(const BattleRosterPreset&)const=default;
 };
 
@@ -83,10 +84,14 @@ inline bool battle_roster_read_preset(std::string_view text,BattleRosterPreset* 
             next.ko_force=pools;
         }else if(row.starts_with("reserve=")){
             std::array<std::string_view,4> fields{};
-            if(next.reserve||!borg_package_detail::split_fields(row.substr(8),&fields)||
+            if(next.reserves.size()==kBattleRosterReserveCapacity||!borg_package_detail::split_fields(row.substr(8),&fields)||
                (fields[0]!="p1"&&fields[0]!="p2")||!borg_package_id_valid(fields[1])||
                fields[2]!="normal"||fields[3]!="neutral-attack-v1")return bad_row();
-            next.reserve=BattleRosterPresetReserve{u8(fields[0]=="p2"),std::string(fields[1]),std::string(fields[2])};
+            const u8 seat=u8(fields[0]=="p2");
+            if(std::any_of(next.reserves.begin(),next.reserves.end(),[&](const auto& entry){
+                return entry.seat!=seat||entry.borg==fields[1];
+            }))return fail("reserve queue requires one physical seat and distinct entries");
+            next.reserves.push_back({seat,std::string(fields[1]),std::string(fields[2])});
         }else if(row.starts_with("fighter=")){
             std::array<std::string_view,4> fields{};
             if(next.fighters.size()>=kBattleRosterPresetMaxActors||
@@ -102,11 +107,11 @@ inline bool battle_roster_read_preset(std::string_view text,BattleRosterPreset* 
         }else return bad_row();
     }
     if(next.stage.empty())return fail("stage required");
-    if(next.reserve){
+    if(!next.reserves.empty()){
         if(!next.ko_force||next.fighters.size()!=2||next.locals!=2||next.round_seconds||
            next.rounds_to_win||next.damage_indices)return fail("reserve needs two local fighters, KO Force, and no series, timer or damage overrides");
-        const auto& incumbent=next.fighters[next.reserve->seat];
-        if(incumbent.borg==next.reserve->borg||
+        const auto& incumbent=next.fighters[next.reserves.front().seat];
+        if(std::any_of(next.reserves.begin(),next.reserves.end(),[&](const auto& entry){return incumbent.borg==entry.borg;})||
            std::any_of(next.fighters.begin(),next.fighters.end(),[](const auto& f){return f.variant!="normal";}))
             return fail("reserve needs a distinct Borg from its incumbent and normal variants only");
     }else if(next.ko_force||next.fighters.size()<3)

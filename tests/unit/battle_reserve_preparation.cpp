@@ -580,8 +580,72 @@ void authored_round_refusals(const pc::BorgBattlePackageFiles& tau,const pc::Bor
           "a wrong-seat KO cannot borrow the other seat's declaration");
 }
 
+void queue_return_refusal(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePackageFiles& bomber,const char* art){
+    const auto c=config(tau.definition,tau.definition,350);
+    AuditFiles files;AuditRender backend;RenderEngine render(backend);
+    NativeBattleMvpView view;
+    NativeBattleMvp world;
+    BattleReserveRound round;
+    auto authored=std::make_shared<BorgGameplayProfile>(*tau.definition);
+    authored->health=24;authored->ko_force_cost=220;authored->moves[0].melee->damage=3;
+    const std::shared_ptr<const BorgGameplayProfile> middle=authored;
+    const BattleRosterPresetReserve first{1,"example:queue-middle","normal"},last{1,bomber.identity.id,"normal"};
+    const std::array queue{BattleReserveRound::Candidate{first,first.borg,middle,tau.visuals()},
+                           BattleReserveRound::Candidate{last,last.borg,bomber.definition,bomber.visuals()}};
+    const std::array visuals{tau.visuals(),tau.visuals()};
+    std::string error;
+    check(render.initialize({},nullptr,&error)&&
+          view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error,"",BattleBodyTextures::OwnedTwoSeat)&&
+          world.start(c,&view)&&view.update(world,&error)&&round.arm_queue(queue,world,&error),
+          "open two body-only retirement opportunities in order");
+    const auto initial=backend.textures;
+    const auto survivor=view.source_binding(0);
+    fight(world,&view);
+    check(world.tick()==145&&view.update(world,&error),"first queued KO");
+    round.poll(world,view,render,{});
+    round.poll(world,view,render,{});
+    GamePadState attack;attack.a=true;
+    round.poll(world,view,render,attack);
+    round.poll(world,view,render,attack);
+    const auto movement=NativeBattleMvpView::roster_movement_frame(world);
+    check(round.phase()==BattleReserveRound::Phase::Ready&&round.entries_bound()==1&&
+          round.bound_id()==first.borg&&round.step(world,view,render,{},{},movement,&error)&&view.update(world,&error),
+          "publish and start only the first reserve");
+    const auto incumbent=view.source_binding(1);
+    std::vector<u32> intermediate;
+    for(u32 handle:backend.textures)if(!initial.contains(handle))intermediate.push_back(handle);
+    check(intermediate.size()==10&&backend.returned.size()==10&&!incumbent.expired(),
+          "first reserve owns ten newly leased body textures");
+    for(unsigned n=0;n<110&&world.result()==BattleMvpResult::Fighting;++n){
+        std::array<BorgBattleInputs,2> buttons{};
+        if(world.tick()%32==7)buttons[0]={BorgBattleInputs::b,BorgBattleInputs::b,0};
+        check(round.step(world,view,render,{},buttons,movement,&error)&&view.update(world,&error),
+              "same stage and survivor continue to second KO");
+    }
+    const auto stopped=world.tick();
+    check(world.result()==BattleMvpResult::ContinuationRequired&&(*world.ko_force_remaining())[1]==40,
+          "second KO qualifies for queue selection but not for bypassing resource return");
+    backend.refuse_release=intermediate[1];
+    round.poll(world,view,render,{});
+    backend.refuse_release=0; // A partially returned lease is not retryable.
+    round.poll(world,view,render,{});
+    const auto* old=world.retired_gameplay_generation(1,1);
+    check(round.phase()==BattleReserveRound::Phase::Blocked&&round.entries_bound()==1&&
+          round.refusal().find("partial presentation retirement")!=std::string::npos&&
+          world.tick()==stopped&&world.actor_generation(1)==2&&!world.pending_reserve()&&
+          !world.retired_gameplay_generation(1,2)&&old&&old->ko_debit.before==350&&old->ko_debit.after==260&&
+          world.config().packages[1]==middle&&world.ko_force_debits()[1]->after==40&&
+          incumbent.expired()&&survivor.lock()==view.source_binding(0).lock()&&
+          backend.releases==12&&backend.returned.size()==11&&backend.textures.contains(intermediate[1]),
+          "partial second return cannot consume the next entry, rewrite history, or advance the clock");
+    render.begin_frame({});render.reset_arena();
+    check(view.draw(render,world,640,480,&error)>0&&render.end_frame()&&view.package_body_draws(0)>0&&
+          view.package_body_draws(1)==0,"failed second retirement leaves the survivor draw usable");
+    render.shutdown();
+}
+
 void installed(const char* root,const char* art=nullptr,bool owned=false,bool gameplay=false,
-               PendingCase pending=PendingCase::None){
+               PendingCase pending=PendingCase::None,bool queue=false){
     const auto catalogue=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles tau,bomber;
     std::string error;
@@ -590,6 +654,7 @@ void installed(const char* root,const char* art=nullptr,bool owned=false,bool ga
     check(ok,error.c_str());
     check(tau.definition->health==60&&tau.definition->ko_force_cost==90&&bomber.definition->health==220,
           "actual normal Tau/Time Bomber package scope");
+    if(queue){queue_return_refusal(tau,bomber,art);return;}
     if(art&&pending!=PendingCase::None){
         check(bomber.definition->ko_force_cost==220&&bomber.definition->stocks.size()==2,
               "generate the opt-in Time Bomber reserve package first");
@@ -642,7 +707,8 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--gameplay-release"){installed(argv[2],argv[3],true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--pending-reserve"){installed(argv[2],argv[3],true,true,PendingCase::Bind);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--reserve-readiness"){installed(argv[2],argv[3],true,true,PendingCase::Readiness);return 0;}
-    check(argc==1,"accepted options: --installed BORGS_ROOT or --release-audit/--owned-release/--gameplay-release/--pending-reserve/--reserve-readiness BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--reserve-queue-refusal"){installed(argv[2],argv[3],true,true,PendingCase::None,true);return 0;}
+    check(argc==1,"expected --installed BORGS_ROOT or a reserve trial option with BORGS_ROOT ART_ROOT");
     refuse_and_freeze();
     retained_work(0);retained_work(1);retained_work(0,true);
 }
