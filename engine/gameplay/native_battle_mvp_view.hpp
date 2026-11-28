@@ -1098,7 +1098,12 @@ public:
             }
             else if(world.actor_count()>2)status+="\nP2: I J K ; MOVE   U B   H JUMP   O X";
         }
-        if(round_result!=BattleMvpResult::Fighting){
+        if(battle_mvp_result_refused(round_result)){
+            status+=round_result==BattleMvpResult::ContinuationRequired?
+                "\nREPLACEMENT REQUIRED - NOT SUPPORTED":"\nBOTH FORCES EXHAUSTED - RESULT NOT SUPPORTED";
+            status+="\nQ RESTART";
+        }else if(round_result!=BattleMvpResult::Fighting){
+            if(world.config().round_rule==BattleMvpRoundRule::ForceExhaustion)status+="\nFORCE EXHAUSTED";
             if(series){
                 const auto winner=series->winner();
                 status+='\n';

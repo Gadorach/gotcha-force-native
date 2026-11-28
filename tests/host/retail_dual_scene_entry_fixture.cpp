@@ -38,7 +38,11 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent};
+constexpr bool moving_world(Run mode){
+    return mode==Run::moving_receiver||mode==Run::world_ko||mode==Run::match_end||
+           mode==Run::team_pair||mode==Run::allied_ko||mode==Run::force_unspent;
+}
 constexpr u32 fighter(unsigned seat){return actors+seat*actor_stride;}
 constexpr u32 one=0x3F800000,negative_rate=0xBD4CCCCD;
 constexpr u32 parent_amount=0x80336418,child_amount=0x802C49D0;
@@ -1238,7 +1242,8 @@ class Replay {
             put_float(at(scene+5644+12*seat),seat==2?retail_world_team_pair::receiver_z:300.f);
         }
         if(next)retail_world_body_exit::roster(ram);
-        if(kind==Run::match_end)retail_world_match_end::roster(ram);
+        if(kind==Run::match_end||kind==Run::force_unspent)
+            retail_world_match_end::roster(ram,kind==Run::force_unspent?180:90);
         unsigned opening=0;
         for(unsigned n=1;n<=210;++n){
             opened_actor_visit();
@@ -1248,18 +1253,19 @@ class Replay {
             fail("moving receiver needs two loaded normal Tau actors");
         if(kind==Run::allied_ko)retail_world_allied_ko::observe(mod,ram,opening);
         else if(ally)retail_world_team_pair::observe(mod,ram,opening,ally);
-        else if(kind==Run::match_end)retail_world_match_end::observe(mod,ram,opening);
+        else if(kind==Run::match_end||kind==Run::force_unspent)
+            retail_world_match_end::observe(mod,ram,opening,kind==Run::force_unspent);
         else if(next)retail_world_body_exit::observe(mod,ram,opening,*next);
         else retail_world_moving_receiver::observe(mod,ram,opening);
     }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,Run mode,unsigned team_ally=0):
-        mod(m),ram(original),melee(mode==Run::melee||mode==Run::moving_receiver||mode==Run::world_ko||mode==Run::match_end||mode==Run::team_pair||mode==Run::allied_ko),
+        mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),ally(team_ally){
         setup(assets,area);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
-        if(mode==Run::moving_receiver||mode==Run::world_ko||mode==Run::match_end||mode==Run::team_pair||mode==Run::allied_ko){
+        if(moving_world(mode)){
             if(!grids||(mode==Run::world_ko)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
             observe_moving_receiver(*grids,next,mode);return;
         }
@@ -1345,9 +1351,10 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;
     if(argc==4&&!std::strcmp(argv[3],"--world-team-pair"))mode=Run::team_pair;
     if(argc==4&&!std::strcmp(argv[3],"--world-allied-ko"))mode=Run::allied_ko;
+    if(argc==4&&!std::strcmp(argv[3],"--world-force-unspent"))mode=Run::force_unspent;
     if(argc!=3&&mode==Run::entry)
-        fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [--world-bomb|--world-area|--world-reaction|--world-cascade|--world-terminal|--melee-interrupt|--sasuke-air-points|--emperor-pin|--hover-floor|--world-moving-receiver|--world-ko|--world-match-end|--world-team-pair|--world-allied-ko] < qualified-roles");
-    const bool moving=mode==Run::moving_receiver||mode==Run::world_ko||mode==Run::match_end||mode==Run::team_pair||mode==Run::allied_ko;
+        fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [--world-bomb|--world-area|--world-reaction|--world-cascade|--world-terminal|--melee-interrupt|--sasuke-air-points|--emperor-pin|--hover-floor|--world-moving-receiver|--world-ko|--world-match-end|--world-team-pair|--world-allied-ko|--world-force-unspent] < qualified-roles");
+    const bool moving=moving_world(mode);
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;

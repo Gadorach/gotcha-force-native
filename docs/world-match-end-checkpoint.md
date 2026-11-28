@@ -1,5 +1,9 @@
 # One-row Tau KO: Force result and ending frontier
 
+The [later unspent-Force arm](force-round-result-checkpoint.md) leaves the
+debit gate enabled, but starts with enough Force to survive the debit.
+It reaches an inactive final seat without selecting a result.
+
 The [receipt](api-map/gg4e08-world-match-end-frontier.json) uses the same
 loaded Tau hit as the [queued handoff](world-ko-handoff-checkpoint.md), but
 side 1 has only its current Tau (`0807/0`). The fixture declares **90 Force**,

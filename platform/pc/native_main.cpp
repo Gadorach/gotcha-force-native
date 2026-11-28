@@ -124,6 +124,7 @@ struct Options {
     unsigned package_battle_distance=0;
     std::optional<gf::BattleMvpDamageIndices> package_damage_indices;
     std::optional<gf::BattleKoForcePools> package_ko_force;
+    bool package_force_result=false;
     bool practice_from_picker=false;
     std::string selected_save_root,retail_force_catalogue;
     gf::u64 selected_account=0,selected_save=0,recovery_notice=0,inspect_force=0,owned_instance=0,placement_force=0,placement_slot=0;
@@ -306,7 +307,7 @@ bool parse(int argc, char** argv, Options* options) {
             (arg=="--battle-roster"||arg=="--check-battle-roster"||arg=="--headless"||arg=="--no-audio"||arg=="--frames"||
              arg=="--seconds"||arg=="--size"||arg=="--screenshot"||arg=="--capture-frame"||
              arg=="--demo-package-battle"||arg=="--trace-package-battle"||arg=="--package-damage-indices"||
-             arg=="--package-ko-force");
+             arg=="--package-ko-force"||arg=="--package-force-result");
         roster_browser_flags_only=roster_browser_flags_only&&
             (arg=="--browse-battle-rosters"||arg=="--demo-roster-select"||arg=="--demo-roster-next"||arg=="--headless"||
              arg=="--demo-roster-pad"||arg=="--no-audio"||arg=="--frames"||arg=="--size"||arg=="--trace-package-battle");
@@ -442,6 +443,10 @@ bool parse(int argc, char** argv, Options* options) {
             gf::BattleKoForcePools pools{};
             if(++i>=argc||options->package_ko_force||!gf::battle_read_ko_force_pools(argv[i],&pools))return false;
             options->package_ko_force=pools;
+        }
+        else if(arg=="--package-force-result"){
+            if(options->package_force_result)return false;
+            options->package_force_result=true;
         }
         else if (arg == "--list-borgs") options->list_borgs = true;
         else if(arg=="--practice-start"){
@@ -886,7 +891,7 @@ bool parse(int argc, char** argv, Options* options) {
                            "       gf_native --browse-battle-rosters DIRECTORY [--size W H] [--no-audio]\n"
                            "       gf_native --check-battle-roster FILE (validate and draw tick zero headless)\n"
                              "       [--package-damage-indices TEAM0,TEAM1:R0,R1[,R2...][:B0,B1[,B2...]]]\n"
-                             "       [--package-ko-force TEAM0,TEAM1 (standalone KO accounting only)]\n"
+                             "       [--package-ko-force TEAM0,TEAM1] [--package-force-result]\n"
                            "       gf_native --list-stages\n"
                            "       gf_native --list-challenges\n"
                            "       gf_native --run-challenge NAMESPACE:ID ENCOUNTER SAVE_ROOT ACCOUNT SAVE FORCE [--retail-catalog FILE]\n"
@@ -961,6 +966,7 @@ bool parse(int argc, char** argv, Options* options) {
         !options->package_damage_indices->valid(battle_actor_count)))return false;
     if(options->package_ko_force&&(options->battle_borg.empty()||options->battle_picker||
         options->portable_story||options->portable_challenge||options->demo_roster_battle))return false;
+    if(options->package_force_result&&(!options->package_ko_force||options->roster_round_seconds))return false;
     if(options->exercise_battle_mobility&&!options->demo_package_battle)return false;
     if(options->exercise_gred_touchdown&&(!options->demo_package_battle||!options->frames||options->frames>240))return false;
     if(options->battle_picker&&(options->battle_borg.empty()||options->demo_package_battle||
@@ -1770,6 +1776,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     }
     if(options.package_ko_force){
         config.ko_force_pools=options.package_ko_force;
+        if(options.package_force_result)config.round_rule=BattleMvpRoundRule::ForceExhaustion;
         if(hosted||selection||!battle_mvp_ko_force_valid(config,config.declared_actors)){
             error="KO Force accounting requires standalone normal packages with a KO cost on every fighter";
             return fail("KO Force accounting refused");
@@ -2330,9 +2337,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                         log_info(context,"borg-ko-force","round=%u tick=%u receiver=%u source=%u team=%u cost=%u debit=%u before=%u after=%u exhausted=%u",
                             restarts,debit->tick,i,unsigned(debit->source),unsigned(debit->team),unsigned(debit->cost),
                             unsigned(debit->debited()),unsigned(debit->before),unsigned(debit->after),unsigned(debit->exhausted()));
+            if(options.trace_package_battle&&options.package_force_result&&world.result()!=BattleMvpResult::Fighting){
+                const auto& force=*world.ko_force_remaining();
+                log_info(context,"borg-force-result","round=%u tick=%u result=%s force=%u,%u alive=0x%x",
+                         restarts,world.tick(),battle_mvp_result_name(world.result()),
+                         unsigned(force[0]),unsigned(force[1]),roster_alive());
+            }
             if(series.observe(world)){
-                const char* outcome=series.outcome()==BattleMvpResult::Draw?"draw":
-                    series.outcome()==BattleMvpResult::GRedWins?"team0":"team1";
+                const char* outcome=battle_mvp_result_name(series.outcome());
                 if(series.keeps_score())gf::log_info(context,"borg-series","round=%u tick=%u outcome=%s score=%u:%u goal=%u winner=%u",
                     restarts,world.tick(),outcome,unsigned(series.wins()[0]),unsigned(series.wins()[1]),
                     unsigned(series.goal()),unsigned(series.winner()));
@@ -2491,8 +2503,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         frame,world.actor_count(),restarts,unsigned(moved),unsigned(airborne),total_shots+world.shots_spawned(),total_hits+world.hits(),total_reactions);
     if(trace_roster){
         const auto result=series.ended()?series.outcome():world.result();
-        const char* name=result==BattleMvpResult::GRedWins?"team0":result==BattleMvpResult::SasukeWins?"team1":
-            result==BattleMvpResult::Draw?"draw":"fighting";
+        const char* name=battle_mvp_result_name(result);
         log_info(context,"borg-roster-round","round=%u tick=%u result=%s alive=0x%x",restarts,world.tick(),name,roster_alive());
         for(unsigned i=0;i<world.actor_count();++i){
             const auto& actor=world.actors()[i];

@@ -26,11 +26,13 @@ new default battle policy.
 | KO with 90 Force remaining | Same authored defeat | 90 debited, zero crossing recorded |
 | KO with 40 Force remaining | Same authored defeat | 40 debited, zero crossing recorded |
 
-**Accounting only.** Team Force does not decide the round, change a hit's
-damage or admission, or schedule replacement. The opt-in does not
+**Accounting only by default.** The accounting option does not decide the
+round, change a hit's damage or admission, or schedule replacement. The opt-in does not
 populate original HP-request or KO-credit ledgers, enable friendly fire,
 or bind Story, Challenge, reserves, or saves. The existing legacy HP-based
 Force ledger is separate and cannot be mixed with this option.
+To select a distinct standalone round rule, see
+[explicit Force round results](force-round-result-checkpoint.md).
 
 Two fresh 206-package extractions differed only in Tau's gameplay row and
 two metadata files. The installed Tau smoke held the native hit trace fixed

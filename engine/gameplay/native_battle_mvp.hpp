@@ -28,7 +28,36 @@ using BattleMvpVec=std::array<f32,3>;
 enum class BattleMvpAction:u8 {Idle,Move,Jump,Attack,Defeated,Land,GroundDash,AirDash};
 enum class BattleMvpDashDirection:u8 {Forward,Backward,Left,Right};
 enum class BattleMvpWeapon:u8 {EnergyBeam,Bullet,Shuriken,Bomb,Orb};
-enum class BattleMvpResult:u8 {Fighting,GRedWins,SasukeWins,Draw};
+enum class BattleMvpResult:u8 {Fighting,GRedWins,SasukeWins,Draw,ContinuationRequired,ForceTieUnsupported};
+enum class BattleMvpRoundRule:u8 {Elimination,ForceExhaustion};
+inline bool battle_mvp_result_refused(BattleMvpResult result){
+    return result==BattleMvpResult::ContinuationRequired||result==BattleMvpResult::ForceTieUnsupported;
+}
+inline const char* battle_mvp_result_name(BattleMvpResult result){
+    switch(result){
+    case BattleMvpResult::Fighting:return "fighting";
+    case BattleMvpResult::GRedWins:return "team0";
+    case BattleMvpResult::SasukeWins:return "team1";
+    case BattleMvpResult::Draw:return "draw";
+    case BattleMvpResult::ContinuationRequired:return "continuation-required";
+    case BattleMvpResult::ForceTieUnsupported:return "force-tie-unsupported";
+    }
+    return "invalid";
+}
+// Evaluate the completed tick, never the intermediate pool after a single hit.
+inline BattleMvpResult battle_mvp_round_result(BattleMvpRoundRule rule,bool living0,bool living1,
+                                              const std::optional<BattleKoForcePools>& force){
+    if(rule==BattleMvpRoundRule::ForceExhaustion){
+        if(!force)return BattleMvpResult::ContinuationRequired;
+        const bool funded0=(*force)[0]!=0,funded1=(*force)[1]!=0;
+        if(!funded0&&!funded1)return BattleMvpResult::ForceTieUnsupported;
+        if(funded0!=funded1)return funded0?BattleMvpResult::GRedWins:BattleMvpResult::SasukeWins;
+        if(!living0||!living1)return BattleMvpResult::ContinuationRequired;
+        return BattleMvpResult::Fighting;
+    }
+    return !living0?(!living1?BattleMvpResult::Draw:BattleMvpResult::SasukeWins):
+                    (!living1?BattleMvpResult::GRedWins:BattleMvpResult::Fighting);
+}
 struct BattleMvpHitRecord {u16 type=0;u16 slot=0;bool operator==(const BattleMvpHitRecord&)const=default;};
 struct BattleMvpDamageTier {
     // A zero gauge is a lazy full value: the next qualified hit uses its
@@ -227,7 +256,8 @@ struct BattleMvpConfig {
     f32 damage_scalar=1; // battle/team scalar from the recovered settings ladder
     std::optional<BattleMvpDamageIndices> damage_indices{}; // caller-selected at round start; no scheduler
     std::array<unsigned,2> team_force{}; // recovered ledger pool; zero = untracked
-    std::optional<BattleKoForcePools> ko_force_pools; // accounting only, never a round result
+    std::optional<BattleKoForcePools> ko_force_pools;
+    BattleMvpRoundRule round_rule=BattleMvpRoundRule::Elimination; // pools alone are accounting only
     // Opt-in recovery of the 8002F8DC force gate. Disabled keeps the simple
     // always-decrement pool used by the duel.
     std::array<BattleMvpForcePolicy,2> force_policy{};
@@ -260,7 +290,8 @@ struct BattleMvpConfig {
 };
 inline bool battle_mvp_ko_force_valid(const BattleMvpConfig& config,unsigned count){
     const auto& pools=config.ko_force_pools;
-    if(!pools)return true;
+    if(config.round_rule!=BattleMvpRoundRule::Elimination&&config.round_rule!=BattleMvpRoundRule::ForceExhaustion)return false;
+    if(!pools)return config.round_rule==BattleMvpRoundRule::Elimination;
     if(count<2||count>kBattleMvpMaxActors||config.solo()||config.force_global1f||
        !battle_ko_force_value_valid((*pools)[0])||!battle_ko_force_value_valid((*pools)[1]))return false;
     for(unsigned team=0;team<2;++team){
@@ -2182,8 +2213,8 @@ public:
             }
             bool team0=false,team1=false;
             for(unsigned i=0;i<actor_count();++i)if(actors_[i].health){if(actors_[i].team==0)team0=true;else if(actors_[i].team==1)team1=true;}
-            if(!team0||!team1){
-                result_=!team0?(!team1?BattleMvpResult::Draw:BattleMvpResult::SasukeWins):BattleMvpResult::GRedWins;
+            result_=battle_mvp_round_result(config_.round_rule,team0,team1,ko_force_remaining_);
+            if(result_!=BattleMvpResult::Fighting&&!battle_mvp_result_refused(result_)){
                 for(unsigned i=0;i<actor_count();++i)if(const auto request=std::exchange(pull_requests_[i],{});request.object)
                     record_package(BorgBattleEventKind::PullCancelled,i,request.move,0,request.object,
                         u16(BorgBattlePullRefusal::RoundEnded),request.recipient);
@@ -4192,8 +4223,8 @@ private:
         const auto before=actor.health;
         actor.health-=std::min(actor.health,amount);actor.hit_flash=8;
         if(ko_force_remaining_&&before&&!actor.health){
-            // HP owns the defeat edge; the victim owns the cost. This
-            // ledger cannot alter damage, hit admission or round outcome.
+            // HP owns the defeat edge; the victim owns the cost. Only the
+            // explicit round selector can consume this ledger's zero crossing.
             auto& pool=(*ko_force_remaining_)[actor.team];
             const auto cost=*config_.packages[target]->ko_force_cost;
             const u16 remaining=pool-std::min(pool,cost);

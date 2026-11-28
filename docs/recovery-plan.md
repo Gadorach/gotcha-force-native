@@ -188,11 +188,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates exhaustion from the authored result. Exact normal Tau can
   supply 90 via extraction. No damage, admission, or replacement policy
   changes.
-- **Next:** specify the portable result boundary for a Force-backed
-  roster. Compare an exhausted team with a living teammate against an
-  eliminated team with unspent Force. Expose exhaustion separately until
-  the caller explicitly selects a result rule and can refuse unsupported
-  continuation (no fallback or undeclared replacement).
+- **Landed:** the [explicit Force result rule](force-round-result-checkpoint.md)
+  distinguishes an exhausted team with a living teammate from a team
+  eliminated with Force remaining. The native rule is independently
+  selected, leaves default elimination alone, and refuses continuation
+  or a simultaneous-exhaustion tiebreak instead of guessing.
+- **Next:** define the declared replacement capability at that refusal.
+  Use one exact same-seat Tau → Time Bomber handoff to separate reserve
+  admission, old ownership release, new generation and readiness. Do not
+  infer a reserve from a positive Force balance or reactivate a defeated
+  slot without a separately admitted package.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

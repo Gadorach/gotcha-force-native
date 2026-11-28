@@ -12,9 +12,10 @@ from tools.extract.portable_borg_preview import prepare
 HIT = re.compile(r"round=(\d+) tick=(\d+) actor=(\d+) move=([^ ]+) event=hit .*recipient=(\d+) value=(\d+)")
 DEBIT = re.compile(r"round=(\d+) tick=(\d+) receiver=(\d+) source=(\d+) team=(\d+) cost=(\d+) debit=(\d+) "
                    r"before=(\d+) after=(\d+) exhausted=(\d+)")
+RESULT = re.compile(r"\bborg-force-result: round=(\d+) tick=(\d+) result=([a-z0-9-]+) force=(\d+),(\d+) alive=0x([0-9a-f]+)")
 
 
-def smoke(exe, roster, art):
+def smoke(exe, roster, art, force_results=False):
     with TemporaryDirectory(prefix="gf-ko-force-smoke-") as scratch:
         root = Path(scratch)
         receiver = roster/"gg4e08-0807"
@@ -60,6 +61,20 @@ def smoke(exe, roster, art):
                             for r in subject if lethal]
                 if got != expected or f"remaining=120,{force-spent}" not in p.stderr:
                     raise ValueError(f"KO Force accounting mismatch:\n{p.stderr[-5000:]}")
+                if not force_results:
+                    continue
+                if RESULT.search(p.stderr):
+                    raise ValueError("accounting alone must not select a Force result")
+                selected = run(args+["--package-ko-force", f"120,{force}", "--package-force-result"],
+                               cwd=case, capture_output=True, text=True, timeout=40)
+                outcome = "team0" if spent == force else "continuation-required"
+                marks = [(r[0], r[1], outcome, "120", str(force-spent), "1") for r in subject if lethal]
+                if selected.returncode or HIT.findall(selected.stderr) != hits or RESULT.findall(selected.stderr) != marks:
+                    raise ValueError(f"selected Force result mismatch:\n{selected.stderr[-5000:]}")
+            if force_results:
+                invalid = run(args+["--package-force-result"], cwd=case, capture_output=True, text=True, timeout=40)
+                if invalid.returncode == 0 or HIT.search(invalid.stderr):
+                    raise ValueError("Force result without accounting was admitted")
         missing = root/"missing-cost"
         copytree(receiver, missing/"borgs/gg4e08-0807")
         if (roster/"shared").is_dir():
@@ -69,10 +84,14 @@ def smoke(exe, roster, art):
         if p.returncode == 0 or "KO Force accounting refused" not in p.stderr or "event=hit" in p.stderr:
             raise ValueError(f"missing participant cost was not refused:\n{p.stderr[-5000:]}")
     print("Installed normal Tau: nonlethal, full, exact and clamped KO debit; native hit trace unchanged")
+    if force_results:
+        print("Explicit Force result: exhaustion win, unspent continuation refusal, no implicit fallback")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("executable", "roster", "art"):
         parser.add_argument(name, type=Path)
-    smoke(*(p.resolve(strict=True) for p in vars(parser.parse_args()).values()))
+    parser.add_argument("--force-results", action="store_true")
+    args = parser.parse_args()
+    smoke(*(p.resolve(strict=True) for p in (args.executable, args.roster, args.art)), force_results=args.force_results)

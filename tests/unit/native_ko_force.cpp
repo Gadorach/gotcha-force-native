@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <tuple>
+#include "engine/gameplay/battle_roster_series.hpp"
+#include "engine/gameplay/portable_battle_duel.hpp"
 #include "engine/gameplay/native_battle_mvp.hpp"
 
 namespace {
@@ -143,6 +145,61 @@ void ally_is_not_admitted(){
           !world.ko_force_debits()[1]&&!world.ko_force_debits()[2],"cost opt-in does not admit enemy-only melee against allies");
 }
 
+void force_result(unsigned arm,bool report){
+    auto cfg=duel(1);
+    cfg.declared_actors=3;cfg.teams_declared=true;
+    cfg.teams={0,1,u8(arm!=1)};
+    cfg.packages[2]=package(60,70);
+    cfg.spawn[2]={0,340};
+    cfg.local_aim_cycle=true;
+    cfg.ko_force_pools=BattleKoForcePools{200,u16(arm==0?40:180)};
+    cfg.round_rule=BattleMvpRoundRule::ForceExhaustion;
+    NativeBattleMvp world;
+    BattleRosterSeries series(2),timed(2,1);
+    check(world.start(cfg)&&series.open_round(world)&&!timed.open_round(world),"admit Force result, refuse timed fallback");
+    for(unsigned n=1;n<=24&&world.result()==BattleMvpResult::Fighting;++n){
+        step(world,n==8);
+        check(series.observe(world)==(n==17&&arm!=2),"series stops exactly at the native boundary");
+    }
+    const auto expected=arm==0?BattleMvpResult::GRedWins:
+                        arm==1?BattleMvpResult::ContinuationRequired:BattleMvpResult::Fighting;
+    const auto& cost=world.ko_force_debits()[1];
+    const auto force=*world.ko_force_remaining();
+    check(world.result()==expected&&series.outcome()==expected&&series.wins()[0]==unsigned(arm==0)&&!series.wins()[1]&&
+          world.tick()==(arm==2?24u:17u)&&world.actor_count()==3&&world.actors()[0].health==60&&
+          world.actors()[1].health==0&&world.actors()[1].action==BattleMvpAction::Defeated&&world.actors()[2].health==60&&
+          cost&&cost->tick==17&&cost->cost==90&&force==BattleKoForcePools{200,u16(arm==0?0:90)},
+          "Force result, unfunded continuation and living reserve alternative disagree");
+    check(portable_duel_end(world,1)==PortableDuelEnd::Cancelled,"standalone result cannot become a campaign result");
+    if(report)std::printf("native-force-result: %u %u %s %u %u %u %u\n",arm,world.tick(),battle_mvp_result_name(expected),
+                          unsigned(force[0]),unsigned(force[1]),world.actors()[2].health,unsigned(series.wins()[0]));
+    if(arm!=2){
+        const auto tick=world.tick();
+        step(world,true);
+        check(world.tick()==tick&&world.actor_count()==3&&world.ko_force_debits()[1]->tick==17&&
+              !series.observe(world),"closed world cannot simulate again or generate replacement");
+        check(world.start(cfg)&&series.open_round(world)&&world.result()==BattleMvpResult::Fighting&&
+              *world.ko_force_remaining()==*cfg.ko_force_pools&&!world.ko_force_debits()[1],
+              "a manual new round clears the boundary without resuming the old one");
+    }
+}
+
+void force_result_guards(){
+    using R=BattleMvpResult;
+    using P=BattleMvpRoundRule;
+    check(battle_mvp_round_result(P::ForceExhaustion,true,true,BattleKoForcePools{0,90})==R::SasukeWins&&
+          battle_mvp_round_result(P::ForceExhaustion,true,true,BattleKoForcePools{90,0})==R::GRedWins,
+          "Force result is symmetric even while both teams have live actors");
+    check(battle_mvp_round_result(P::ForceExhaustion,false,false,BattleKoForcePools{0,0})==R::ForceTieUnsupported&&
+          battle_mvp_round_result(P::ForceExhaustion,false,false,BattleKoForcePools{40,90})==R::ContinuationRequired&&
+          battle_mvp_round_result(P::Elimination,false,false,BattleKoForcePools{40,90})==R::Draw,
+          "unsupported Force cases cannot silently use authored draw");
+    auto missing=duel(1);
+    NativeBattleMvp world;
+    missing.round_rule=P::ForceExhaustion;
+    check(!world.start(missing)&&!world.ready(),"Force result without accounting refused");
+}
+
 void refuse(){
     BattleKoForcePools parsed{19,20};
     for(auto s:{"","7","1,","0,1","1,0","01,1","1, 2","+1,2","1,2,3","32768,1","999999999,1"})
@@ -173,7 +230,12 @@ void refuse(){
 }
 } // namespace
 
-int main(){
+int main(int argc,char** argv){
+    const bool report=argc==2&&std::string_view(argv[1])=="--force-result";
+    check(argc==1||report,"unknown native KO Force output mode");
+    force_result_guards();
+    for(unsigned arm=0;arm<3;++arm)force_result(arm,report);
+    if(report)return 0;
     refuse();
     check(run_duel(60,90,true)==run_duel(60,90,false),"nonlethal authored events unchanged");
     const auto baseline=run_duel(1,90,false);

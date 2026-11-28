@@ -47,11 +47,14 @@ inline const char* portable_duel_end_name(PortableDuelEnd end){
 // Read only after a simulated tick. KO on the last permitted tick takes
 // precedence over expiry; draw/timeout/end-of-host never fabricate a win.
 inline PortableDuelEnd portable_duel_end(const NativeBattleMvp& world,u32 tick_limit){
+    if(world.config().round_rule!=BattleMvpRoundRule::Elimination)return PortableDuelEnd::Cancelled;
     if(!world.ready()||!world.tick())return PortableDuelEnd::Fighting;
     switch(world.result()){
     case BattleMvpResult::GRedWins:return PortableDuelEnd::Win; // native slot 0
     case BattleMvpResult::SasukeWins:return PortableDuelEnd::Loss; // native slot 1
     case BattleMvpResult::Draw:return PortableDuelEnd::Draw;
+    case BattleMvpResult::ContinuationRequired:
+    case BattleMvpResult::ForceTieUnsupported:return PortableDuelEnd::Cancelled;
     case BattleMvpResult::Fighting:
         return tick_limit&&world.tick()>=tick_limit?PortableDuelEnd::Timeout:PortableDuelEnd::Fighting;
     }

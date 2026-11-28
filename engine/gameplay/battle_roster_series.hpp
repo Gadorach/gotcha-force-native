@@ -8,7 +8,8 @@ namespace gf {
 inline constexpr u32 kBattleRosterTicksPerSecond=60;
 
 // Standalone session rules only. Native KOs take precedence over the
-// optional timeout. No session result can affect inventory or progression.
+// optional timeout. Refused Force continuations stop without a point.
+// No session result can affect inventory or progression.
 class BattleRosterSeries {
 public:
     explicit BattleRosterSeries(u8 goal,u16 round_seconds=0):goal_(goal),round_seconds_(round_seconds){}
@@ -36,6 +37,7 @@ public:
     }
     bool open_round(const NativeBattleMvp& world){
         if(!enabled()||!world.ready()||world.actor_count()<3||!world.config().local_aim_cycle||
+           (round_seconds_&&world.config().round_rule==BattleMvpRoundRule::ForceExhaustion)||
            world.tick()||world.result()!=BattleMvpResult::Fighting||(owner_&&owner_!=&world)||owns_round(world))
             return false;
         if(winner()!=255)wins_={}; // reset only when starting a rematch after the series
@@ -55,7 +57,7 @@ public:
             if(outcome_==BattleMvpResult::GRedWins)++wins_[0];
             if(outcome_==BattleMvpResult::SasukeWins)++wins_[1];
         }
-        return true; // a draw is a completed round without a point
+        return true; // a draw or refusal never awards a point
     }
 private:
     static BattleMvpResult vitality_result(const NativeBattleMvp& world){

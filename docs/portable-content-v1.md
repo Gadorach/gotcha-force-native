@@ -204,6 +204,11 @@ Defeated fighters still count toward their team's starting HP. Q or
 N starts the next round with a fresh clock. The CLI `--seconds` flag
 still just closes the host after a wall-clock duration.
 
+An untimed preset can be launched with `--package-ko-force TEAM0,TEAM1`
+and the separate `--package-force-result` flag if every fighter declares
+a cost. The [Force result trial](force-round-result-checkpoint.md) refuses
+unsupported continuation instead of using this preset's HP tiebreaker.
+
 For packages with indexed contact damage, a preset can add
 `damage-indices=7,7:0,0,0:0,0,1`. The first group is two team
 settings (`0..31`), the second is one rank (`0..7`) per fighter,

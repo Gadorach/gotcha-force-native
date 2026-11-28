@@ -218,6 +218,13 @@ crossing is reported separately from the native elimination or timeout
 result. The KO pools are not inputs to the damage ladders. This does not
 admit new contacts or perform replacement, and it is not a Story,
 Challenge, or save capability. See [the normal Tau trial](ko-force-accounting-checkpoint.md).
+
+The separate `--package-force-result` selector consumes those pools
+after the completed update. A single exhausted team loses. Elimination
+with unspent Force and simultaneous exhaustion stop without a winner or a
+replacement. This selector is not implicit in a cost row or accounting
+flag, and cannot be combined with a timed roster preset. See the
+[Force result contract](force-round-result-checkpoint.md).
 In a preset, `damage-indices=7,7:0,0,0:0,0,1` stores the same selection
 for both direct and browser launches. Supply one source, not both.
 Explicit rosters do not combine with the mirrored `--demo-roster-battle`,
