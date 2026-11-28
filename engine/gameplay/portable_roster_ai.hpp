@@ -813,6 +813,8 @@ private:
     }
     static bool first_stock_ready(const BorgGameplayProfile& profile,const BorgBattleActionState& action,
                                   const BorgBattleMove& move){
+        // The scheduler spends one visit before checking the fresh edge.
+        if(move.placement_cooldown&&action.placement_cooldown[&move-profile.moves.data()]>1)return false;
         if(move.held_fire)return action.stock_ready(profile,move.held_fire->stock,move.held_fire->cost);
         // A field-only attack has no other payload if placement cannot pay.
         // Do not gate mixed attacks on an optional field; the native marker

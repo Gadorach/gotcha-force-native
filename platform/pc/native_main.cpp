@@ -2027,7 +2027,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "extra-emit","extra-emit-refused","walk-pulse-created","walk-pulse-refused","field-shot-pulled",
         "field-actor-pulled","field-actor-pull-refused","fence-recoil","fence-recoil-refused","entry-stock-refused","field-replaced",
         "launch-sound","release-sound","impact-sound","action-sound","contact-sound","projectile-shape-refused","projectile-contact-closed",
-        "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused"};
+        "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused",
+        "placement-cooldown-armed","placement-cooldown-refused"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;

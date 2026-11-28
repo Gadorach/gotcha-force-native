@@ -14,13 +14,15 @@ no retail-ID branch in the engine.
 | Boundary | Opt-in package |
 | --- | --- |
 | Input and pose | One grounded fresh-B action. It keeps the indexed native locomotion pose (`move` pose `none`), not the authored close-B clip or its follow-up. |
+| Input cooldown | A five-visit gate on fresh B, qualified at source unit rate. It arms even on empty stock. Holding a blocked press does not queue it. |
 | Stock and release | One unit from a ten-unit return-only pool, at authored frame 1 of a four-tick action. Empty stock refuses without a melee fallback. |
 | Origin | Point bone 8 at `(32.116, 25.874, 0)` and direction bone 1 with signed yaw `+16384`. |
 | Carrier | One HP, radius 20, initial native speed 5 and a fixed 180-update budget. The shared renderer draws the normal model's record 3. |
 | Closure | Native linear motion and a simple body-contact proxy using raw power 30. No stage contact, copied HP table, terminal area, child, remote command, or X action. |
 
-The record and operands are source-backed, but the display sampling,
-action timing, cooldown policy, flight and damage are **authored**.
+The record, operands and unit-rate input interval are source-backed,
+but display sampling, release timing, flight and damage are **authored**.
+The package does not model the original cooldown under slowdown.
 The fixed native lifetime is not a port of the original countdown RNG.
 The proxy uses raw power 30 as native damage, not the original
 receiver-specific HP result. Close-B, audio and optional retail contact
@@ -33,9 +35,8 @@ is a melee-only reserve, while this one has a live carrier. The
 placement profile has no KO Force cost or reserve permission.
 Remote Bomber and campaign paths are unchanged.
 
-The later [consecutive-B receipt](bomber-b-sequence-checkpoint.md)
-qualifies the original unit-rate schedule and Remote's post-debit
-choice; it does not bind them into this package.
+The [native schedule checkpoint](native-placement-schedule-checkpoint.md)
+describes the current cooldown binding and the authored Remote rig test.
 
 Matched extractions of all **206** normal packages changed only
 Time Bomber's manifest, catalogue, gameplay and source index, plus the

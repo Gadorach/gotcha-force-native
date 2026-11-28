@@ -268,10 +268,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins the unit-rate cooldown, a fresh edge at reopening, both refund
   schedules, and Remote's post-debit pose choice without resetting stock
   or cooldown between presses.
-- **Next:** qualify an opt-in native fresh-input cooldown and post-debit
-  launch choice without altering paid release defaults. Separate the
-  gate from the authored release marker and stock return. Keep slowed
-  source visits, Remote X, terminal callbacks, and pose parity separate.
+- **Landed:** the [native placement schedule](native-placement-schedule-checkpoint.md)
+  binds the unit-rate input gate to the Time Bomber opt-in. The
+  shared post-debit launch choice is tested on Remote's installed rig
+  without enabling an extracted Remote move.
+- **Next:** qualify a separate extracted normal Remote Bomber B
+  opt-in using both launch pairs. Keep slowed source visits, Remote X,
+  terminal callbacks, and pose parity separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

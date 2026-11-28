@@ -77,7 +77,7 @@ struct PoseProvider final:IBorgBattleOrigins {
 
 // Local authored witness over the installed model/rig. No authored
 // close-B action, source pose cue, stock table or area is copied into it.
-std::shared_ptr<const BorgGameplayProfile> authored(const pc::BorgBattlePackageFiles& body,BorgBattlePlacementLaunch spec){
+std::shared_ptr<BorgGameplayProfile> authored(const pc::BorgBattlePackageFiles& body,BorgBattlePlacementLaunch spec){
     auto p=std::make_shared<BorgGameplayProfile>(*body.definition);
     p->moves.clear();p->projectiles.clear();p->stocks={{"test-stock",2,0}};
     BorgBattleProjectileDefinition projectile;
@@ -148,6 +148,59 @@ BattleMvpPlacementLaunch live(const pc::BorgBattlePackageFiles& body,const pc::B
     return accepted;
 }
 
+void remote_sequence(const pc::BorgBattlePackageFiles& body,const pc::BorgBattlePackageFiles& opponent,const char* art){
+    const BorgBattlePlacementLaunch odd{4,1,{-32.116f,25.874f,0},-16384};
+    const BorgBattlePlacementLaunch even{8,1,{32.116f,25.874f,0},16384};
+    auto p=authored(body,odd);
+    p->stocks[0].capacity=8;
+    p->moves[0].entry_stock=BorgBattleEntryStock{0,1};
+    p->moves[0].placement_cooldown=5;
+    p->projectiles[0].placement_launch_even=even;
+    check(borg_gameplay_profile_valid(*p),"installed Remote rig with authored parity and input rows");
+    const auto source=body.visuals();
+    std::string error;
+    for(bool bad_point:{true,false}){
+        NativeBattleMvpBorg refused;
+        auto edited=std::make_shared<BorgGameplayProfile>(*p);
+        auto& spec=*edited->projectiles[0].placement_launch_even;
+        (bad_point?spec.point_bone:spec.direction_bone)=31;
+        check(!refused.load_package(edited,source.model,source.prefix,source.pose,source.motions,&error)&&
+              error.find("unbound placement point or direction bone")!=std::string::npos,
+              "admission validates both alternate bone identities even before paying");
+    }
+    Files files;headless::Render back;RenderEngine render(back);
+    NativeBattleMvpView view;
+    NativeBattleMvp world;
+    BattleMvpConfig c;
+    c.spawn={BattlePoint{0,0},BattlePoint{0,800}};
+    c.packages={p,opponent.definition};
+    const std::array visuals{source,opponent.visuals()};
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error)||
+       !world.start(c,&view)||!view.update(world,&error))check(false,error.c_str());
+    PoseProvider provider(view);
+    const auto tick=[&](BorgBattleInputs in={}){
+        if(!world.step({},false,&view,nullptr,nullptr,nullptr,{in,{}},&provider)||!view.update(world,&error))
+            check(false,error.c_str());
+    };
+    constexpr auto b=BorgBattleInputs::b;
+    const auto launch_seen=[&](u16 bones){
+        return std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& event){
+            return event.kind==Event::PlacementPoseLaunch&&event.value==bones;
+        });
+    };
+    tick({b,b,0});tick();
+    const auto first=provider.sample;
+    check(provider.accepted==1&&launch_seen(1025)&&world.package_action(0).stocks[0].current==7,
+          "odd post-debit stock uses point bone 4 on the installed rig");
+    tick();tick();tick();tick({b,b,0});tick();
+    const auto second=provider.sample;
+    check(provider.accepted==2&&launch_seen(2049)&&world.package_action(0).stocks[0].current==6&&
+          !near(first.point,second.point)&&near(first.direction,{-second.direction[0],-second.direction[1],-second.direction[2]})&&
+          world.shots_spawned()==2&&world.projectiles()[0].placement_published()&&world.projectiles()[1].placement_published(),
+          "fresh press at reopening uses the other rig bone and direction, retaining two independent shapes");
+    render.shutdown();
+}
+
 void installed(const char* root,const char* art){
     const auto c=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles time,remote;
@@ -161,7 +214,8 @@ void installed(const char* root,const char* art){
     const auto b=live(remote,time,right,art,false);
     check(!near(a.point,b.point)&&near(a.direction,{-b.direction[0],-b.direction[1],-b.direction[2]}),
           "authored Remote probes use opposite signed directions with different point bones");
-    std::puts("Bomber launch: three authored point/direction pairs, stale and foreign pose, and both missing-bone controls PASS");
+    remote_sequence(remote,time,art);
+    std::puts("Bomber launch: three authored poses, pose authority, both alternate bones, and installed Remote parity PASS");
 }
 
 void installed_time_package(const char* root,const char* art){
@@ -172,7 +226,7 @@ void installed_time_package(const char* root,const char* art){
        !pc::load_borg_battle_package(root,catalog,"gg4e08:0807","normal",&tau,&error))check(false,error.c_str());
     const auto& p=*time.definition;
     check(p.moves.size()==1&&p.moves[0].id=="set-bomb"&&p.moves[0].static_pose&&!p.moves[0].melee&&
-          p.moves[0].button==BorgBattleButton::B&&p.moves[0].context==BorgBattleContext::Grounded&&
+          p.moves[0].button==BorgBattleButton::B&&p.moves[0].context==BorgBattleContext::Grounded&&p.moves[0].placement_cooldown==5&&
           p.stocks.size()==1&&p.stocks[0].capacity==10&&!p.stocks[0].refill_ticks&&!p.ko_force_cost&&
           p.projectiles.size()==1&&!p.projectiles[0].blast&&!p.projectiles[0].impact_area&&
           p.projectiles[0].placement_hp==1&&p.projectiles[0].record_look&&p.projectiles[0].record_look->record==3&&
@@ -226,7 +280,7 @@ void installed_time_package(const char* root,const char* art){
               "each fresh B pays once and creates one carrier while capacity remains");
     }
     tick({b,b,0});
-    check(event(Event::EntryStockRefused)&&!event(Event::Started)&&world.shots_spawned()==10&&
+    check(event(Event::PlacementCooldownArmed)&&event(Event::EntryStockRefused)&&!event(Event::Started)&&world.shots_spawned()==10&&
           world.package_action(0).stocks[0].current==0,"empty stock doesn't start melee or create another object");
 
     c.impact_shape_slots=1;

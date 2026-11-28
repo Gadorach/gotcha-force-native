@@ -46,8 +46,9 @@ separately identifies the incoming-rate consumer under declared
 contact-clock controls on Sasuke; this replay does not join slowed
 Bomber visits. The stage dispatch is a declared initialized empty
 stage, not a full arena trajectory/contact comparison. No native
-schedule, Remote X, terminal area, or hardware equivalence is claimed.
-The shipped Time Bomber opt-in still uses authored timing.
+schedule, Remote X, terminal area, or hardware equivalence is claimed
+by this replay. The [native follow-up](native-placement-schedule-checkpoint.md)
+uses the unit-rate gate separately from the authored release marker.
 
 All **8 cases / 52 coordinator visits** matched across O0/O1/O2.
 The ASan/UBSan fixture produced the same receipt. The prior context,

@@ -23,6 +23,11 @@ const std::string probe=base+
 const std::string carrier="projectile-placement=parent|dual-role-v1|7\n";
 const std::string receive="placement-hit=probe\n";
 const std::string launch="placement-launch=parent|8|32.116|25.874|0|1|-16384\n";
+const std::string even="placement-launch-even=parent|4|-32.116|25.874|0|1|16384\n";
+const std::string cooldown="placement-cooldown=place|5\n";
+const std::string filler=base+
+    "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
+    "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
 
 std::shared_ptr<const BorgGameplayProfile> profile(std::string_view text){
     auto result=std::make_shared<BorgGameplayProfile>();
@@ -70,6 +75,26 @@ void parser(){
                   paid+carrier+launch+"launch-heading=parent|body\n"}){
         check(!borg_read_gameplay_profile(bad,&canary,nullptr),"invalid launch spec or conflicting launch policy refused");
     }
+    const auto schedule=profile(paid+carrier+even+cooldown+launch);
+    check(schedule->moves[0].placement_cooldown==5&&schedule->projectiles[0].placement_launch_even&&
+          schedule->projectiles[0].placement_launch_even->point_bone==4&&
+          schedule->projectiles[0].placement_launch_even->yaw==16384,"bounded opt-ins bind independent of row order");
+    for(const auto& bad:{paid+cooldown,paid+carrier+cooldown+cooldown,
+                        paid+carrier+changed(cooldown,"|5","|4"),paid+carrier+changed(cooldown,"|5","|601"),
+                        paid+carrier+changed(cooldown,"place|","missing|"),
+                        changed(paid,"entry-stock=place|stock|1\n","")+carrier+cooldown,
+                        changed(paid,"entry-stock=place|stock|1","entry-stock=place|stock|2")+carrier+cooldown,
+                        paid+carrier+cooldown+"move=other|b|5|grounded|4|1:0\nrelease=other|1|stock|1|parent\n",
+                        paid+carrier+even,paid+carrier+launch+even+even,
+                        paid+carrier+launch+changed(even,"|4|","|32|")}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"unbound, ambiguous or out-of-scope schedule refused");
+    }
+    canary=*schedule;
+    canary.moves[0].placement_cooldown=4;
+    check(!borg_gameplay_profile_valid(canary),"constructed cooldown must outlast completion");
+    canary=*schedule;
+    canary.projectiles[0].placement_launch.reset();
+    check(!borg_gameplay_profile_valid(canary),"constructed even route must have a base pose");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -96,9 +121,6 @@ bool ordered(const NativeBattleMvp& world,std::initializer_list<Event> expected)
 }
 
 void no_carrier(bool placement){
-    const auto filler=base+
-        "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
-        "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
     NativeBattleMvp world;
     const auto c=setup(paid+(placement?carrier:"return-stock=parent|expiry\n"),filler,800);
     check(world.start(c),"start paid release with eventual carrier exhaustion");
@@ -249,6 +271,105 @@ void launch_policy(){
               "invalid or missing pose creates no carrier and returns the paid unit without a proxy fallback");
     }
 }
+
+constexpr u8 b=BorgBattleInputs::b;
+constexpr BorgBattleInputs press{b,b,0},hold{0,b,0};
+struct GateOrigins final:IBorgBattleOrigins {
+    struct Choice {unsigned owner;u8 bone;s16 yaw,paid;};
+    u8 channel=0;
+    mutable std::vector<Choice> seen;
+    bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+    bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
+        check(q.world().placement_query_current(q)&&q.frame()==1,"each selected pose is queried only at the paid marker");
+        const auto& spec=q.spec();
+        seen.push_back({q.owner(),spec.point_bone,spec.yaw,q.world().package_action(q.owner()).stocks[channel].current});
+        *out={{300,150,0},{spec.yaw<0?-1.f:1.f,0,0}};
+        return true;
+    }
+};
+void gated_tick(NativeBattleMvp& world,const GateOrigins& origins,BorgBattleInputs a={},BorgBattleInputs b={}){
+    check(world.step({},false,nullptr,nullptr,nullptr,nullptr,{a,b},&origins),"advance gated placement tick");
+}
+
+void gated_sequence(){
+    const auto config=setup(changed(paid,"stock=stock|2|on-return\n","stock=decoy|2|on-return\nstock=stock|2|on-return\n")+
+                            carrier+launch+even+cooldown,probe,800);
+    NativeBattleMvp world;
+    GateOrigins provider;
+    provider.channel=1;
+    check(world.start(config),"start independent placement gate with another stock channel");
+    const auto& action=world.package_action(0);
+    gated_tick(world,provider,press);
+    check(ordered(world,{Event::PlacementCooldownArmed,Event::Started})&&!event(world,Event::StockSpent)&&
+          action.placement_cooldown[0]==5&&action.stocks[1].current==2,"arm at accepted input, not at the marker");
+    gated_tick(world,provider,hold);
+    check(provider.seen.size()==1&&provider.seen[0].bone==8&&provider.seen[0].yaw==-16384&&provider.seen[0].paid==1&&
+          action.stocks[0].current==2&&action.placement_cooldown[0]==4&&world.projectiles()[0].velocity[0]==-5,
+          "one debit selects the odd pose from its paying channel, not the untouched even pool");
+    gated_tick(world,provider);gated_tick(world,provider);
+    gated_tick(world,provider,press);
+    const auto* blocked=event(world,Event::PlacementCooldownRefused);
+    check(blocked&&blocked->value==1&&!event(world,Event::Started)&&!event(world,Event::StockSpent),
+          "fresh B with one unit remaining is refused even on the completion visit");
+    gated_tick(world,provider,hold);
+    check(!action.placement_cooldown[0]&&!event(world,Event::Started)&&provider.seen.size()==1,
+          "keeping a refused edge held through zero does not retry it");
+    gated_tick(world,provider);gated_tick(world,provider,press);gated_tick(world,provider);
+    check(provider.seen.size()==2&&provider.seen[1].bone==4&&provider.seen[1].yaw==16384&&provider.seen[1].paid==0&&
+          world.projectiles()[1].velocity[0]==5&&world.shots_spawned()==2,"post-debit zero selects the even pose");
+    for(unsigned i=0;i<3;++i)gated_tick(world,provider);
+    gated_tick(world,provider,press);
+    check(ordered(world,{Event::PlacementCooldownArmed,Event::EntryStockRefused})&&!event(world,Event::Started)&&
+          action.placement_cooldown[0]==5&&provider.seen.size()==2,"open fresh B with empty stock arms but has no action");
+    gated_tick(world,provider);
+    gated_tick(world,provider,press);
+    check(event(world,Event::PlacementCooldownRefused)&&!event(world,Event::EntryStockRefused)&&
+          action.placement_cooldown[0]==3,"positive cooldown is checked before stock and is never rearmed by a blocked edge");
+    const auto before=world.tick();
+    check(world.set_paused(true),"pause active round");
+    gated_tick(world,provider);
+    check(world.tick()==before&&action.placement_cooldown[0]==3,"game pause advances no actor visits");
+    check(world.start(config)&&!action.placement_cooldown[0],"new round does not inherit the placement clock");
+}
+
+void gated_refunds(){
+    NativeBattleMvp world;
+    GateOrigins provider;
+    const auto placement=paid+carrier+launch+even+cooldown;
+    check(world.start(setup(placement,filler,800)),"open no-carrier retry control");
+    for(unsigned i=0;i<NativeBattleMvp::max_projectiles/8;++i){
+        gated_tick(world,provider,{},press);
+        for(unsigned n=0;n<3;++n)gated_tick(world,provider);
+    }
+    gated_tick(world,provider,press);gated_tick(world,provider);
+    check(ordered(world,{Event::StockSpent,Event::EmitRefused,Event::StockReturned})&&
+          world.package_action(0).stocks[0].current==2&&world.package_action(0).placement_cooldown[0]==4,
+          "no carrier returns the paid unit during the marker without resetting the input clock");
+    for(unsigned n=0;n<3;++n)gated_tick(world,provider);
+    gated_tick(world,provider,press);gated_tick(world,provider);
+    check(event(world,Event::StockReturned)&&provider.seen.size()==2&&provider.seen[0].bone==8&&
+          provider.seen[1].bone==8&&provider.seen[0].paid==1&&provider.seen[1].paid==1,
+          "earliest repeat payment after a no-carrier refund selects the same odd pose");
+
+    auto config=setup(changed(paid,"|28|60|","|28|3|")+carrier,placement,800);
+    config.impact_shape_slots=1;
+    provider.seen.clear();
+    check(world.start(config),"open no-shape retry control");
+    gated_tick(world,provider,press,press);gated_tick(world,provider);
+    check(event(world,Event::ProjectileShapeRefused)&&world.package_action(1).stocks[0].current==1&&
+          world.package_action(1).placement_cooldown[0]==4,"the first paid carrier has no shape while another owns the pool");
+    gated_tick(world,provider);
+    check(event(world,Event::StockReturned)&&world.package_action(1).stocks[0].current==2&&
+          world.package_action(1).placement_cooldown[0]==3,"delayed shape refund also leaves the clock alone");
+    gated_tick(world,provider);gated_tick(world,provider);
+    gated_tick(world,provider,{},press);
+    check(event(world,Event::PlacementCooldownArmed)&&event(world,Event::Started)&&!event(world,Event::StockSpent),
+          "the first zero visit admits a new press without moving its release marker");
+    gated_tick(world,provider);
+    check(event(world,Event::PlacementPublished)&&provider.seen.size()==2&&provider.seen[0].owner==1&&
+          provider.seen[1].owner==1&&provider.seen[0].bone==8&&provider.seen[1].bone==8&&provider.seen[1].paid==1,
+          "the retry publishes with the same post-refund pose, not a per-attempt toggle");
+}
 }
 
 int main(){
@@ -259,4 +380,6 @@ int main(){
     outgoing_and_expiry();
     stage_precedes_receiving();
     launch_policy();
+    gated_sequence();
+    gated_refunds();
 }

@@ -24,6 +24,7 @@ inline constexpr unsigned kBorgDamageMatchupRows=20;
 inline constexpr unsigned kBorgDamageLadderCells=32;
 inline constexpr unsigned kBorgDamageTierCells=64;
 inline constexpr unsigned kBorgBattleHoldTicks=600,kBorgBattleRepeatCycles=16;
+inline constexpr unsigned kBorgPlacementCooldownTicks=600;
 inline constexpr std::size_t kBorgGameplayBytes=16u<<10;
 inline constexpr u8 kBorgReactionBodyRoot=4;
 enum class BorgBattleMovement:u8 {Grounded,NormalGRed,Stationary};
@@ -150,6 +151,7 @@ struct BorgBattleProjectileDefinition {
     u16 placement_hp=0; // opt-in dual-role placement and paid refusal lifecycle
     bool hits_placements=false; // explicit direct-shot permission, not general object collision
     std::optional<BorgBattlePlacementLaunch> placement_launch;
+    std::optional<BorgBattlePlacementLaunch> placement_launch_even;
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
 inline bool borg_has_scoped_actor_contact(const BorgBattleProjectileDefinition& a){
@@ -347,6 +349,7 @@ struct BorgBattleMove {
     std::optional<u16> aim_lock;
     std::vector<BorgBattleRelease> releases;
     std::optional<BorgBattleEntryStock> entry_stock{};
+    u16 placement_cooldown=0; // fresh grounded input gate, not a release delay
     std::optional<BorgReleaseAimGate> release_gate{};
     BorgBattleActivation activation=BorgBattleActivation::Press;
     u16 minimum_hold=0,maximum_hold=0,tap_window=0;
@@ -791,6 +794,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            (a.placement_hp&&(a.hits_placements||a.floor!=BorgProjectileFloor::Ignore))))return false;
         if(a.placement_launch&&(!a.placement_hp||a.rise||a.launch_body_heading||
                                 !borg_placement_launch_valid(*a.placement_launch)))return false;
+        if(a.placement_launch_even&&(!a.placement_launch||
+                                     !borg_placement_launch_valid(*a.placement_launch_even)))return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.guidance||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
            !finite(ramp->gain,.01f,20.f)||!finite(ramp->cap,1.f,140.f)||ramp->cap<=a.speed))
@@ -990,6 +995,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            std::any_of(m.releases.begin(),m.releases.end(),[](const auto& r){return r.cost;})))return false;
         if(m.entry_stock&&(m.entry_stock->stock>=p.stocks.size()||!m.entry_stock->minimum||
            m.entry_stock->minimum>p.stocks[m.entry_stock->stock].capacity))return false;
+        if(m.placement_cooldown&&(m.placement_cooldown<=m.duration||m.placement_cooldown>kBorgPlacementCooldownTicks||
+           m.releases.size()!=1||!m.entry_stock||m.entry_stock->minimum!=1||
+           m.entry_stock->stock!=m.releases[0].stock||m.releases[0].projectile>=p.projectiles.size()||
+           !p.projectiles[m.releases[0].projectile].placement_hp||
+           std::count_if(p.moves.begin(),p.moves.end(),[&](const auto& other){return other.button==m.button;})!=1))
+            return false;
         if(const auto& g=m.release_gate;g&&(
            m.held_fire||m.hold_cycles||m.aim_lock||m.melee||m.guard||m.field||m.power_field||m.slow_field||
            m.detonation||!m.anchors.empty()||!m.emitters.empty()||m.releases.size()!=1||
@@ -1201,6 +1212,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         return fail("expected bounded GFBORG-GAMEPLAY 1");
     struct ReleaseRef {unsigned line;std::string move,stock,projectile;u16 frame=0,cost=0;};
     struct EntryStockRef {unsigned line;std::string move,stock;u16 minimum;};
+    struct PlacementCooldownRef {unsigned line;std::string move;u16 ticks;};
     struct ReleaseGateRef {unsigned line;std::string move;BorgReleaseAimGate spec;};
     struct AdditionalReleaseRef {unsigned line;std::string move,projectile;u16 frame=0;bool legacy=false;};
     struct ReleasePairRef {unsigned line;std::string move;u16 frame=0;};
@@ -1285,6 +1297,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct GravityRefitRef {unsigned line;std::string projectile;BorgProjectileGravityRefit spec;};
     std::vector<ReleaseRef> refs;
     std::vector<EntryStockRef> entry_stocks;
+    std::vector<PlacementCooldownRef> placement_cooldowns;
     std::vector<ReleaseGateRef> release_gates;
     std::vector<std::pair<unsigned,std::string>> add_on_debit_stocks;
     std::vector<AdditionalReleaseRef> additional_releases;
@@ -1304,7 +1317,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<ReturnRef> returns;
     struct PlacementRef {unsigned line;std::string projectile;u16 hp;};
     std::vector<PlacementRef> placements;
-    struct PlacementLaunchRef {unsigned line;std::string projectile;BorgBattlePlacementLaunch spec;};
+    struct PlacementLaunchRef {unsigned line;std::string projectile;BorgBattlePlacementLaunch spec;bool even;};
     std::vector<PlacementLaunchRef> placement_launches;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
@@ -1971,10 +1984,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="placement-hit"){
             if(placements.size()>=kBorgBattleAttacks||!id(value))return fail("invalid placement-hit binding");
             placements.push_back({line,std::string(value),0});
-        }else if(key=="placement-launch"){
+        }else if(key=="placement-launch"||key=="placement-launch-even"){
             std::array<std::string_view,7> a;BorgBattlePlacementLaunch spec;
             u16 point=0,direction=0;
-            if(placement_launches.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+            if(placement_launches.size()>=2*kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
                !number(a[1],0,31,&point)||!number(a[5],0,31,&direction)||
                a[6].empty()||a[6].size()>6)return fail("invalid placement-launch binding");
             for(unsigned i=0;i<3;++i)if(!scalar(a[i+2],-500,500,&spec.local_point[i]))
@@ -1984,7 +1997,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(err!=std::errc{}||end!=a[6].data()+a[6].size()||yaw< -32768||yaw>32767)
                 return fail("invalid placement-launch yaw");
             spec.point_bone=u8(point);spec.direction_bone=u8(direction);spec.yaw=s16(yaw);
-            placement_launches.push_back({line,std::string(a[0]),spec});
+            placement_launches.push_back({line,std::string(a[0]),spec,key=="placement-launch-even"});
         }else if(key=="projectile-speed-ramp"){
             std::array<std::string_view,3> a;BorgProjectileSpeedRamp ramp;
             if(speed_ramps.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
@@ -2420,6 +2433,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(entry_stocks.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||!id(a[1])||
                !number(a[2],1,99,&minimum))return fail("invalid entry-stock binding");
             entry_stocks.push_back({line,std::string(a[0]),std::string(a[1]),minimum});
+        }else if(key=="placement-cooldown"){
+            std::array<std::string_view,2> a;u16 ticks=0;
+            if(placement_cooldowns.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,kBorgPlacementCooldownTicks,&ticks))return fail("invalid placement-cooldown binding");
+            placement_cooldowns.push_back({line,std::string(a[0]),ticks});
         }else if(key=="launch-heading"){
             std::array<std::string_view,2> a;
             if(body_launches.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="body")
@@ -2761,9 +2779,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     }
     for(const auto& r:placement_launches){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);
-        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_hp||next.projectiles[pi].placement_launch)
-            return fail("placement-launch needs one explicitly declared placement projectile");
-        next.projectiles[pi].placement_launch=r.spec;
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_hp)
+            return fail("placement launch needs an explicitly declared placement projectile");
+        auto& shot=next.projectiles[pi];
+        auto& launch=r.even?shot.placement_launch_even:shot.placement_launch;
+        if(launch)return fail("duplicate placement launch binding");
+        launch=r.spec;
     }
     for(const auto& r:sustained){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);
@@ -2967,6 +2988,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||si==next.stocks.size()||next.moves[mi].entry_stock||
            r.minimum>next.stocks[si].capacity)return fail("unknown, duplicate or unreachable entry-stock binding");
         next.moves[mi].entry_stock=BorgBattleEntryStock{u8(si),u8(r.minimum)};
+    }
+    for(const auto& r:placement_cooldowns){
+        line=r.line;const auto mi=index(next.moves,r.move);
+        if(mi==next.moves.size()||next.moves[mi].placement_cooldown)
+            return fail("placement-cooldown needs one declared move");
+        next.moves[mi].placement_cooldown=r.ticks;
     }
     for(const auto& r:release_gates){
         line=r.line;const auto mi=index(next.moves,r.move);

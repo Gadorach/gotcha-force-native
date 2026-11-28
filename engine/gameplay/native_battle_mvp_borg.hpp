@@ -292,9 +292,9 @@ public:
         for(const auto& shot:profile->projectiles){
             if(shot.socket&&shot.socket->bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: unbound origin bone for "+shot.id);
-            if(const auto& p=shot.placement_launch;p&&(!scene_.rig().binding.has_identity(p->point_bone)||
-                                                       !scene_.rig().binding.has_identity(p->direction_bone)))
-                return fail("Borg gameplay: unbound placement point or direction bone for "+shot.id);
+            for(const auto& p:{shot.placement_launch,shot.placement_launch_even})
+                if(p&&(!scene_.rig().binding.has_identity(p->point_bone)||!scene_.rig().binding.has_identity(p->direction_bone)))
+                    return fail("Borg gameplay: unbound placement point or direction bone for "+shot.id);
         }
         for(const auto& fx:profile->movement_fx)
             if(fx.bone>=scene_.rig().binding.bones.size())

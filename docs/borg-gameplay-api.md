@@ -1803,6 +1803,28 @@ basis after a signed local Y turn, without translation. This cannot be
 combined with an `origin` socket, `launch-heading`, or an extra rise
 operand. A refused sample does not fall back to a proxy launch.
 
+`placement-launch-even` takes the same fields. It requires a base
+`placement-launch` on the same projectile. After the marker pays, an
+even remainder (including zero) in that exact paying pool selects the
+alternate pair; an odd remainder selects the base pair. Both pairs
+must bind to the installed rig. Only the chosen pair is sampled and a
+refusal does not try the other pair. The projectile and return policy
+are the same for both.
+
+`placement-cooldown=move|visits` opts an exclusive button route into a
+fresh-input gate. It requires one paid placement release and
+`entry-stock` on that same pool with minimum 1. The number of visits
+must exceed the move's duration and be at most 600. Each active actor
+scheduler visit decrements the counter before checking input. A
+matching fresh edge with a positive counter is discarded, not queued.
+The selected placement route at zero arms the counter before checking
+entry stock, even if empty stock prevents the move from starting. A
+selected route that fails this check does not fall back to another move.
+An already busy actor does not start a second move. The counter does
+not change the release marker, and stock or carrier returns do not
+rewind it. It is independent of the release-pose choice and defaults
+to absent. See the [native schedule checkpoint](native-placement-schedule-checkpoint.md).
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

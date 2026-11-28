@@ -3438,11 +3438,21 @@ private:
         f32 additional_rise=0;
         const auto frame=package_actions_[owner].frame;
         std::optional<BattleMvpVec> placement_velocity;
-        if(const auto& spec=definition.placement_launch;spec){
+        const auto* launch=definition.placement_launch?&*definition.placement_launch:nullptr;
+        if(definition.placement_launch_even){
+            // This emission is synchronous with the one-unit debit:
+            // return_stock is its paying channel, not a move-use toggle.
+            if(return_stock>=config_.packages[owner]->stocks.size()){
+                record_package(BorgBattleEventKind::PlacementPoseRefused,owner,move,frame,0,0);
+                return 0;
+            }
+            if(package_actions_[owner].stocks[return_stock].current%2==0)launch=&*definition.placement_launch_even;
+        }
+        if(launch){
             BattleMvpPlacementLaunch sample;
             bool accepted=false;
             if(origins&&actor.grounded){
-                const BattleMvpPlacementQuery query(*this,owner,move,frame,*spec);
+                const BattleMvpPlacementQuery query(*this,owner,move,frame,*launch);
                 struct Clear {const BattleMvpPlacementQuery*& active;~Clear(){active=nullptr;}} clear{active_placement_query_};
                 active_placement_query_=&query;
                 accepted=origins->placement_launch(query,&sample)&&placement_query_current(query);
@@ -3492,10 +3502,9 @@ private:
         const u32 first=allocate_package_volley(owner,move,definition,muzzle,aim,return_stock,0,path,additional_rise,
                                                 /*radial=*/false,/*direct_release=*/true,
                                                 placement_velocity?&*placement_velocity:nullptr);
-        if(first&&definition.placement_launch){
-            const auto& spec=*definition.placement_launch;
+        if(first&&launch){
             record_package(BorgBattleEventKind::PlacementPoseLaunch,owner,move,frame,first,
-                           u16((unsigned(spec.point_bone)<<8)|spec.direction_bone));
+                           u16((unsigned(launch->point_bone)<<8)|launch->direction_bone));
         }
         if(first&&!definition.launch_sound.empty()){
             const auto& definitions=config_.packages[owner]->projectiles;

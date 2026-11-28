@@ -20,7 +20,8 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     ExtraEmitted,ExtraEmitRefused,WalkPulseCreated,WalkPulseRefused,FieldShotPulled,FieldActorPulled,FieldActorPullRefused,
     FenceRecoilApplied,FenceRecoilRefused,EntryStockRefused,FieldReplaced,LaunchSound,ReleaseSound,ImpactSound,
     ActionSound,ContactSound,ProjectileShapeRefused,ProjectileContactClosed,
-    PlacementPublished,PlacementHit,PlacementClosed,PlacementPoseLaunch,PlacementPoseRefused};
+    PlacementPublished,PlacementHit,PlacementClosed,PlacementPoseLaunch,PlacementPoseRefused,
+    PlacementCooldownArmed,PlacementCooldownRefused};
 enum class BorgBattlePullRefusal:u16 {AlreadyQueued=1,OwnerBusy,NoTravel,SupportUnavailable,TerrainOrBody,RoundEnded};
 inline const char* borg_battle_pull_reason(u16 value){
     switch(BorgBattlePullRefusal(value)){
@@ -54,6 +55,7 @@ struct BorgBattleActionState {
     std::array<u16,2> hold_ticks{};
     std::array<u8,2> tap_remaining{};
     std::array<u32,kBorgBattleMoves> spin{}; // per move, so switching weapons cannot transfer spin
+    std::array<u16,kBorgBattleMoves> placement_cooldown{};
     u16 fire_gap=0;
     u16 release_wait=0;
     bool release_pending=false;
@@ -121,6 +123,14 @@ struct BorgBattleActionState {
         auto range_matches=[&](const BorgBattleMove& action){
             return !action.entry_range||(entry_distance&&*entry_distance<=action.entry_range);
         };
+        for(unsigned i=0;i<p.moves.size();++i){
+            auto& remaining=placement_cooldown[i];
+            if(!remaining||!--remaining)continue;
+            const auto& action=p.moves[i];
+            if(!interrupted&&context_matches(action.context)&&range_matches(action)&&
+               (input.pressed&BorgBattleInputs::button(action.button)))
+                trace(BorgBattleEventKind::PlacementCooldownRefused,u8(i),0,0,remaining);
+        }
         auto launch=[&](u8 stock,u8 cost,u8 attack,std::span<const u8> extras={},bool return_pair=false,bool debit_sound=false){
             if constexpr(std::is_same_v<Pair,std::nullptr_t>){
                 if(return_pair){trace(BorgBattleEventKind::EmitRefused,move,frame,0,0);return;}
@@ -252,11 +262,18 @@ struct BorgBattleActionState {
                 m.activation==BorgBattleActivation::ReleaseWindow?charge&&*charge>=m.minimum_hold&&*charge<=m.maximum_hold:
                 gestures[unsigned(m.button)]==m.activation;
             if(!activated||!context_matches(m.context)||!range_matches(m)||(m.held_fire&&!eligible_fire(m)))continue;
-            if(!has_entry_stock(m,u8(i)))continue;
+            if(placement_cooldown[i]||(!m.placement_cooldown&&!has_entry_stock(m,u8(i))))continue;
             if(move==none||m.priority>p.moves[move].priority)move=u8(i);
         }
         if(move!=none){
             const auto& chosen=p.moves[move];
+            if(chosen.placement_cooldown){
+                // Arm on the selected fresh edge, before testing entry
+                // stock. Neither the later debit nor its refund owns this clock.
+                placement_cooldown[move]=chosen.placement_cooldown;
+                trace(BorgBattleEventKind::PlacementCooldownArmed,move,0,0,chosen.placement_cooldown);
+                if(!has_entry_stock(chosen,move)){move=none;return;}
+            }
             if(chosen.activation==BorgBattleActivation::ReleaseWindow)
                 trace(BorgBattleEventKind::ButtonRelease,move,0,0,*released[unsigned(chosen.button)]);
             else if(chosen.activation==BorgBattleActivation::Tap||chosen.activation==BorgBattleActivation::DoubleTap)

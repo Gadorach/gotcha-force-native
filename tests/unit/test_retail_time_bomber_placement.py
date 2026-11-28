@@ -50,6 +50,7 @@ class TimeBomberPlacementTest(unittest.TestCase):
         self.assertEqual(receipt["launch"], {"point_bone": 8, "local_xyz": [32.116, 25.874, 0], "direction_bone": 1,
                                              "signed_yaw": 16384})
         self.assertEqual(receipt["native_policy"]["pose"], "locomotion only")
-        for key in ("source_cooldown", "terminal_area", "x"):
+        self.assertEqual(receipt["native_policy"]["input_cooldown_visits"], 5)
+        for key in ("source_slowdown", "terminal_area", "x"):
             self.assertFalse(receipt["native_policy"][key])
         self.assertFalse(receipt["retail_behavior_verified"])

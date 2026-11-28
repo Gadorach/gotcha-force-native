@@ -11,11 +11,13 @@ BORG = "gg4e08:0106"
 s = binding.s
 POSE_SHA256 = "6fee44117a0728830d2a7691ee0bf95da910b755d84153ca7c47059b9faf28eb"
 PARENT_SHA256 = "2934423345d6d87e948edd1336fef00869c5c3bfec5a25678381a0c858c28a28"
+SEQUENCE = "gg4e08-bomber-b-sequence.json"
 RECEIPTS = {
     "gg4e08-bomber-pose-binding.json": POSE_SHA256,
     binding.PRIOR: binding.PRIOR_SHA256,
     "gg4e08-world-b-placement.json": binding.context.PRIOR["gg4e08-world-b-placement.json"],
     "gg4e08-type41-parent-contact.json": PARENT_SHA256,
+    SEQUENCE: "bc8df7ff402a9844d95fda5fd2158750ba512dc612aa7c2565730ea79afc7b78",
 }
 # Native motion remains the indexed locomotion pose; this is not an
 # animation request for source factory pose token 10.
@@ -37,10 +39,11 @@ def qualify(image):
     posed = next(w for w in reports["gg4e08-bomber-pose-binding.json"]["witnesses"] if w["borg"] == BORG)
     opened = next(w for w in reports[binding.PRIOR]["witnesses"] if w["borg"] == BORG)
     paid = next(w for w in reports["gg4e08-world-b-placement.json"]["witnesses"] if w["borg"] == BORG)
+    joined = next(w for w in reports[SEQUENCE]["witnesses"] if w["borg"] == BORG)
     contact = next(row for row in reports["gg4e08-type41-parent-contact.json"]["cases"]
                    if row["borg"] == BORG and row["case"] == "outgoing-near")
     if (any((w["variant"], w["afs_member"], w["member_sha256"]) != ("normal", MEMBER, MEMBER_SHA256)
-            for w in (posed, opened, paid))
+            for w in (posed, opened, paid, joined))
             or (opened["installed_config"], opened["close_b_mode"]) != ("80335F48", -1)
             or (paid["parent_type"], paid["factory_call_site"], paid["debit_channel"], paid["debit_cost"]) != (41, "80130580", 0, 1)
             or (contact["parent_radius"], contact["parent_shape_role"], contact["first_amount_row"],
@@ -63,10 +66,20 @@ def qualify(image):
                 or (birth["owning_view_record"], birth["remaining_countdown_if_active"], birth["stock_after_world"]) != (3, 180, 9)
                 or not birth["same_parent_shape_in_both_lists"]):
             raise ValueError("Time Bomber paid admission/refusal scope changed")
+    blocked, earliest, no_carrier, no_shape = (case["visits"] for case in joined["cases"])
+    fresh_gate_ticks = 5
+    for rows, reopen in ((blocked, 8), (earliest, 6), (no_carrier, 6), (no_shape, 6)):
+        if (any(row["incoming_secondary_rate"] != 1 for row in rows)
+                or [row["visit"] for row in rows if row["factory_request"]] != [1, reopen]
+                or any(row["counter_after_world"] != fresh_gate_ticks for row in rows if row["factory_request"])):
+            raise ValueError("Time Bomber unit-rate placement gate changed")
+    empty = opened["layouts"][0]["cases"][3]
+    if (empty["before_debit_stock"], empty["factory_request"], empty["cooldown_after_actor_pass_bits"]) != (0, None, "40A00000"):
+        raise ValueError("Time Bomber empty-stock gate changed")
     return {
         "borg": BORG, "variant": "normal", "afs_member": MEMBER, "member_sha256": MEMBER_SHA256,
         "source_receipts": dict(RECEIPTS), "installed_role_sha256": posed["installed_role_sha256"],
-        "scope": "normal grounded B placement only, not retail timing, pose, trajectory or terminal combat",
+        "scope": "normal grounded B unit-rate input gate and placement; not retail release timing, pose, trajectory or terminal combat",
         "source_factory": {"family": 41, "key": 2, "pose_token": 10, "call_site": "80130580"},
         "source_stock": {"channel": 0, "capacity": 10, "cost": 1},
         "launch": {"point_bone": 8, "local_xyz": [32.116, 25.874, 0], "direction_bone": 1, "signed_yaw": 16384},
@@ -74,7 +87,7 @@ def qualify(image):
         "native_policy": {"pose": "locomotion only", "release_frame": 1, "action_ticks": 4, "lifetime": 180,
                           "flight": "ordinary native linear shot; no stage contact", "damage": "raw power used as native proxy",
                           "visual": "record 3 sampled by shared native renderer at 100 percent",
-                          "source_cooldown": False, "terminal_area": False, "x": False},
+                          "input_cooldown_visits": fresh_gate_ticks, "source_slowdown": False, "terminal_area": False, "x": False},
         "retail_behavior_verified": False,
     }
 
@@ -83,7 +96,7 @@ def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, join
                 candidates, pace, level, clips, timing, source):
     if (model, member, digest) != (MODEL, MEMBER, MEMBER_SHA256) or not source or (
             source.get("source_receipts") != RECEIPTS or source.get("borg") != BORG
-            or source.get("member_sha256") != MEMBER_SHA256):
+            or source.get("member_sha256") != MEMBER_SHA256 or source["native_policy"]["input_cooldown_visits"] != 5):
         raise ValueError("Time Bomber placement requires the exact normal source")
     pose = whole_body_pose(joints)
     blobs = {"rig_prefix": prefix, "model": body, "pose_profile": pose}
@@ -105,7 +118,7 @@ def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, join
                 or rows[0].get("strict_metadata_refusals")):
             raise ValueError("Time Bomber placement normal locomotion clip changed")
     lines = [
-        "GFBORG-GAMEPLAY 1", "# Scoped authored placement. Not retail combat, cooldown or pose timing.",
+        "GFBORG-GAMEPLAY 1", "# Scoped placement with unit-rate input gate. Not retail combat or pose timing.",
         "variant=normal", "health=220", "movement=grounded-v1|5.00|13|15",
         "rig-prefix=visual/body.prefix", "pose-profile=visual/body.pose", "body-record=0",
         *(f"{field}={g}:{c}" for field, _, g, c, _, _ in ROLES),
@@ -114,6 +127,7 @@ def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, join
         "projectile-placement=parent|dual-role-v1|1", "projectile-record=parent|3|100",
         "placement-launch=parent|8|32.116|25.874|0|1|16384",
         "move=set-bomb|b|10|grounded|4|none", "entry-stock=set-bomb|placement-stock|1",
+        f"placement-cooldown=set-bomb|{source['native_policy']['input_cooldown_visits']}",
         "release=set-bomb|1|placement-stock|1|parent",
     ]
     return ("\n".join(lines)+"\n").encode("ascii"), pose, source
