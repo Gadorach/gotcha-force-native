@@ -47,16 +47,17 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
 constexpr bool b_flight_world(Run mode){return mode==Run::time_b_flight||mode==Run::remote_b_flight;}
 constexpr bool spring_pose_world(Run mode){return mode==Run::remote_ground_spring||mode==Run::remote_leg_pose;}
 constexpr bool idle_pose_world(Run mode){return mode==Run::remote_idle_pose||spring_pose_world(mode);}
+constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||mode==Run::remote_landing;}
 constexpr bool area_geometry_world(Run mode){
     return mode==Run::remote_area_geometry||mode==Run::remote_area_receivers||mode==Run::remote_launch_basis||
-        mode==Run::remote_terminal_pose||mode==Run::remote_post_hit||
+        mode==Run::remote_terminal_pose||post_hit_world(mode)||
         idle_pose_world(mode);
 }
 constexpr bool remote_team_world(Run mode){
@@ -1046,7 +1047,7 @@ class Replay {
                 return u32(p[0])*256+p[1];
             };
             step(hits);
-            if(mode==Run::remote_post_hit)retail_remote_post_hit::after_visit(ram,n);
+            if(post_hit_world(mode))retail_remote_post_hit::after_visit(ram,n);
             const bool bound=byte(area_shape);
             unsigned published=0;
             if(half(attack_count)>1+unsigned(sibling)||half(contact::receiver_count)!=receivers+unsigned(sibling))
@@ -1084,7 +1085,7 @@ class Replay {
                 if(area_geometry_world(mode)&&(n==2||n==3))
                     retail_remote_area_geometry::probe(mod,pair,inlet,n,area_shape,child_shape,mode==Run::remote_area_receivers,
                                                        mode==Run::remote_terminal_pose);
-                if(mode==Run::remote_post_hit&&(n==2||n==3))
+                if(post_hit_world(mode)&&(n==2||n==3))
                     retail_remote_post_hit::pair(mod,previous,pair,inlet,ram,n,n==2?1:2);
                 bool struck_sibling=false;
                 for(unsigned j=0;j<hits.count;++j){
@@ -1187,7 +1188,8 @@ class Replay {
             std::array tokens_seen{6u,0u}; // the first area already hit self and the allied body
             for(unsigned n=struck+1;n<=(bound?56u:51u);++n){
                 store(pad+32,fresh_x&&n==6?0x400:0);
-                const auto previous=n<=23?ram:std::vector<u8>{};
+                const bool watch_landing=mode==Run::remote_landing&&arm==0&&retail_remote_landing::watched(n);
+                const auto previous=n<=23||watch_landing?ram:std::vector<u8>{};
                 if(n==6){
                     auto fork=ram;
                     auto edge=seeded_cpu();
@@ -1238,7 +1240,8 @@ class Replay {
                    byte(child_shape)||byte(child)!=unsigned(n<=7)||(n<=7&&(half(child+0x1C6)||half(child+0x26C)!=2))||byte(latch))
                     fail("Remote cascade crossed a coordinator, stock, or recipient boundary");
                 const auto phase=[&](u32 cell){return byte(cell)?byte(cell+0x18):0;};
-                if(mode==Run::remote_post_hit&&arm==0)retail_remote_post_hit::after_visit(ram,n);
+                if(post_hit_world(mode)&&arm==0)retail_remote_post_hit::after_visit(ram,n);
+                if(watch_landing)retail_remote_landing::observe(mod,previous,ram,seeded_cpu(),n);
                 const auto check_area=[&](u32 cell,u32 shape_id,u32 parent,unsigned token){
                     if(byte(cell)&&(byte(cell+0x10)!=5||byte(cell+0x11)!=20||word(cell+0x8C)!=parent||
                        word(cell+0x90)!=owner||half(cell+0x26C)!=token))
@@ -1273,7 +1276,7 @@ class Replay {
                     if(area_geometry_world(mode)&&arm==0&&(n==8||n==19))
                         retail_remote_area_geometry::probe(mod,pair,inlet,n,n==8?next_shape:bomb_shape,0,mode==Run::remote_area_receivers,
                                                            mode==Run::remote_terminal_pose);
-                    if(mode==Run::remote_post_hit&&arm==0&&n==8)
+                    if(post_hit_world(mode)&&arm==0&&n==8)
                         retail_remote_post_hit::pair(mod,previous,pair,inlet,ram,n,0);
                     retail_remote_area_pair::probe(mod,std::move(pair),inlet,next_shape,bomb_shape,arm,n);
                 }
@@ -1345,7 +1348,8 @@ class Replay {
                half(contact::free_count+6)!=3-unsigned(without_cell)||half(contact::free_count+8)!=3-unsigned(without_shape)||
                half(pools+18)!=(without_views?4:free_views)||word(archive::source_globals)!=common)
                 fail("Remote cascade did not reach its separately returned carrier, shape and view cells");
-            if(mode==Run::remote_post_hit&&arm==0)retail_remote_post_hit::neutral_tail(mod,ram,seeded_cpu(),scene);
+            if(post_hit_world(mode)&&arm==0)
+                retail_remote_post_hit::neutral_tail(mod,ram,seeded_cpu(),scene,mode==Run::remote_landing);
         }
     }
     void world_bomb(unsigned delay){
@@ -2453,6 +2457,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-leg-pose"))mode=Run::remote_leg_pose;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-terminal-pose"))mode=Run::remote_terminal_pose;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-post-hit"))mode=Run::remote_post_hit;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-landing"))mode=Run::remote_landing;
     if(argc!=3&&mode==Run::entry)
         fail("usage: dual-scene-entry-fixture qualified.dol unmodified-recomp.so [known replay mode] < qualified-roles");
     const bool moving=moving_world(mode);

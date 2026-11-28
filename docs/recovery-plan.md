@@ -391,8 +391,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   closes the hit-visit publication boundary and feeds the same
   retained local sample to current receivers and presentation.
   Expiry and handoff resume the advancing animation clock.
-- **Next:** compare landing and recovery handoffs separately. A
-  ballistic zero crossing did not identify all three original landings.
+- **Landed:** the [original landing and recovery comparison](remote-landing-checkpoint.md)
+  joins the separate collider-height probe, its pose-derived offset,
+  and the later landing program. Tau's second same-pose offset write
+  explains why its root-height crossing alone was not a handoff.
+- **Next:** qualify a portable flat landing candidate with explicitly
+  admitted stage and pose inputs. Keep program completion, input
+  readiness and native handoff policy independent.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end

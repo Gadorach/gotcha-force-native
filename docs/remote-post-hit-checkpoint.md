@@ -61,6 +61,9 @@ mode **0** returns on the tenth; ordinary lower idle returns on the
 fifteenth. They stay idle with unchanged HP and root positions through
 visit 100. These are scoped phase observations, not a portable
 landing routine.
+The [landing follow-up](remote-landing-checkpoint.md) isolates the
+pose-derived collider-height term and the subsequent program-end
+gates in this same layout.
 
 No live native reaction, extracted package, damage rule, or retail key
 **19/20** was changed. The [portable above-floor step](portable-airborne-reaction-checkpoint.md)
