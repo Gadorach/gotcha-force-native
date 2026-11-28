@@ -116,7 +116,7 @@ public:
     static bool reserve_body_profile(const BorgGameplayProfile& p){
         // Whole-seat effect and sound owners are not reserved here.
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
-               !p.cruise&&!p.flight_ticks&&!p.ground_pose&&p.area_receivers.empty()&&
+                !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.area_reaction_landing&&p.area_receivers.empty()&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
                std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
@@ -219,6 +219,11 @@ public:
         ready_=false; // only the complete package can publish, even after the legacy body bind
         if(profile->ground_pose&&!borg_ground_legs_bind(profile->ground_legs,scene_.rig()))
             return fail("Borg gameplay: ground legs must bind exact terminal rig chains under bone one");
+        if(const auto& landing=profile->area_reaction_landing;landing){
+            const auto& binding=scene_.rig().binding;
+            for(const auto bone:{u8(1),landing->body_probe,landing->feet[0],landing->feet[1]})
+                if(!binding.has_identity(bone))return fail("Borg gameplay: area reaction landing joint outside the bound rig");
+        }
         for(const auto& receiver:profile->area_receivers)
             if(!receiver.collider_root_y&&receiver.bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: area receiver bone outside the bound rig");
@@ -612,6 +617,30 @@ private:
         CharacterWorldPose world;
         return out&&sample_release_world(actor,tick,move,frame,nullptr,&world,terrain)&&
             native_borg_placement_launch_from_pose(scene_.rig(),world,spec,out);
+    }
+    bool package_area_landing_heights(BattleMvpActor actor,u32 tick,const BattleMvpVec& attempted,
+                                      const IBattleMvpTerrain* terrain,const std::optional<BattleAreaPoseLease>& retention,
+                                      BattleMvpAreaLandingHeights* out)const{
+        if(!out||!ready_||!package_profile_||!package_profile_->area_reaction_landing||!presentation_ready_||
+           source_pose_active_||actor.source_ground_motion||actor.model!=model_id_||tick!=last_tick_+1u||actor.grounded)
+            return false;
+        actor.position=attempted;
+        CharacterLocalPose local;CharacterWorldPose world;
+        if(!sample_body_local(actor,tick,package_clock(actor,tick),retention,&local,nullptr)||
+           !compose_package_world(actor,tick,local,&world,terrain,nullptr,bool(retention)))return false;
+        const auto& spec=*package_profile_->area_reaction_landing;
+        const auto& binding=scene_.rig().binding;
+        const auto height=[&](u8 bone,f32* y){
+            if(!binding.has_identity(bone)||bone>=world.matrices.size()||bone>=world.joint_offsets.size()||
+               world.joint_offsets[bone]!=binding.bones[bone].joint_offset)return false;
+            BattleMvpVec origin{},point;
+            mat4_transform_point(world.matrices[bone],origin.data(),point.data());
+            *y=point[1];return true;
+        };
+        BattleMvpAreaLandingHeights next;
+        if(!height(1,&next.bone_one_y)||!height(spec.body_probe,&next.body_probe_y)||
+           !height(spec.feet[0],&next.feet_y[0])||!height(spec.feet[1],&next.feet_y[1]))return false;
+        *out=next;return true;
     }
     bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out,
                                  const IBattleMvpTerrain* terrain,std::optional<BattleAreaPoseLease> retention)const{

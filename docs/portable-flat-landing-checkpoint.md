@@ -35,11 +35,11 @@ rounding.
 ASan/UBSan and GCC `-O2` (with FMA contraction enabled) passed.
 Python: **1,193 passed, 129 skipped**.
 
-The step remains detached from live gameplay, package data and keys
-**19/20**. A live consumer still needs current owned pose operands
-and a native stage/contact decision. Grounded movement, program
-completion and input readiness remain separate from accepting a
-root candidate.
+The numeric step does not pick its own pose operands or approve stage
+contact. The [authored live consumer](native-area-pose-landing-checkpoint.md)
+supplies both and keeps the native standing-root policy separate from the
+numeric candidate. It does not bind retail keys **19/20** or the source
+slide, recovery program or input readiness.
 
 ## Reproduce
 

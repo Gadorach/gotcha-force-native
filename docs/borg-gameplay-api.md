@@ -2047,21 +2047,21 @@ gravity is 0.25–10, and maximum downward speed is 1–80. The
 engine aims the motion away from the area centre in X/Z, independently
 of body heading. A degenerate direction refuses flight, not damage.
 Only a surviving positive HP debit on a normal animated grounded
-recipient can queue flight. A guard, lethal hit or missing pose does
-not queue it. The effect starts on the next simulation visit, not
-in the contact pass.
+recipient can queue flight. A guard, lethal hit or refused receiving
+pose does not queue it. The effect starts on the next simulation visit,
+not in the contact pass.
 
 The opted round uses its declared terrain provider and does not
 support source-borrowed movement or reserve handoffs. A step must
 stay on the selected flat plane and pass the existing stage, bounds
-and body contact checks. Floor, speed-limit and blocked steps hand off
+and body contact checks. By default, floor, speed-limit and blocked steps hand off
 without a partial flight advance; ordinary native movement then owns
 that visit. This does not recreate the original launch parameters,
 retained local pose, or landing/recovery state.
 
 `placement-terminal-area-reaction-pose=parent|retained-local-v1|ticks`
 optionally holds the reaction's [local pose](native-area-retained-pose-checkpoint.md)
-for 1–64 following simulation visits, only while the above-floor
+for 1–64 following simulation visits, only while the airborne
 reaction still owns motion. It requires that parent's authored
 reaction. The view captures the authoritative local pose on the hit
 visit, then recomposes it at the current actor root for rendering
@@ -2071,6 +2071,17 @@ animation clocks stay current. This is not `contact-pose-hold`.
 The opted round requires a matching bound view from tick zero and
 consecutive publications. A missing or foreign sample is refused,
 not replaced with some other display pose.
+
+`area-reaction-landing=flat-pose-v1|body-probe|foot-a|foot-b|centre-allowance|foot-clearance|weight`
+is a separate [recipient-side opt-in](native-area-pose-landing-checkpoint.md).
+The three probe indices must be distinct bound logical joints in `2..31`.
+The allowances are in `[0,300]` and weight in `[0,1]`. Only an animated
+normal grounded body is supported. On a crossing, one current local pose
+sample at the attempted root supplies the collider offset. A root below
+the plane need not land if its collider is still above. Contact-approved
+landing publishes native standing height and native landing state, not the
+original offset-relative root, slide or recovery program. Unavailable pose
+or blocked contact leaves the proposed move uncommitted.
 
 ### Independent extra releases
 

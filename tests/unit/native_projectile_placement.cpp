@@ -38,6 +38,7 @@ const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
 const std::string area_retention="placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n";
+const std::string area_landing="area-reaction-landing=flat-pose-v1|12|16|19|0|0|1\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
 const std::string receiver_root="area-receiver-root-sphere=-16|0|10|20|10|50\n";
@@ -60,6 +61,18 @@ std::string changed(std::string text,std::string_view before,std::string_view af
 
 void parser(){
     auto parsed=profile(paid+carrier);
+    check(!parsed->area_reaction_landing&&profile(probe+area_landing)->area_reaction_landing->feet[1]==19,
+          "landing is receiver-owned and opt-in");
+    for(const auto& bad:{probe+area_landing+area_landing,probe+changed(area_landing,"flat-pose-v1","other"),
+                         probe+changed(area_landing,"|12|16|19","|1|16|19"),
+                         probe+changed(area_landing,"|12|16|19","|12|16|16"),
+                         probe+changed(area_landing,"|0|0|1","|0|-1|1"),
+                         probe+changed(area_landing,"|0|0|1","|0|0|1.1"),
+                         changed(probe,"variant=normal","variant=edited")+area_landing}){
+        BorgGameplayProfile unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.area_reaction_landing&&
+              unchanged.projectiles[0].id=="parent","unsupported landing declarations are transactional");
+    }
     check(parsed->projectiles[0].placement_hp==7&&!parsed->projectiles[0].hits_placements&&
           profile(probe+receive)->projectiles[0].hits_placements,"two explicit roles parsed independently");
     const auto pose=profile(paid+carrier+launch);
@@ -1206,6 +1219,88 @@ void placement_area_reaction(AirCase mode){
     check(!event(world,Event::PlacementAreaReactionStarted)&&world.actors()[1].grounded&&world.actors()[1].position==initial,
           "round restart discards the pending seed");
 }
+enum class PoseFloorCase {Delayed, Missing, Invalid, Wall, ChangedFloor};
+void placement_area_pose_floor(PoseFloorCase mode){
+    struct Plane final:IBattleMvpTerrain {
+        bool wall=false,changed=false;
+        bool height(f32,f32,f32,f32* out)const override{*out=changed?-1.f:0.f;return true;}
+        bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{*out={};return true;}
+        bool body_partition_sweep(BattlePoint,BattlePoint,f32,f32* portion)const override{
+            *portion=wall?0.f:1.f;return true;
+        }
+    } terrain;
+    if(mode==PoseFloorCase::Delayed){
+        const NativeBorgContactRequest under{{0,-150,0},{0,0,130},{0,130},500,20,100,40,false,true,-170.f,0.f};
+        NativeBorgContactResult solid;
+        check(native_borg_resolve_contact(under,&terrain,&solid)&&solid.body_hit&&!solid.terrain_blocked,
+              "a below-plane pose root cannot travel through a native standing peer");
+    }
+    struct Heights final:IBorgBattleOrigins {
+        PoseFloorCase mode=PoseFloorCase::Delayed;
+        Plane* terrain=nullptr;
+        mutable unsigned visits=0;
+        mutable BattleMvpVec attempted{};
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+        bool area_landing_heights(const BattleMvpAreaLandingQuery& q,BattleMvpAreaLandingHeights* out)const override{
+            const auto& world=q.world();
+            check(world.area_landing_query_current(q)&&!world.bound_pose_publishable()&&q.seat()==1&&
+                  q.attempted()[1]<=0&&!world.actors()[1].grounded,"only the active speculative crossing can request heights");
+            ++visits;attempted=q.attempted();
+            if(mode==PoseFloorCase::Missing)return false;
+            if(mode==PoseFloorCase::Invalid){out->bone_one_y=0;return true;}
+            if(visits==2&&mode==PoseFloorCase::ChangedFloor)terrain->changed=true;
+            const f32 y=visits==1?100.f:q.attempted()[1];
+            *out={y,y,{y,y}};
+            return true;
+        }
+    } poses;
+    poses.mode=mode;poses.terrain=&terrain;
+    auto config=setup(paid+carrier+command+command_area+changed(area_reaction,"|1|2|30","|0.25|2|40"),probe+area_landing,225);
+    NativeBattleMvp world;
+    check(world.start(config,&terrain),"start explicit receiver landing");
+    const auto tick=[&](BorgBattleInputs b={},GamePadState pad={}){
+        check(world.step_roster(std::array<GamePadState,2>{{{},pad}},std::array<BorgBattleInputs,2>{{b,{}}},
+                                false,&terrain,{},nullptr,nullptr,&poses),"visit selected pose-floor round");
+    };
+    tick(press);tick();tick(command_press);tick();
+    check(world.hits()==1&&world.actors()[1].health==89&&event(world,Event::PlacementAreaReactionQueued)&&!poses.visits,
+          "landing policy does not affect hit admission or queue sampling");
+    const auto heading=world.actors()[1].facing;
+    for(unsigned i=0;i<35;++i){
+        const auto before=world.actors()[1].position;
+        if(poses.visits==1&&mode==PoseFloorCase::Wall)terrain.wall=true;
+        tick();
+        const auto& body=world.actors()[1];
+        const auto* handoff=event(world,Event::PlacementAreaReactionHandoff);
+        if(!poses.visits){
+            check(!handoff&&body.position[1]>0&&!body.grounded,"no pose request during ordinary above-plane flight");
+            continue;
+        }
+        if(mode==PoseFloorCase::Missing||mode==PoseFloorCase::Invalid){
+            check(poses.visits==1&&handoff&&handoff->value==u16(BattleAreaReactionHandoff::Pose)&&
+                  body.position[2]!=poses.attempted[2]&&body.grounded,
+                  "missing/incomplete pose falls back without publishing speculative travel");
+            return;
+        }
+        if(poses.visits==1){
+            check(!handoff&&!body.grounded&&body.position==poses.attempted&&body.position[1]<0&&body.facing==heading,
+                  "root-height crossing with collider still above the plane keeps flight");
+            continue;
+        }
+        check(poses.visits==2&&handoff&&world.hits()==1&&body.grounded&&body.landing_ticks==BattleMvpActor::landing_duration&&
+              body.action==BattleMvpAction::Land&&body.vertical_speed==0&&body.facing==heading,
+              "one landing or ordinary fallback reuses native landing state without another hit");
+        if(mode==PoseFloorCase::Delayed)
+            check(handoff->value==u16(BattleAreaReactionHandoff::PoseFloor)&&body.position[1]==0&&
+                  body.position[2]==poses.attempted[2],"accepted crossing commits checked X/Z and native standing height");
+        else
+            check(handoff->value==u16(BattleAreaReactionHandoff::Contact)&&
+                  (mode!=PoseFloorCase::Wall||body.position[2]==before[2])&&
+                  body.position[2]!=poses.attempted[2],"a wall or changed contact height cannot commit the landing proposal");
+        return;
+    }
+    check(false,"pose-floor visit did not finish in the bounded window");
+}
 void superseded_area_reaction(){
     struct Plane : IBattleMvpTerrain {
         bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
@@ -1286,4 +1381,6 @@ int main(){
     for(auto mode:{AirCase::Floor,AirCase::Pose,AirCase::Limit,AirCase::Wall,AirCase::Body,AirCase::Bounds,AirCase::Stage,AirCase::Guard,AirCase::Lethal})
         placement_area_reaction(mode);
     superseded_area_reaction();
+    for(auto mode:{PoseFloorCase::Delayed,PoseFloorCase::Missing,PoseFloorCase::Invalid,PoseFloorCase::Wall,PoseFloorCase::ChangedFloor})
+        placement_area_pose_floor(mode);
 }

@@ -21,7 +21,7 @@ struct BattleAirborneLimits {
     f32 floor_reference=0;
     f32 min_vertical_speed=0;
 };
-enum class BattleAirborneStep : u8 {Invalid, FloorHandoff, SpeedLimitHandoff, AboveFloorProposal};
+enum class BattleAirborneStep : u8 {Invalid, FloorHandoff, SpeedLimitHandoff, AboveFloorProposal, UnclippedProposal};
 
 namespace battle_airborne_detail {
 inline bool bounded(f32 n,f32 low,f32 high){return std::isfinite(n)&&n>=low&&n<=high;}
@@ -32,6 +32,21 @@ inline bool position(const std::array<f32,3>& root){
 inline bool unit(f32 a,f32 b){
     return bounded(a,-1,1)&&bounded(b,-1,1)&&std::abs(f64(a)*a+f64(b)*b-1.)<=.0001;
 }
+inline bool numeric_step(const BattleAirborneReaction& prior,const BattleAirborneRates& rates,BattleAirborneReaction* next){
+    if(!position(prior.root)||!unit(prior.movement_axis.x,prior.movement_axis.z)||
+       !bounded(prior.planar_speed,0,200)||!bounded(prior.vertical_speed,-200,200)||
+       !bounded(rates.planar_delta,-200,0)||!bounded(rates.vertical_delta,-200,0))return false;
+    *next=prior;
+    const f32 dx=f32(prior.planar_speed*prior.movement_axis.x),dz=f32(prior.planar_speed*prior.movement_axis.z);
+    next->root={std::fma(1.f,dx,prior.root[0]),std::fma(1.f,prior.vertical_speed,prior.root[1]),
+                std::fma(1.f,dz,prior.root[2])};
+    if(!position(next->root))return false;
+    next->vertical_speed=f32(prior.vertical_speed+rates.vertical_delta);
+    next->planar_speed=f32(prior.planar_speed+rates.planar_delta);
+    if(next->planar_speed<0)next->planar_speed=0;
+    return true;
+}
+inline bool valid_limit(f32 v){return bounded(v,-200,0)&&v!=0;}
 } // namespace battle_airborne_detail
 
 // The caller supplies already selected axes (including their numeric
@@ -63,23 +78,26 @@ inline BattleAirborneStep battle_airborne_reaction_above_floor(const BattleAirbo
                                                                BattleAirborneReaction* out){
     using namespace battle_airborne_detail;
     using Result=BattleAirborneStep;
-    if(!out||!position(prior.root)||!unit(prior.movement_axis.x,prior.movement_axis.z)||
-       !bounded(prior.planar_speed,0,200)||!bounded(prior.vertical_speed,-200,200)||
-       !bounded(rates.planar_delta,-200,0)||!bounded(rates.vertical_delta,-200,0)||
-       !bounded(limits.floor_reference,-1e5f,1e5f)||!bounded(limits.min_vertical_speed,-200,0)||
-       limits.min_vertical_speed==0)return Result::Invalid;
-    auto next=prior;
-    const f32 dx=f32(prior.planar_speed*prior.movement_axis.x),dz=f32(prior.planar_speed*prior.movement_axis.z);
-    next.root={std::fma(1.f,dx,prior.root[0]),std::fma(1.f,prior.vertical_speed,prior.root[1]),
-               std::fma(1.f,dz,prior.root[2])};
-    if(!position(next.root))return Result::Invalid;
+    BattleAirborneReaction next;
+    if(!out||!bounded(limits.floor_reference,-1e5f,1e5f)||!valid_limit(limits.min_vertical_speed)||
+       !numeric_step(prior,rates,&next))return Result::Invalid;
     if(prior.root[1]<limits.floor_reference||next.root[1]<=limits.floor_reference)return Result::FloorHandoff;
-    next.vertical_speed=f32(prior.vertical_speed+rates.vertical_delta);
     if(prior.vertical_speed<limits.min_vertical_speed||next.vertical_speed<limits.min_vertical_speed)
         return Result::SpeedLimitHandoff;
-    next.planar_speed=f32(prior.planar_speed+rates.planar_delta);
-    if(next.planar_speed<0)next.planar_speed=0;
     *out=next;
     return Result::AboveFloorProposal;
+}
+// For a caller that will admit a separate collider-height gate. The
+// attempted root may be below the plane; this is not a movement commit.
+inline BattleAirborneStep battle_airborne_reaction_unclipped(const BattleAirborneReaction& prior,
+                                                             const BattleAirborneRates& rates,f32 min_vertical_speed,
+                                                             BattleAirborneReaction* out){
+    using namespace battle_airborne_detail;
+    using Result=BattleAirborneStep;
+    BattleAirborneReaction next;
+    if(!out||!valid_limit(min_vertical_speed)||!numeric_step(prior,rates,&next))return Result::Invalid;
+    if(prior.vertical_speed<min_vertical_speed||next.vertical_speed<min_vertical_speed)return Result::SpeedLimitHandoff;
+    *out=next;
+    return Result::UnclippedProposal;
 }
 } // namespace gf

@@ -2056,6 +2056,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         bool area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out)const override{
             return view.package_area_receivers(query,out);
         }
+        bool area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const override{
+            return view.package_area_landing_heights(query,out);
+        }
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};
     u8 pending_aim_cycles=0;

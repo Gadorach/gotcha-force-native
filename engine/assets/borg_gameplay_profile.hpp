@@ -485,6 +485,11 @@ struct BorgBattleMove {
                                     slow_field?slow_field->frame:0u,field?field->frame:0u});
     }
 };
+struct BorgAreaReactionLanding {
+    u8 body_probe=0;
+    std::array<u8,2> feet{};
+    f32 centre_allowance=0,foot_clearance=0,weight=0;
+};
 struct BorgGameplayProfile {
     std::string variant,rig_prefix,pose_profile;
     u16 damage_model=0; // optional damage-row id; does not change the motion model
@@ -498,6 +503,7 @@ struct BorgGameplayProfile {
     bool damage_target_mask_declared=false;
     std::vector<u16> damage_immunity; // at most 48 keys
     std::vector<BorgAreaReceiver> area_receivers;
+    std::optional<BorgAreaReactionLanding> area_reaction_landing;
     std::string impact_record_bank;
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     bool record_zero_body=false;
@@ -882,6 +888,14 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.movement==BorgBattleMovement::Grounded&&(!finite(p.walk,.4f,16)||!finite(p.jump,2,24)||!finite(p.dash,p.walk,32)))return false;
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
+    if(const auto& landing=p.area_reaction_landing;landing){
+        const auto bone=[](u8 index){return index>=2&&index<=31;};
+        if(!p.opening_pose_supported()||p.damage_kind||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
+           !bone(landing->body_probe)||!bone(landing->feet[0])||!bone(landing->feet[1])||
+           landing->feet[0]==landing->feet[1]||landing->body_probe==landing->feet[0]||landing->body_probe==landing->feet[1]||
+           !finite(landing->centre_allowance,0,300)||!finite(landing->foot_clearance,0,300)||
+           !finite(landing->weight,0,1))return false;
+    }
     if(p.ground_pose){
         if(!p.opening_pose_supported()||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
            !borg_ground_pose_valid(*p.ground_pose,p.ground_legs)||
@@ -1614,6 +1628,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="idle-wrap"){
             if(next.idle_wrap_end_exclusive||value!="end-exclusive")return fail("invalid or duplicate idle wrap policy");
             next.idle_wrap_end_exclusive=true;
+        }else if(key=="area-reaction-landing"){
+            std::array<std::string_view,7> a;
+            std::array<u16,3> bones;
+            BorgAreaReactionLanding spec;
+            if(next.area_reaction_landing||!split_fields(value,&a)||a[0]!="flat-pose-v1"||
+               !number(a[1],2,31,&bones[0])||!number(a[2],2,31,&bones[1])||!number(a[3],2,31,&bones[2])||
+               !scalar(a[4],0,300,&spec.centre_allowance)||!scalar(a[5],0,300,&spec.foot_clearance)||
+               !scalar(a[6],0,1,&spec.weight))return fail("invalid or duplicate area reaction landing");
+            spec.body_probe=u8(bones[0]);spec.feet={u8(bones[1]),u8(bones[2])};
+            next.area_reaction_landing=spec;
         }else if(key=="ground-pose"){
             std::array<std::string_view,4> a;
             BorgGroundPose spec;

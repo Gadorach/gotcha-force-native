@@ -87,7 +87,8 @@ struct NativeBorgContactRequest {
     std::array<f32,3> position{},other_position{};BattlePoint delta{};
     f32 arena_half=1800,radius=42,height=100,step=45;
     bool grounded=true,other_active=false;
-    std::optional<f32> vertical_end_y{}; //source airborne proxy only; default preserves ordinary MVP response
+    std::optional<f32> vertical_end_y{}; // explicit airborne proxy endpoint; default preserves ordinary MVP response
+    std::optional<f32> verified_airborne_floor{}; // already admitted same-plane collider gate, never a grounded/step override
 };
 struct NativeBorgContactResult {
     std::array<f32,3> position{};BattlePoint actual_delta{};
@@ -102,6 +103,8 @@ inline bool native_borg_resolve_contact(const NativeBorgContactRequest& request,
     for(auto v:request.position)if(!std::isfinite(v)||std::abs(v)>1e5f)return false;
     for(const auto& body:bodies)for(auto v:body)if(!std::isfinite(v)||std::abs(v)>1e5f)return false;
     if(request.vertical_end_y&&(!std::isfinite(*request.vertical_end_y)||std::abs(*request.vertical_end_y)>1e5f))return false;
+    if(request.verified_airborne_floor&&(!terrain||request.grounded||!request.vertical_end_y||
+       !std::isfinite(*request.verified_airborne_floor)||std::abs(*request.verified_airborne_floor)>20000))return false;
     for(auto v:{request.delta.x,request.delta.z,request.arena_half,request.radius,request.height,request.step})if(!std::isfinite(v)||std::abs(v)>1e5f)return false;
     if(request.arena_half<=0||request.radius<=0||request.radius*2>=request.arena_half||request.height<=0||request.step<0)return false;
     auto delta=request.delta;const auto& position=request.position;const f32 bound=request.arena_half-request.radius;
@@ -113,10 +116,15 @@ inline bool native_borg_resolve_contact(const NativeBorgContactRequest& request,
         *candidate={};
         f32 wall=1,peer=1;
         if(!native_borg_partition_portion(terrain,{position[0],position[2]},movement,request.radius,&wall))return false;
-        const f32 end_y=request.vertical_end_y.value_or(position[1]);
+        f32 start_y=position[1],end_y=request.vertical_end_y.value_or(start_y);
+        if(const auto floor=request.verified_airborne_floor;floor){
+            // A pose-relative root below the selected plane does not
+            // authorize passing underneath native solid peers.
+            start_y=std::max(start_y,*floor);end_y=std::max(end_y,*floor);
+        }
         for(const auto& body:bodies){
-            if(std::min(position[1],end_y)>=body[1]+request.height||
-               std::max(position[1],end_y)<=body[1]-request.height)continue;
+            if(std::min(start_y,end_y)>=body[1]+request.height||
+               std::max(start_y,end_y)<=body[1]-request.height)continue;
             const f32 rx=position[0]-body[0],rz=position[2]-body[2];
             f32 t=0;
             if(rx*movement.x+rz*movement.z<0&&
@@ -128,7 +136,9 @@ inline bool native_borg_resolve_contact(const NativeBorgContactRequest& request,
         candidate->delta={movement.x*portion,movement.z*portion};
         if(terrain&&!terrain->height(position[0]+candidate->delta.x,position[2]+candidate->delta.z,position[1],&candidate->y))return false;
         if(!std::isfinite(candidate->y)||std::abs(candidate->y)>20000)return false;
-        candidate->blocked=candidate->y>position[1]+(request.grounded?request.step:0);return true;
+        candidate->blocked=request.verified_airborne_floor?candidate->y!=*request.verified_airborne_floor:
+            candidate->y>position[1]+(request.grounded?request.step:0);
+        return true;
     };
     Candidate selected;if(!probe(delta,&selected))return false;
     const bool blocked=selected.blocked||selected.wall;

@@ -399,9 +399,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates the pose-produced collider offset from the selected
   floor/approach gate. It matches all measured outputs and controls
   without choosing support or writing grounding.
-- **Next:** qualify a live consumer with current pose and stage
-  authority. Keep slide and recovery-program ownership, input
-  readiness and native handoff policy independent.
+- **Landed:** the [authored pose-aware landing](native-area-pose-landing-checkpoint.md)
+  lets a recipient opt into the flat gate with current bound pose and
+  stage authority. The accepted step uses native landing; no source
+  recovery is implied.
+- **Next:** qualify the landing slide and recovery-program events
+  separately from landing acceptance and input readiness.
   Keep live publication, pair admission and ordered damage separate
   before binding keys 19/20. These projections are not reaction replays.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end

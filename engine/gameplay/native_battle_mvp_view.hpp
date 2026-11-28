@@ -548,6 +548,10 @@ public:
         *out=below?selected:low;return true;
     }
     bool update(const NativeBattleMvp& world,std::string* error){
+        if(!world.bound_pose_publishable()){
+            if(error)*error="Borg gameplay: cannot publish a pose during a bound visit";
+            return false;
+        }
         if(!retired_body_world_matches(world))return refuse_owned_view_rebind(error);
         if(!ground_pose_view_current(world,error)||!retained_area_view_current(world,error))return false;
         if(!opening_idle_view_current(world,error))return false;
@@ -618,12 +622,27 @@ public:
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[target]&&
             borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target));
     }
+    bool package_area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const{
+        const auto& world=query.world();
+        const auto seat=query.seat();
+        if(!out||!ready_||!world.area_landing_query_current(query)||!world.area_pose_terrain_is(*this)||
+           !world.owns_motion_scope(rendered_scope_)||!world.tick()||rendered_tick_!=world.tick()-1||
+           reserve_body_hidden(seat))return false;
+        const auto slot=model_slot(world,seat);
+        return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[seat]&&
+            borgs_[slot].package_area_landing_heights(world.actors()[seat],world.tick(),query.attempted(),
+                                                     this,world.area_retained_pose(seat),out);
+    }
     struct SourcePoseView {unsigned actor=0;const NativeBorgSourcePose* pose=nullptr;};
     bool update_source(const NativeBattleMvp& world,const NativeBorgSourcePose& source,std::string* error){
         const SourcePoseView one{0,&source};
         return update_sources(world,std::span<const SourcePoseView>(&one,1),error);
     }
     bool update_sources(const NativeBattleMvp& world,std::span<const SourcePoseView> poses,std::string* error){
+        if(!world.bound_pose_publishable()){
+            if(error)*error="Borg gameplay: cannot publish a pose during a bound visit";
+            return false;
+        }
         if(owned_body_mode_)return refuse_owned_view_rebind(error);
         if(world.has_area_pose_retention()||retained_area_view_){
             if(error)*error="Borg gameplay: retained-local poses do not borrow source publication";

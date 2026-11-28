@@ -20,6 +20,7 @@
 #include "engine/gameplay/native_borg_contact.hpp"
 #include "engine/gameplay/native_battle_reaction.hpp"
 #include "engine/gameplay/battle_airborne_reaction.hpp"
+#include "engine/gameplay/battle_flat_landing.hpp"
 #include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/native_placement_flight.hpp"
 #include "engine/gameplay/native_placement_shape.hpp"
@@ -36,7 +37,7 @@ enum class BattleMvpWeapon:u8 {EnergyBeam,Bullet,Shuriken,Bomb,Orb};
 enum class BattleMvpResult:u8 {Fighting,GRedWins,SasukeWins,Draw,ContinuationRequired,ForceTieUnsupported};
 enum class BattleMvpRoundRule:u8 {Elimination,ForceExhaustion};
 enum class BattleAreaReactionRefusal:u8 {Receiver,Direction};
-enum class BattleAreaReactionHandoff:u8 {Floor,SpeedLimit,Stage,Contact,Displaced,Superseded,RoundEnded};
+enum class BattleAreaReactionHandoff:u8 {Floor,SpeedLimit,Stage,Contact,Displaced,Superseded,RoundEnded,Pose,PoseFloor};
 struct BattleAreaPoseLease {
     u32 area=0,born=0,generation=0;
     bool operator==(const BattleAreaPoseLease&)const=default;
@@ -199,6 +200,23 @@ public:
     unsigned target()const{return target_;}
     std::span<const BorgAreaReceiver> specs()const{return specs_;}
 };
+// One speculative crossing visit. The provider supplies joint heights;
+// the engine owns the attempted root, recipe, stage decision and commit.
+class BattleMvpAreaLandingQuery {
+    friend class NativeBattleMvp;
+    BattleMvpAreaLandingQuery(const NativeBattleMvp& world,unsigned seat,const BattleMvpVec& attempted):
+        world_(world),seat_(seat),attempted_(attempted){}
+    const NativeBattleMvp& world_;
+    unsigned seat_;
+    BattleMvpVec attempted_;
+public:
+    BattleMvpAreaLandingQuery(const BattleMvpAreaLandingQuery&)=delete;
+    BattleMvpAreaLandingQuery& operator=(const BattleMvpAreaLandingQuery&)=delete;
+    const NativeBattleMvp& world()const{return world_;}
+    unsigned seat()const{return seat_;}
+    const BattleMvpVec& attempted()const{return attempted_;}
+};
+struct BattleMvpAreaLandingHeights {f32 bone_one_y=0,body_probe_y=0;std::array<f32,2> feet_y{};};
 enum class BattleMvpAreaReceiverRefusal:u8 {None,NoProfile,Unavailable,InvalidPoints};
 class IBorgBattleOrigins {
 public:
@@ -207,6 +225,7 @@ public:
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
     virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
     virtual bool area_receivers(const BattleMvpAreaReceiverQuery&,std::span<BattleMvpAreaReceiverPoints>)const{return false;}
+    virtual bool area_landing_heights(const BattleMvpAreaLandingQuery&,BattleMvpAreaLandingHeights*)const{return false;}
 };
 struct BattleMvpAnchor {BattleMvpVec position{};u32 id=0,born=0;u8 return_stock=255;};
 struct BattleMvpAnchorPath {std::array<BattleMvpAnchor,kBorgBattleAnchors> points{};u8 count=0;};
@@ -677,7 +696,7 @@ class NativeBattleMvp {
 public:
     static constexpr unsigned tick_rate=60,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
-        if(active_area_receiver_query_||bound_pose_visiting_)return false;
+        if(active_area_receiver_query_||active_area_landing_query_||bound_pose_visiting_)return false;
         if(config.solo_model&&config.solo_model!=0x0615&&config.solo_model!=0x000a)return false;
         for(f32 v:{config.arena_half,config.actor_radius,config.actor_height,config.move_speed,config.jump_speed,config.gravity,config.step_height})if(!std::isfinite(v)||v<=0)return false;
         if(config.arena_half>10000||config.actor_radius*4>=config.arena_half||config.actor_height>1000||config.move_speed>config.actor_radius||config.jump_speed>50||config.gravity<.05f||config.gravity>10||config.step_height>config.actor_height||!config.health||config.health>10000)return false;
@@ -839,7 +858,7 @@ public:
     bool has_area_pose_retention()const{return area_pose_retention_;}
     bool ground_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return ground_pose_terrain_==&terrain;}
     bool area_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return area_reaction_terrain_==&terrain;}
-    bool bound_pose_publishable()const{return !bound_pose_visiting_;}
+    bool bound_pose_publishable()const{return !bound_pose_visiting_&&!active_area_landing_query_;}
     // At birth this requests a capture at the exact hit-visit publication.
     // Later it can name only a started, still-owned above-floor reaction.
     std::optional<BattleAreaPoseLease> area_retained_pose(unsigned seat)const{
@@ -858,7 +877,7 @@ private:
                           const NativeBorgMovementFrame* player_frame,const NativeBorgMotionOffer* source_offer,
                           const IBorgBattleOrigins* origins,std::span<const NativeBorgMotionOffer* const> source_offers,
                           BattleMvpLocalRosterInput local_input){
-        if(!ready_||active_placement_query_||active_area_receiver_query_||bound_pose_visiting_||
+        if(!ready_||active_placement_query_||active_area_receiver_query_||active_area_landing_query_||bound_pose_visiting_||
            tick_==std::numeric_limits<u32>::max())return false;
         if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
         bound_pose_visiting_=has_ground_pose()||has_area_pose_retention();
@@ -2083,7 +2102,7 @@ private:
                 continue;
             }
             actor.source_ground_motion=false;
-            if(step_package_area_reaction(i,terrain,ground[i])){
+            if(step_package_area_reaction(i,terrain,ground[i],origins)){
                 package_interrupted[i]=true;
                 continue;
             }
@@ -2138,13 +2157,7 @@ private:
                     ++actor.package_flight_used;
                 }
                 if(lab_air||!(actor.dash_ticks&&actor.dash_airborne)){actor.position[1]+=actor.vertical_speed;actor.vertical_speed-=config_.gravity;}
-                if(actor.position[1]<=ground[i]){
-                    actor.position[1]=ground[i];actor.vertical_speed=0;actor.grounded=true;
-                    actor.landing_ticks=BattleMvpActor::landing_duration;actor.takeoff_ticks=actor.dash_ticks=0;
-                    actor.air_dashes_used=actor.package_flight_used=0;
-                    if(!definition||!definition->air_points_reset_next_grounded)actor.package_air_points_used=0;
-                    actor.lab_air_windup_ticks=actor.lab_air_recovery_ticks=actor.lab_glide_entry_ticks=0;actor.lab_gliding=false;
-                }
+                if(actor.position[1]<=ground[i])begin_native_landing(actor,ground[i],definition);
             }
             f32 x=axis(pads[i].stick_x),z=axis(pads[i].stick_y);
             x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
@@ -2464,7 +2477,7 @@ public:
     unsigned target_count()const{return config_.solo()?1u:std::min(config_.declared_actors,kBattleMvpMaxActors);}
     unsigned actor_count()const{return !ready_?0u:target_count();}
     bool set_paused(bool paused){
-        if(!ready_||active_area_receiver_query_||retired_gameplay_count_)return false;
+        if(!ready_||active_area_receiver_query_||active_area_landing_query_||retired_gameplay_count_)return false;
         if(paused!=paused_)for(auto& action:package_actions_)action.discard_input();
         paused_=paused;return true;
     }
@@ -2478,6 +2491,10 @@ public:
     bool area_receiver_query_current(const BattleMvpAreaReceiverQuery& query)const{
         return &query.world()==this&&active_area_receiver_query_==&query&&!paused_&&
             result_==BattleMvpResult::Fighting&&actor_participating(query.target());
+    }
+    bool area_landing_query_current(const BattleMvpAreaLandingQuery& query)const{
+        return &query.world()==this&&active_area_landing_query_==&query&&!paused_&&
+            result_==BattleMvpResult::Fighting&&actor_participating(query.seat());
     }
     // One object/shape identity serves both the outgoing and receiving queries.
     std::optional<BattleMvpPlacementShape> placement_shape(u32 object)const{
@@ -2608,10 +2625,10 @@ private:
     }
     bool resolve_native_body_motion(unsigned owner,unsigned legacy_peer,BattlePoint delta,bool grounded,
                                     const IBattleMvpTerrain* terrain,NativeBorgContactResult* out,
-                                    std::optional<f32> vertical_end={})const{
+                                    std::optional<f32> vertical_end={},std::optional<f32> verified_airborne_floor={})const{
         const auto& actor=actors_[owner];const auto& other=actors_[legacy_peer];
         const NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
-            config_.actor_height,config_.step_height,grounded,other.health!=0,vertical_end};
+            config_.actor_height,config_.step_height,grounded,other.health!=0,vertical_end,verified_airborne_floor};
         if(actor_count()<=2||!config_.packages[owner])return native_borg_resolve_contact(request,terrain,out);
 
         // Physical peers are not attack targets. Allies and immune actors
@@ -2660,7 +2677,27 @@ private:
             record_package(BorgBattleEventKind::PlacementAreaReactionHandoff,reaction->owner,reaction->move,
                            0,reaction->area,u16(why),u8(seat));
     }
-    bool step_package_area_reaction(unsigned seat,const IBattleMvpTerrain* terrain,f32 selected_height){
+    static void begin_native_landing(BattleMvpActor& actor,f32 height,const BorgGameplayProfile* profile){
+        actor.position[1]=height;actor.vertical_speed=0;actor.grounded=true;
+        actor.landing_ticks=BattleMvpActor::landing_duration;actor.takeoff_ticks=actor.dash_ticks=0;
+        actor.air_dashes_used=actor.package_flight_used=0;
+        if(!profile||!profile->air_points_reset_next_grounded)actor.package_air_points_used=0;
+        actor.lab_air_windup_ticks=actor.lab_air_recovery_ticks=actor.lab_glide_entry_ticks=0;actor.lab_gliding=false;
+    }
+    bool sample_area_landing(unsigned seat,const BattleMvpVec& attempted,const IBorgBattleOrigins* origins,
+                             const BorgAreaReactionLanding& spec,f32* offset){
+        if(!origins)return false;
+        BattleMvpAreaLandingQuery query(*this,seat,attempted);
+        struct Clear {const BattleMvpAreaLandingQuery*& active;~Clear(){active=nullptr;}} clear{active_area_landing_query_};
+        active_area_landing_query_=&query;
+        const f32 missing=std::numeric_limits<f32>::quiet_NaN();
+        BattleMvpAreaLandingHeights joints{missing,missing,{missing,missing}};
+        if(!origins->area_landing_heights(query,&joints)||!area_landing_query_current(query))return false;
+        return battle_pose_landing_offset({attempted[1],joints.bone_one_y,joints.body_probe_y,
+            spec.centre_allowance,spec.foot_clearance,spec.weight},joints.feet_y,offset);
+    }
+    bool step_package_area_reaction(unsigned seat,const IBattleMvpTerrain* terrain,f32 selected_height,
+                                    const IBorgBattleOrigins* origins){
         auto& stored=area_reactions_[seat];
         if(!stored||stored->born==tick_)return false;
         auto& own=*stored;
@@ -2681,8 +2718,11 @@ private:
         if(!flat(body.position,&start)||start.height!=own.floor_reference||start.height!=selected_height)
             return handoff(BattleAreaReactionHandoff::Stage);
         BattleAirborneReaction proposed;
-        const auto step=battle_airborne_reaction_above_floor(own.flight,own.rates,{start.height,own.min_vertical_speed},&proposed);
-        if(step!=BattleAirborneStep::AboveFloorProposal)
+        const auto* profile=config_.packages[seat].get();
+        const auto& landing=profile->area_reaction_landing;
+        const auto step=landing?battle_airborne_reaction_unclipped(own.flight,own.rates,own.min_vertical_speed,&proposed):
+            battle_airborne_reaction_above_floor(own.flight,own.rates,{start.height,own.min_vertical_speed},&proposed);
+        if(step!=BattleAirborneStep::AboveFloorProposal&&step!=BattleAirborneStep::UnclippedProposal)
             return handoff(step==BattleAirborneStep::FloorHandoff?BattleAreaReactionHandoff::Floor:
                            step==BattleAirborneStep::SpeedLimitHandoff?BattleAreaReactionHandoff::SpeedLimit:
                            BattleAreaReactionHandoff::Stage);
@@ -2691,9 +2731,25 @@ private:
            !floor(terrain,proposed.root[0],proposed.root[2],body.position[1],&contact_height)||contact_height!=start.height||
            (last.triangle!=start.triangle&&!terrain->coplanar_crossing(start.triangle,last.triangle,body.position,proposed.root)))
             return handoff(BattleAreaReactionHandoff::Stage);
+
+        bool land=false;
+        std::optional<f32> verified_floor;
+        if(landing&&proposed.root[1]<=last.height){
+            if(!own.started)return handoff(BattleAreaReactionHandoff::Floor);
+            f32 offset=0;
+            if(!sample_area_landing(seat,proposed.root,origins,*landing,&offset))
+                return handoff(BattleAreaReactionHandoff::Pose);
+            BattleMvpVec unused;
+            const auto gate=battle_flat_landing_candidate(proposed.root,body.position,offset,{true,last.height,last.normal},&unused);
+            if(gate==BattleFlatLandingResult::Invalid||gate==BattleFlatLandingResult::Unsupported)
+                return handoff(BattleAreaReactionHandoff::Pose);
+            land=gate==BattleFlatLandingResult::Candidate;
+            verified_floor=last.height;
+        }
         const BattlePoint delta{proposed.root[0]-body.position[0],proposed.root[2]-body.position[2]};
         NativeBorgContactResult contact;
-        if(!resolve_native_body_motion(seat,seat==0?1:0,delta,false,terrain,&contact,proposed.root[1])||
+        if(!resolve_native_body_motion(seat,seat==0?1:0,delta,false,terrain,&contact,
+                                       land?last.height:proposed.root[1],verified_floor)||
            contact.terrain_blocked||contact.body_hit||contact.bounds_hit||contact.slid||contact.grounded||
            contact.position[0]!=proposed.root[0]||contact.position[2]!=proposed.root[2])
             return handoff(BattleAreaReactionHandoff::Contact);
@@ -2710,6 +2766,14 @@ private:
         body.move_forward=(body.velocity.x*body.facing.x+body.velocity.z*body.facing.z)/denom;
         body.move_right=(-body.velocity.x*body.facing.z+body.velocity.z*body.facing.x)/denom;
         body.action=BattleMvpAction::Jump;
+        if(land){
+            // The pose-relative corrected root is evidence for the gate,
+            // not the native standing root. The native motor owns this snap
+            // and its resource/landing window; never run a second move.
+            begin_native_landing(body,last.height,profile);
+            body.action=BattleMvpAction::Land;
+            finish_package_area_reaction(seat,BattleAreaReactionHandoff::PoseFloor);
+        }
         return true;
     }
     bool step_cruise(unsigned owner,const BorgCruiseBoost& spec,f32 base,f32 boost,f32 multiplier,
@@ -5089,6 +5153,7 @@ private:
     std::array<BorgBattleEvent,max_projectiles*9+64> package_events_{};std::size_t package_event_count_=0;
     const BattleMvpPlacementQuery* active_placement_query_=nullptr;
     const BattleMvpAreaReceiverQuery* active_area_receiver_query_=nullptr;
+    const BattleMvpAreaLandingQuery* active_area_landing_query_=nullptr;
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;
     std::array<std::optional<LiveAreaReaction>,kBattleMvpMaxActors> area_reactions_{};

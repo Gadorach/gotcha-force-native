@@ -35,9 +35,13 @@ def smoke(binary, packages):
         authored += b"placement-terminal-area=parent|expiry|500|2|510|2|11\n"
         comparison = []
         flight_events = []
-        for mode in ("legacy", "flight", "retention"):
+        target = root / "borgs/gg4e08-0807/gameplay.txt"
+        for mode in ("legacy", "flight", "retention", "pose-floor"):
             reaction = b"placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n"
             retention = b"placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n"
+            if mode == "pose-floor":
+                with target.open("ab") as stream:
+                    stream.write(b"area-reaction-landing=flat-pose-v1|12|16|19|0|0|0.05\n")
             gameplay.write_bytes(authored+(reaction if mode != "legacy" else b"")+(retention if mode == "retention" else b""))
             proc = run([binary, "--battle-roster", roster, "--headless", "--no-audio",
                         "--demo-package-battle", "--trace-package-battle", "--frames", "52"],
@@ -54,7 +58,8 @@ def smoke(binary, packages):
                 assert len(matched) == 3, events
                 assert matched[:2] == [(tick, "placement-area-reaction-queued", obj, 1, 0),
                                        (tick+1, "placement-area-reaction-started", obj, 1, 0)], events
-                assert matched[2][0] > tick+2 and matched[2][1:] == ("placement-area-reaction-handoff", obj, 1, 0), events
+                why = 8 if mode == "pose-floor" else 0
+                assert matched[2][0] > tick+2 and matched[2][1:] == ("placement-area-reaction-handoff", obj, 1, why), events
                 flight_events.append(matched)
             else:
                 assert not matched, events
@@ -69,4 +74,4 @@ if __name__ == "__main__":
     parser.add_argument("packages", type=Path)
     opts = parser.parse_args()
     smoke(opts.binary, opts.packages)
-    print("Area reaction: queued HP, next-tick launch, floor handoff, unchanged clocks with retained pose PASS")
+    print("Area reaction: queued HP, next-tick launch, ordinary and pose-derived floor handoffs, retained pose PASS")

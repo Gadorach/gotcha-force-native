@@ -800,16 +800,22 @@ void installed_retained_pose(const char* root,const char* art){
         std::array<BattleMvpAreaReceiverPoints,2> points{};
         bool received=false,grounded=false;
     };
-    struct Trace {std::array<Frame,41> frames{};unsigned hit=0,handoff=0;};
-    const auto run=[&](u8 ticks,bool skip_capture=false){
+    struct Trace {
+        std::array<Frame,41> frames{};
+        unsigned hit=0,handoff=0,first_query=0,landing_queries=0,landing_samples=0;
+        u16 handoff_why=0;
+        BattleMvpVec attempted{};
+    };
+    const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0){
         Trace out;
         auto profile=std::make_shared<BorgGameplayProfile>(*pkg[0].definition);
+        if(landing)profile->area_reaction_landing=BorgAreaReactionLanding{12,{16,19},0,0,1};
         profile->area_receivers={{BorgAreaReceiverKind::Capsule,4,{3,0,-2},{1,24,2},14,2},
                                  {BorgAreaReceiverKind::Sphere,0,{0,80,0},{},14,2,3.f}};
         auto& p=profile->projectiles[0];
         p.lifetime=9;
         p.placement_terminal_area=BorgPlacementTerminalArea{BorgPlacementAreaTrigger::Expiry,{100,1,150,0},
-            30,11,0,0,{4,0},true,BorgPlacementAreaReaction{20,45,1,2,30,ticks}};
+             30,11,0,0,{4,0},true,BorgPlacementAreaReaction{20,45,landing?.25f:1.f,2,landing?40.f:30.f,ticks}};
         Files files;
         auto low=stage_ground_fixture::triangle(0),high=low;
         for(auto& vertex:high.vertices){vertex[0]=-vertex[0];vertex[2]=-vertex[2];}
@@ -842,6 +848,18 @@ void installed_retained_pose(const char* root,const char* art){
                 row.received=true;
                 return true;
             }
+            bool area_landing_heights(const BattleMvpAreaLandingQuery& q,BattleMvpAreaLandingHeights* out)const override{
+                if(!trace.first_query)trace.first_query=q.world().tick();
+                ++trace.landing_queries;trace.attempted=q.attempted();
+                if(!view.package_area_landing_heights(q,out))return false;
+                ++trace.landing_samples;
+                BattleMvpAreaLandingHeights repeat;
+                std::string error;
+                check(q.seat()==0&&view.package_area_landing_heights(q,&repeat)&&
+                      repeat.bone_one_y==out->bone_one_y&&repeat.body_probe_y==out->body_probe_y&&repeat.feet_y==out->feet_y&&
+                      !view.update(q.world(),&error),"exact current landing heights cannot advance or republish the view");
+                return true;
+            }
         } origins(view,out);
         for(unsigned n=1;n<out.frames.size();++n){
             const std::array<BorgBattleInputs,2> input{{n==1?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:
@@ -852,11 +870,15 @@ void installed_retained_pose(const char* root,const char* art){
             row.position=actor.position;row.facing=actor.facing;row.grounded=actor.grounded;
             for(const auto& e:world.package_events()){
                 if(e.kind==Event::PlacementAreaReactionQueued&&e.recipient==0)out.hit=n;
-                if(e.kind==Event::PlacementAreaReactionHandoff&&e.recipient==0)out.handoff=n;
-            }
+                if(e.kind==Event::PlacementAreaReactionHandoff&&e.recipient==0){out.handoff=n;out.handoff_why=e.value;}
+             }
             check(bool(world.area_retained_pose(0))==(ticks&&out.hit&&!out.handoff&&n-out.hit<=ticks),
                   "logical-pose lease owns its own length and ends on flight handoff");
-            if(skip_capture&&n==out.hit)continue;
+             if(skip_capture&&n==out.hit)continue;
+            if(n==skip_view_at)continue;
+            if(out.handoff==n&&landing&&!skip_view_at)
+                check(actor.position==BattleMvpVec{out.attempted[0],0,out.attempted[2]}&&actor.action==BattleMvpAction::Land&&
+                      actor.landing_ticks==BattleMvpActor::landing_duration,"installed rig admits X/Z and snaps to native standing height");
             if(skip_capture&&out.hit&&n==out.hit+1){
                 check(!actor.grounded&&actor.position!=out.frames[out.hit].position&&
                       !row.received&&!view.update(world,&error)&&error.find("consecutive")!=std::string::npos&&
@@ -916,6 +938,19 @@ void installed_retained_pose(const char* root,const char* art){
     }
     (void)run(4,true);
     std::puts("Native retained local pose: moving root, receivers/render, clock, expiry, handoff, stale view and restart PASS");
+    const auto landed=run(0,false,true);
+    check(landed.handoff_why==u16(BattleAreaReactionHandoff::PoseFloor)&&
+          landed.landing_queries&&landed.landing_samples==landed.landing_queries,
+          "explicit landing uses exact current joints from the installed rig");
+    const auto held_landing=run(kBorgAreaRetainedPoseMax,false,true);
+    check(held_landing.handoff_why==u16(BattleAreaReactionHandoff::PoseFloor)&&held_landing.landing_samples&&
+          held_landing.landing_samples==held_landing.landing_queries,
+          "landing can sample the held local pose before handing ownership back");
+    const auto stale=run(0,false,true,landed.first_query-1);
+    check(stale.handoff_why==u16(BattleAreaReactionHandoff::Pose)&&stale.landing_queries==1&&!stale.landing_samples&&
+          stale.frames[stale.handoff].position!=stale.attempted,
+          "a stale installed view cannot supply speculative landing geometry");
+    std::puts("Native pose-floor landing: live/retained rig, stable sample, native snap and stale refusal PASS");
 }
 
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
