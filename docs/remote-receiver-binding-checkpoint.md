@@ -60,9 +60,9 @@ unmatched. Do not correct these two samples with a global yaw or
 offset and then claim the original area layout.
 
 No engine gameplay or extraction changes. Keys **19/20** stay
-unbound. Next, isolate release heading and pose timing at the
-authorized marker, then match receiver sampling and terminal overlap
-separately.
+unbound. The [launch basis follow-up](remote-launch-basis-checkpoint.md)
+isolates heading and sampling at the authorized markers; it does
+not bind receiver sampling or terminal overlap.
 
 The receipt reproduced across O0/O1/O2 original modules and an
 ASan/UBSan fixture using the installed native check. The earlier

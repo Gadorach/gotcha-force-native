@@ -342,9 +342,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   zero, and records relation refusal independently of publication.
   Installed Remote picks the right bones but has different live
   launch points and axes.
-- **Next:** isolate release heading and sampling phase on the actual
-  paid marker, then match current receiver poses and terminal overlap
-  separately. Leave keys 19/20 unbound while those differences remain.
+- **Landed:** the [Remote launch basis comparison](remote-launch-basis-checkpoint.md)
+  isolates the cardinal direction gap to sampled heading in the neutral
+  layout. The observed source cursors and an end-excluding diagnostic
+  leave under 0.014 units of point error, mostly in height; they do not
+  establish the original loop rule or change the runtime.
+- **Next:** verify the original idle period through the loop boundary
+  and isolate the remaining vertical translation. Keep heading, phase,
+  receiver poses and terminal overlap independent; do not bind keys
+  19/20 on the diagnostic alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include "engine/core/headless_backends.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
 
@@ -370,7 +371,85 @@ void installed_time_package(const char* root,const char* art){
     std::puts("Installed Time Bomber B: held and empty-stock controls, authored expiry without area, and no-shape return PASS");
 }
 
-void installed_area_receivers(const char* root,const char* art){
+// Re-evaluate only this qualified neutral/static-pose release. The
+// gameplay provider still uses the actual view query; these controls
+// cannot emit or modify an actor, its animation clock, or its heading.
+struct InstalledLaunchBasis {
+    CharacterModelScene scene;
+    HsdBoneMotionClip idle;
+    u16 translation_percent=100;
+    std::array<unsigned,2> source_cursors{};
+    void load(const pc::BorgBattlePackageFiles& files){
+        std::string error;
+        const auto art=files.visuals();
+        const auto& p=*files.definition;
+        const auto material=p.body_immutable_highlight?HsdStaticMaterialPolicy::ImmutableHighlight:
+                                                       HsdStaticMaterialPolicy::Legacy;
+        CharacterMotionBank bank;
+        CharacterMotionSelection selected;
+        const auto clip=p.locomotion[0];
+        if(!scene.load_record_zero(art.model,art.prefix,art.pose,&error,material)||
+           !character_motion_bank_load(art.motions,&bank,&error)||
+           !character_motion_select(bank,clip.group,clip.choice,&selected,&error)||selected.fallback||
+           !hsd_bone_motion_load(selected.archive,scene.rig().binding,&idle,&error,
+               p.idle_authored_loop?HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))
+            check(false,error.c_str());
+        translation_percent=p.animated_translation_percent;
+        unsigned first=0,second=0;
+        check(bool(std::cin>>first>>second)&&first<=599&&second<=599,
+              "two bounded observed source cursor samples");
+        std::cin>>std::ws;
+        check(std::cin.eof()&&!std::cin.bad(),"exact end of cursor input");
+        source_cursors={first,second};
+    }
+    unsigned sample_frame(unsigned clock)const{return clock%(u32(idle.end_frame)+1);}
+    BattleMvpPlacementLaunch sample(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
+                                    BattlePoint facing,unsigned sample)const{
+        HsdBoneMotionSample motion;
+        CharacterLocalPose local;
+        CharacterPoseFrame frame;
+        CharacterWorldPose world;
+        const auto& rig=scene.rig();
+        const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(facing.x,facing.z)));
+        std::string error;
+        if(!hsd_bone_motion_sample(idle,sample,&motion,&error)||
+           !character_pose_scale_translations(motion,translation_percent))check(false,error.c_str());
+        std::array<CharacterPoseLane,4> lanes;
+        for(auto& lane:lanes)lane.current=&motion;
+        if(!character_pose_sample(rig,lanes,&local,&error)||!character_pose_initial_frame(rig,root,&frame,&error)||
+           !character_pose_direct_world(rig,local,frame,&world,&error))check(false,error.c_str());
+        BattleMvpPlacementLaunch out;
+        check(native_borg_placement_launch_from_pose(rig,world,spec,&out),"evaluate the exact selected launch query operands");
+        return out;
+    }
+    void observe(const BattleMvpActor& actor,const BorgBattlePlacementLaunch& spec,
+                 unsigned tick,const BattleMvpPlacementLaunch& actual)const{
+        check(actor.grounded&&actor.facing==BattlePoint{-1,0}&&actor.aim_facing==actor.facing&&
+              actor.movement_speed==0&&!actor.reaction_yaw&&!actor.reaction_pitch,
+              "the fixed neutral probe must have no independent aim or movement/pose override");
+        std::printf("native-launch-owner: %u %u %08X %08X",tick,u32(idle.end_frame)+1,
+                    std::bit_cast<u32>(actor.facing.x),std::bit_cast<u32>(actor.facing.z));
+        for(f32 value:actor.position)std::printf(" %08X",std::bit_cast<u32>(value));
+        std::putchar('\n');
+        check(u32(idle.end_frame)>0,"end-excluding control needs a nontrivial clip");
+        for(unsigned arm=0;arm<8;++arm){
+            // These cursor substitutions do not change the installed clip.
+            // The last pair is a separate test of excluding the end sample.
+            const unsigned clock=arm<2?tick:arm<4?tick-1:source_cursors[tick==2?0:1];
+            const unsigned frame=arm<6?sample_frame(clock):clock%u32(idle.end_frame);
+            const auto facing=arm&1?BattlePoint{0,1}:actor.facing;
+            const auto value=sample(actor,spec,facing,frame);
+            if(!arm)check(value.point==actual.point&&value.direction==actual.direction,
+                          "shared idle sample at the marker reproduces the actual authorized point and direction");
+            std::printf("native-launch-sample: %u %u %u %u",tick,arm,clock,frame);
+            for(const auto& triple:{value.point,value.direction})
+                for(f32 f:triple)std::printf(" %08X",std::bit_cast<u32>(f));
+            std::putchar('\n');
+        }
+    }
+};
+
+void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
     constexpr std::array<unsigned,3> models{0x000A,0x0107,0x0807};
     const auto catalog=pc::scan_borg_packages(root);
@@ -413,6 +492,8 @@ void installed_area_receivers(const char* root,const char* art){
           remote.moves[0].id=="set-bomb"&&remote.moves[0].static_pose&&remote.projectiles.size()==1&&
           remote.projectiles[0].placement_launch&&remote.projectiles[0].placement_launch_even&&
           !remote.projectiles[0].placement_terminal_area,"ordinary installed B without any area binding");
+    std::optional<InstalledLaunchBasis> basis;
+    if(inspect_basis)basis.emplace().load(packages[1]);
     Files files;headless::Render back;RenderEngine render(back);
     NativeBattleMvpView view;NativeBattleMvp world;
     BattleMvpConfig c;
@@ -442,6 +523,9 @@ void installed_area_receivers(const char* root,const char* art){
             for(const auto& triple:{provider.sample.point,provider.sample.direction})
                 for(f32 value:triple)std::printf(" %08X",std::bit_cast<u32>(value));
             std::putchar('\n');
+            if(basis)
+                basis->observe(world.actors()[1],*(n==2?remote.projectiles[0].placement_launch:
+                                                       remote.projectiles[0].placement_launch_even),n,provider.sample);
         }else check(provider.accepted==old,"no off-marker B release");
     }
     render.shutdown();
@@ -454,5 +538,6 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-time-package"){installed_time_package(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-remote-package"){installed_remote_package(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-area-receivers"){installed_area_receivers(argv[2],argv[3]);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-launch-basis"){installed_area_receivers(argv[2],argv[3],true);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }
