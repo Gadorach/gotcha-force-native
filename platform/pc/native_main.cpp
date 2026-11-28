@@ -1921,12 +1921,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         source.reject();source2.reject();view.reset_control_test_pose();practice_input={};wait_for_jump_release=false;
         roster_ai.reset();
         movement_audio.reset();if(audible)context.audio().discard_queued();
-        if(!world.start(config,&view)){
+        if(hosted){
+            if(!hosted->start_world(world,&error))return false;
+        }else if(!world.start(config,&view)){
             error=stage||hosted?"pinned stage or Borg definitions refused":
                 "v1 source G-Red requires slot 1 against an explicit stationary package; check placement and definitions";
             return false;
         }
-        if(!view.update(world,&error))return false;
+        if(!hosted&&!view.update(world,&error))return false;
         if(series.enabled()&&!series.open_round(world)){
             error="series could not bind the new round";return false;
         }
@@ -2643,7 +2645,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                      unsigned(touchdown_attempt),unsigned(touchdown_entry),static_cast<unsigned long long>(source.landing_jumps()));
         if(!touchdown_attempt||!touchdown_entry||source.landing_jumps()!=1)return fail("touchdown smoke failed");
     }
-    if(report)*report={end==PortableDuelEnd::Fighting?PortableDuelEnd::Cancelled:end,world.tick()};
+    if(report){
+        const auto observed=hosted->observe_return(world,true);
+        if(!observed)return fail("campaign result observation refused");
+        *report=*observed;
+    }
     render.shutdown();return smoke&&(!moved||!airborne||restarts!=1||!first_hit||!after_restart_hit)?2:0;
 }
 
@@ -2912,6 +2918,7 @@ int run_portable_challenge(gf::Context& context,gf::RenderEngine& render,const O
     gf::pc::PortableBattleHostReport report;
     const auto code=run_package_battle(context,render,options,host.packages(),nullptr,&host,&report);
     if(!host.finish(*launch.run,code?gf::pc::PortableBattleHostReport{}:report)){
+        host.finish(*launch.run,{});
         gf::log_error(context,"portable-challenge","battle report did not match the accepted request");
         return 2;
     }

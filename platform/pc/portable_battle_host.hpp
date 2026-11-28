@@ -16,6 +16,12 @@ struct PortableForcePolicy {
 struct PortableBattleHostReport {
     PortableDuelEnd end=PortableDuelEnd::Cancelled;
     u32 ticks=0;
+    PortableBattleHostReport()=default;
+    PortableBattleHostReport(PortableDuelEnd end,u32 ticks):end(end),ticks(ticks){}
+private:
+    friend class PortableBattleHost;
+    struct Observation {PortableDuelEnd end;u32 ticks;};
+    std::shared_ptr<const Observation> observation_;
 };
 
 inline PortableBattleCheck portable_single_saved_force(const MixedBorgForceView& force,u64 revision,
@@ -42,9 +48,9 @@ inline PortableBattleCheck portable_single_saved_force(const MixedBorgForceView&
 }
 
 // Shared host handoff for one accepted request. It binds content using the
-// existing view and loaders, but never starts a world or produces a result.
-// Callers must use the same view in the actual world and keep this object
-// alive through the run. Its cached bytes are never reread on acceptance.
+// existing view and loaders, and pins the exact world it starts. The shared
+// battle loop still owns simulation; only its observed return can advance a
+// campaign. Cached bytes are never reread on acceptance.
 class PortableBattleHost {
 public:
     PortableBattleHost(const BorgPackageCatalog& borgs,BorgForceBrowseSnapshot& selection,
@@ -78,16 +84,49 @@ public:
     NativeBattleMvpView& view(){return view_;}
     const PortableBattlePrepared* accepted()const{return active_?receipt_.accepted():nullptr;}
 
-    // Only called by the host after execution (or to cancel a failed start).
+    bool start_world(NativeBattleMvp& world,std::string* error=nullptr){
+        if(!active_||started_||world.ready()||!selection_.current()){
+            if(error)*error="an unopened world and the current accepted battle are required";
+            return false;
+        }
+        started_=true;
+        if(!world.start(config_,&view_)){
+            if(error)*error="pinned stage or Borg definitions refused";
+            return false;
+        }
+        if(!view_.update(world,error))return false;
+        round_=world.presentation_scope();
+        return world.owns_motion_scope(round_);
+    }
+
+    // Seal an observation while its actual world is alive. Closing a host
+    // can cancel a still-fighting round, never turn it into a win or loss.
+    std::optional<PortableBattleHostReport> observe_return(const NativeBattleMvp& world,bool host_closed=false){
+        if(!active_||!started_||observation_||!world.owns_motion_scope(round_)||!view_.pose_current(world)||
+           render_.frame_in_progress()||render_.model_pass_active())return {};
+        const auto limit=receipt_.accepted()->request.tick_limit;
+        if(limit&&world.tick()>limit)return {};
+        auto end=portable_duel_end(world,limit);
+        if(end==PortableDuelEnd::Fighting){
+            if(!host_closed)return {};
+            end=PortableDuelEnd::Cancelled;
+        }
+        PortableBattleHostReport report{end,world.tick()};
+        observation_=std::make_shared<const PortableBattleHostReport::Observation>(
+            PortableBattleHostReport::Observation{end,world.tick()});
+        report.observation_=observation_;
+        return report;
+    }
+
+    // Only the empty cancellation is accepted without a live observation.
+    // A malformed, altered or foreign report cannot spend the receipt.
     template<class Run> bool finish(Run& run,const PortableBattleHostReport& report){
         if(!active_)return false;
-        const auto end=report.end;
-        const auto outcome=portable_duel_campaign_outcome(end);
-        if(!outcome&&end!=PortableDuelEnd::Draw&&end!=PortableDuelEnd::Timeout&&end!=PortableDuelEnd::Cancelled)
-            return false;
-        if(end!=PortableDuelEnd::Cancelled&&!report.ticks)return false;
-        const auto limit=receipt_.accepted()->request.tick_limit;
-        if((limit&&report.ticks>limit)||(end==PortableDuelEnd::Timeout&&(!limit||report.ticks!=limit)))return false;
+        const bool empty_cancel=!report.observation_&&report.end==PortableDuelEnd::Cancelled&&!report.ticks;
+        if(!empty_cancel&&(!report.observation_||report.observation_!=observation_||
+           report.end!=observation_->end||report.ticks!=observation_->ticks))return false;
+        const auto outcome=portable_duel_campaign_outcome(report.end);
+        if(outcome&&!selection_.current())return false;
         const bool accepted=outcome?run.complete(receipt_,*outcome):run.cancel(receipt_);
         if(accepted)active_=false;
         return accepted;
@@ -203,7 +242,9 @@ private:
     std::array<BorgBattlePackageFiles,2> packages_;
     std::optional<PortableBattleRequest> request_;
     PortableBattleReceipt receipt_;
-    bool attempted_=false,active_=false;
+    std::weak_ptr<const NativeBorgMotionScope> round_;
+    std::shared_ptr<const PortableBattleHostReport::Observation> observation_;
+    bool attempted_=false,active_=false,started_=false;
 };
 
 } // namespace gf::pc

@@ -63,3 +63,7 @@ This is an authored FIFO, not a recovered original multi-entry
 scheduler. It does not establish cross-seat replacement, arbitrary
 rig teardown, physical hardware equivalence, or any Story, Challenge
 or save behavior.
+
+The [result-consumer checkpoint](battle-result-consumer-checkpoint.md)
+separately checks that these standalone results cannot spend a campaign
+attempt.

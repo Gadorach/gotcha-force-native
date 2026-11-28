@@ -58,7 +58,12 @@ def smoke(binary, fixture, opengl=False):
         challenge("self-blast", "example:win", 1000, enemy_package="example:fragile-stick")
 
         def snapshot():
-            return {p.relative_to(root): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+            result = {}
+            for p in root.rglob("*"):
+                info = p.lstat()
+                result[p.relative_to(root)] = (info.st_ino, info.st_mode, info.st_mtime_ns,
+                                              p.read_bytes() if p.is_file() else None)
+            return result
 
         before = snapshot()
         run([fixture, "--run-adapter", saves], cwd=root, check=True, timeout=35)
@@ -108,6 +113,8 @@ def smoke(binary, fixture, opengl=False):
         assert code == 2 and "actors=2" not in log, log
         code, log = launch("example:trials", extra=("--demo-package-battle",))
         assert code == 2 and "actors=2" not in log, log
+        code, log = launch("example:trials", extra=("--package-ko-force", "90,90", "--package-force-result"))
+        assert code == 2 and "actors=2" not in log and "completed=" not in log, log
         code, log = launch("example:trials", encounter="not-the-one")
         assert code == 2 and "encounter ID is missing" in log and "actors=2" not in log, log
         code, log = launch("example:trials", force="2")

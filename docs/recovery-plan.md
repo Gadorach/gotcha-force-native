@@ -233,10 +233,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   Both retirements keep their own history; each new generation needs fresh
   readiness. Missing entries, a partial second return, and an empty queue
   stop without fallback. The intermediate incumbent must be body-only.
-- **Next:** qualify the consumer of an authored battle result across the
-  continuation boundary. Distinguish a stopped round from an actual win
-  or loss, with no save writes on refusal. Keep arbitrary rig teardown,
-  cross-seat queues and original match-end return unqualified.
+- **Landed:** the [portable result consumer](battle-result-consumer-checkpoint.md)
+  preserves continuation and tied-Force refusals without mapping either
+  to a campaign result. Story and Challenge accept only a return observed
+  on the exact admitted duel, and the refused-return smokes leave the
+  selected saves unchanged. This does not enable campaign Force queues.
+- **Next:** qualify the next shared normal-form move release where evidence
+  can join the input gate, stock debit, and actual carrier admission.
+  Keep arbitrary rig teardown, cross-seat queues, and original match-end
+  return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
   absent-support terrain fallback past the unresolved external read;
   live group 26 (direct bind is verified, no proved trigger);

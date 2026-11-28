@@ -5,6 +5,7 @@
 #include "platform/pc/account_save_storage.hpp"
 #include "platform/pc/portable_battle_host.hpp"
 #include "platform/pc/portable_challenge_launch.hpp"
+#include "tests/unit/portable_result_controls.hpp"
 
 namespace {
 using namespace gf;
@@ -1653,10 +1654,19 @@ int run_adapter(const std::string& save_root){
     check(adapter.accepted()&&adapter.accepted()->players().size()==1&&adapter.accepted()->players()[0]==expected_player&&
         adapter.accepted()->request.enemies.size()==1&&adapter.accepted()->request.enemies[0]==expected_enemy&&
         view.stage_id()=="example:workshop","accepted exact stage and ordered participants");
-    check(!adapter.finish(*launch.run,{PortableDuelEnd::Win,0}),"adapter cannot advance at tick zero");
+    check(!adapter.finish(*launch.run,{PortableDuelEnd::Win,0})&&
+          !adapter.finish(*launch.run,{PortableDuelEnd::Win,17}),"a caller-supplied win is not an observed result");
     NativeBattleMvp world;
-    check(world.start(adapter.config(),&view),"admit two real actors to the exact stage");
-    check(view.update(world,&error),error.c_str());
+    check(adapter.start_world(world,&error)&&!adapter.start_world(world)&&!adapter.observe_return(world),
+          "start only the exact admitted world, with no result at tick zero");
+    for(const auto result:{BattleMvpResult::ContinuationRequired,BattleMvpResult::ForceTieUnsupported,BattleMvpResult::GRedWins}){
+        NativeBattleMvp foreign;
+        check(test::run_force_result_control(foreign,result)&&
+              !adapter.observe_return(foreign,true)&&
+              !adapter.finish(*launch.run,{portable_duel_end(foreign,foreign.tick()),foreign.tick()})&&
+              !launch.run->completed_count()&&adapter.accepted(),
+              "a real standalone Force result or refusal cannot alter Challenge progress");
+    }
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& v):view(v){}
         const NativeBattleMvpView& view;
@@ -1670,7 +1680,9 @@ int run_adapter(const std::string& save_root){
     for(unsigned frame=0;frame<300&&end==PortableDuelEnd::Fighting;++frame){
         const auto ai=portable_duel_enemy_input(world);
         check(world.step({GamePadState{},ai.movement},false,&view,nullptr,nullptr,nullptr,{{{},ai.attack}},&origins),
-            "advance authored world with the shared socket sampler");
+             "advance authored world with the shared socket sampler");
+        if(world.result()!=BattleMvpResult::Fighting)
+            check(!adapter.observe_return(world),"the final tick needs a current pose before observing its result");
         check(view.update(world,&error),error.c_str());
         render.begin_frame({frame,.15f,.21f,.3f});
         render.reset_arena();
@@ -1678,9 +1690,19 @@ int run_adapter(const std::string& save_root){
         check(render.end_frame()&&draws,error.c_str());
         end=portable_duel_end(world,limit);
     }
-    const auto reported=adapter.finish(*launch.run,{end,world.tick()});
+    render.begin_frame({});
+    check(!adapter.observe_return(world)&&render.end_frame(),"an open frame cannot seal a return");
+    const auto report=adapter.observe_return(world);
+    check(report&&report->end==end&&!adapter.observe_return(world),"seal only one exact return");
+    auto altered=*report;
+    altered.end=PortableDuelEnd::Win;
+    check(!adapter.finish(*launch.run,altered)&&!launch.run->completed_count(),"editing a sealed loss cannot award a win");
+    altered=*report;
+    --altered.ticks;
+    check(!adapter.finish(*launch.run,altered),"editing the elapsed tick invalidates the observation");
+    const auto reported=adapter.finish(*launch.run,*report);
     check(end==PortableDuelEnd::Loss&&reported&&world.hits()>0&&!launch.run->completed_count(),"report correlated real AI defeat");
-    check(!adapter.finish(*launch.run,{end,world.tick()}),"result cannot replay");
+    check(!adapter.finish(*launch.run,*report),"result cannot replay");
     render.shutdown();
     return 0;
 }

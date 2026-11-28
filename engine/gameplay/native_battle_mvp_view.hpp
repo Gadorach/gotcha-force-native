@@ -566,6 +566,9 @@ public:
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         return true;
     }
+    bool pose_current(const NativeBattleMvp& world)const{
+        return ready_&&rendered_tick_==world.tick()&&world.owns_motion_scope(rendered_scope_);
+    }
     void reset_control_test_pose(){
         for(auto& borg:borgs_)borg.reset_control_test_pose();
         source_practice_frame_.reset();rendered_scope_.reset();

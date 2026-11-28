@@ -30,7 +30,7 @@ inline PortableBattleInput portable_duel_enemy_input(const NativeBattleMvp& worl
     return portable_battle_ai_input(world.duel_ai_pad(),world.tick());
 }
 
-enum class PortableDuelEnd {Fighting,Win,Loss,Draw,Timeout,Cancelled};
+enum class PortableDuelEnd {Fighting,Win,Loss,Draw,Timeout,Cancelled,ContinuationRequired,ForceTieUnsupported,UnsupportedBattle};
 
 inline const char* portable_duel_end_name(PortableDuelEnd end){
     switch(end){
@@ -40,25 +40,34 @@ inline const char* portable_duel_end_name(PortableDuelEnd end){
     case PortableDuelEnd::Draw:return "draw";
     case PortableDuelEnd::Timeout:return "timeout";
     case PortableDuelEnd::Cancelled:return "cancelled";
+    case PortableDuelEnd::ContinuationRequired:return "continuation-required";
+    case PortableDuelEnd::ForceTieUnsupported:return "force-tie-unsupported";
+    case PortableDuelEnd::UnsupportedBattle:return "unsupported-battle";
     }
     return "invalid";
 }
 
 // Read only after a simulated tick. KO on the last permitted tick takes
-// precedence over expiry; draw/timeout/end-of-host never fabricate a win.
+// precedence over expiry. Preserve native refusal reasons before checking
+// campaign capabilities; neither a refusal nor a standalone Force win is
+// a decision for the portable campaign duel.
 inline PortableDuelEnd portable_duel_end(const NativeBattleMvp& world,u32 tick_limit){
-    if(world.config().round_rule!=BattleMvpRoundRule::Elimination)return PortableDuelEnd::Cancelled;
     if(!world.ready()||!world.tick())return PortableDuelEnd::Fighting;
+    if(world.result()==BattleMvpResult::ContinuationRequired)return PortableDuelEnd::ContinuationRequired;
+    if(world.result()==BattleMvpResult::ForceTieUnsupported)return PortableDuelEnd::ForceTieUnsupported;
+    if(world.config().round_rule!=BattleMvpRoundRule::Elimination||world.ko_force_remaining()||
+       world.actor_count()!=2||world.actors()[0].team!=0||world.actors()[1].team!=1)
+        return PortableDuelEnd::UnsupportedBattle;
     switch(world.result()){
     case BattleMvpResult::GRedWins:return PortableDuelEnd::Win; // native slot 0
     case BattleMvpResult::SasukeWins:return PortableDuelEnd::Loss; // native slot 1
     case BattleMvpResult::Draw:return PortableDuelEnd::Draw;
     case BattleMvpResult::ContinuationRequired:
-    case BattleMvpResult::ForceTieUnsupported:return PortableDuelEnd::Cancelled;
+    case BattleMvpResult::ForceTieUnsupported:break;
     case BattleMvpResult::Fighting:
         return tick_limit&&world.tick()>=tick_limit?PortableDuelEnd::Timeout:PortableDuelEnd::Fighting;
     }
-    return PortableDuelEnd::Cancelled;
+    return PortableDuelEnd::UnsupportedBattle;
 }
 
 inline std::optional<PortableBattleOutcome> portable_duel_campaign_outcome(PortableDuelEnd end){

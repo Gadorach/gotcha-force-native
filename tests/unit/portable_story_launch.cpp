@@ -3,6 +3,7 @@
 #include "engine/core/headless_backends.hpp"
 #include "platform/pc/account_save_storage.hpp"
 #include "platform/pc/portable_story_campaign.hpp"
+#include "tests/unit/portable_result_controls.hpp"
 
 namespace {
 using namespace gf;
@@ -42,7 +43,7 @@ PortableBattleHostReport run_duel(PortableBattleHost& host, RenderEngine& render
     NativeBattleMvp world;
     auto& view = host.view();
     std::string error;
-    check(world.start(host.config(), &view) && view.update(world, &error), "start exact admitted duel");
+    check(host.start_world(world,&error), "start exact admitted duel");
     Origins origins(view);
     const auto limit = host.accepted()->request.tick_limit;
     auto end = End::Fighting;
@@ -56,7 +57,9 @@ PortableBattleHostReport run_duel(PortableBattleHost& host, RenderEngine& render
         check(render.end_frame() && draws, "render through the admitted shared view");
         end = portable_duel_end(world, limit);
     }
-    return {end, world.tick()};
+    const auto report=host.observe_return(world);
+    check(report&&report->end==end,"observe the result while its world is alive");
+    return *report;
 }
 
 struct CampaignRender final : IRenderBackend {
@@ -195,7 +198,14 @@ int run_fixture(const std::string& save_root) {
     check(story->prepare(renderer.render, &concurrent).status == Status::Busy &&
           !concurrent && !story->map_projection().nodes[0].available, "one active receipt and no reopening the map node");
     check(attempt->finish({End::Win, 0}).status == Status::Malformed && story->current().id == "arrival" &&
-          attempt->admitted_host() == host, "invalid report neither advances nor consumes the correct attempt");
+           attempt->admitted_host() == host, "invalid report neither advances nor consumes the correct attempt");
+    for(const auto result:{BattleMvpResult::ContinuationRequired,BattleMvpResult::ForceTieUnsupported}){
+        NativeBattleMvp foreign;
+        check(test::run_force_result_control(foreign,result)&&!host->observe_return(foreign,true)&&
+              attempt->finish({portable_duel_end(foreign,foreign.tick()),foreign.tick()}).status==Status::Malformed&&
+              story->current().id=="arrival"&&!story->map_projection().nodes[0].available,
+              "standalone stops cannot choose a Story edge or spend the active attempt");
+    }
     const auto loss = run_duel(*host, renderer.render);
     const auto returned = attempt->finish(loss);
     check(loss.end == End::Loss && bool(returned) && story->current().id == "retry" &&
@@ -208,12 +218,19 @@ int run_fixture(const std::string& save_root) {
           concurrent->admitted_host()->accepted()->request.encounter_id == "one-tick",
           "next transition uses its own freshly admitted request");
     check(concurrent->finish({End::Timeout, 2}).status == Status::Malformed, "wrong timeout tick refuses");
+    check(concurrent->finish(loss).status==Status::Malformed&&story->current().id=="retry"&&concurrent->admitted_host(),
+          "the observed loss of another attempt cannot take this node's loss edge");
     const auto timeout = run_duel(*concurrent->admitted_host(), next_renderer.render);
     check(timeout.end == End::Timeout && timeout.ticks == 1 && bool(concurrent->finish(timeout)) &&
           story->current().id == "retry", "timeout returns without taking the loss edge");
 
     TestRenderer cancelled_renderer;
     check(bool(story->prepare(cancelled_renderer.render, &concurrent)), "prepare another accepted attempt");
+    auto* open=concurrent->admitted_host();
+    NativeBattleMvp replaced;
+    check(open->start_world(replaced)&&replaced.start(open->config(),&open->view())&&
+          open->view().update(replaced,nullptr)&&!open->observe_return(replaced,true)&&
+          concurrent->cancel(),"a new generation of the same world cannot produce this attempt's observation");
     concurrent.reset();
     check(story->current().id == "retry" && story->map_projection().nodes[1].available,
           "dropping an unexecuted attempt cancels its receipt without moving progress");

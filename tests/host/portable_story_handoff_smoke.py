@@ -62,7 +62,12 @@ def smoke(adapter, seed, binary=None):
                            .replace("|one-tick", "|missing"), encoding="utf-8")
 
         def snapshot():
-            return {p.relative_to(root): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+            result = {}
+            for p in root.rglob("*"):
+                info = p.lstat()
+                result[p.relative_to(root)] = (info.st_ino, info.st_mode, info.st_mtime_ns,
+                                              p.read_bytes() if p.is_file() else None)
+            return result
 
         before = snapshot()
         run([adapter, save], cwd=root, check=True, timeout=35)
@@ -80,6 +85,8 @@ def smoke(adapter, seed, binary=None):
             assert code == 2 and "requested save unavailable" in log, log
             code, log = launch(*command[:-1], "0")
             assert code == 2 and "map-drawn-frames" not in log, log
+            code, log = launch(*command, "--package-ko-force", "90,90", "--package-force-result")
+            assert code == 2 and "map-drawn-frames" not in log and "return node=" not in log, log
         assert snapshot() == before, "Story handoff altered content, save files, or save directory contents"
 
 

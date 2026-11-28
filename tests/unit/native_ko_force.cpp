@@ -4,6 +4,7 @@
 #include "engine/gameplay/battle_roster_series.hpp"
 #include "engine/gameplay/portable_battle_duel.hpp"
 #include "engine/gameplay/native_battle_mvp.hpp"
+#include "tests/unit/portable_result_controls.hpp"
 
 namespace {
 using namespace gf;
@@ -170,7 +171,9 @@ void force_result(unsigned arm,bool report){
           world.actors()[1].health==0&&world.actors()[1].action==BattleMvpAction::Defeated&&world.actors()[2].health==60&&
           cost&&cost->tick==17&&cost->cost==90&&force==BattleKoForcePools{200,u16(arm==0?0:90)},
           "Force result, unfunded continuation and living reserve alternative disagree");
-    check(portable_duel_end(world,1)==PortableDuelEnd::Cancelled,"standalone result cannot become a campaign result");
+    const auto end=portable_duel_end(world,1);
+    check(end==(arm==1?PortableDuelEnd::ContinuationRequired:PortableDuelEnd::UnsupportedBattle)&&
+          !portable_duel_campaign_outcome(end),"standalone Force closure cannot become a campaign result or timeout");
     if(report)std::printf("native-force-result: %u %u %s %u %u %u %u\n",arm,world.tick(),battle_mvp_result_name(expected),
                           unsigned(force[0]),unsigned(force[1]),world.actors()[2].health,unsigned(series.wins()[0]));
     if(arm!=2){
@@ -198,6 +201,11 @@ void force_result_guards(){
     NativeBattleMvp world;
     missing.round_rule=P::ForceExhaustion;
     check(!world.start(missing)&&!world.ready(),"Force result without accounting refused");
+    check(test::run_force_result_control(world,R::ForceTieUnsupported)&&world.ko_force_debits()[0]&&world.ko_force_debits()[1]&&
+          world.ko_force_debits()[0]->tick==world.ko_force_debits()[1]->tick&&
+          portable_duel_end(world,world.tick())==PortableDuelEnd::ForceTieUnsupported&&
+          !portable_duel_campaign_outcome(portable_duel_end(world,world.tick())),
+          "a same-tick tied debit is a refused result, not a draw, timeout or loss");
 }
 
 void refuse(){

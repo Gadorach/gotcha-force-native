@@ -4,6 +4,7 @@
 #include <tuple>
 #include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/battle_reserve_round.hpp"
+#include "engine/gameplay/portable_battle_duel.hpp"
 #include "platform/pc/borg_gameplay_load.hpp"
 
 namespace {
@@ -489,6 +490,7 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
                           "publish only the exact owned generation at a closed frame");
                     check(!prep.publish_reserve_receiver(world,view,render)&&world.tick()==145&&
                           world.result()==BattleMvpResult::ContinuationRequired&&world.actor_participating(retired)&&
+                          portable_duel_end(world,world.tick())==PortableDuelEnd::ContinuationRequired&&
                           world.target_of(other)==retired&&world.aim_target_of(retired)==other&&
                           view.actor_bounds(retired,&low,&high)&&survivor_snapshot()==owner&&
                           world.actors()[other].hit_history==history&&*world.ko_force_remaining()==before,
@@ -542,6 +544,7 @@ void owned_release(const pc::BorgBattlePackageFiles& tau,const pc::BorgBattlePac
                           archived->ko_debit.cost==90&&archived->ko_debit.before==180&&archived->ko_debit.after==90&&
                           archived->ko_debit.tick==145&&world.actors()[other].health==48&&
                           world.result()==(retired==0?BattleMvpResult::SasukeWins:BattleMvpResult::GRedWins)&&
+                          portable_duel_end(world,world.tick())==PortableDuelEnd::UnsupportedBattle&&
                           view.update(world,&error)&&!prep.step_resumed_reserve(world,view,render,pads,inputs),
                           "generation two can deal and receive damage; its own KO debit cannot erase the retired debit");
                     std::printf("reserve-readiness: %u 2 145 145 146 %u %u 90 220 %s\n",
