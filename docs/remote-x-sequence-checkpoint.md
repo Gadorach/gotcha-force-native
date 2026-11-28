@@ -51,7 +51,9 @@ The initialized empty stage, muted audio, and offered resources are
 fixture controls. No physical pad reads, real arena, simultaneous B+X,
 other owners or forms, full child lifetime, or original hardware are
 qualified. The [extracted Remote B](remote-bomber-placement-package-checkpoint.md)
-still has no X command or terminal area.
+still has no X command or terminal area. The
+[authored native command](native-placement-command-checkpoint.md)
+checks parent closure and return without attempting any child.
 
 All **6 cases / 51 coordinator visits**, including **21 X-window
 visits**, matched across O0/O1/O2 and the ASan/UBSan fixture. The

@@ -1825,6 +1825,23 @@ not change the release marker, and stock or carrier returns do not
 rewind it. It is independent of the release-pose choice and defaults
 to absent. See the [native schedule checkpoint](native-placement-schedule-checkpoint.md).
 
+`placement-command=x|stock|projectile|first-placed-v1` exclusively
+binds fresh X to a single paid B placement in a normal grounded
+profile. The names must match the exact one-unit release and
+return-only pool. No X move may share this capability. It is an
+input command, not an action marker: it does not lock or replace B.
+After the actor pass, it checks stock below capacity, chooses the
+oldest eligible already-published parent of that owner, and closes
+both shape roles. A newer carrier in a recycled cell does not jump
+the order. Stock and cell return on their usual separate visits.
+There is no debit, queued retry, or child request.
+
+`placement-command` trace events name the selected object and its
+paying pool's current count. `placement-command-refused` names no
+object and reports unavailable owner **1**, simultaneous fresh B
+and X **2**, full stock **3**, or no published parent **4**. Held X
+emits neither event. See the [native command checkpoint](native-placement-command-checkpoint.md).
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

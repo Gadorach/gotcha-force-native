@@ -2028,7 +2028,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "field-actor-pulled","field-actor-pull-refused","fence-recoil","fence-recoil-refused","entry-stock-refused","field-replaced",
         "launch-sound","release-sound","impact-sound","action-sound","contact-sound","projectile-shape-refused","projectile-contact-closed",
         "placement-published","placement-hit","placement-closed","placement-pose-launch","placement-pose-refused",
-        "placement-cooldown-armed","placement-cooldown-refused"};
+        "placement-cooldown-armed","placement-cooldown-refused","placement-command","placement-command-refused"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2202,6 +2202,12 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             if(demo_anchor_double_tap)
                 pads[0].x=frame==18||frame==29||frame==44||frame==47||frame==127||frame==130;
             if(demo_fence)pads[0].x=frame==2;
+            if(config.packages[0]->placement_command){
+                // Generic command exercise: X at cap, two placements,
+                // then hold the first command through its separate returns.
+                pads[0].a=frame==7||frame==13;
+                pads[0].x=frame==1||(frame>=16&&frame<=19)||frame==22;
+            }
             if(explicit_roster){
                 // A hold is one cycle; a second press advances again.
                 pads[0].z=pads[1].z=(frame>=2&&frame<=4)||frame==6;

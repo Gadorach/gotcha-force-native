@@ -38,6 +38,7 @@ struct BorgBattlePlacementLaunch {
     std::array<f32,3> local_point{};
     s16 yaw=0; // local Y, binary angle (16384 is a positive quarter turn)
 };
+struct BorgBattlePlacementCommand {u8 stock=255,projectile=255;}; // X, first placed; no independent carrier
 inline bool borg_placement_launch_valid(const BorgBattlePlacementLaunch& launch){
     return launch.point_bone<32&&launch.direction_bone<32&&
         std::all_of(launch.local_point.begin(),launch.local_point.end(),
@@ -465,6 +466,7 @@ struct BorgGameplayProfile {
     std::vector<BorgBattleStockDefinition> stocks;
     std::vector<BorgBattleProjectileDefinition> projectiles;
     std::vector<BorgBattleMove> moves;
+    std::optional<BorgBattlePlacementCommand> placement_command;
     std::vector<BorgBattlePartSlot> part_slots;
     std::vector<u16> static_part_hierarchies;
     std::vector<BorgBattlePartMaterial> part_materials;
@@ -694,6 +696,23 @@ inline bool borg_battle_release_valid(const BorgGameplayProfile& p,const BorgBat
     return r.count==1&&r.cost==1&&r.stock<p.stocks.size()&&p.stocks[r.stock].capacity==1&&!p.stocks[r.stock].refill_ticks&&
            borg_battle_emission_valid(p,255,0,r.projectile)&&borg_battle_emission_valid(p,255,0,r.followups[0])&&
            p.projectiles[r.projectile].count==1&&p.projectiles[r.followups[0]].count==1;
+}
+inline bool borg_placement_command_valid(const BorgGameplayProfile& p){
+    if(!p.placement_command)return true;
+    const auto [stock,projectile]=*p.placement_command;
+    if(p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||p.cruise||
+       stock>=p.stocks.size()||p.stocks[stock].refill_ticks||
+       projectile>=p.projectiles.size()||!p.projectiles[projectile].placement_hp)return false;
+    unsigned matched=0;
+    for(const auto& m:p.moves){
+        if(m.button==BorgBattleButton::X)return false; // no implicit fallback or mixed command/marker
+        for(const auto& r:m.releases)if(r.projectile==projectile){
+            if(m.button!=BorgBattleButton::B||m.activation!=BorgBattleActivation::Press||
+               m.context!=BorgBattleContext::Grounded||m.releases.size()!=1||r.cost!=1||r.stock!=stock||++matched!=1)
+                return false;
+        }
+    }
+    return matched==1;
 }
 namespace borg_gameplay_detail {
 inline bool id(std::string_view text){
@@ -1195,7 +1214,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(const auto& m:p.moves)
         if(gestures[unsigned(m.button)]&&m.activation!=BorgBattleActivation::Tap&&m.activation!=BorgBattleActivation::DoubleTap)
             return false;
-    return true;
+    return borg_placement_command_valid(p);
 }
 // A small executable subset, not the audit sidecars. Releases are ordered
 // animation-frame events, each optionally spending before requesting a volley.
@@ -1319,6 +1338,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PlacementRef> placements;
     struct PlacementLaunchRef {unsigned line;std::string projectile;BorgBattlePlacementLaunch spec;bool even;};
     std::vector<PlacementLaunchRef> placement_launches;
+    struct PlacementCommandRef {unsigned line;std::string stock,projectile;};
+    std::optional<PlacementCommandRef> placement_command;
     std::vector<GuardRef> guards;
     std::vector<EmitterRef> emitters;
     std::vector<DeployRef> deployments;
@@ -1984,6 +2005,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="placement-hit"){
             if(placements.size()>=kBorgBattleAttacks||!id(value))return fail("invalid placement-hit binding");
             placements.push_back({line,std::string(value),0});
+        }else if(key=="placement-command"){
+            std::array<std::string_view,4> a;
+            if(placement_command||!split_fields(value,&a)||a[0]!="x"||!id(a[1])||!id(a[2])||a[3]!="first-placed-v1")
+                return fail("invalid placement-command binding");
+            placement_command=PlacementCommandRef{line,std::string(a[1]),std::string(a[2])};
         }else if(key=="placement-launch"||key=="placement-launch-even"){
             std::array<std::string_view,7> a;BorgBattlePlacementLaunch spec;
             u16 point=0,direction=0;
@@ -3054,6 +3080,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||!next.moves[mi].detonation||next.moves[mi].detonation->first_eligible)
             return fail("detonation-policy needs one declared detonation");
         next.moves[mi].detonation->first_eligible=true;
+    }
+    if(placement_command){
+        const auto& ref=*placement_command;
+        line=ref.line;
+        const auto si=index(next.stocks,ref.stock),pi=index(next.projectiles,ref.projectile);
+        if(si==next.stocks.size()||pi==next.projectiles.size())
+            return fail("placement-command needs a local paid stock and placement projectile");
+        next.placement_command=BorgBattlePlacementCommand{u8(si),u8(pi)};
+        if(!borg_placement_command_valid(next))
+            return fail("placement-command requires exclusive X and an exact one-unit B placement route");
     }
     for(const auto& g:guards){
         line=g.line;const auto mi=index(next.moves,g.move);

@@ -21,7 +21,8 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     FenceRecoilApplied,FenceRecoilRefused,EntryStockRefused,FieldReplaced,LaunchSound,ReleaseSound,ImpactSound,
     ActionSound,ContactSound,ProjectileShapeRefused,ProjectileContactClosed,
     PlacementPublished,PlacementHit,PlacementClosed,PlacementPoseLaunch,PlacementPoseRefused,
-    PlacementCooldownArmed,PlacementCooldownRefused};
+    PlacementCooldownArmed,PlacementCooldownRefused,PlacementCommand,PlacementCommandRefused};
+enum class BorgPlacementCommandRefusal:u16 {OwnerUnavailable=1,SimultaneousPress,StockFull,NoPublishedParent};
 enum class BorgBattlePullRefusal:u16 {AlreadyQueued=1,OwnerBusy,NoTravel,SupportUnavailable,TerrainOrBody,RoundEnded};
 inline const char* borg_battle_pull_reason(u16 value){
     switch(BorgBattlePullRefusal(value)){

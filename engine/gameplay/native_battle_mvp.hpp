@@ -2219,6 +2219,7 @@ private:
         if(package)step_package_fences(before);
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_detonation(i,terrain);
+        if(package)for(unsigned i=0;i<actor_count();++i)step_package_placement_command(i,package_input[i],package_interrupted[i]);
         // Admit a complete set of placement shapes before either contact role
         // can query them. A failed Opening is still carrier custody only.
         if(package)for(auto& shot:projectiles_){
@@ -4011,6 +4012,33 @@ private:
         // Accepted set belongs to this marker; a blast may defeat its owner
         // without cancelling the other charges already selected by the same marker.
         for(auto& shot:projectiles_)if(matches(shot))retire_package_shot(shot,PackageRetirement::Remote);
+    }
+    void step_package_placement_command(unsigned owner,const BorgBattleInputs& input,bool interrupted){
+        const auto& profile=*config_.packages[owner];
+        if(!profile.placement_command||!(input.pressed&BorgBattleInputs::x))return;
+        constexpr auto no_move=BorgBattleActionState::none;
+        const auto refuse=[&](BorgPlacementCommandRefusal reason){
+            record_package(BorgBattleEventKind::PlacementCommandRefused,owner,no_move,0,0,u16(reason));
+        };
+        const auto& actor=actors_[owner];
+        if(!actor_participating(owner)||!actor.grounded||interrupted||actor.hit_flash)
+            return refuse(BorgPlacementCommandRefusal::OwnerUnavailable);
+        // The source join did not qualify simultaneous edges. A B press
+        // keeps its ordinary action rules; there is no queued X fallback.
+        if(input.pressed&BorgBattleInputs::b)return refuse(BorgPlacementCommandRefusal::SimultaneousPress);
+        const auto [stock,projectile]=*profile.placement_command;
+        const auto remaining=package_actions_[owner].stocks[stock].current;
+        if(remaining>=profile.stocks[stock].capacity)return refuse(BorgPlacementCommandRefusal::StockFull);
+        BattleMvpProjectile* parent=nullptr;
+        for(auto& shot:projectiles_){
+            if(shot.placement_published()&&shot.from_package&&shot.owner==owner&&shot.package_projectile==projectile&&
+               shot.package_return_stock==stock&&(!parent||shot.id<parent->id))parent=&shot;
+        }
+        if(!parent)return refuse(BorgPlacementCommandRefusal::NoPublishedParent);
+        // Monotonic object IDs preserve placement order across slot reuse.
+        // This has no child request; the existing closure owns stock and cell returns.
+        record_package(BorgBattleEventKind::PlacementCommand,owner,no_move,0,parent->id,u16(remaining));
+        retire_package_shot(*parent,PackageRetirement::Remote);
     }
     // Shared native segment versus finite padded body cylinder. Intersect
     // the vertical interval before probing the horizontal sweep.

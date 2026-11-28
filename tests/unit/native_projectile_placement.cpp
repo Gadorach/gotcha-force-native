@@ -25,6 +25,7 @@ const std::string receive="placement-hit=probe\n";
 const std::string launch="placement-launch=parent|8|32.116|25.874|0|1|-16384\n";
 const std::string even="placement-launch-even=parent|4|-32.116|25.874|0|1|16384\n";
 const std::string cooldown="placement-cooldown=place|5\n";
+const std::string command="placement-command=x|stock|parent|first-placed-v1\n";
 const std::string filler=base+
     "projectile=fill|bullet|8|1|0|0|0|1|600|1|ignore-floor\n"
     "move=fill|b|10|grounded|3|1:0\nrelease=fill|1|none|0|fill\n";
@@ -95,6 +96,24 @@ void parser(){
     canary=*schedule;
     canary.projectiles[0].placement_launch.reset();
     check(!borg_gameplay_profile_valid(canary),"constructed even route must have a base pose");
+    const auto armed=profile(paid+command+carrier+cooldown);
+    check(armed->placement_command&&armed->placement_command->stock==0&&armed->placement_command->projectile==0,
+          "command binds the exact paying stock and parent independently of row order");
+    for(const auto& bad:{paid+command,paid+carrier+command+command,
+                        paid+carrier+changed(command,"|stock|","|unknown|"),paid+carrier+changed(command,"|parent|","|unknown|"),
+                        paid+carrier+changed(command,"=x|","=b|"),paid+carrier+changed(command,"first-placed-v1","all"),
+                        paid+carrier+"stock=other|2|on-return\n"+changed(command,"|stock|","|other|"),
+                        paid+carrier+command+"move=other|b|5|grounded|4|1:0\nrelease=other|1|stock|1|parent\n",
+                        paid+carrier+command+"move=brace|x|10|grounded|4|1:0\nguard=brace|1|2|1|2|all\n",
+                        changed(paid,"variant=normal","variant=edited")+carrier+command}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"out-of-scope or ambiguous command row refused");
+    }
+    canary=*armed;
+    canary.moves[0].button=BorgBattleButton::X;
+    check(!borg_gameplay_profile_valid(canary),"an in-memory command cannot replace its paid B source");
+    canary=*armed;
+    canary.placement_command->stock=255;
+    check(!borg_gameplay_profile_valid(canary),"an in-memory command cannot address an unbound stock");
 }
 
 BattleMvpConfig setup(std::string_view left,std::string_view right,f32 gap=220){
@@ -274,6 +293,8 @@ void launch_policy(){
 
 constexpr u8 b=BorgBattleInputs::b;
 constexpr BorgBattleInputs press{b,b,0},hold{0,b,0};
+constexpr u8 x=BorgBattleInputs::x;
+constexpr BorgBattleInputs command_press{x,x,0},command_hold{0,x,0};
 struct GateOrigins final:IBorgBattleOrigins {
     struct Choice {unsigned owner;u8 bone;s16 yaw,paid;};
     u8 channel=0;
@@ -370,6 +391,104 @@ void gated_refunds(){
           provider.seen[1].owner==1&&provider.seen[0].bone==8&&provider.seen[1].bone==8&&provider.seen[1].paid==1,
           "the retry publishes with the same post-refund pose, not a per-attempt toggle");
 }
+
+void command_tick(NativeBattleMvp& world,BorgBattleInputs left={},BorgBattleInputs right={},bool jump=false){
+    std::array<GamePadState,2> pads{};
+    pads[0].b=jump;
+    check(world.step(pads,false,nullptr,nullptr,nullptr,nullptr,{left,right}),"advance placement command tick");
+}
+bool command_refused(const NativeBattleMvp& world,BorgPlacementCommandRefusal reason){
+    const auto* refusal=event(world,Event::PlacementCommandRefused);
+    return refusal&&refusal->value==u16(reason)&&!refusal->object&&!event(world,Event::PlacementCommand);
+}
+void command_order(){
+    NativeBattleMvp world;
+    const auto config=setup(paid+carrier+cooldown+command,probe,800);
+    check(world.start(config),"open opt-in command");
+    const auto& action=world.package_action(0);
+    command_tick(world,command_press);
+    check(command_refused(world,BorgPlacementCommandRefusal::StockFull)&&action.stocks[0].current==2&&
+          !event(world,Event::Started)&&!world.shots_spawned(),"full stock refuses without starting any move");
+
+    command_tick(world,press);command_tick(world);
+    const auto first=world.projectiles()[0].id;
+    command_tick(world);command_tick(world);command_tick(world);command_tick(world,press);command_tick(world);
+    const auto second=world.projectiles()[1].id;
+    check(world.placement_shape(first)&&world.placement_shape(second)&&action.stocks[0].current==0,
+          "pay two held-in-world placements before the command");
+    command_tick(world,command_press);
+    const auto* selected=event(world,Event::PlacementCommand,first);
+    check(selected&&selected->move==BorgBattleActionState::none&&selected->value==0&&
+          ordered(world,{Event::PlacementCommand,Event::PlacementClosed})&&event(world,Event::PlacementClosed,first)&&
+          !event(world,Event::Started)&&!event(world,Event::StockSpent)&&!event(world,Event::StockReturned)&&
+          !world.placement_shape(first)&&world.placement_shape(second)&&world.projectiles()[0].placement==Phase::StockDue&&
+          action.move==0&&action.frame==2&&action.placement_cooldown[0]==3&&action.stocks[0].current==0,
+          "fresh X closes only the first parent during active B, without occupying the actor's move or clock");
+    command_tick(world,command_hold);
+    check(event(world,Event::StockReturned,first)&&!event(world,Event::PlacementCommand)&&
+          world.projectiles()[0].placement==Phase::CellDue&&world.placement_shape(second)&&action.stocks[0].current==1,
+          "next visit returns the first parent's unit without freeing its cell or consuming held X");
+    command_tick(world,command_hold);
+    check(event(world,Event::Retired,first)&&!event(world,Event::StockReturned)&&!event(world,Event::PlacementCommand)&&
+          world.projectiles()[0].slot_free()&&world.placement_shape(second),
+          "third visit frees only the first cell with no second command");
+
+    command_tick(world,press);command_tick(world);
+    const auto third=world.projectiles()[0].id;
+    check(third>second&&world.placement_shape(third)&&world.placement_shape(second),
+          "next placement recycles the earlier storage slot but not its order");
+    command_tick(world,command_press);
+    check(event(world,Event::PlacementCommand,second)&&world.placement_shape(third)&&!world.placement_shape(second),
+          "fresh X selects the older object in the higher slot, not the newest in the recycled slot");
+    command_tick(world);
+    check(event(world,Event::StockReturned,second),"second parent owns its own return token");
+    command_tick(world,command_press);
+    check(event(world,Event::PlacementCommand,third)&&event(world,Event::Retired,second)&&
+          !event(world,Event::StockSpent)&&action.stocks[0].current==1,"fresh X can close the remaining parent without any debit");
+    command_tick(world,command_hold);
+    check(event(world,Event::StockReturned,third)&&!event(world,Event::PlacementCommand)&&action.stocks[0].current==2,
+          "all paid units return exactly once, including the recycled cell");
+    command_tick(world,command_hold);
+    check(event(world,Event::Retired,third)&&world.projectiles()[0].slot_free()&&world.shots_spawned()==3&&!world.hits(),
+          "commands never create a child, blast or contact credit");
+}
+
+void command_refusals_and_owner(){
+    NativeBattleMvp world;
+    const auto policy=paid+carrier+command;
+    check(world.start(setup(policy,policy,800)),"open two independent owners using the same local projectile index");
+    command_tick(world,{u8(b|x),u8(b|x),0});
+    check(command_refused(world,BorgPlacementCommandRefusal::SimultaneousPress)&&event(world,Event::Started),
+          "simultaneous fresh buttons refuse X without replacing normal B");
+
+    check(world.start(setup(policy,policy,800)),"reset the simultaneous-edge control");
+    command_tick(world,{},press);command_tick(world,press);
+    const auto rival=world.projectiles()[0].id;
+    command_tick(world,command_press);
+    const auto own=world.projectiles()[1].id;
+    check(command_refused(world,BorgPlacementCommandRefusal::NoPublishedParent)&&event(world,Event::StockSpent)&&
+          event(world,Event::PlacementPublished,own)&&world.placement_shape(rival),
+          "the command cannot use a newborn before publication or choose the other owner");
+    command_tick(world,command_hold);
+    check(!event(world,Event::PlacementCommand)&&world.placement_shape(own),"refusal never queues a request for the next visit");
+    command_tick(world);
+    command_tick(world,command_press);
+    check(event(world,Event::PlacementCommand,own)&&world.placement_shape(rival),
+          "a later fresh command still chooses only its owner, even with an older rival");
+    command_tick(world,{},command_press);
+    check(event(world,Event::PlacementCommand,rival)&&event(world,Event::StockReturned,own)&&
+          world.package_action(0).stocks[0].current==2&&world.package_action(1).stocks[0].current==1,
+          "both actors retain separate stock and command custody");
+
+    check(world.start(setup(policy,probe,800)),"restart for grounded-only command control");
+    command_tick(world,press);command_tick(world);
+    const auto active=world.projectiles()[0].id;
+    command_tick(world,command_press,{},true);
+    check(!world.actors()[0].grounded&&command_refused(world,BorgPlacementCommandRefusal::OwnerUnavailable)&&
+          world.placement_shape(active),"jump and fresh X do not command from the unqualified airborne context");
+    command_tick(world,command_hold);
+    check(!event(world,Event::PlacementCommand)&&world.placement_shape(active),"airborne refusal does not queue");
+}
 }
 
 int main(){
@@ -382,4 +501,6 @@ int main(){
     launch_policy();
     gated_sequence();
     gated_refunds();
+    command_order();
+    command_refusals_and_owner();
 }

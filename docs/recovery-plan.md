@@ -280,10 +280,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   Holding X leaves the sibling live, and all three child-resource
   refusals preserve the schedule for parent shape closure, stock
   return and cell release.
-- **Next:** qualify an opt-in native placement command using the
-  observed fresh-edge and first-parent rules. Keep parent closure and
-  stock return independent of any child request. Leave native terminal
-  areas, slowed visits and pose parity separate.
+- **Landed:** the [native placement command](native-placement-command-checkpoint.md)
+  opts authored X into first-published-parent order and the existing
+  closure/return lifecycle, without spending stock or requesting a
+  child. The loaded Remote package is used as a B-only control.
+- **Next:** qualify a separate extracted normal Remote command opt-in
+  that explicitly closes without a child, or qualify the reusable
+  terminal child contract before binding original key 20. Keep those
+  policies distinct; folded-in area damage, slowed visits and pose
+  parity are not implied by the command.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

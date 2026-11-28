@@ -189,7 +189,8 @@ void remote_sequence(const pc::BorgBattlePackageFiles& body,const pc::BorgBattle
     };
     if(extracted){
         tick({x,x,0});
-        check(!event(Event::Started)&&!world.shots_spawned()&&world.package_action(0).stocks[0].current==8,
+        check(!event(Event::Started)&&!event(Event::PlacementCommand)&&!event(Event::PlacementCommandRefused)&&
+              !world.shots_spawned()&&world.package_action(0).stocks[0].current==8,
               "the extracted retail X remains unbound");
     }
     tick({b,b,0});tick();
@@ -274,7 +275,8 @@ void installed_remote_package(const char* root,const char* art){
     check(p.moves.size()==1&&p.moves[0].id=="set-bomb"&&p.moves[0].static_pose&&!p.moves[0].melee&&
           p.moves[0].button==BorgBattleButton::B&&p.moves[0].context==BorgBattleContext::Grounded&&p.moves[0].placement_cooldown==5&&
           p.health==220&&p.body_immutable_highlight&&p.stocks.size()==1&&p.stocks[0].capacity==8&&
-          !p.stocks[0].refill_ticks&&!p.ko_force_cost&&p.projectiles.size()==1,"exact extracted Remote B only; normal presentation, no reserve");
+          !p.stocks[0].refill_ticks&&!p.placement_command&&!p.ko_force_cost&&p.projectiles.size()==1,
+          "exact extracted Remote B only; normal presentation, no reserve or command");
     const auto& shot=p.projectiles[0];
     check(shot.placement_hp==1&&shot.count==1&&shot.radius==20&&shot.lifetime==600&&shot.record_look&&shot.record_look->record==5&&
           !shot.blast&&!shot.impact_area&&shot.placement_launch&&shot.placement_launch_even,
