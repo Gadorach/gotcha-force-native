@@ -62,6 +62,19 @@ public:
     bool erase(const std::string&)override{return false;}
 };
 
+struct PoseProvider final:IBorgBattleOrigins {
+    explicit PoseProvider(const NativeBattleMvpView& v):view(v){}
+    const NativeBattleMvpView& view;
+    mutable BattleMvpPlacementLaunch sample;
+    mutable unsigned issued=0,accepted=0;
+    bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+    bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
+        ++issued;
+        if(!view.package_placement_launch(q,&sample))return false;
+        ++accepted;*out=sample;return true;
+    }
+};
+
 // Local authored witness over the installed model/rig. No authored
 // close-B action, source pose cue, stock table or area is copied into it.
 std::shared_ptr<const BorgGameplayProfile> authored(const pc::BorgBattlePackageFiles& body,BorgBattlePlacementLaunch spec){
@@ -103,18 +116,7 @@ BattleMvpPlacementLaunch live(const pc::BorgBattlePackageFiles& body,const pc::B
     const std::array visuals{source,opponent.visuals()};
     if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error))
         check(false,error.c_str());
-    struct Provider final:IBorgBattleOrigins {
-        explicit Provider(const NativeBattleMvpView& v):view(v){}
-        const NativeBattleMvpView& view;
-        mutable BattleMvpPlacementLaunch sample;
-        mutable unsigned issued=0,accepted=0;
-        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
-        bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
-            ++issued;
-            if(!view.package_placement_launch(q,&sample))return false;
-            ++accepted;*out=sample;return true;
-        }
-    } provider(view);
+    PoseProvider provider(view);
     NativeBattleMvp world,foreign;
     const auto press=BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0};
     const auto begin=[&]{
@@ -161,10 +163,92 @@ void installed(const char* root,const char* art){
           "authored Remote probes use opposite signed directions with different point bones");
     std::puts("Bomber launch: three authored point/direction pairs, stale and foreign pose, and both missing-bone controls PASS");
 }
+
+void installed_time_package(const char* root,const char* art){
+    const auto catalog=pc::scan_borg_packages(root);
+    pc::BorgBattlePackageFiles time,tau;
+    std::string error;
+    if(!pc::load_borg_battle_package(root,catalog,"gg4e08:0106","normal",&time,&error)||
+       !pc::load_borg_battle_package(root,catalog,"gg4e08:0807","normal",&tau,&error))check(false,error.c_str());
+    const auto& p=*time.definition;
+    check(p.moves.size()==1&&p.moves[0].id=="set-bomb"&&p.moves[0].static_pose&&!p.moves[0].melee&&
+          p.moves[0].button==BorgBattleButton::B&&p.moves[0].context==BorgBattleContext::Grounded&&
+          p.stocks.size()==1&&p.stocks[0].capacity==10&&!p.stocks[0].refill_ticks&&!p.ko_force_cost&&
+          p.projectiles.size()==1&&!p.projectiles[0].blast&&!p.projectiles[0].impact_area&&
+          p.projectiles[0].placement_hp==1&&p.projectiles[0].record_look&&p.projectiles[0].record_look->record==3&&
+          p.projectiles[0].placement_launch&&p.projectiles[0].placement_launch->point_bone==8&&
+          p.projectiles[0].placement_launch->direction_bone==1&&p.projectiles[0].placement_launch->yaw==16384,
+          "exact extracted placement, not an edited close-B or reserve profile");
+    Files files;headless::Render back;RenderEngine render(back);
+    NativeBattleMvpView view;
+    BattleMvpConfig c;
+    c.spawn={BattlePoint{0,0},BattlePoint{0,1250}};
+    c.packages={time.definition,tau.definition};
+    const std::array visuals{time.visuals(),tau.visuals()};
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error))
+        check(false,error.c_str());
+    PoseProvider provider(view);
+    NativeBattleMvp world;
+    const auto open=[&]{return world.start(c,&view)&&view.update(world,&error);};
+    const auto tick=[&](BorgBattleInputs buttons={}){
+        if(!world.step({},false,&view,nullptr,nullptr,nullptr,{buttons,{}},&provider)||!view.update(world,&error))
+            check(false,error.c_str());
+    };
+    const auto event=[&](Event kind){
+        return std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& e){return e.kind==kind;});
+    };
+    constexpr auto b=BorgBattleInputs::b,x=BorgBattleInputs::x;
+    check(open(),"open exact installed B test");
+    tick({x,x,0});
+    check(!event(Event::Started)&&world.package_action(0).stocks[0].current==10,"X remains unbound");
+    tick({b,b,0});tick({0,b,0});
+    const auto born=world.tick();
+    const auto& shot=world.projectiles()[0];
+    check(provider.accepted==1&&world.shots_spawned()==1&&shot.placement_published()&&shot.previous==provider.sample.point&&
+          shot.life==180&&world.package_action(0).stocks[0].current==9&&event(Event::PlacementPoseLaunch),
+          "paid installed B queries bone pose then publishes the carrier in the authored visit");
+    for(unsigned n=0;n<8;++n)tick({0,b,0});
+    check(world.shots_spawned()==1,"holding B does not create another placement");
+    while(world.tick()<born+180){
+        tick();
+        check(!event(Event::BlastTriggered)&&world.shots_spawned()==1&&world.hits()==0,"no terminal child or stray body hit");
+    }
+    check(!world.placement_shape(shot.id)&&!shot.slot_free()&&event(Event::PlacementClosed)&&!event(Event::BlastTriggered)&&
+          world.shots_spawned()==1&&world.package_action(0).stocks[0].current==9,"expiry only closes the authored shape");
+    tick();
+    check(event(Event::StockReturned)&&world.package_action(0).stocks[0].current==10&&!shot.slot_free(),"return the unit next");
+    tick();check(shot.slot_free()&&event(Event::Retired),"return carrier separately");
+
+    check(open(),"ten-stock restarted control");
+    for(unsigned n=0;n<10;++n){
+        tick({b,b,0});tick();tick();tick();tick();
+        check(world.package_action(0).stocks[0].current==9-int(n)&&world.shots_spawned()==n+1,
+              "each fresh B pays once and creates one carrier while capacity remains");
+    }
+    tick({b,b,0});
+    check(event(Event::EntryStockRefused)&&!event(Event::Started)&&world.shots_spawned()==10&&
+          world.package_action(0).stocks[0].current==0,"empty stock doesn't start melee or create another object");
+
+    c.impact_shape_slots=1;
+    check(open(),"one-slot shape pool for two installed B releases");
+    tick({b,b,0});tick();tick();tick();tick();
+    check(shot.placement_published()&&world.package_action(0).stocks[0].current==9,"the first carrier owns the only shape");
+    tick({b,b,0});tick();
+    const auto& refused=world.projectiles()[1];
+    check(world.shots_spawned()==2&&shot.placement_published()&&!world.placement_shape(refused.id)&&
+          refused.placement==BattlePlacementPhase::StockDue&&event(Event::ProjectileShapeRefused)&&
+          world.package_action(0).stocks[0].current==8,"second paid carrier stays unpublished when the shape is occupied");
+    tick();check(event(Event::StockReturned)&&!refused.slot_free()&&world.package_action(0).stocks[0].current==9,
+                 "next visit restores stock but not the carrier slot");
+    tick();check(refused.slot_free()&&shot.placement_published()&&event(Event::Retired),"third visit frees only the refused carrier");
+    render.shutdown();
+    std::puts("Installed Time Bomber B: held and empty-stock controls, authored expiry without area, and no-shape return PASS");
+}
 }
 
 int main(int argc,char** argv){
     math();
     if(argc==4&&std::string_view(argv[1])=="--installed"){installed(argv[2],argv[3]);return 0;}
-    check(argc==1,"expected --installed BORGS_ROOT ART_ROOT");
+    if(argc==4&&std::string_view(argv[1])=="--installed-time-package"){installed_time_package(argv[2],argv[3]);return 0;}
+    check(argc==1,"expected --installed or --installed-time-package with BORGS_ROOT ART_ROOT");
 }

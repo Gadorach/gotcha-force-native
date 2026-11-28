@@ -1460,15 +1460,20 @@ tests.
 
 The [loaded Bomber B placement receipt](bomber-b-placement-checkpoint.md)
 is separate from these close-B package rows. It verifies the source
-channel-0 debit and carrier or shape refusal for both Bombers; the
-extractor does not bind the placement move yet.
+channel-0 debit and carrier or shape refusal for both Bombers.
 The [context and origin check](bomber-b-context-checkpoint.md) finds
 placement at both tested separations, with close B disabled in the
 installed normal configs. The authored rows above are not that
 original input route.
 The [pose-slot binding](bomber-pose-binding-checkpoint.md) verifies
 the point and direction bones in both converted bodies; it does not
-add a launch rule or equate the authored pose with the source visit.
+equate the authored pose with the source visit.
+
+`--time-bomber-placement-test` now selects the
+[scoped normal Time Bomber placement](time-bomber-placement-package-checkpoint.md)
+instead of the close-B test for that one package. It requires
+`--source-pace` and `--action-clips`, conflicts with the Time Bomber
+reserve opt-in, and binds neither Remote Bomber nor a terminal area.
 
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),

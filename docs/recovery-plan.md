@@ -260,10 +260,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   samples point and direction from one authorized native release pose.
   It refuses stale or foreign views without a proxy fallback and
   exercises three authored releases on the exact installed rigs.
-- **Next:** qualify one opt-in normal Time Bomber B in an extracted
-  package, without borrowing the authored close-B pose or binding a
-  terminal area. Keep source cooldown, Remote commands, and pose parity
-  explicit.
+- **Landed:** the [Time Bomber placement opt-in](time-bomber-placement-package-checkpoint.md)
+  gives one extracted normal package a paid B carrier with the verified
+  point, direction and visual record. It keeps native locomotion, binds
+  no terminal area, and does not replace the default or melee reserve.
+- **Next:** qualify a reusable placement cooldown and Remote's
+  post-debit choice from consecutive fresh placements. Keep Remote X,
+  terminal callbacks, and native/source pose parity separate.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

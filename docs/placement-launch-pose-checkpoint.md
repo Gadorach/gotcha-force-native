@@ -53,6 +53,9 @@ pose from a different round even at the same tick. They do not
 implement automatic Remote parity, source cooldown or pose timing, or
 terminal areas. Neither retail package nor any default release changed.
 
+The [Time Bomber package follow-up](time-bomber-placement-package-checkpoint.md)
+uses this query in a separately selected normal extraction policy.
+
 The native and installed controls passed under ASan/UBSan. The previous
 pose-binding and reserve-readiness receipts reproduced byte-for-byte.
 Desktop placement, portable stage, reserve queue, legacy Force, and
