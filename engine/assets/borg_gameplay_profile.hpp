@@ -501,6 +501,13 @@ struct BorgBattleMove {
                                     slow_field?slow_field->frame:0u,field?field->frame:0u});
     }
 };
+struct BorgAreaReactionHeading {
+    u16 duration=0;
+    f32 pose_rate=0;
+};
+inline bool borg_area_reaction_heading_valid(const BorgAreaReactionHeading& spec){
+    return spec.duration>=1&&spec.duration<=600&&std::isfinite(spec.pose_rate)&&spec.pose_rate>=0&&spec.pose_rate<=2;
+}
 struct BorgAreaReactionLanding {
     u8 body_probe=0;
     std::array<u8,2> feet{};
@@ -533,6 +540,7 @@ struct BorgGameplayProfile {
     bool damage_target_mask_declared=false;
     std::vector<u16> damage_immunity; // at most 48 keys
     std::vector<BorgAreaReceiver> area_receivers;
+    std::optional<BorgAreaReactionHeading> area_reaction_heading;
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
     std::optional<BorgAreaReactionRecovery> area_reaction_recovery;
     std::string impact_record_bank;
@@ -955,6 +963,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.pose_look_anchor&&(*p.pose_look_anchor>=p.area_receivers.size()||
        p.area_receivers[*p.pose_look_anchor].kind!=BorgAreaReceiverKind::Sphere||
        p.area_receivers[*p.pose_look_anchor].collider_root_y))return false;
+    if(p.area_reaction_heading&&(!p.opening_pose_supported()||p.damage_kind||p.trailing_chain||
+        p.contact_pose_hold_receive||!borg_area_reaction_heading_valid(*p.area_reaction_heading)))return false;
     if(const auto& landing=p.area_reaction_landing;landing){
         const auto bone=[](u8 index){return index>=2&&index<=31;};
         if(!p.opening_pose_supported()||p.damage_kind||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
@@ -1705,6 +1715,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="idle-wrap"){
             if(next.idle_wrap_end_exclusive||value!="end-exclusive")return fail("invalid or duplicate idle wrap policy");
             next.idle_wrap_end_exclusive=true;
+        }else if(key=="area-reaction-heading"){
+            std::array<std::string_view,3> a;
+            BorgAreaReactionHeading spec;
+            if(next.area_reaction_heading||!split_fields(value,&a)||a[0]!="sector-turn-v1"||
+               !number(a[1],1,600,&spec.duration)||!scalar(a[2],0,2,&spec.pose_rate))
+                return fail("invalid or duplicate area reaction heading");
+            next.area_reaction_heading=spec;
         }else if(key=="area-reaction-landing"){
             std::array<std::string_view,7> a;
             std::array<u16,3> bones;

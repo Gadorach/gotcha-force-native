@@ -65,6 +65,8 @@ This qualifies the sampled snap and turn branch on supplied pose
 rates, not detector/roll branches, source pose-rate selection in
 general, or a native body controller. No live behavior, default
 package or retail key **19/20** changes.
+The [authored native follow-up](native-area-heading-checkpoint.md)
+uses the arithmetic with a constant declared pose rate.
 
 ## Reproduce
 

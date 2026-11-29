@@ -62,7 +62,7 @@ def damage_rows(cls, author):
     return rows
 
 
-def install(packages, dest, source, flight, retain, origin, look):
+def install(packages, dest, source, flight, retain, origin, look, *, turn_durations=None):
     for seat, model in enumerate(BORGS):
         folder = dest / f"gg4e08-{model}"
         copytree(packages / folder.name, folder)
@@ -81,6 +81,9 @@ def install(packages, dest, source, flight, retain, origin, look):
         if look:
             rows += ["pose-look-tail=carry-v1|12|3|20480|-20480|-8192|8192|14336|-14336|-8192|2048",
                      f"pose-look-anchor={(5, 6, 0)[seat]}"]
+        if turn_durations is not None:
+            # Authored witness only; do not use the original per-visit rate trace.
+            rows += [f"area-reaction-heading=sector-turn-v1|{turn_durations[seat]}|1.5"]
         rows += damage_rows("0.88" if seat == 2 else "0.9", seat == 1)
         if seat == 1:
             assert "placement-command=x|placement-stock|parent|first-placed-v1" in body.splitlines()
@@ -104,10 +107,11 @@ def install(packages, dest, source, flight, retain, origin, look):
         profile.write_text(body+"\n"+"\n".join(rows)+"\n", encoding="ascii")
 
 
-def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False, look=False, look_cuts=False):
+def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False, look=False, look_cuts=False,
+          turn_durations=None):
     with TemporaryDirectory(prefix="gf-terminal-sequence-", dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         dest = Path(scratch)
-        install(packages, dest, source, flight, retain, origin, look)
+        install(packages, dest, source, flight, retain, origin, look, turn_durations=turn_durations)
         mode = "--installed-terminal-look-cuts" if look_cuts else "--installed-terminal-sequence"
         proc = run([binary, mode, dest, art], capture_output=True, text=True, timeout=45)
         assert proc.returncode == 0 and not proc.stderr, proc.stderr or proc.stdout

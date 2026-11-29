@@ -663,11 +663,13 @@ public:
         const auto& world=query.world();
         const auto seat=query.seat();
         if(!out||!ready_||!world.area_landing_query_current(query)||!world.area_pose_terrain_is(*this)||
-           !world.owns_motion_scope(rendered_scope_)||!world.tick()||rendered_tick_!=world.tick()-1||
-           reserve_body_hidden(seat))return false;
+            !world.owns_motion_scope(rendered_scope_)||!world.tick()||rendered_tick_!=world.tick()-1||
+            reserve_body_hidden(seat))return false;
         const auto slot=model_slot(world,seat);
+        auto candidate=world.actors()[seat];
+        battle_mvp_reaction_facing(candidate,query.facing());
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[seat]&&
-             borgs_[slot].package_area_landing_heights(world.actors()[seat],world.tick(),query.attempted(),
+             borgs_[slot].package_area_landing_heights(candidate,world.tick(),query.attempted(),
                                                        this,world.area_retained_pose(seat),world.area_reaction_pose_active(seat),out);
     }
     bool package_area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& query)const{

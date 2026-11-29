@@ -115,7 +115,7 @@ def decode(text, prior, descriptors, *, packet=None):
                                "snapped_body_yaw": entry[0], "span": entry[1], "duration": divisor,
                                "turn_rate": seeded[2], "body_goal": seeded[3], "motion_yaw": seeded[4]}
                 start = seeded
-                allocations.append([*probe_turn(entry), f"{divisor:08X}", *probe_turn(seeded)])
+                allocations.append([previous[0].zfill(8), reaction.zfill(8), f"{divisor:08X}", *probe_turn(seeded)])
             if visit == hit+1:
                 for alternative in range(3):
                     status, *observed = report.take("body-heading-rate", (visit, seat, alternative), 6)

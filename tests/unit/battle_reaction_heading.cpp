@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
-#include "engine/gameplay/character_movement_heading.hpp"
+#include "engine/gameplay/battle_reaction_heading.hpp"
 
 namespace {
 using namespace gf;
@@ -29,12 +29,12 @@ bool equal(const CharacterMovementTurn& a,const CharacterMovementTurn& b){
 }
 void observed(){
     for(unsigned i=0;i<3;++i){
-        const auto in=turn();
+        const auto body=halfword(),bearing=halfword();
         const auto divisor=word();
         const auto expected=turn();
         CharacterMovementTurn out;
-        check(divisor<=32767&&character_movement_turn_begin(in,s32(divisor),&out)&&equal(out,expected),
-              "shared signed turn budget split");
+        check(divisor<=32767&&battle_reaction_heading_begin(body,bearing,u16(divisor),&out)&&equal(out,expected),
+              "reaction sector, snap and signed turn budget");
     }
     for(unsigned i=0;i<157;++i){
         const auto rate=bits_to_f32(word());
@@ -54,6 +54,11 @@ int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--reaction-turns"){observed();return 0;}
     check(argc==1,"expected no arguments or a qualified heading comparison");
     CharacterMovementTurn out;bool done=false;
+    check(battle_reaction_heading_begin(8192,0,120,&out)&&equal(out,{0,0,0})&&
+          battle_reaction_heading_begin(8193,0,120,&out)&&equal(out,{16384,-16384,-136}),
+          "sector half-quadrant boundary uses the prior body independently of bearing");
+    check(!battle_reaction_heading_begin(0,0,0,&out)&&!battle_reaction_heading_begin(0,0,32768,&out),
+          "zero and unsigned divisors do not select the bounded branch");
     check(character_movement_turn_begin({17,-31,0},4,&out)&&equal(out,{17,-31,-7}),
           "negative division truncates toward zero without moving the body");
     check(character_movement_turn_step({32760,14,20},1,&out,&done)&&equal(out,{-32762,0,0})&&done,

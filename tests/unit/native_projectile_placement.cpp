@@ -120,6 +120,25 @@ void parser(){
     }
     check(!parsed->area_reaction_landing&&profile(probe+area_landing)->area_reaction_landing->feet[1]==19,
           "landing is receiver-owned and opt-in");
+    const std::string heading="area-reaction-heading=sector-turn-v1|116|1.5\n";
+    const auto turning=profile(probe+heading);
+    check(!parsed->area_reaction_heading&&turning->area_reaction_heading&&
+          turning->area_reaction_heading->duration==116&&turning->area_reaction_heading->pose_rate==1.5f&&
+          !turning->area_reaction_landing,"body-turn row is receiver-owned and independent of landing");
+    for(const auto& bad:{probe+heading+heading,probe+changed(heading,"sector-turn-v1","other"),
+                         probe+changed(heading,"|116|","|0|"),probe+changed(heading,"|116|","|601|"),
+                         probe+changed(heading,"|1.5","|2.01"),probe+changed(heading,"|1.5","|nan"),
+                         changed(probe,"variant=normal","variant=edited")+heading}){
+        auto unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.area_reaction_heading&&
+              unchanged.projectiles[0].id=="parent","unsupported reaction turn is refused transactionally");
+    }
+    BattleMvpActor aiming;
+    aiming.package_move=0;
+    battle_mvp_reaction_facing(aiming,{1,0});
+    check(aiming.facing==BattlePoint{1,0}&&aiming.aim_facing==BattlePoint{0,1}&&
+          std::abs(aiming.upper_body_yaw+1.5707963f)<.000001f,
+          "a live attack's relative torso angle preserves its world-space aim");
     for(const auto& bad:{probe+area_landing+area_landing,probe+changed(area_landing,"flat-pose-v1","other"),
                          probe+changed(area_landing,"|12|16|19","|1|16|19"),
                          probe+changed(area_landing,"|12|16|19","|12|16|16"),

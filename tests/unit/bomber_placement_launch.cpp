@@ -859,6 +859,7 @@ void installed_retained_pose(const char* root,const char* art){
         std::optional<BorgGroundPosePublication> spring;
         std::optional<BattleMvpAreaLandingHeights> landing_pose;
         BattleMvpVec landing_root{};
+        BattlePoint landing_facing{},landing_prior_facing{},receiving_facing{},aim{};
         bool received=false,grounded=false;
     };
     struct Trace {
@@ -868,10 +869,16 @@ void installed_retained_pose(const char* root,const char* art){
         unsigned complete=0,released_input=0,marked_poses=0;
         bool preceding_cache_applied=false;
         u16 handoff_why=0;
-        BattleMvpVec attempted{};
+        BattleMvpVec attempted{},area_centre{};
         BattleMvpPlacementLaunch paid{};
     };
-    struct RecoveryTrial {u16 last=30;unsigned deny_sample=0;bool look=true,flat=false,damped=false;};
+    struct RecoveryTrial {
+        u16 last=30;
+        unsigned deny_sample=0;
+        bool look=true,flat=false,damped=false;
+        std::optional<f32> turn_rate{};
+        bool deny_landing=false;
+    };
     const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0,
                        bool recovery=false,bool scaled_idle=false,std::optional<RecoveryTrial> trial={}){
         Trace out;
@@ -892,6 +899,7 @@ void installed_retained_pose(const char* root,const char* art){
                 profile->ground_pose_recovery_clip_exclusive=true;
             }
             if(trial->damped)profile->ground_pose_reaction_damping=.8f;
+            if(trial->turn_rate)profile->area_reaction_heading=BorgAreaReactionHeading{116,*trial->turn_rate};
         }
         if(look){
             profile->pose_look=BattlePoseLookSpec{12,3,{20480,-20480,-8192,8192,14336,-14336,-8192,2048}};
@@ -920,6 +928,7 @@ void installed_retained_pose(const char* root,const char* art){
            !world.start(c,&view)||!view.update(world,&error))check(false,error.c_str());
         check(world.has_area_pose_retention()==bool(ticks),"author retains only by explicit duration");
         check(view.package_body_bounds(world,0,&out.frames[0].low,&out.frames[0].high),"tick zero hit-visit baseline");
+        out.frames[0].facing=world.actors()[0].facing;
         const auto capture_ground=[&](Frame& row){
             row.sample=world.actors()[0].package_recovery_sample;
             row.spring=view.package_ground_pose_publication(world,0);
@@ -932,9 +941,9 @@ void installed_retained_pose(const char* root,const char* art){
             NativeBattleMvpView& view;
             Trace& trace;
             unsigned deny_sample=0;
-            bool capture_poses=false;
-            Origins(NativeBattleMvpView& v,Trace& t,unsigned deny,bool capture):
-                view(v),trace(t),deny_sample(deny),capture_poses(capture){}
+            bool capture_poses=false,deny_landing=false;
+            Origins(NativeBattleMvpView& v,Trace& t,unsigned deny,bool capture,bool deny_floor):
+                view(v),trace(t),deny_sample(deny),capture_poses(capture),deny_landing(deny_floor){}
             bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
             bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
                 if(!view.package_placement_launch(q,out))return false;
@@ -946,6 +955,7 @@ void installed_retained_pose(const char* root,const char* art){
                     return view.package_area_receivers(q,out);
                 check(q.target()==0&&out.size()==2,"one authored self receiver");
                 auto& row=trace.frames.at(q.world().tick());
+                row.receiving_facing=q.world().actors()[0].facing;
                 CharacterWorldPose pose;
                 if(!view.package_area_receivers(q,out,capture_poses?&pose:nullptr))return false;
                 if(capture_poses){
@@ -968,12 +978,14 @@ void installed_retained_pose(const char* root,const char* art){
                 ++trace.landing_samples;
                 auto& row=trace.frames.at(q.world().tick());
                 row.landing_pose=*out;row.landing_root=q.attempted();
+                row.landing_facing=q.facing();row.landing_prior_facing=q.world().actors()[0].facing;
                 BattleMvpAreaLandingHeights repeat;
                 std::string error;
                 check(q.seat()==0&&view.package_area_landing_heights(q,&repeat)&&
                       repeat.bone_one_y==out->bone_one_y&&repeat.body_probe_y==out->body_probe_y&&repeat.feet_y==out->feet_y&&
-                      !view.update(q.world(),&error),"exact current landing heights cannot advance or republish the view");
-                return true;
+                       q.world().actors()[0].facing==row.landing_prior_facing&&
+                       !view.update(q.world(),&error),"exact current landing pose cannot advance heading or republish the view");
+                return !deny_landing;
             }
             bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& q)const override{
                 if(!view.package_area_recovery_pose_ready(q))return false;
@@ -983,18 +995,27 @@ void installed_retained_pose(const char* root,const char* art){
                       "the bound recovery sample is repeatable but cannot advance or republish its view");
                 return trace.recovery_samples!=deny_sample;
             }
-        } origins(view,out,trial?trial->deny_sample:0,bool(trial));
+        } origins(view,out,trial?trial->deny_sample:0,bool(trial),trial&&trial->deny_landing);
         for(unsigned n=1;n<out.frames.size();++n){
             const bool try_recovery=trial&&!trial->deny_sample&&world.actors()[0].package_recovery_sample&&!out.complete;
             const bool try_fresh=trial&&out.complete&&n==out.complete+1;
             const std::array<BorgBattleInputs,2> input{{n==1||try_recovery||try_fresh?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:
                                                              BorgBattleInputs{}, {}}};
-            check(world.step({},false,&view,nullptr,nullptr,nullptr,input,&origins),"run authored reaction with live views");
+             NativeBorgMovementFrame camera;
+             check(native_borg_movement_frame(n&1?BattlePoint{1,0}:BattlePoint{0,1},&camera),"alternating camera");
+             check(world.step({},false,&view,nullptr,trial&&trial->turn_rate?&camera:nullptr,nullptr,input,&origins),
+                   "run authored reaction with live views");
             const auto& actor=world.actors()[0];
             auto& row=out.frames[n];
-            row.position=actor.position;row.facing=actor.facing;row.grounded=actor.grounded;
+             row.position=actor.position;row.facing=actor.facing;row.grounded=actor.grounded;row.aim=actor.aim_facing;
             for(const auto& e:world.package_events()){
-                if(e.kind==Event::PlacementAreaReactionQueued&&e.recipient==0)out.hit=n;
+                 if(e.kind==Event::PlacementAreaReactionQueued&&e.recipient==0){
+                     out.hit=n;
+                     const auto& shots=world.projectiles();
+                     const auto area=std::find_if(shots.begin(),shots.end(),[&](const auto& s){return s.id==e.object;});
+                     check(area!=shots.end(),"the accepted area supplies the bearing origin");
+                     out.area_centre=area->position;
+                 }
                 if(e.kind==Event::PlacementAreaReactionHandoff&&e.recipient==0){out.handoff=n;out.handoff_why=e.value;}
                  if(e.kind==Event::PlacementAreaRecoveryHandoff&&e.recipient==0&&e.value==u16(BattleAreaRecoveryHandoff::Pose))
                      out.recovery_denied=n;
@@ -1010,7 +1031,7 @@ void installed_retained_pose(const char* root,const char* art){
                   "logical-pose lease owns its own length and ends on flight handoff");
              if(skip_capture&&n==out.hit)continue;
             if(n==skip_view_at)continue;
-             if(out.handoff==n&&landing&&!skip_view_at&&out.recovery_denied!=n)
+              if(out.handoff==n&&landing&&!skip_view_at&&out.recovery_denied!=n&&!(trial&&trial->deny_landing))
                  check(actor.position==BattleMvpVec{out.attempted[0],0,out.attempted[2]}&&actor.action==BattleMvpAction::Land&&
                        actor.landing_ticks==(recovery?0u:BattleMvpActor::landing_duration)&&
                        bool(actor.package_recovery_sample)==recovery,"installed rig admits X/Z and snaps to native standing height");
@@ -1035,8 +1056,9 @@ void installed_retained_pose(const char* root,const char* art){
             BattleMvpVec twice_low{},twice_high{};
             check(view.update(world,&error)&&view.package_body_bounds(world,0,&twice_low,&twice_high)&&
                   twice_low==row.low&&twice_high==row.high,"same-tick publication does not consume retention");
-            if(trial)check(view.package_ground_pose_publication(world,0)==row.spring,
-                           "same-tick repeat does not advance the published spring");
+             if(trial)check(view.package_ground_pose_publication(world,0)==row.spring,
+                            "same-tick repeat does not advance the published spring");
+             check(world.actors()[0].facing==row.facing,"same-tick publication cannot update the body turn");
             if(look){
                 const auto cache=view.package_look_publication(world,0);
                 const bool active=out.hit&&!out.complete&&!out.recovery_denied&&
@@ -1243,6 +1265,59 @@ void installed_retained_pose(const char* root,const char* art){
           "reacting spring, exclusive clip and recurring look remain separate");
     std::printf("Native damped pose: ticks %u–%u, %u landing queries, final shift %.6f Y, clip clears velocity PASS\n",
                 hit,land-1,observed_landings,landing_shift);
+
+    const auto slow=run(4,false,true,0,true,false,RecoveryTrial{30,0,false,true,false,.75f});
+    const auto fast=run(4,false,true,0,true,false,RecoveryTrial{30,0,false,true,false,2.f});
+    const auto refused=run(4,false,true,0,true,false,RecoveryTrial{30,0,false,true,false,2.f,true});
+    for(const auto& [turning,pose_rate]:{std::pair{&slow,.75f},std::pair{&fast,2.f}}){
+        const auto& t=*turning;
+        check(t.hit==hit&&t.handoff==land&&t.complete==plain.complete&&t.area_centre==plain.area_centre&&
+              t.paid.point==plain.paid.point&&t.paid.direction==plain.paid.direction,
+              "body turn cannot choose or re-aim the paid launch, hit, landing or recovery");
+        const auto& a=t.frames[hit];
+        const auto& b=plain.frames[hit];
+        check(a.queried_pose==b.queried_pose&&a.receiving_facing==b.receiving_facing&&a.published!=b.published,
+              "the turn starts only in the late hit pose after frozen receiving");
+        const BattlePoint radial{a.position[0]-t.area_centre[0],a.position[2]-t.area_centre[2]};
+        const auto axis=native_borg_direction({0,0},radial);
+        s16 yaw=0,initial=0;
+        CharacterMovementTurn expected;
+        check(source_heading_s16(axis.x,axis.z,&yaw)&&
+              source_heading_s16(a.receiving_facing.x,a.receiving_facing.z,&initial)&&
+              battle_reaction_heading_begin(initial,yaw,116,&expected)&&expected.delta5aa,
+              "witness requires a nonzero signed span from actual contact bearing");
+        unsigned probes=0;
+        for(unsigned n=hit;n<=t.complete;++n){
+            if(n<=land){
+                bool completed=false;
+                check(character_movement_turn_step(expected,pose_rate,&expected,&completed),"portable turn progress");
+            }
+            BattlePoint facing;
+            source_heading_xz(expected.body72,&facing.x,&facing.z);
+            const auto& row=t.frames[n];
+            check(std::hypot(row.facing.x-facing.x,row.facing.z-facing.z)<.000001f&&
+                  row.position==plain.frames[n].position&&row.grounded==plain.frames[n].grounded&&
+                  row.aim==plain.frames[n].aim,
+                  "authored body turn matches one step per visit and never steers flight, slide or aim");
+            if(n>hit)check(row.receiving_facing==row.facing&&row.queried_pose==row.published,
+                           "held and live receiving/render poses use the same committed heading");
+            if(row.landing_pose){
+                ++probes;
+                check(row.landing_prior_facing==t.frames[n-1].facing&&row.landing_facing==row.facing&&
+                      row.landing_facing!=row.landing_prior_facing&&row.landing_root==plain.frames[n].landing_root,
+                      "landing sees the candidate body heading before any commit");
+            }
+        }
+        check(probes&&probes==t.landing_queries,"each actual landing probe was checked");
+    }
+    const auto& rejected=refused.frames[refused.handoff];
+    check(slow.frames[land].facing!=fast.frames[land].facing&&refused.handoff==fast.first_query&&
+          refused.handoff_why==u16(BattleAreaReactionHandoff::Pose)&&!refused.complete&&
+          rejected.landing_facing==fast.frames[refused.handoff].facing&&
+          rejected.facing==refused.frames[refused.handoff-1].facing&&rejected.facing!=rejected.landing_facing,
+          "different authored rates turn differently, and a refused candidate leaves heading untouched");
+    std::printf("Native area heading: hit %u, landing %u, %u read-only probes, refusal %u PASS\n",
+                hit,land,fast.landing_queries,refused.handoff);
 }
 
 // Independent observation over an authored installed roster. The input

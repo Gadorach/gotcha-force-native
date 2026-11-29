@@ -2118,6 +2118,21 @@ without a partial flight advance; ordinary native movement then owns
 that visit. Neither row automatically chooses source launch parameters,
 pose retention or a landing/recovery state.
 
+`area-reaction-heading=sector-turn-v1|duration|pose-rate`
+opts a normal animated grounded recipient into a [body turn](native-area-heading-checkpoint.md)
+when it accepts one of those launches. Duration is the signed turn
+budget divisor (`1..600`), not a visit count. The constant authored
+pose rate is finite and in `[0,2]`; it advances the turn only, not
+travel or animation sampling. The body selects a sector from its
+previous heading and the launch bearing. The first step publishes
+after the hit pass without replacing that pass's receiving poses.
+Subsequent steps publish only with accepted flight movement. The
+landing probe reads the candidate heading without committing it.
+Handoff releases the turn without finishing its remaining budget,
+and does not change the recovery slide's axis. The row is not a
+camera turn, aim target or replacement launch direction. It does
+not enable the source's variable pose-rate producer.
+
 `placement-terminal-area-reaction-pose=parent|retained-local-v1|ticks`
 optionally holds the reaction's [local pose](native-area-retained-pose-checkpoint.md)
 for 1–64 following simulation visits, only while the airborne
