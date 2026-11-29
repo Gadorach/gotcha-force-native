@@ -52,7 +52,7 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
@@ -60,7 +60,8 @@ constexpr bool b_flight_world(Run mode){return mode==Run::time_b_flight||mode==R
 constexpr bool spring_pose_world(Run mode){return mode==Run::remote_ground_spring||mode==Run::remote_leg_pose;}
 constexpr bool idle_pose_world(Run mode){return mode==Run::remote_idle_pose||spring_pose_world(mode);}
 constexpr bool landing_world(Run mode){return mode==Run::remote_landing||mode==Run::remote_recovery;}
-constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||mode==Run::remote_look_carry||
+constexpr bool look_world(Run mode){return mode==Run::remote_look_carry||mode==Run::remote_look_inlets;}
+constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||look_world(mode)||
     mode==Run::remote_area_reaction||landing_world(mode);}
 constexpr bool terminal_pose_world(Run mode){return mode==Run::remote_terminal_pose||mode==Run::remote_pose_stages||mode==Run::tau_idle_pose;}
 constexpr bool area_geometry_world(Run mode){
@@ -1058,8 +1059,8 @@ class Replay {
             };
             step(hits);
             if(post_hit_world(mode))retail_remote_post_hit::after_visit(ram,n);
-            if(mode==Run::remote_look_carry&&retail_remote_look_carry::watched(n))
-                retail_remote_look_carry::observe(mod,previous,ram,seeded_cpu(),n);
+            if(look_world(mode)&&retail_remote_look_carry::watched(n))
+                retail_remote_look_carry::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_look_inlets);
             const bool bound=byte(area_shape);
             unsigned published=0;
             if(half(attack_count)>1+unsigned(sibling)||half(contact::receiver_count)!=receivers+unsigned(sibling))
@@ -1261,8 +1262,8 @@ class Replay {
                     fail("Remote cascade crossed a coordinator, stock, or recipient boundary");
                 const auto phase=[&](u32 cell){return byte(cell)?byte(cell+0x18):0;};
                 if(post_hit_world(mode)&&arm==0)retail_remote_post_hit::after_visit(ram,n);
-                if(mode==Run::remote_look_carry&&arm==0&&retail_remote_look_carry::watched(n))
-                    retail_remote_look_carry::observe(mod,previous,ram,seeded_cpu(),n);
+                if(look_world(mode)&&arm==0&&retail_remote_look_carry::watched(n))
+                    retail_remote_look_carry::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_look_inlets);
                 if(watch_landing)retail_remote_landing::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_recovery);
                 const auto check_area=[&](u32 cell,u32 shape_id,u32 parent,unsigned token){
                     if(byte(cell)&&(byte(cell+0x10)!=5||byte(cell+0x11)!=20||word(cell+0x8C)!=parent||
@@ -2490,6 +2491,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-damage"))mode=Run::remote_area_damage;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-pose-stages"))mode=Run::remote_pose_stages;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-look-carry"))mode=Run::remote_look_carry;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-look-inlets"))mode=Run::remote_look_inlets;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-reaction"))mode=Run::remote_area_reaction;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-broad-history"))mode=Run::remote_broad_history;
     if(argc==4&&!std::strcmp(argv[3],"--world-tau-idle-pose"))mode=Run::tau_idle_pose;

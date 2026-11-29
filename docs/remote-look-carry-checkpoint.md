@@ -54,6 +54,9 @@ target producer, inverse transform, arctangent, or live cache owner.
 The [Tau idle follow-up](tau-idle-pose-checkpoint.md) isolates the
 remaining local-Y difference separately. Actual release/receiver timing
 remains open. No runtime behavior or retail keys **19/20** changed.
+The [look-inlet follow-up](remote-look-inlets-checkpoint.md) qualifies
+the target snapshot and exact reset leaf, and reproduces the cache
+words with the portable inverse and angle calculation on supplied poses.
 
 The O1/O2 source modules and ASan/UBSan reproduced the same receipt.
 The prior post-hit receipt reproduced byte-for-byte. Look-tail and

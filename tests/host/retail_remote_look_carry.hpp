@@ -1,6 +1,7 @@
 // Observe the current joint-12 input, late look writer, and next pose inlet.
 #pragma once
 #include "retail_remote_pose_stages.hpp"
+#include "retail_remote_look_inlets.hpp"
 
 namespace retail_remote_look_carry {
 using namespace retail_remote_pose_stages;
@@ -36,7 +37,8 @@ struct Angles {
     }
 };
 
-inline Joint replay_look(const Module& mod,const CPUState& seed,Memory& current,u32 actor,unsigned visit,unsigned seat,unsigned arm){
+inline Joint replay_look(const Module& mod,const CPUState& seed,Memory& current,u32 actor,unsigned visit,unsigned seat,
+                         unsigned arm,bool inspect_inlets=false){
     auto decision=current;
     auto cpu=seed;cpu.gpr[3]=actor;
     mod.run(cpu,decision,target_heading,65536);
@@ -62,6 +64,7 @@ inline Joint replay_look(const Module& mod,const CPUState& seed,Memory& current,
     std::printf("remote-look-result: %u %u %u %04X %04X %u %08X %02X %u",
                 visit,seat,arm,yaw,heading,has_target,behavior,gate,seen.count);
     print_joint(prior);print_joint(output);std::putchar('\n');
+    if(inspect_inlets)retail_remote_look_inlets::matrices(current,actor,visit,seat,arm);
     if(seen.count){
         const auto aim_prior=joint(input.ram,actor);
         Angles angles;
@@ -99,7 +102,8 @@ inline void writer_input(Memory& ram,u32 actor,unsigned visit,unsigned seat,unsi
     std::putchar('\n');
 }
 
-inline void observe_late(const Module& mod,const Memory& previous,Memory& pair,Memory& end,const CPUState& seed,unsigned visit){
+inline void observe_late(const Module& mod,const Memory& previous,Memory& pair,Memory& end,const CPUState& seed,
+                         unsigned visit,Memory* targets){
     unsigned who=3;
     for(unsigned seat=0;seat<3;++seat){
         const auto actor=actor0+seat*0x1E00;
@@ -137,6 +141,7 @@ inline void observe_late(const Module& mod,const Memory& previous,Memory& pair,M
     const auto selector=*at(reset.ram,actor+0x591);
     if(selector>=9)fail("hit reset selector not an ordinary contact route");
     const auto selected=word(reset.ram,0x802D3580+4*selector);
+    if(targets)retail_remote_look_inlets::clear(mod,reset.seed,reset.ram,actor,visit,who);
     cpu=reset.seed;mod.run(cpu,reset.ram,hit_reset,65536);
     if(joint(reset.ram,actor)!=joint(cut.ram,actor))
         fail("hit reaction entry did not clear the cache before late publication");
@@ -146,12 +151,15 @@ inline void observe_late(const Module& mod,const Memory& previous,Memory& pair,M
                 half(cut.ram,actor+0x20C));
     print_joint(joint(pair,actor));print_joint(joint(cut.ram,actor));print_joint(joint(end,actor));std::putchar('\n');
     auto staged=std::move(cut.ram);
+    if(targets&&(word(staged,actor+0x508)!=word(*targets,actor+0x508)||
+                 point(staged,actor+0x50C)!=point(*targets,actor+0x50C)))
+        fail("accepted hit moved the cached target before late publication");
     stage_world(mod,cut.seed,staged,actor);
     for(unsigned bone=0;bone<20;++bone)
         if(matrix(staged,pose_address(actor,bone))!=matrix(end,pose_address(actor,bone)))
             fail("late look read a different source world");
     writer_input(staged,actor,visit,who,1);
-    if(replay_look(mod,cut.seed,staged,actor,visit,who,4)!=joint(end,actor))
+    if(replay_look(mod,cut.seed,staged,actor,visit,who,4,bool(targets))!=joint(end,actor))
         fail("late look did not produce the completed visit cache");
 }
 
@@ -192,7 +200,8 @@ inline void clear_previous_cache(const Module& mod,const Memory& previous,Memory
     if(targeted!=1)fail("look cache fork needs exactly one consuming receiver");
 }
 
-inline void observe(const Module& mod,const Memory& previous,Memory& end,const CPUState& seed,unsigned visit){
+inline void observe(const Module& mod,const Memory& previous,Memory& end,const CPUState& seed,unsigned visit,
+                    bool inspect_inlets=false){
     auto walk=previous;auto cpu=seed;
     Inlets observed;
     CallObservation hook{publisher};hook.visit=Inlets::capture;hook.context=&observed;
@@ -203,6 +212,7 @@ inline void observe(const Module& mod,const Memory& previous,Memory& end,const C
     CallObservation incoming{prefix_decay};incoming.visit=Inlets::capture;incoming.context=&prefixes;
     if(mod.run_to_or_return(cpu,prefix_walk,schedule::dispatch,{world_pairs,0x80264290},&incoming,1u<<20)!=world_pairs)
         fail("look prefix did not reach the regular pair pass");
+    auto targets=inspect_inlets?retail_remote_look_inlets::targets(mod,previous,seed):Memory{};
     for(unsigned seat=0;seat<observed.cuts.size();++seat){
         const auto actor=actor0+seat*0x1E00;
         auto& cut=observed.cuts[seat];
@@ -230,12 +240,13 @@ inline void observe(const Module& mod,const Memory& previous,Memory& end,const C
             fail("look prefix direct replay did not feed publisher inlet");
         print_joint(joint(prefix.ram,actor));std::putchar('\n');
         auto staged=std::move(cut.ram);
+        if(inspect_inlets)retail_remote_look_inlets::target(previous,targets,staged,actor,visit,seat);
         stage_world(mod,cut.seed,staged,actor);
         for(unsigned bone=0;bone<20;++bone)
             if(matrix(staged,pose_address(actor,bone))!=matrix(walk,pose_address(actor,bone)))
                 fail("look writer did not read the normal current matrices");
         writer_input(staged,actor,visit,seat,0);
-        if(replay_look(mod,cut.seed,staged,actor,visit,seat,0)!=joint(walk,actor))
+        if(replay_look(mod,cut.seed,staged,actor,visit,seat,0,inspect_inlets)!=joint(walk,actor))
             fail("late look writes did not reach the retained pair inlet");
         if(visit==2&&seat==1){
             for(unsigned arm=1;arm<=3;++arm){
@@ -243,11 +254,11 @@ inline void observe(const Module& mod,const Memory& previous,Memory& end,const C
                 if(arm==1)put32(at(fork,actor+0x5E0),word(fork,actor+0x5E0)|1u);
                 if(arm==2)put32(at(fork,actor+0x508),0);
                 if(arm==3)*at(fork,actor+0x741)=1;
-                (void)replay_look(mod,cut.seed,fork,actor,visit,seat,arm);
+                (void)replay_look(mod,cut.seed,fork,actor,visit,seat,arm,inspect_inlets);
             }
         }
     }
     if(visit==2)clear_previous_cache(mod,previous,walk,seed);
-    observe_late(mod,previous,walk,end,seed,visit);
+    observe_late(mod,previous,walk,end,seed,visit,inspect_inlets?&targets:nullptr);
 }
 } // namespace retail_remote_look_carry

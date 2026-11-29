@@ -1,0 +1,21 @@
+{
+  "kind": "gf-retail-remote-look-inlets",
+  "max_root_substitution_delta": "107.939771014",
+  "mode_one_target_writer": "8006BA60",
+  "portable_comparison": {"aimed_writers":38,"exact_aim_angle_sets":38,"exact_cache_pairs":63,"max_aim_word_error":0,"max_cache_word_error":0,"max_destination_vector_error":"0.000125827","max_forward_vector_error":"0.000000133","writers":63},
+  "prior_receipts": {"gg4e08-body-registry.json":"63682c1f85334bcdb5565a69191676fba916c7071f95230d340f77e220efac92","gg4e08-remote-area-cascade.json":"af460b0f739a63496f5a91a0ebbb4d78d840dd70eb14d35ad6065cf9c84c07f5","gg4e08-remote-area-geometry.json":"d9cf3ce1f4c374ed962aa6143d4ad4b9b22fcb5c49dd6590aa0c12f9722470f5","gg4e08-remote-area-narrow.json":"a53a2dabc63a5a17f359a1d41e6bcf422afd8d8e48cd6c95649c6a22df66148c","gg4e08-remote-area-policy.json":"306aec75b93b86738fb13d84988e172999cb38743e7964c5b76bdd03b05dc4af","gg4e08-remote-look-carry.json":"69e88fcab3c601bf21194c1a07a39796f505b2542c057ae06ffe376fb2925497","gg4e08-remote-pose-stages.json":"b50937d2997ce4133c266132b4e3296c2a0f90cfefba66635ff57dd8f5c5e6bf","gg4e08-remote-post-hit.json":"506d3ee1b7d562675bc177dc61e3ec7e4b7b1e468edf98865b42a1f9c2aa7cd8","gg4e08-remote-receiver-binding.json":"279b3bad9ec563753f5528ab36779938e3c61c071914baf957ca3ec74f5af355","gg4e08-remote-terminal-pose.json":"8b8ae872ec01cbcd7dfa1d0439bda95fb94336436b9c2da3347be70051d7f073"},
+  "prior_shape_samples": 57,
+  "reset_controls": [[0,"00000",0],[1,"01886",1],[2,"00000",0],[3,"00002",1]],
+  "reset_controls_across_hits": 12,
+  "reset_leaf": "8005C15C",
+  "revision": 1,
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836",
+  "source_inlet_sha256": "8ee746ffed9e7bbf4e0505450834016497da3704e08901073529fdb6daf8da5c",
+  "target_on_late_hit": [
+    {"seat":1,"target_centre_bits":["43192B12","42AA43A5","43923610"],"target_descriptor":7,"target_root_bits":["43160000","00000000","43960000"],"target_seat":0,"visit_from_x":2},
+    {"seat":2,"target_centre_bits":["43192754","42AAA429","439236C0"],"target_descriptor":7,"target_root_bits":["43160000","00000000","43960000"],"target_seat":0,"visit_from_x":3},
+    {"seat":0,"target_centre_bits":["43A6B9EC","43542B0C","429A21A9"],"target_descriptor":2,"target_root_bits":["43A6B825","42D1364E","429E93FE"],"target_seat":2,"visit_from_x":8}
+  ],
+  "target_pass": "8006AE60"
+}

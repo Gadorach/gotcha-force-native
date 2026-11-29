@@ -1,9 +1,62 @@
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <iomanip>
+#include <iostream>
 #include <limits>
 #include "tests/unit/battle_look_tail_fixture.hpp"
 namespace {unsigned checks=0;void check(bool ok,const char* why){++checks;if(!ok){std::fprintf(stderr,"battle look tail: %s\n",why);std::abort();}}bool equal(const gf::CharacterWorldPose& a,const gf::CharacterWorldPose& b){if(a.joint_offsets!=b.joint_offsets||a.matrices.size()!=b.matrices.size())return false;for(unsigned i=0;i<a.matrices.size();++i)for(unsigned k=0;k<16;++k)if(gf::f32_to_bits(a.matrices[i].m[k])!=gf::f32_to_bits(b.matrices[i].m[k]))return false;return true;}}
-int main(){
+namespace {
+gf::u32 word(){
+    std::string text;
+    gf::u32 value=0;
+    check(bool(std::cin>>std::setw(9)>>text)&&text.size()==8,"bounded source look word");
+    const auto result=std::from_chars(text.data(),text.data()+text.size(),value,16);
+    check(result.ec==std::errc{}&&result.ptr==text.data()+text.size(),"source look hex word");
+    return value;
+}
+gf::s16 signed_word(){
+    const auto value=word();
+    check(value<=0xffffu,"source angle range");
+    return std::bit_cast<gf::s16>(gf::u16(value));
+}
+gf::u8 byte(){
+    const auto value=word();
+    check(value<=255,"source byte range");
+    return gf::u8(value);
+}
+std::array<gf::f32,3> point(){return {gf::bits_to_f32(word()),gf::bits_to_f32(word()),gf::bits_to_f32(word())};}
+void source_look(){
+    using namespace gf;using namespace battle_look_tail_fixture;
+    const auto r=rig();
+    for(unsigned j=0;j<63;++j){
+        auto i=input();
+        i.phase18=byte();i.control1d98=byte();i.field741=byte();i.behavior5e0=word();
+        i.target_present=byte()!=0;i.yaw72=signed_word();i.prior12={signed_word(),signed_word()};
+        i.position20=point();i.destination50c=point();
+        auto fields=setup();
+        for(unsigned k=0;k<8;++k)store_be16(fields.actor_data.data()+0x15c+2*k,u16(signed_word()));
+        auto w=world(r);
+        for(unsigned bone:{3u,12u})for(unsigned k=0;k<12;++k)w.matrices[bone].m[k]=bits_to_f32(word());
+        const auto before=w;
+        BattleLookTailPlan next;std::string error;
+        if(!battle_actor_look_tail_plan(profile(),fields,r,w,i,&next,&error))check(false,error.c_str());
+        check(equal(w,before),"late look plan must never mutate the supplied world");
+        std::printf("native-look-inlet: %u %u %u %u %04X %04X",j,unsigned(next.branch),unsigned(next.reset),
+                    unsigned(next.aim_called),unsigned(u16(next.target_heading)),unsigned(u16(next.heading_delta)));
+        for(const auto& pair:{next.next12_known?next.next12:i.prior12,next.forward_angles,next.destination_angles})
+            for(const auto a:pair)std::printf(" %04X",unsigned(u16(a)));
+        for(const auto& v:{next.local_forward,next.local_destination})
+            for(const auto value:v)std::printf(" %08X",f32_to_bits(value));
+        std::putchar('\n');
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact end of source look comparisons");
+}
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--source-look"){source_look();return 0;}
+    check(argc==1,"expected no arguments or a qualified source look comparison");
     using namespace gf;using namespace battle_look_tail_fixture;const auto p=profile();auto r=rig();auto fields=setup();auto w=world(r);auto i=input();BattleLookTailPlan result;std::string error;
     check(battle_actor_look_tail_plan(p,fields,r,w,i,&result,&error)&&result.branch==BattleLookTailBranch::Aimed&&result.aim_called&&result.frame_used&&result.next12==std::array<s16,2>{0,819},"row0 bone12/reference3 mode2 aim math");
     check(result.writes==std::vector<BattleLookTailWrite>{{0x191c,0},{0x191e,819}},"writes target bone12 extra angles, not1D64 bone1 look");

@@ -456,9 +456,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   original broad helper consumes as a radius. Removing both effects
   matches the four native broad masks without changing HP or tokens in
   the tested source cuts. Do not emulate the field convention globally.
-- **Next:** qualify live look-cache ownership, separate from broad history,
-  pose sampling and accepted-contact publication. Do not bind keys 19/20
-  on the strength of the flat launch cuts alone.
+- **Landed:** the [look-inlet join](remote-look-inlets-checkpoint.md)
+  pins the target to the prior completed shape centre and isolates
+  the class-list reset leaf. The existing detached native look helper
+  derives the same 63 cache pairs from supplied matrices and targets.
+- **Next:** qualify a round-bound native look cache: reuse a prepared
+  target across ordinary and accepted-hit publications, and keep query
+  sampling read-only. Do not bind keys 19/20 on the strength of the
+  flat launch or supplied-input look cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
