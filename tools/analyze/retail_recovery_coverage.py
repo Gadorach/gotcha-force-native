@@ -34,6 +34,7 @@ RECEIPTS = {
     "remote-x-sequence": "2ee8ea50a5c99b99ab5fe63938053aa27192d557acdcc225b2d4e7160cda92d9",
     "live-b-stock": "fb4ba1713a53d29cb23d8c762faa26e359a60be7edd0555198ef8331c0b8876c",
     "live-b-carrier": "67848772a5e9f76792db0737395b9dc08448e0a25f514f7f23c8927a5411dd64",
+    "live-b-p125": "f523e91bc05b135c5d87c144c3b4b9b2fef1e4d36e8d9c384d9076ae825362a9",
     "live-wire-stock": "e2228cdad6903910ce623667991aebbbddd353aa606ffe90f4952fccb31d9feb",
     "live-type60-siblings": "466e198c7b2e7bc1fc35de519fda41c093563d23fbdf86924f84b56b0fc83494",
     "type0-contact-cohort": "64a93a1058988c4e3d20162354f9752c94d98edd9f1d00beb7f54931d09df83e",
@@ -240,6 +241,21 @@ def build(root=DOCS):
     add("ordinary-b-live-tail", "combat", "source-live", "live-b-carrier",
         "Paid type-0 release, contact, HP and separate shape/carrier retirement on st42.",
         [*live_combat, (live_b["receiver"], {"role": "receiver"})])
+    p125 = data["live-b-p125"]
+    profile = p125["controller_profile"]
+    if profile != "p125" or any((rows[r["borg"]]["static_action"]["selected_profile"],
+                                 rows[r["borg"]]["selected_actor_spec_record"]) != (profile, 0) for r in p125["pilots"]):
+        raise ValueError("live p125 evidence escaped its exact selected normal profiles")
+    p125_links = [(r["borg"], {"type0_key": r["key"]}) for r in p125["pilots"]]
+    add("p125-b-live-cue", "action", "source-live", "live-b-p125",
+        "Three exact normal p125 models, one B press through the paid cue in the wide st42 layout.", p125_links)
+    add("p125-b-live-tail", "combat", "source-live", "live-b-p125",
+        "Shared hit and retirement timeline with distinct keys; no steering equivalence.",
+        [*p125_links, (p125["receiver"], {"role": "receiver"})])
+    add("p125-b-stock-visits", "resources", "source-live", "live-b-p125",
+        "Stock debit survives both carrier and shape refusals; one nondepleting mode-0 press.", p125_links)
+    add("p125-b-stock-fields", "resources", "native-matched", "live-b-p125",
+        "Portable mode-0 stock states and call order; not native authored B timing.", p125_links)
     wire = data["live-wire-stock"]
     add("wire-x-cue", "action", "source-live", "live-wire-stock",
         "One normal X press reaches the type-43 paid cue; linked contact is unqualified.", ((wire["pilot"], {}),))

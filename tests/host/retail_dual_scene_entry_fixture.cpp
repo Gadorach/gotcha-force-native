@@ -2960,7 +2960,8 @@ class Replay {
         if(!shape||!half(pools+18)||byte(bomb)||half(target+0x3E8)!=0x000A||!word(archive::source_globals))
             fail("ordinary B needs the opened Sasuke body, descriptor pool, spare shape and common archive");
         const auto ready=ram;
-        const auto cue=stock_pilot->mode?23u:21u;
+        const auto cue=stock_pilot->cue;
+        if(!cue)fail("ordinary B carrier assay requires a qualified cue");
         for(unsigned arm=0;arm<3;++arm){
             ram=ready;
             if(arm){
@@ -3469,6 +3470,10 @@ int main(int argc,char** argv){
         constexpr std::string_view carrier_prefix="--live-b-carrier-";
         if(option.starts_with(carrier_prefix)&&option.size()==carrier_prefix.size()+1&&(option.back()=='1'||option.back()=='2')){
             stock=&retail_live_b_stock::pilots[unsigned(option.back()-'0')];mode=Run::live_b_carrier;
+        }
+        constexpr std::string_view witch_prefix="--live-b-p125-";
+        if(option.starts_with(witch_prefix)&&option.size()==witch_prefix.size()+1&&option.back()>='0'&&option.back()<='2'){
+            stock=&retail_live_b_stock::witches[unsigned(option.back()-'0')];mode=Run::live_b_carrier;
         }
     }
     if(no_retry){stock=&retail_live_b_stock::pilots[2];mode=Run::live_size;}

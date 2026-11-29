@@ -1,5 +1,6 @@
 """Join normal B input to live type-0 admission, contact and resource return."""
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from subprocess import run
@@ -15,10 +16,29 @@ PRIOR = {
 }
 WINDOW = 340
 CASES = ("carrier-refused", "shape-refused", "admitted-hit")
-# Paid visit, contact visit, opening descriptor count, bind group and launch root.
+
+
+@dataclass(frozen=True)
+class Schedule:
+    model: int
+    key: int
+    debit_site: int
+    factory_site: int
+    mode: int
+    capacity: int
+    config: str
+    cue: int
+    hit: int
+    descriptors: int
+    group: int
+    launch: tuple[str, str, str]
+
+
 PILOTS = {
-    1: (23, 49, 42, 1, ("439585B9", "43111EBE", "43687BFA")),
-    2: (21, 68, 28, 0, ("439B4444", "42D92BF1", "43A594B6")),
+    1: Schedule(0x0801, 125, 0x800A4028, 0x800A403C, 1, 5, "802F79B0", 23, 49, 42, 1,
+                ("439585B9", "43111EBE", "43687BFA")),
+    2: Schedule(0x0802, 45, 0x8013D74C, 0x8013D77C, 0, 10, "80339B80", 21, 68, 28, 0,
+                ("439B4444", "42D92BF1", "43A594B6")),
 }
 ZERO_ROOT = (stock.ZERO,)*3
 
@@ -32,8 +52,7 @@ def verify_source(image):
     return t.carrier_rows(image, t.origin_tables(image)["type-0"])
 
 
-def payloads(image, afs, carrier_rows):
-    actors = stock.payloads(afs)
+def common_assets(afs):
     with s.open_regular(afs) as stream:
         stamp = s.archive_stamp(stream)
         s.verify_archive(stream)
@@ -41,6 +60,12 @@ def payloads(image, afs, carrier_rows):
         if s.archive_stamp(stream) != stamp:
             raise ValueError("live carrier common hit bank changed while reading")
     view = next(raw for slot, raw in area.art.source_blocks(afs) if slot == 1)
+    return collision+view
+
+
+def payloads(image, afs, carrier_rows):
+    actors = stock.payloads(afs)
+    common = common_assets(afs)
     grid_size = sum(r[0] for r in stock.scene.ledge.st42.GRIDS)
     receiver_size = sum(r[1] for r in stock.scene.PAIR[0][-1])
     out = []
@@ -48,18 +73,21 @@ def payloads(image, afs, carrier_rows):
         data = actors[index]
         hit_start = receiver_size+stock.FILES[index][2][0]
         source = t.qualify_pilot(image, t.PILOTS[index], data[hit_start:hit_start+7840], carrier_rows)
-        if source["group"] != PILOTS[index][3]:
+        if source["group"] != PILOTS[index].group:
             raise ValueError("live B opening shape group changed")
-        out.append(data[:-grid_size]+collision+view+data[-grid_size:])
+        out.append(data[:-grid_size]+common+data[-grid_size:])
     return out
 
 
 def decode(text, index, packet):
+    return decode_pilot(text, PILOTS[index], packet)
+
+
+def decode_pilot(text, pilot, packet):
     if not text.isascii() or len(text) > 220_000:
         raise ValueError("live B carrier report extent")
-    cue, hit, descriptors, group, launch = PILOTS[index]
-    pilot = t.PILOTS[index]
-    mode, cap, config = (1, 5, "802F79B0") if index == 1 else (0, 10, "80339B80")
+    cue, hit, descriptors, group, launch = pilot.cue, pilot.hit, pilot.descriptors, pilot.group, pilot.launch
+    mode, cap, config = pilot.mode, pilot.capacity, pilot.config
     lines = iter(text.splitlines())
     def take(tag, fmt):
         return stock.fields(next(lines, ""), tag, fmt)
@@ -83,7 +111,7 @@ def decode(text, index, packet):
             if n == 12:
                 callers += ((1, "8006A37C"),)
             if n == cue:
-                callers += ((2, f"{stock.DEBITS[index]:08X}"), (3, f"{pilot.site:08X}"))
+                callers += ((2, f"{pilot.debit_site:08X}"), (3, f"{pilot.factory_site:08X}"))
             if (visit, pressed, cuts) != (n, int(n == 12), len(callers)):
                 raise ValueError(f"live B carrier input or stock call extent changed: {label}/{n}")
             packet.append((cuts, *before))
@@ -149,7 +177,7 @@ def decode(text, index, packet):
     if next(lines, None) is not None:
         raise ValueError("excess live B carrier rows")
     refill = [n for n, (before, after) in enumerate(stock_trace, 1) if after[0] > before[0]]
-    if refill != ([323] if mode else []):
+    if refill != ([cue+300] if mode else []):
         raise ValueError("ordinary B recovered stock outside its independent clock")
     return {"borg": f"gg4e08:{pilot.model:04x}", "key": pilot.key, "group": group,
             "refill_visits": refill, "cases": cases, "source_report_sha256": sha256(text.encode("ascii")).hexdigest()}

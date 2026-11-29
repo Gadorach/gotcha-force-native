@@ -83,13 +83,14 @@ void source(){
     std::printf("Live stock schedule: 2700 world visits, %u paid requests PASS\n",commits);
 }
 
-void carrier(){
-    for(unsigned i=0;i<2;++i)
+void carrier(bool p125){
+    for(unsigned i=0;i<(p125?3u:2u);++i)
         for(unsigned arm=0;arm<3;++arm)
-            check(compare_clock(pilots[i],340)==1,"one paid request regardless of carrier or shape availability");
+            check(compare_clock(pilots[p125?1:i],340)==1,"one paid request regardless of carrier or shape availability");
     std::cin>>std::ws;
     check(std::cin.eof()&&!std::cin.bad(),"exact live B carrier extent");
-    std::printf("Live B carrier: 2040 visits and six paid requests PASS\n");
+    std::puts(p125?"Live p125 B: 3060 visits and nine paid requests PASS":
+                   "Live B carrier: 2040 visits and six paid requests PASS");
 }
 
 void wire(){
@@ -124,7 +125,8 @@ void wire(){
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source"){source();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--wire"){wire();return 0;}
-    if(argc==2&&std::string_view(argv[1])=="--carrier"){carrier();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--carrier"){carrier(false);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--carrier-p125"){carrier(true);return 0;}
     check(argc==1,"expected no arguments or a bounded source comparison");
     WeaponStockPlan plan;
     check(weapon_stock_plan({1,1,300,0},WeaponStockRefillMode::SeedOnDepletion,WeaponStockOperation::Debit,1,&plan)&&

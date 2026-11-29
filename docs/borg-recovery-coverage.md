@@ -13,9 +13,9 @@ index, not an inventory of every historical replay.
 | Area | What the linked evidence covers |
 | --- | --- |
 | Movement | A declared wall pass for all 206, plus scoped movement or resource comparisons. Eleven have a native-matched movement slice in this index, not complete locomotion. |
-| Action selection | All 206 are mapped to 158 installer-selected profiles. The atlas's 4,142 static selector candidates are not a move count. Nine Borgs have at least one scheduled source action route linked here. |
-| Combat | The bounded receiver-factor pass covers all 206. The type-0 contact study covers 31 model/key pairs on 25 Borgs, and the slot-return interval is matched in 15 authored packages. Two of those have the ordinary B route joined from live input through retirement. |
-| Resources | All 206 have source stock startup observations at levels 1–10. Tao Master, Gold Hero and Thunder Robot also have matched stock accounting for exact live routes. |
+| Action selection | All 206 are mapped to 158 installer-selected profiles. The atlas's 4,142 static selector candidates are not a move count. Twelve Borgs have at least one scheduled source action route linked here. |
+| Combat | The bounded receiver-factor pass covers all 206. The type-0 contact study covers 31 model/key pairs on 25 Borgs, and the slot-return interval is matched in 15 authored packages. Five of those have an ordinary B route joined from live input through retirement. |
+| Resources | All 206 have source stock startup observations at levels 1–10. Six have matched stock accounting for exact live routes. |
 | Forms | Six normal participants have detached source/native comparisons across two temporary forms and two fusion pairs. None establishes live form publication, a full split, or separate roster admission. |
 
 ## Read a row
@@ -43,11 +43,12 @@ complete will require an explicit per-Borg review of reachable
 movement, moves, contact/resources and any applicable forms; no number
 of partial links flips that flag automatically.
 
-One next candidate is profile `p125`: Angel Nurse (`0900`), Angel
-Rescue (`0908`), and Nao (`090d`) have linked type-0 contact tails
-and authored slot opt-ins, but no scheduled original B cue indexed
-here. A comparison can test the shared profile while checking each
-model's own key.
+The [p125 checkpoint](live-b-p125-checkpoint.md) used this index to
+choose Angel Nurse (`0900`), Angel Rescue (`0908`), and Nao (`090d`):
+they shared a profile and already had linked type-0 contact tails.
+They now also have a scheduled B cue and hit through retirement
+under their distinct keys. Sharing a profile alone still doesn't
+qualify a move or key.
 
 ## Query or verify
 

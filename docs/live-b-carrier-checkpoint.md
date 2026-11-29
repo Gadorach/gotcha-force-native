@@ -40,6 +40,9 @@ paid requests. This is a comparison of two exact normal B routes,
 not a new retail package binding, a flight match, or a timing result
 for other keys. Kung-Fu Master's loaded opening was not retried. No
 runtime or package defaults changed.
+The [p125 follow-up](live-b-p125-checkpoint.md) repeats the
+resource controls for Angel Nurse, Angel Rescue, and Nao with
+their own keys and a shared observed cue on visit 19.
 
 GCC with the O2 source module and Clang ASan/UBSan with the O1
 module produced byte-identical receipts. The native projectile-tail

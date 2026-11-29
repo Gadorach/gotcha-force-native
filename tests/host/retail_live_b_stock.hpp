@@ -11,11 +11,17 @@ struct Pilot {
     u16 model,member,hp,spec_bytes;
     u32 motion_bytes,view_bytes,debit_site,factory_site;
     unsigned key,mode,capacity;
+    unsigned cue=0;
 };
 inline constexpr std::array pilots{
     Pilot{0x0800,620,180,432,189280,205456,0x80076BFC,0x80076C10,12,1,5},
-    Pilot{0x0801,621,180,432,198656,183636,0x800A4028,0x800A403C,125,1,5},
-    Pilot{0x0802,622,200,864,308864,158128,0x8013D74C,0x8013D77C,45,0,10},
+    Pilot{0x0801,621,180,432,198656,183636,0x800A4028,0x800A403C,125,1,5,23},
+    Pilot{0x0802,622,200,864,308864,158128,0x8013D74C,0x8013D77C,45,0,10,21},
+};
+inline constexpr std::array witches{
+    Pilot{0x0900,634,150,432,204096,214208,0x80079C8C,0x80079CC8,24,0,10,19},
+    Pilot{0x0908,641,180,432,204096,215596,0x80079C8C,0x80079CD8,99,0,10,19},
+    Pilot{0x090D,646,180,432,204096,215912,0x80079C8C,0x80079CE8,100,0,10,19},
 };
 
 struct State {unsigned count=0,previous=0;u32 clock=0;};

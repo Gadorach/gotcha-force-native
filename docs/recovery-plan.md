@@ -635,8 +635,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins normal identity and authored playability to scoped movement,
   action, combat, resource and form evidence. It preserves refusals and
   does not count a partial route as complete.
-- **Next:** use the tracker to find shared profiles that have static
-  action evidence but no scheduled cue or contact witness. Keep
+- **Landed:** the [p125 live B comparison](live-b-p125-checkpoint.md)
+  joins three exact keys to a shared cue, hit and retirement timeline.
+  The tracker now links five full ordinary B source slices, not five
+  complete movesets.
+- **Next:** use the tracker to find the next shared profile where
+  comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,
   cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
