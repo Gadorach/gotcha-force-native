@@ -580,9 +580,12 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [allocated type-33 follow-up](type33-recipient-effect-checkpoint.md)
   joins the two live contacts to original model anchors, two playback waves,
   and resource return. With or without the cell the combat/size reports match.
-- **Next:** join the portable carrier and recipient seams in an authored test
-  before considering a retail binding. Keep hardware estimate, cumulative
-  trajectory, and unqualified keys explicit.
+- **Landed:** the [asset-free authored join](authored-carrier-join-checkpoint.md)
+  composes launch, powered flight, lock loss, nearest swept contact,
+  and the selected recipient's lease and effect. No runtime binding.
+- **Next:** qualify the composed path in the shared native world with opt-in
+  authored content. Before any retail binding, keep hardware estimate,
+  cumulative trajectory, and unqualified keys explicit.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20
