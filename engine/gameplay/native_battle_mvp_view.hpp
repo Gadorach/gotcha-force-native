@@ -3,6 +3,7 @@
 #include "engine/assets/stage_package.hpp"
 #include "engine/assets/stage_view_fade.hpp"
 #include "engine/gameplay/animated_model_scene.hpp"
+#include "engine/gameplay/battle_camera_envelope.hpp"
 #include "engine/gameplay/battle_roster_series.hpp"
 #include "engine/gameplay/borg_mobility_hud.hpp"
 #include "engine/gameplay/borg_stock_hud.hpp"
@@ -589,6 +590,7 @@ public:
         }
         if(world.has_pose_look()&&!prepare_next_look(world,error))return false;
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
+        publish_fly_camera_envelopes(world);
         return true;
     }
     bool pose_current(const NativeBattleMvp& world)const{
@@ -625,6 +627,7 @@ public:
     void reset_control_test_pose(){
         for(auto& borg:borgs_)borg.reset_control_test_pose();
         source_practice_frame_.reset();rendered_scope_.reset();
+        fly_camera_round_.reset();
         movement_pulses_={};
         for(auto& obstacle:stage_fades_)obstacle.views={};
     }
@@ -738,7 +741,9 @@ public:
         for(unsigned i=0;i<world.actor_count();++i)
             if(!posed[i]&&!borgs_[model_slot(world,i)].update(world.actors()[i],world.tick(),error))return false;
         if(source_practice_&&!poses.empty())source_practice_frame_=poses[0].pose->frame_scope;
-        rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();++source_publication_;publish_movement_fx(world);return true;
+        rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();++source_publication_;publish_movement_fx(world);
+        publish_fly_camera_envelopes(world);
+        return true;
     }
     // Proves publication of the exact source frame without sampling any bones.
     // A republish at the same tick has a distinct serial.
@@ -866,7 +871,12 @@ public:
                 if(valid)frame.bodies[i]=bounds;
             }
         }
-        frame.camera=roster_camera_for(world,width,height,frame.bodies);
+        // Keep the actual bounds for aim labels and occlusion. Only the
+        // camera fit uses the stable reach of a Fly-enabled rig.
+        auto fitting=frame.bodies;
+        for(unsigned i=0;i<world.actor_count();++i)if(fitting[i])
+            fly_camera_bounds(world,i,&fitting[i]->low,&fitting[i]->high);
+        frame.camera=roster_camera_for(world,width,height,fitting);
         return frame;
     }
     static Camera close_practice_camera(const NativeBattleMvp& world,s32 width,s32 height){
@@ -943,7 +953,9 @@ public:
             for(unsigned i=0;i<world.actor_count();++i)if(world.actor_participating(i)){
                 BattleMvpVec bottom{},top{};
                 const auto& body=borgs_[model_slot(world,i)].scene_;
-                if(body.bounds(&bottom,&top)&&!camera_dolly_to_fit_bounds(camera,bottom,top,true)){
+                if(!body.bounds(&bottom,&top))continue;
+                fly_camera_bounds(world,i,&bottom,&top);
+                if(!camera_dolly_to_fit_bounds(camera,bottom,top,true)){
                     if(error)*error="native Battle Test: posed Borg bounds exceed the combat camera domain";
                     return 0;
                 }
@@ -1443,6 +1455,35 @@ public:
         return {};
     }
 private:
+    void publish_fly_camera_envelopes(const NativeBattleMvp& world){
+        if(!world.owns_motion_scope(fly_camera_round_)){
+            fly_camera_round_=world.presentation_scope();
+            fly_camera_envelopes_={};
+        }
+        for(unsigned i=0;i<world.actor_count();++i){
+            const auto& profile=world.config().packages[i];
+            if(!profile||!profile->fly_toggle||!world.actor_participating(i))continue;
+            auto& cached=fly_camera_envelopes_[i];
+            const auto generation=world.actor_generation(i);
+            if(cached.generation!=generation)cached={generation,{}};
+            BattleMvpVec low,high;
+            if(borgs_[model_slot(world,i)].scene_.bounds(&low,&high))
+                cached.envelope.observe(world.actors()[i].position,low,high);
+        }
+    }
+    bool fly_camera_bounds(const NativeBattleMvp& world,unsigned i,BattleMvpVec* low,BattleMvpVec* high)const{
+        const auto& profile=world.config().packages[i];
+        const auto& cached=fly_camera_envelopes_[i];
+        if(!profile||!profile->fly_toggle||!pose_current(world)||!world.owns_motion_scope(fly_camera_round_)||
+           cached.generation!=world.actor_generation(i))return false;
+        BattleMvpVec bottom,top;
+        // If the live geometry was not accepted into the envelope, preserve
+        // the existing fit/refusal for that frame rather than clipping it.
+        if(!cached.envelope.bounds(world.actors()[i].position,&bottom,&top))return false;
+        for(unsigned k=0;k<3;++k)
+            if(!std::isfinite((*low)[k])||!std::isfinite((*high)[k])||(*low)[k]<bottom[k]||(*high)[k]>top[k])return false;
+        *low=bottom;*high=top;return true;
+    }
     bool look_view_current(const NativeBattleMvp& world,std::string* error)const{
         if(!pose_look_view_&&!world.has_pose_look())return true;
         const auto fail=[&](){
@@ -1839,6 +1880,7 @@ private:
         ready_=false;provisional_walk_view_=provisional_jump_view_=provisional_dash_view_=provisional_air_dash_view_=provisional_glide_view_=provisional_cruise_view_=false;projectile_stage_ready_=false;projectile_source_stage_=false;
         package_body_texture_receipts_={};
         source_practice_frame_.reset();rendered_scope_.reset();
+        fly_camera_round_.reset();
         stage_manifest_.reset();
         retained_area_view_=false;
         pose_look_view_=false;
@@ -1877,6 +1919,9 @@ private:
         }
     }
     bool ready_=false,source_general_=false,source_interactive_=false,source_vertical_jump_=false,retained_area_view_=false,pose_look_view_=false;u32 floor_hash_=0,rendered_tick_=0;std::weak_ptr<const NativeBorgMotionScope> rendered_scope_;
+    struct FlyCameraBody {u32 generation=0;BattleCameraEnvelope envelope;};
+    std::array<FlyCameraBody,kBattleMvpMaxActors> fly_camera_envelopes_{};
+    std::weak_ptr<const NativeBorgMotionScope> fly_camera_round_;
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,
          provisional_glide_view_=false,provisional_cruise_view_=false;
     struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail;

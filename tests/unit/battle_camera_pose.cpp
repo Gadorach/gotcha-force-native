@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <limits>
 #include "engine/gameplay/battle_camera_pose.hpp"
+#include "engine/gameplay/battle_camera_envelope.hpp"
 #include "engine/graphics/camera.hpp"
 namespace {unsigned checks=0;void check(bool b,const char* why){++checks;if(!b){std::fprintf(stderr,"battle camera pose: %s\n",why);std::abort();}}bool near(float a,float b,float e=.002f){return std::abs(a-b)<=e;}}
 int main(){
@@ -51,5 +52,29 @@ int main(){
     combat=base;combat.far_plane=800;
     check(camera_dolly_to_fit_bounds(combat,low,high,true)&&combat.far_plane>800,
           "opted-in fit grows the far plane instead of refusing");
+    BattleCameraEnvelope envelope;
+    using Point=BattleCameraEnvelope::Point;
+    const Point root{10,30,-20};
+    Point fitted_low,fitted_high,a_low,a_high;
+    check(!envelope.bounds(root,&fitted_low,&fitted_high),"no envelope without an observed body");
+    check(envelope.observe(root,{-50,30,-50},{70,180,10})&&envelope.bounds(root,&fitted_low,&fitted_high),
+          "seed actor-relative reach from a published pose");
+    for(unsigned tick=0;tick<40;++tick){
+        const f32 wing=tick%2?115.f:30.f;
+        check(envelope.observe(root,{root[0]-wing,10,-50},{root[0]+wing,190,10})&&
+              envelope.bounds(root,&a_low,&a_high)&&a_low==fitted_low&&a_high==fitted_high,
+              "folded and extended wings use the same camera bounds");
+    }
+    const Point moved{20,70,-25};
+    check(envelope.bounds(moved,&a_low,&a_high),"camera envelope follows the root");
+    for(unsigned k=0;k<3;++k)
+        check(a_low[k]-fitted_low[k]==moved[k]-root[k]&&a_high[k]-fitted_high[k]==moved[k]-root[k],
+              "only actual actor movement translates the envelope");
+    check(envelope.observe(root,{-500,0,-50},{510,240,10})&&envelope.bounds(root,&a_low,&a_high)&&
+          a_low[0]<=-500&&a_high[0]>=510,"a genuinely larger pose still fits");
+    const auto extended=a_high;
+    check(!envelope.observe(root,{0,0,0},{std::numeric_limits<f32>::infinity(),1,1})&&
+          envelope.observe(root,{-50,30,-50},{70,180,10})&&envelope.bounds(root,&a_low,&a_high)&&a_high==extended,
+          "invalid geometry and a folding pose cannot shrink the learned envelope");
     std::printf("battle camera pose: %u checks PASS\n",checks);
 }

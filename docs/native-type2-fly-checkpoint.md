@@ -30,6 +30,18 @@ Beam Wing Fly hitboxes, re-hits, or pose equivalence are implied.
 The one-local layouts use the same Workshop and stationary targets
 as the jump-point tests. **Q** restarts and clears the meter state.
 
+The camera fits Fly-enabled bodies using a padded envelope relative
+to each actor's root. It follows real movement, but folding the wings
+doesn't zoom the camera back in or pull its aim to one side. A larger
+pose can expand the envelope if it exceeds the padding; a new round or replacement starts
+with fresh bounds. Aim labels and stage occlusion still use the
+current visible pose.
+
+To check the actual animation rather than synthetic bounds alone, run
+`installed_fly_camera /path/to/fly-demo` after building that test. It
+checks Wing Soldier and Quick Valkyrie while they fly in both landscape
+and portrait views.
+
 The assembler checks each normal member and package digest against
 the installed extraction and pinned source receipts. It writes
 opted-in gameplay only to the new demo directory. A demo without
