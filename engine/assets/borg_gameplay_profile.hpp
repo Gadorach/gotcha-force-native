@@ -159,13 +159,15 @@ struct BorgPlacementFlight {
     u16 initial_phase=0,phase_step=0;
 };
 inline constexpr u8 kBorgAreaRetainedPoseMax=64;
+struct BorgPlacementAreaOriginAngles {s8 yaw=0,pitch=0;};
 struct BorgPlacementAreaReaction {
     f32 magnitude=0,elevation=0,planar_loss=0,gravity=0,max_fall_speed=0;
     u8 retained_pose_ticks=0;
+    std::optional<BorgPlacementAreaOriginAngles> origin_angles{};
 };
 inline bool borg_placement_area_reaction_valid(const BorgPlacementAreaReaction& r){
     const auto range=[](f32 x,f32 lo,f32 hi){return std::isfinite(x)&&x>=lo&&x<=hi;};
-    return range(r.magnitude,1,80)&&range(r.elevation,1,89)&&range(r.planar_loss,0,10)&&
+    return range(r.magnitude,1,80)&&(r.origin_angles?r.elevation==0:range(r.elevation,1,89))&&range(r.planar_loss,0,10)&&
            range(r.gravity,.25f,10)&&range(r.max_fall_speed,1,80)&&r.retained_pose_ticks<=kBorgAreaRetainedPoseMax;
 }
 inline bool borg_placement_flight_valid(const BorgPlacementFlight& flight){
@@ -874,6 +876,12 @@ inline bool number(std::string_view s,unsigned min,unsigned max,u16* out){
     unsigned n=0;const auto r=std::from_chars(s.data(),s.data()+s.size(),n);
     if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||n<min||n>max)return false;
     *out=u16(n);return true;
+}
+inline bool signed_byte(std::string_view s,s8* out){
+    if(s.empty()||s.size()>4)return false;
+    int n=0;const auto r=std::from_chars(s.data(),s.data()+s.size(),n);
+    if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||n<-128||n>127)return false;
+    *out=s8(n);return true;
 }
 inline bool scalar(std::string_view s,f32 min,f32 max,f32* out){
     if(s.empty()||s.size()>16)return false;
@@ -2099,17 +2107,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid reaction-root binding");
             reaction_roots.emplace_back(line,std::string(a[0]));
         }else if(key=="reaction-offset"){
-            std::array<std::string_view,3> a;int yaw=0,pitch=0;
-            const auto integer=[](std::string_view s,int* out){
-                if(s.empty()||s.size()>4)return false;
-                int n=0;const auto r=std::from_chars(s.data(),s.data()+s.size(),n);
-                if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||n<-128||n>127)return false;
-                *out=n;return true;
-            };
+            std::array<std::string_view,3> a;s8 yaw=0,pitch=0;
             if(reaction_offsets.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
-               !integer(a[1],&yaw)||!integer(a[2],&pitch))
+               !signed_byte(a[1],&yaw)||!signed_byte(a[2],&pitch))
                 return fail("invalid reaction offset");
-            reaction_offsets.push_back({line,std::string(a[0]),s8(yaw),s8(pitch)});
+            reaction_offsets.push_back({line,std::string(a[0]),yaw,pitch});
         }else if(key=="free-release"){
             if(!value.empty()&&(!id(value)||value.find('|')!=value.npos))return fail("invalid free release");
             free_release.push_back({line,std::string(value)});
@@ -2344,12 +2346,23 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             amount.tier_exempt=a[3]=="tier-exempt";amount.quarter_exempt=a[4]=="quarter-exempt";
             placement_area_amounts.push_back({line,std::string(a[0]),amount});
         }else if(key=="placement-terminal-area-reaction"){
-            std::array<std::string_view,7> a;
+            std::array<std::string_view,7> fixed;
+            std::array<std::string_view,8> origin;
+            const bool from_origins=split_fields(value,&origin);
+            const auto* a=from_origins?origin.data():fixed.data();
+            constexpr auto invalid="invalid placement-terminal-area-reaction binding";
+            if(placement_area_reactions.size()>=kBorgBattleAttacks||
+               (!from_origins&&!split_fields(value,&fixed))||
+               a[1]!=(from_origins?"above-floor-origin-v1":"above-floor-v1"))
+                return fail(invalid);
             BorgPlacementAreaReaction spec;
-            if(placement_area_reactions.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
-               a[1]!="above-floor-v1"||!scalar(a[2],1,80,&spec.magnitude)||!scalar(a[3],1,89,&spec.elevation)||
-               !scalar(a[4],0,10,&spec.planar_loss)||!scalar(a[5],.25f,10,&spec.gravity)||
-               !scalar(a[6],1,80,&spec.max_fall_speed))return fail("invalid placement-terminal-area-reaction binding");
+            if(from_origins){
+                auto& offsets=spec.origin_angles.emplace();
+                if(!signed_byte(a[3],&offsets.yaw)||!signed_byte(a[4],&offsets.pitch))return fail(invalid);
+            }else if(!scalar(a[3],1,89,&spec.elevation))return fail(invalid);
+            const unsigned rate=from_origins?5:4;
+            if(!id(a[0])||!scalar(a[2],1,80,&spec.magnitude)||!scalar(a[rate],0,10,&spec.planar_loss)||
+               !scalar(a[rate+1],.25f,10,&spec.gravity)||!scalar(a[rate+2],1,80,&spec.max_fall_speed))return fail(invalid);
             placement_area_reactions.push_back({line,std::string(a[0]),spec});
         }else if(key=="placement-terminal-area-reaction-pose"){
             std::array<std::string_view,3> a;

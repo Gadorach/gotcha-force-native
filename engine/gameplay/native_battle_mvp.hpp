@@ -2726,13 +2726,23 @@ private:
            !body.grounded||body.source_ground_motion||body.damage_kind){
             reject(BattleAreaReactionRefusal::Receiver);return;
         }
-        const f32 dx=body.position[0]-centre[0],dz=body.position[2]-centre[2],norm=std::hypot(dx,dz);
-        if(!std::isfinite(norm)||norm<=.0001f){reject(BattleAreaReactionRefusal::Direction);return;}
-        const f32 elevation=spec.elevation*0.017453292519943295f;
         BattleAirborneReaction flight;
-        if(!battle_airborne_reaction_seed(body.position,{{dx/norm,dz/norm},spec.magnitude,std::cos(elevation),
-                                                       std::sin(elevation)},&flight)){
-            reject(BattleAreaReactionRefusal::Direction);return;
+        if(const auto& offsets=spec.origin_angles;offsets){
+            // The accepted area supplies its own root, not the owner or
+            // whatever receiving shape caused the contact.
+            BattleContactOriginAngles angles;
+            if(!battle_contact_origin_angles(centre,body.position,offsets->yaw,offsets->pitch,&angles)||
+               !battle_airborne_reaction_seed_from_angles(body.position,angles,spec.magnitude,&flight)){
+                reject(BattleAreaReactionRefusal::Direction);return;
+            }
+        }else{
+            const f32 dx=body.position[0]-centre[0],dz=body.position[2]-centre[2],norm=std::hypot(dx,dz);
+            if(!std::isfinite(norm)||norm<=.0001f){reject(BattleAreaReactionRefusal::Direction);return;}
+            const f32 elevation=spec.elevation*0.017453292519943295f;
+            if(!battle_airborne_reaction_seed(body.position,{{dx/norm,dz/norm},spec.magnitude,std::cos(elevation),
+                                                            std::sin(elevation)},&flight)){
+                reject(BattleAreaReactionRefusal::Direction);return;
+            }
         }
         area_reactions_[recipient]=LiveAreaReaction{flight,{-spec.planar_loss,-spec.gravity},
                                                    -spec.max_fall_speed,body.position[1],area,tick_,owner,move,

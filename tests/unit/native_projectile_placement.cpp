@@ -37,6 +37,7 @@ const std::string combo_area="placement-terminal-area=parent|command-or-area-des
 const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
+const std::string area_origin_reaction="placement-terminal-area-reaction=parent|above-floor-origin-v1|20|-1|32|1|2|30\n";
 const std::string area_retention="placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n";
 const std::string area_landing="area-reaction-landing=flat-pose-v1|12|16|19|0|0|1\n";
 const std::string area_amount="placement-terminal-area-amount=parent|ordered-v1|1|tier|quarter\n";
@@ -266,7 +267,8 @@ void parser(){
     canary=*root;canary.area_receivers[0].kind=BorgAreaReceiverKind::Capsule;canary.area_receivers[0].last={1,10,20};
     check(!borg_gameplay_profile_valid(canary),"collider-root capsules remain unsupported");
     const auto flight=profile(paid+carrier+area_reaction+expiry_area);
-    check(flight->projectiles[0].placement_terminal_area->reaction_flight->elevation==45,
+    check(flight->projectiles[0].placement_terminal_area->reaction_flight->elevation==45&&
+          !flight->projectiles[0].placement_terminal_area->reaction_flight->origin_angles,
           "area reaction is explicitly bound to the declared terminal area independent of row order");
     for(const auto& bad:{paid+carrier+area_reaction,paid+carrier+expiry_area+area_reaction+area_reaction,
                          paid+carrier+expiry_area+changed(area_reaction,"parent|","missing|"),
@@ -281,6 +283,29 @@ void parser(){
     canary=*flight;
     canary.projectiles[0].placement_terminal_area->reaction_flight->max_fall_speed=0;
     check(!borg_gameplay_profile_valid(canary),"programmatic area reaction needs a positive fall-speed limit");
+    const auto origin=profile(paid+carrier+area_retention+area_origin_reaction+expiry_area);
+    const auto& aim=*origin->projectiles[0].placement_terminal_area->reaction_flight;
+    check(aim.origin_angles&&aim.origin_angles->yaw==-1&&aim.origin_angles->pitch==32&&
+          aim.elevation==0&&aim.retained_pose_ticks==4,"one origin policy takes signed offsets and preserves independent retention");
+    const auto signed_limits=profile(paid+carrier+expiry_area+changed(area_origin_reaction,"|-1|32|","|-128|127|"));
+    check(signed_limits->projectiles[0].placement_terminal_area->reaction_flight->origin_angles->yaw==-128&&
+          signed_limits->projectiles[0].placement_terminal_area->reaction_flight->origin_angles->pitch==127,
+          "signed byte endpoints are admitted");
+    canary=*flight;
+    for(const auto& bad:{paid+carrier+area_origin_reaction,paid+carrier+expiry_area+area_reaction+area_origin_reaction,
+                         paid+carrier+expiry_area+area_origin_reaction+area_origin_reaction,
+                         paid+carrier+expiry_area+changed(area_origin_reaction,"|-1|32|","|-129|32|"),
+                         paid+carrier+expiry_area+changed(area_origin_reaction,"|-1|32|","|-1|128|"),
+                         paid+carrier+expiry_area+changed(area_origin_reaction,"|-1|32|","|-1|31.5|"),
+                         paid+carrier+expiry_area+changed(area_origin_reaction,"|-1|32|","|32|"),
+                         paid+carrier+expiry_area+changed(area_origin_reaction,"origin-v1","v1")}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr)&&
+              !canary.projectiles[0].placement_terminal_area->reaction_flight->origin_angles,
+              "mixed or invalid origin reaction leaves the old definition untouched");
+    }
+    canary=*origin;
+    canary.projectiles[0].placement_terminal_area->reaction_flight->elevation=45;
+    check(!borg_gameplay_profile_valid(canary),"a programmatic origin policy cannot also declare elevation");
     const auto retained=profile(paid+carrier+area_retention+expiry_area+area_reaction);
     check(borg_package_retains_area_pose(*retained)&&!borg_package_retains_area_pose(*flight)&&
           retained->projectiles[0].placement_terminal_area->reaction_flight->retained_pose_ticks==4,
@@ -1235,7 +1260,7 @@ void placement_area_pose_receivers(bool opt_in,bool has_rows,bool has_provider,A
               "multiple overlapping shapes and repeated visits debit body HP just once");
     }
 }
-enum class AirCase {Floor,Pose,Limit,Wall,Body,Bounds,Stage,Guard,Lethal};
+enum class AirCase {Floor,Pose,Limit,Wall,Body,Bounds,Stage,Guard,Lethal,Origin,OriginRefused};
 void placement_area_reaction(AirCase mode){
     struct Floor : IBattleMvpTerrain {
         bool tilted=false,blocked=false;
@@ -1248,8 +1273,10 @@ void placement_area_reaction(AirCase mode){
             return blocked?std::span<const StageBodyPartition>(wall):std::span<const StageBodyPartition>{};
         }
     } terrain,other;
-    const auto attack=paid+carrier+command+command_area+
-        (mode==AirCase::Limit?changed(area_reaction,"|2|30","|2|1"):area_reaction)+
+    const auto policy=mode==AirCase::Origin?area_origin_reaction:
+        mode==AirCase::OriginRefused?changed(area_origin_reaction,"|-1|32|","|-1|-32|"):
+        mode==AirCase::Limit?changed(area_reaction,"|2|30","|2|1"):area_reaction;
+    const auto attack=paid+carrier+command+command_area+policy+
         (mode==AirCase::Pose?area_pose:"");
     auto target=changed(probe,"move=shoot|b|10|grounded","move=shoot|b|10|any");
     if(mode==AirCase::Lethal)target=changed(target,"health=100","health=1");
@@ -1281,6 +1308,17 @@ void placement_area_reaction(AirCase mode){
     check(!event(world,Event::PlacementAreaReactionQueued),"a bound area isn't an accepted hit");
     update();
     const auto queued=event(world,Event::PlacementAreaReactionQueued,area);
+    if(mode==AirCase::OriginRefused){
+        const auto* refused=event(world,Event::PlacementAreaReactionRefused,area);
+        check(!queued&&refused&&refused->value==u16(BattleAreaReactionRefusal::Direction)&&
+              ordered(world,{Event::Hit,Event::PlacementAreaReactionRefused})&&
+              world.actors()[1].health==89&&world.actors()[1].position==initial&&world.actors()[1].grounded&&
+              world.actors()[1].facing==heading,"downward origin pitch refuses only motion after the normal hit");
+        update();
+        check(!event(world,Event::PlacementAreaReactionStarted)&&!event(world,Event::PlacementAreaReactionRefused)&&
+              world.actors()[1].position==initial&&world.hits()==1,"unsupported flight does not retry or fall back");
+        return;
+    }
     if(mode==AirCase::Guard||mode==AirCase::Lethal){
         check(!queued&&!event(world,Event::PlacementAreaReactionStarted)&&world.actors()[1].position==initial&&
               (mode==AirCase::Guard?bool(event(world,Event::GuardBlocked,area)):!world.actors()[1].health),
@@ -1313,8 +1351,13 @@ void placement_area_reaction(AirCase mode){
     const f32 dx=initial[0]-centre[0],dz=initial[2]-centre[2];
     const f32 dist=std::hypot(dx,dz),angle=45.f*0.017453292519943295f;
     BattleAirborneReaction sample;
-    check(battle_airborne_reaction_seed(initial,{{dx/dist,dz/dist},20,std::cos(angle),std::sin(angle)},&sample),
-          "explicit movement axis and elevation for exact unit-rate control");
+    if(mode==AirCase::Origin){
+        BattleContactOriginAngles contact;
+        check(battle_contact_origin_angles(centre,initial,-1,32,&contact)&&
+              battle_airborne_reaction_seed_from_angles(initial,contact,20,&sample)&&sample.movement_axis.x>0,
+              "signed origin yaw yields a different movement axis from planar outward");
+    }else check(battle_airborne_reaction_seed(initial,{{dx/dist,dz/dist},20,std::cos(angle),std::sin(angle)},&sample),
+                "explicit movement axis and elevation for exact unit-rate control");
     GamePadState try_steer;
     try_steer.stick_x=127;try_steer.b=true;try_steer.l=true;
     bool ended=false,saw_retired_area=false;
@@ -1594,7 +1637,8 @@ int main(){
     placement_area_pose_receivers(true,true,true,Mode::Refused);
     placement_area_pose_receivers(true,true,true,Mode::Incomplete);
     placement_area_pose_receivers(true,true,true,Mode::Collapsed);
-    for(auto mode:{AirCase::Floor,AirCase::Pose,AirCase::Limit,AirCase::Wall,AirCase::Body,AirCase::Bounds,AirCase::Stage,AirCase::Guard,AirCase::Lethal})
+    for(auto mode:{AirCase::Floor,AirCase::Pose,AirCase::Limit,AirCase::Wall,AirCase::Body,AirCase::Bounds,
+                   AirCase::Stage,AirCase::Guard,AirCase::Lethal,AirCase::Origin,AirCase::OriginRefused})
         placement_area_reaction(mode);
     superseded_area_reaction();
     for(auto mode:{PoseFloorCase::Delayed,PoseFloorCase::Missing,PoseFloorCase::Invalid,PoseFloorCase::Wall,PoseFloorCase::ChangedFloor})

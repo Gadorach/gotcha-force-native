@@ -448,9 +448,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates the area and recipient roots from shape centres and credit
   ownership. The detached contact-origin helper matches the three
   first airborne roots without supplying source axes.
-- **Next:** qualify a live opt-in for the contact-origin seed, and
-  keep the receiver broad-history and look-cache boundaries separate.
-  Do not bind keys 19/20 on the strength of the flat launch cuts alone.
+- **Landed:** the [authored contact-origin reaction](native-area-origin-reaction-checkpoint.md)
+  opts a terminal area into the matched seed calculation without
+  changing the admission or HP rules, or bypassing native movement approval.
+- **Next:** qualify receiver broad history and look-cache ownership as
+  separate behaviors. Do not bind keys 19/20 on the strength of the
+  flat launch cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

@@ -2061,13 +2061,25 @@ recipient can queue flight. A guard, lethal hit or refused receiving
 pose does not queue it. The effect starts on the next simulation visit,
 not in the contact pass.
 
+`placement-terminal-area-reaction=parent|above-floor-origin-v1|magnitude|yaw-offset|pitch-offset|planar-loss|gravity|max-fall-speed`
+is an alternative for the same terminal-area reaction, not an additional
+row. It replaces fixed elevation and planar outward direction with
+[contact-origin angles](native-area-origin-reaction-checkpoint.md).
+Offsets are signed integers in `[-128,127]`; each unit subtracts
+1/256 of a turn **after** the angle is converted to a signed 16-bit
+turn word. The vector is the receiving actor root minus the committed
+area root. It does not use shape centres, credit, body heading,
+camera or aim. A squared distance below `0.01` uses `(0,0,-1)`;
+invalid roots or an elevation outside `(0°,90°)` refuse flight only.
+There is no fixed-angle fallback.
+
 The opted round uses its declared terrain provider and does not
 support source-borrowed movement or reserve handoffs. A step must
 stay on the selected flat plane and pass the existing stage, bounds
 and body contact checks. By default, floor, speed-limit and blocked steps hand off
 without a partial flight advance; ordinary native movement then owns
-that visit. This does not recreate the original launch parameters,
-retained local pose, or landing/recovery state.
+that visit. Neither row automatically chooses source launch parameters,
+pose retention or a landing/recovery state.
 
 `placement-terminal-area-reaction-pose=parent|retained-local-v1|ticks`
 optionally holds the reaction's [local pose](native-area-retained-pose-checkpoint.md)

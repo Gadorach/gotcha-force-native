@@ -54,13 +54,16 @@ def smoke(binary, packages):
         recovery = b"area-reaction-recovery=flat-program-v1|0:0|5|9|0:0|10|15|0:0|20|30|23|25\n"
         args = [binary, "--battle-roster", roster, "--headless", "--no-audio",
                 "--demo-package-battle", "--trace-package-battle", "--frames"]
-        for mode in ("legacy", "flight", "retention", "pose-floor", "recovery"):
+        for mode in ("legacy", "flight", "retention", "pose-floor", "recovery", "origin", "origin-refused"):
             reaction = b"placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n"
             retention = b"placement-terminal-area-reaction-pose=parent|retained-local-v1|4\n"
             use_landing = mode in ("pose-floor", "recovery")
             target.write_bytes(target_base+(landing if use_landing else b"")+(recovery if mode == "recovery" else b""))
             if mode == "recovery":
                 reaction = reaction.replace(b"|1|2|30\n", b"|0.25|2|40\n")
+            if mode in ("origin", "origin-refused"):
+                offsets = b"0|32" if mode == "origin" else b"0|-32"
+                reaction = b"placement-terminal-area-reaction=parent|above-floor-origin-v1|20|"+offsets+b"|1|2|30\n"
             gameplay.write_bytes(authored+(reaction if mode != "legacy" else b"")+(retention if mode == "retention" else b""))
             proc = run([*args, "70" if mode == "recovery" else "52"],
                        cwd=root, capture_output=True, text=True, timeout=45)
@@ -72,7 +75,9 @@ def smoke(binary, packages):
             assert len(hits) == 1 and hits[0][-2:] == (1, 11), events
             tick, _, obj, _, _ = hits[0]
             matched = [e for e in events if e[1].startswith("placement-area-reaction-")]
-            if mode != "legacy":
+            if mode == "origin-refused":
+                assert matched == [(tick, "placement-area-reaction-refused", obj, 1, 1)], events
+            elif mode != "legacy":
                 assert len(matched) == 3, events
                 assert matched[:2] == [(tick, "placement-area-reaction-queued", obj, 1, 0),
                                        (tick+1, "placement-area-reaction-started", obj, 1, 0)], events
@@ -97,6 +102,7 @@ def smoke(binary, packages):
                 assert not program, program
             comparison.append([e for e in events if e not in matched])
         assert comparison[0] == comparison[1] == comparison[2], comparison
+        assert comparison[0] == comparison[-2] == comparison[-1], comparison
         assert flight_events[0] == flight_events[1], flight_events
         for bad, reason in ((recovery.replace(b"|0:0|5|9|", b"|0:127|5|9|"), "exact clip required"),
                             (recovery.replace(b"|20|30|", b"|20|600|"), "window exceeds the exact clip")):
@@ -130,4 +136,4 @@ if __name__ == "__main__":
     parser.add_argument("packages", type=Path)
     opts = parser.parse_args()
     smoke(opts.binary, opts.packages)
-    print("Area smoke: phase and pose recovery, exact ordered damage request and explicit bank refusal PASS")
+    print("Area smoke: origin flight/refusal, phase and pose recovery, ordered damage and explicit bank refusal PASS")

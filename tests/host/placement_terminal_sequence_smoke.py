@@ -7,7 +7,7 @@ from shutil import copytree
 from subprocess import run
 from tempfile import TemporaryDirectory
 
-from tools.analyze.retail_remote_area_geometry import f32, policy, s, values
+from tools.analyze.retail_remote_area_geometry import bits, f32, policy, rounded, s, values
 
 
 BORGS = ("000a", "0107", "0807")
@@ -20,6 +20,7 @@ PINS = {
     "area-damage": "699b9cac52ceac05664be6f8170b33a1260491f3a17a5685d8de4ba31e3f0960",
     "post-hit": "506d3ee1b7d562675bc177dc61e3ec7e4b7b1e468edf98865b42a1f9c2aa7cd8",
     "area-policy": "306aec75b93b86738fb13d84988e172999cb38743e7964c5b76bdd03b05dc4af",
+    "area-reaction": "0103367a253f01307f75f043e87a44ab302a6f266ef6d39c7da88a1e72bf9f37",
 }
 
 
@@ -60,7 +61,7 @@ def damage_rows(cls, author):
     return rows
 
 
-def install(packages, dest, source, flight, retain):
+def install(packages, dest, source, flight, retain, origin):
     for seat, model in enumerate(BORGS):
         folder = dest / f"gg4e08-{model}"
         copytree(packages / folder.name, folder)
@@ -86,7 +87,12 @@ def install(packages, dest, source, flight, retain):
                      "placement-terminal-area-friendly=parent|20|20", "placement-terminal-area-body=parent|pose-v1",
                      "placement-terminal-area-amount=parent|ordered-v1|1|tier-exempt|quarter"]
             if flight:
-                rows += ["placement-terminal-area-reaction=parent|above-floor-v1|40|45|0.1|1.2|80"]
+                if origin:
+                    yaw, pitch = source["area-reaction"]["yaw_pitch_offsets"]
+                    aim = f"above-floor-origin-v1|40|{yaw}|{pitch}"
+                else:
+                    aim = "above-floor-v1|40|45"
+                rows += [f"placement-terminal-area-reaction=parent|{aim}|0.1|1.2|80"]
                 if retain:
                     rows += ["placement-terminal-area-reaction-pose=parent|retained-local-v1|33"]
         if seat == 2:
@@ -94,10 +100,10 @@ def install(packages, dest, source, flight, retain):
         profile.write_text(body+"\n"+"\n".join(rows)+"\n", encoding="ascii")
 
 
-def trace(binary, packages, art, source, *, flight=True, retain=True):
+def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False):
     with TemporaryDirectory(prefix="gf-terminal-sequence-", dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         dest = Path(scratch)
-        install(packages, dest, source, flight, retain)
+        install(packages, dest, source, flight, retain, origin)
         proc = run([binary, "--installed-terminal-sequence", dest, art], capture_output=True, text=True, timeout=45)
         assert proc.returncode == 0 and not proc.stderr, proc.stderr or proc.stdout
         assert proc.stdout.isascii() and len(proc.stdout) < 150_000
@@ -117,6 +123,11 @@ def parse(text):
 def event_rows(rows, kind):
     return [(int(t)-BEFORE_X, int(obj), int(seat), int(value), int(src))
             for t, name, obj, seat, value, src in rows["event"] if name == kind]
+
+
+def visit_rows(rows):
+    return {int(t): (int(stock), tuple(map(int, cells[:3])), values(cells[3:12]), tuple(map(int, cells[12:])))
+            for t, stock, *cells in rows["visit"]}
 
 
 def compare(rows, source):
@@ -187,8 +198,7 @@ def compare(rows, source):
     assert event_rows(rows, "hit") == hits
     assert event_rows(rows, "placement-hit") == placed
 
-    visits = {int(t): (int(stock), tuple(map(int, cells[:3])), values(cells[3:12]), tuple(map(int, cells[12:])))
-              for t, stock, *cells in rows["visit"]}
+    visits = visit_rows(rows)
     assert set(visits) == set(range(1, cascade["second_area_cell_return_visit"]+1))
     for case in source["area-damage"]["cases"]:
         visit, seat, write = case["visit_from_x"], case["actual_seat"], case["write"]
@@ -225,6 +235,34 @@ def compare(rows, source):
     return launch_error, max(receiver_errors), masks, root_errors
 
 
+def airborne_roots(rows, source):
+    """Compare current native roots to the separately qualified unit-rate source trajectory."""
+    visits = visit_rows(rows)
+    deltas = []
+    decel, gravity = f32("BDCCCCCD"), f32("BF99999A")
+    for angles, launch in zip(source["area-reaction"]["cases"], source["post-hit"]["cases"], strict=True):
+        visit, seat = launch["hit_visit"], launch["seat"]
+        assert (visit, seat) == (angles["visit_from_x"], angles["seat"])
+        body = slice(3*seat, 3*seat+3)
+        x, y, z = values(angles["receiver_root_bits"])
+        assert visits[visit][2][body] == (x, y, z)
+        sin_yaw, cos_yaw, _, _ = values(launch["source_axes_bits"])
+        planar, vertical = values(launch["launch_velocity_bits"])
+        exact = 0
+        errors = []
+        for step in range(1, launch["exact_airborne_updates"]+1):
+            x, y, z = rounded(x+rounded(planar*sin_yaw)), rounded(y+vertical), rounded(z+rounded(planar*cos_yaw))
+            assert y > 0
+            if step == 1:
+                assert (x, y, z) == values(launch["first_air_root_bits"])
+            actual = visits[visit+step][2][body]
+            exact += tuple(map(bits, actual)) == tuple(map(bits, (x, y, z)))
+            errors.append(dist(actual, (x, y, z)))
+            planar, vertical = rounded(planar+decel), rounded(vertical+gravity)
+        deltas.append((seat, len(errors), max(errors), exact))
+    return deltas
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     for arg in ("binary", "packages", "art"):
@@ -245,11 +283,25 @@ def main():
     assert [row for row in event_rows(still, "hit") if row[1] == 3] == event_rows(active, "hit")
     extra = [row[:4] for row in event_rows(still, "hit") if row[1] == 4]
     assert extra == [(7, 4, 1, 4), (11, 4, 2, 4), (18, 4, 0, 17)], extra
+    origin = parse(trace(binary, packages, art, source, origin=True))
+    _, _, origin_masks, origin_roots = compare(origin, source)
+    assert origin["paid"] == active["paid"] and origin["parent"] == active["parent"]
+    assert all(error > .1 for _, error in roots) and all(error == 0 for _, error in origin_roots), (roots, origin_roots)
+    deltas = airborne_roots(origin, source)
+    assert len(deltas) == 3 and sum(row[1] for row in deltas) == 141 and all(n == exact for _, n, _, exact in deltas), deltas
+    last = max(visit_rows(origin))
+    handoffs = [(case["first_nonpositive_ballistic_y_visit"], 3, case["seat"], 0, 0)
+                for case in source["post-hit"]["cases"] if case["first_nonpositive_ballistic_y_visit"] <= last]
+    assert event_rows(origin, "flight-end") == handoffs, event_rows(origin, "flight-end")
     print(f"Terminal sequence: paid max error {launch:.9f}, hit receiver max error {receiver:.9f}")
     for visit, token, original, native, narrow in masks:
         print(f"Area {token} visit {visit:2}: broad source/native={original}/{native}, "
               f"narrow={narrow} (unretained {fresh_masks[visit, token]})")
-    print("First airborne root deltas:", ", ".join(f"seat {seat}={error:.6f}" for seat, error in roots))
+    print("Fixed-angle first airborne root deltas:", ", ".join(f"seat {seat}={error:.6f}" for seat, error in roots))
+    print("Contact-origin first airborne roots: 3 exact")
+    for seat, steps, error, exact in deltas:
+        print(f"Contact-origin seat {seat}: {exact}/{steps} exact airborne roots, max error {error:.9f}")
+    print("Contact-origin broad at sampled visits:", ", ".join(mask[3] for mask in origin_masks))
     print("Terminal sequence: ordered HP, credit, cascade and returns matched; no-flight control admitted 3 token-4 hits")
 
 

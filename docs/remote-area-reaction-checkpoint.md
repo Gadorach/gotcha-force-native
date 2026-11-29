@@ -50,11 +50,12 @@ pitch. The helper uses host trig: this comparison does not qualify
 arbitrary angles, air movement beyond the earlier supplied-axis
 receipt, or original landing.
 
-The helper is not a live package option yet. Native direct-hit
-presentation, current area flight, receiver publication and HP
-writes are unchanged. Time’s key 19 has the same three **static**
-operands at its own row; it was not executed here. Neither retail
-key is bound.
+This comparison changed no live policy. The later
+[authored origin reaction](native-area-origin-reaction-checkpoint.md)
+opts an individual area into the helper without changing default
+flight, direct-hit presentation, receiver publication or HP writes.
+Time’s key 19 has the same three **static** operands at its own
+row; it was not executed here. Neither retail key is bound.
 
 The O1/O2 source modules reproduced the same receipt. The portable
 angle comparison passed under Clang ASan/UBSan and GCC `-O2`; the

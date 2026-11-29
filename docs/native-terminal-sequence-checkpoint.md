@@ -59,6 +59,10 @@ and its retention leaves area 3’s three body writes unchanged but
 lets area 4 hit all three actors. The normal run’s misses are not a
 blanket veto on a second token.
 
+The [authored contact-origin policy](native-area-origin-reaction-checkpoint.md)
+now runs as a separate comparison on this same layout. It matches
+all 141 above-floor roots without relying on the fixed 45° assumption.
+
 This checkpoint adds only a test. It does not match all intermediate
 geometry, joint-12 look/cache, original reaction or landing, carrier
 art, requested-HP body credit under overkill, or either retail key
