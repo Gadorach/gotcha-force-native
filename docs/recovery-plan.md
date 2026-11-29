@@ -25,6 +25,12 @@ playable milestone.
 
 ## Current project state
 
+**Normal roster counter:** **206/206** have authored-playable packages;
+**0/206** are verified as complete retail behavior, so **206** remain
+under that definition. Partial recovery is tracked by mechanism and exact
+route, not as a percentage per Borg. Counts in different receipts can
+overlap and should not be added together.
+
 | Area | Working or verified at this baseline | What is not established |
 | --- | --- | --- |
 | **Desktop and tools** | The Linux C++20/SDL/OpenGL host uses shared model, material, animation, input and audio systems. The standalone G-Red/Sasuke MVP and package Battle Tests are playable. The latter accept up to six fighters and one or two locals, including authored Workshop presets. Offline disc, AFS, PZZ and HSD tooling is bounded and read-only on inputs. | A complete public disc-to-installed-content workflow, a full retail battle, physical-controller and audible-output qualification for the recovered routes, or support on other platforms. |
@@ -618,9 +624,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   The original shape returns after one visit and the carrier after three;
   refusal does not refund stock. The current authored slot interval
   already matches the observed contact-to-return interval.
-- **Next:** qualify which existing hit and slot policies generalize to
-  a broader normal projectile cohort without replacing authored defaults.
-  Hardware estimate,
+- **Landed:** the [normal type-0 cohort](type0-contact-cohort-checkpoint.md)
+  compares all 31 indexed normal model/key pairs with a qualified
+  opening queue. Accepted contact returns the shape on +1 and carrier
+  on +3; misses and duplicate-token controls continue.
+- **Landed:** the single-release contact-tail opt-in now covers 15
+  exact authored normal B packages. Headless comparisons kept the
+  hit and debit and changed only the carrier slot return interval.
+- **Next:** track per-Borg evidence by movement, action selection, and
+  contact/resource route before treating any Borg as complete. Keep
+  charged, paired, and alternate-form actions gated separately. Hardware estimate,
   cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver

@@ -583,6 +583,9 @@ stays registered after an accepted `0x10` contact.
 All nine cases matched across O0, O1 and O2. This does not
 qualify moving-body collision, full attack timing, other keys,
 KO, or the live Scene. No native runtime rule changed.
+The [normal cohort follow-up](type0-contact-cohort-checkpoint.md)
+extends the direct-factory hit-tail comparison to 31 model/key
+pairs, without promoting static input candidates to live routes.
 
 ```sh
 python3 -m tools.analyze.retail_type0_contact \

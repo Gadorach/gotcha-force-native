@@ -7,7 +7,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 from tools.analyze.native_projectile_contact_compare import EVENT
-from tools.analyze.retail_projectile_contact_tail import EVIDENCE_SHA256, POLICY, ROUTES
+from tools.analyze.retail_projectile_contact_tail import COHORT_SHA256, EVIDENCE_SHA256, ORIGINAL_ROUTES, POLICY, ROUTES
 from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
@@ -44,8 +44,9 @@ def smoke(native, baseline, opt_in):
         assert (changed/"gameplay.txt").read_bytes() == (base/"gameplay.txt").read_bytes()+POLICY
         index = json.loads((changed/"source-index.json").read_bytes())
         proof = index["basic_shot_battle_test"]["projectile_contact_tail_test"]
+        evidence = EVIDENCE_SHA256 if model in ORIGINAL_ROUTES else COHORT_SHA256
         assert (index["member_sha256"], proof["source_evidence_sha256"], proof["source_factory_key"],
-                proof["retail_behavior_verified"]) == (route.member, EVIDENCE_SHA256, route.key, False)
+                proof["retail_behavior_verified"]) == (route.member, evidence, route.key, False)
         before, after = play(native, base, model), play(native, changed, model)
         assert [x[1] for x in before] == ["hit", "retire"] and before[0][0] == before[1][0], before
         assert [x[1] for x in after] == ["hit", "projectile-contact-closed", "retire"], after

@@ -37,8 +37,10 @@ refuses a socket emission before publication, with no hit or held slot, and
 checks that HP and credit are not delayed.
 
 The [retail extractor opt-in](retail-roster-extraction.md#type-0-ordinary-b-contact-tail-test)
-selects only normal `0800`/key 12, `0801`/key 125 and `0802`/key 45. No normal
-Machine Red B rules or default type-0 packages change. The native slot count
+originally selected only normal `0800`/key 12, `0801`/key 125 and `0802`/key 45.
+The [cohort follow-up](type0-contact-cohort-checkpoint.md) adds twelve exact
+authored single-shot packages. No Machine Red B rules or default type-0
+packages change. The native slot count
 does not reconstruct the original descriptor pool, exact unlink timing,
 or original graphics. Native updates in the comparison are not original
 frames, and damage on the installed packages remains authored.

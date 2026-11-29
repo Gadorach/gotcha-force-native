@@ -2180,7 +2180,7 @@ def main():
     parser.add_argument("--projectile-speed-ramp-test", action="store_true",
                         help="opt Machine Red's authored ordinary B shot into a scaled speed ramp; requires --basic-shot-test")
     parser.add_argument("--projectile-contact-tail-test", action="store_true",
-                         help="hold the spent carrier slot for three reviewed ordinary B shots; requires --basic-shot-test")
+                          help="hold the slot for three updates on reviewed single type-0 B shots; requires --basic-shot-test")
     parser.add_argument("--sasuke-air-points-test", action="store_true",
                          help="use separate jump points with dash seed and delayed reset for normal Sasuke; requires --basic-shot-test")
     parser.add_argument("--blue-striker-boost-test", action="store_true",

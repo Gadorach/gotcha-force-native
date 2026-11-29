@@ -1,4 +1,4 @@
-"""Keep the exact three-package opt-in separate from the ordinary roster."""
+"""Keep the exact single-shot opt-in separate from the ordinary roster."""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -26,7 +26,7 @@ class Source:
         self.words = {}
         for route in tail.ROUTES.values():
             for site, value, target in ((route.release, 0x38800000 | route.key, 0x80082824),
-                                       (route.debit, 0x38C00001, 0x8006DBE0)):
+                                       (route.debit, route.debit_word, 0x8006DBE0)):
                 branch = 0x48000001 | ((target-site) & 0x03FFFFFC)
                 self.words[site-4, 8, "text"] = struct.pack(">II", value, branch if site != corrupt else 0)
 
@@ -50,21 +50,25 @@ class ProjectileContactTailBindingTest(unittest.TestCase):
     def setUp(self):
         self.evidence = tail.qualify(Source())
 
-    def test_all_three_exact_routes_add_only_the_timing_policy(self):
-        self.assertEqual({m: proof["source_factory_key"] for m, proof in self.evidence.items()},
+    def test_all_exact_routes_add_only_the_timing_policy(self):
+        self.assertEqual(len(self.evidence), 15)
+        self.assertEqual(set(self.evidence), set(tail.ROUTES))
+        self.assertEqual({m: self.evidence[m]["source_factory_key"] for m in tail.ORIGINAL_ROUTES},
                          {0x0800: 12, 0x0801: 125, 0x0802: 45})
         for model, route in tail.ROUTES.items():
             r = receipt(model)
             self.assertEqual(tail.bind(model, route.member, GAMEPLAY, r, self.evidence), GAMEPLAY + tail.POLICY)
             self.assertFalse(r["projectile_contact_tail_test"]["retail_behavior_verified"])
             self.assertEqual(r["projectile_contact_tail_test"]["carrier_return_visits"], 3)
+            self.assertEqual(r["projectile_contact_tail_test"]["source_evidence_sha256"],
+                             tail.EVIDENCE_SHA256 if model in tail.ORIGINAL_ROUTES else tail.COHORT_SHA256)
             with self.assertRaises(ValueError):
                 tail.bind(model, route.member, GAMEPLAY, r, self.evidence)
 
     def test_other_models_and_fusion_forms_are_untouched(self):
         r = receipt(0x0802)
         old = deepcopy(r)
-        for model in (0x0803, 0x0600, 0x0100):
+        for model in (0x0803, 0x0600, 0x0100, 0x061A, 0x0302, 0x0F01):
             self.assertEqual(tail.bind(model, tail.ROUTES[0x0802].member, GAMEPLAY, r, self.evidence), GAMEPLAY)
         self.assertEqual(r, old)
 
@@ -85,6 +89,14 @@ class ProjectileContactTailBindingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             tail.bind(m, "00"*32, GAMEPLAY, receipt(m), self.evidence)
 
+    def test_cohort_rejects_a_nearby_key_or_a_paired_route(self):
+        m = 0x0900
+        for r in ({**receipt(m), "source_normal_factory_key": 99},
+                  {**receipt(m), "source_release_site": "80079CD8"},
+                  {**receipt(m), "ordered_factory_calls": [{"key": 24}, {"key": 99}]}):
+            with self.assertRaises(ValueError):
+                tail.bind(m, tail.ROUTES[m].member, GAMEPLAY, r, self.evidence)
+
     def test_source_pin_flag_and_output_refusals(self):
         with self.assertRaises(ValueError):
             tail.qualify(Source(tail.ROUTES[0x0801].release))
@@ -94,6 +106,8 @@ class ProjectileContactTailBindingTest(unittest.TestCase):
             fake.write_text("{}")
             with self.assertRaises(ValueError):
                 tail.qualify(Source(), fake)
+            with self.assertRaises(ValueError):
+                tail.qualify(Source(), cohort_path=fake)
             with self.assertRaisesRegex(ValueError, "requires --basic-shot-test"):
                 convert(None, None, None, folder/"new", projectile_contact_tail_test=True)
             with self.assertRaises(FileExistsError):

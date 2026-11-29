@@ -1,6 +1,7 @@
 // Original processed pad packet -> conditioned requests -> action arbiter.
 // The scene, actor flags, and missing services are fixture inlets, not a match.
 #include "retail_recomp_fixture.hpp"
+#include "retail_contact_effect_archive.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -36,6 +37,7 @@ struct RifleContact {
 };
 enum class RifleLife : unsigned {expiry, after_hit, stop_flag, no_shape, stage_exit};
 struct Type0Pilot {u16 model;u8 key,joint,visual,step;u32 table;u16 hp;};
+struct Type0Cohort {Type0Pilot pilot;u32 record;float radius;};
 constexpr Type0Pilot type0_pilots[]={
     {0x0800,12,7,25,2,0x802D6258,180},
     {0x0801,125,7,25,21,0x802F7C18,180},
@@ -117,9 +119,9 @@ class Check {
         put32(at(grid+24),refs);put32(at(empty),0xFFFFFFFFu);
         for(unsigned i=0;i<side*side;++i)put32(at(refs+4*i),empty);
     }
-    void projectile_visit(){
+    void projectile_visit(unsigned budget=256){
         CPUState tick{};tick.gpr[3]=8;
-        mod.run(tick,ram,0x80089A94);
+        mod.run(tick,ram,0x80089A94,budget);
         call(0x80089554);
         call(0x8008A28C);
         call(0x80089AEC);
@@ -832,7 +834,8 @@ public:
                     be32(first+0x41C),be32(second+0x41C),half(actor+0x774),half(object_cell+0x1C),
                     double(visit_z),double(pair_z));
     }
-    void type0_launch(const Type0Pilot& pilot,const HitBlock& block,const HitBlock* body=nullptr,unsigned distance=0){
+    void type0_launch(const Type0Pilot& pilot,const HitBlock& block,const HitBlock* body=nullptr,unsigned distance=0,
+                      bool cohort=false){
         // Reviewed literal supplied directly to the original factory.
         // No action callback or debit runs.
         a[0]=1;a[0x18]=1;put16(a+0x94,pilot.model);put16(a+0x3E8,pilot.model);
@@ -842,7 +845,7 @@ public:
         rigid(actor+0x8D4+pilot.joint*0x30,100,200,300);
         std::memcpy(at(hit_block),block.data(),block.size());put32(a+0x3FC,hit_block);
         pool(3,true,true);
-        absent_visual_resource(pilot.visual);
+        if(!cohort)absent_visual_resource(pilot.visual);
         empty_stage(62500.f);
         at(hurt_cell)[2]=4;
         put32(at(free_head+16),hurt_cell);put32(at(free_tail+16),hurt_cell);put16(at(free_count+8),1);
@@ -851,12 +854,12 @@ public:
         if(allocated!=object_cell||!first_bucket_cell(3,9,0x10)||cell[0x10]||be32(cell+0x14)!=pilot.key)
             fail("ordinary type-0 factory did not allocate the expected carrier");
         CPUState launch{};launch.gpr[3]=8;
-        mod.run_to(launch,ram,0x80089A94,{0x800F036C});
-        if(launch.lr!=0x80082FA0||launch.gpr[3]!=actor||launch.gpr[4]!=6||
+        const auto sound=mod.run_to_or_return(launch,ram,0x80089A94,{0x800F036C},nullptr,cohort?4096u:256u);
+        if((sound&&(launch.lr!=0x80082FA0||launch.gpr[3]!=actor))||(!cohort&&(!sound||launch.gpr[4]!=6))||
            half(object_cell+0x1C)!=300||cell[0x18]!=1||
            be32(at(group_head+4*49))!=hurt_cell||be32(at(hurt_cell+0x28))!=hit_block+0xAA0+pilot.step*80||
-           (pilot.key==45?(fp(object_cell+0x28)!=350||!(std::abs(fp(object_cell+0x40)-20.f)<0.0001f)):
-            (fp(object_cell+0x28)!=300||!(std::abs(fp(object_cell+0x38)+40.f)<0.0001f))))
+           (!cohort&&(pilot.key==45?(fp(object_cell+0x28)!=350||!(std::abs(fp(object_cell+0x40)-20.f)<0.0001f)):
+             (fp(object_cell+0x28)!=300||!(std::abs(fp(object_cell+0x38)+40.f)<0.0001f)))))
             fail("ordinary type-0 launch, timer or queue changed");
         call(0x80089554);
         call(0x8008A28C);
@@ -892,13 +895,13 @@ public:
         }
     }
     void type0_contact(const Type0Pilot& pilot,const ActorSpec& credit,const ActorSpec& defender,
-                       unsigned distance,bool duplicate){
+                       unsigned distance,bool duplicate,const Type0Cohort* cohort=nullptr){
         projectile_amount_inlet(credit,defender,pilot.hp);
         auto* cell=at(object_cell);
         auto* target=at(peer);
         const auto token_id=half(object_cell+0x26C);
         if(cell[0x1D9]||half(peer+0x20C)||target[0x26E]||token_id!=1||
-           fp(hurt_cell+0x7C)!=20||fp(rifle_receiver_cell+0x7C)!=22)
+           fp(hurt_cell+0x7C)!=(cohort?cohort->radius:20.f)||fp(rifle_receiver_cell+0x7C)!=22)
             fail("type-0 shape or contact baseline disagrees");
         if(duplicate)put16(target+0x20C,token_id);
         const bool accepted=!distance&&!duplicate;
@@ -917,6 +920,7 @@ public:
             fail("type-0 pair did not reach its expected amount boundary");
         }
         const auto record=reached?hit.gpr[3]:0;
+        if(cohort&&accepted&&record!=cohort->record)fail("cohort used a different original amount record");
         unsigned amount=0;
         if(accepted){
             std::memcpy(ram.data(),before.data(),ram.size());
@@ -936,7 +940,7 @@ public:
            half(peer+0x1C8)!=(accepted?180:65535)||amount>180||half(peer+0x1C6)!=180-amount)
             fail("type-0 contact token, credit or HP disagrees");
         const auto z=fp(object_cell+0x28),x=fp(object_cell+0x20);
-        projectile_visit();
+        projectile_visit(cohort?4096u:256u);
         const auto phase=cell[0x18],stopped=cell[0x1D8];
         const auto timer=half(object_cell+0x1C),attacks=half(attack_count),free_shapes=half(free_count+8);
         const auto dx=fp(object_cell+0x20)-x,dz=fp(object_cell+0x28)-z;
@@ -945,16 +949,17 @@ public:
             fail("type-0 update returned the wrong object or shape");
         unsigned retirement=0;
         if(accepted){
-            projectile_visit();
+            projectile_visit(cohort?4096u:256u);
             if(cell[0x18]!=3||!cell[0]||half(free_count+6)||half(descriptor_row+18))
                 fail("type-0 carrier skipped its pre-retirement phase");
-            projectile_visit();
+            projectile_visit(cohort?4096u:256u);
             if(cell[0]||be32(at(group_head+4*9))||be32(at(free_head+12))!=object_cell||
                half(free_count+6)!=1||be32(at(descriptor_row+12))!=descriptor_cell||half(descriptor_row+18)!=1)
                 fail("type-0 contact carrier did not retire");
             retirement=3;
         }
-        std::printf("type0-contact: %u %u %u %u %u %u %u %08X %u %u %u %u %u %u %u %u %.5f %.5f\n",
+        const char* tag=cohort?"type0-cohort":"type0-contact";
+        std::printf("%s: %u %u %u %u %u %u %u %08X %u %u %u %u %u %u %u %u %.5f %.5f\n",tag,
                     pilot.model,pilot.key,distance,unsigned(duplicate),flag,token,history,record,amount,
                     half(peer+0x1C6),phase,stopped,timer,attacks,free_shapes,retirement,double(dx),double(dz));
     }
@@ -1113,6 +1118,44 @@ public:
         }
     }
 };
+
+void ordinary_cohort(const Module& mod,std::vector<u8> ram){
+    namespace archive=retail_contact_effect_archive;
+    const auto read=[](auto& data){return std::fread(data.data(),1,data.size(),stdin)==data.size();};
+    const auto source=archive::read_source();
+    if(source.slot!=1)fail("ordinary type-0 cohort needs the normal common archive");
+    archive::Setup sdk(mod,ram);
+    sdk.init_heap();
+    put32(retail_stationary_contact::at(ram,0x80436380),descriptor_row);
+    sdk.init_visual_header(descriptor_row,0x81030400);
+    sdk.publish(source,descriptor_row,0x81030300,0x81035000);
+    sdk.call(0x80254288);
+    HitBlock body{};
+    ActorSpec defender{};
+    std::array<u8,1> count{};
+    if(!read(count)||!count[0]||count[0]>31||!read(body)||!read(defender))fail("type-0 cohort extent");
+    for(unsigned i=0;i<count[0];++i){
+        std::array<u8,20> header{};
+        HitBlock shot{};
+        ActorSpec credit{};
+        if(!read(header)||!read(shot)||!read(credit))fail("type-0 cohort owner inlet extent");
+        const auto half=[&](unsigned n){return u16(unsigned(header[n])*256+header[n+1]);};
+        const Type0Cohort route{{half(0),header[2],header[3],header[4],header[5],be32(header.data()+8),half(6)},
+                                be32(header.data()+12),std::bit_cast<float>(be32(header.data()+16))};
+        const auto& pilot=route.pilot;
+        if(pilot.key>=129||pilot.joint>=32||pilot.visual>=157||pilot.step>=64||!pilot.hp||pilot.hp>2000||
+           pilot.table<0x80200000||pilot.table>=0x80400000||route.record<pilot.table||route.record-pilot.table>360||
+           !(route.radius>=1.f&&route.radius<=100.f))
+            fail("type-0 cohort owner operand boundary");
+        for(unsigned arm=0;arm<3;++arm){
+            const auto distance=arm==0?256u:0u;
+            Check c(mod,ram);
+            c.type0_launch(pilot,shot,&body,distance,true);
+            c.type0_contact(pilot,credit,defender,distance,arm==1,&route);
+        }
+    }
+    if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra type-0 cohort inlet");
+}
 }
 
 int main(int argc,char** argv){
@@ -1123,17 +1166,19 @@ int main(int argc,char** argv){
     const bool type0_relation=argc==4&&std::strcmp(argv[3],"--type0-relationship")==0;
     const bool rifle_relation=argc==4&&std::strcmp(argv[3],"--rifle-relationship")==0;
     const bool type0_contact=argc==4&&std::strcmp(argv[3],"--type0-contact")==0;
+    const bool type0_cohort=argc==4&&std::strcmp(argv[3],"--type0-cohort")==0;
     const bool type0=argc==4&&std::strcmp(argv[3],"--type0-flight")==0;
     const bool rifle_life=argc==4&&std::strcmp(argv[3],"--rifle-lifetime")==0;
     const bool rifle_contact=argc==4&&std::strcmp(argv[3],"--rifle-contact-hp")==0;
     const bool rifle_bucket=argc==4&&std::strcmp(argv[3],"--rifle-bucket")==0;
     const bool hp=argc==4&&std::strcmp(argv[3],"--sasuke-contact-hp")==0;
     const bool sweep=hp||(argc==4&&std::strcmp(argv[3],"--sasuke-shape-sweep")==0);
-    if(argc!=3&&!worm&&!worm_relation&&!type0_relation&&!rifle_relation&&!type0&&!type0_contact&&!sweep&&!rifle_bucket&&!rifle_contact&&!rifle_life&&!rifle_next&&!rifle_speed&&
+    if(argc!=3&&!worm&&!worm_relation&&!type0_relation&&!rifle_relation&&!type0&&!type0_contact&&!type0_cohort&&!sweep&&!rifle_bucket&&!rifle_contact&&!rifle_life&&!rifle_next&&!rifle_speed&&
        !(argc==4&&std::strcmp(argv[3],"--sasuke-hit-block")==0))
         fail("usage: action-input-fixture qualified.dol unmodified-recomp.so [--worm-contact|--worm-relationship|--type0-flight|--type0-contact|--type0-relationship|--rifle-bucket|--rifle-contact-hp|--rifle-relationship|--rifle-lifetime|--rifle-next-receiver|--rifle-speed|--sasuke-hit-block|--sasuke-shape-sweep|--sasuke-contact-hp]");
     const auto original=load_ram(argv[1]);
     const Module mod(argv[2],original);
+    if(type0_cohort){ordinary_cohort(mod,original);return 0;}
     if(worm||worm_relation){
         const auto read=[](auto& data){return std::fread(data.data(),1,data.size(),stdin)==data.size();};
         HitBlock body{};

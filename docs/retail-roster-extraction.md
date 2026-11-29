@@ -1204,13 +1204,15 @@ on separate updates; the default preparation hits only the first.
 #### Type-0 ordinary B contact-tail test
 
 Add `--projectile-contact-tail-test` to a fresh `--basic-shot-test` extraction.
-It adds `actor-contact=shot|stop-and-hold-slot|3` only to the exact normal B
-routes for **Kung-Fu Master** (`0800`, key 12), **Tao Master** (`0801`, key 125),
-and **Gold Hero** (`0802`, key 45). The extractor verifies each original member
-and release/debit sites against the pinned
-[type-0 contact receipt](api-map/gg4e08-type0-contact.json). Gold Hero's other
-form and unreviewed type-0 keys do not inherit it. The local source index records
-the scoped evidence; the packages remain authored Battle Tests.
+It adds `actor-contact=shot|stop-and-hold-slot|3` to 15 exact normal
+single-shot B packages. The original three are Kung-Fu Master (`0800`, key 12),
+Tao Master (`0801`, key 125), and Gold Hero (`0802`, key 45). The
+[cohort follow-up](type0-contact-cohort-checkpoint.md) adds `0103` and
+`0900`, `0901`, `0902`, `0903`, `0906`, `0907`, `0908`, `0909`, `090a`,
+`090c`, and `090d`. The extractor checks the member, model/key,
+release/debit sites, and single-release profile. Charged, paired,
+alternate-form and unreviewed actions do not inherit the policy.
+The packages remain authored Battle Tests.
 
 ```sh
 python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
