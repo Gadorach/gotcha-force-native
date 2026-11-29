@@ -42,6 +42,8 @@ const std::string area_retention="placement-terminal-area-reaction-pose=parent|r
 const std::string area_landing="area-reaction-landing=flat-pose-v1|12|16|19|0|0|1\n";
 const std::string area_amount="placement-terminal-area-amount=parent|ordered-v1|1|tier|quarter\n";
 const std::string area_recovery="area-reaction-recovery=flat-program-v1|0:0|5|9|0:1|10|15|0:2|20|30|23|25\n";
+const std::string look_tail="pose-look-tail=carry-v1|12|3|20480|-20480|-8192|8192|14336|-14336|-8192|2048\n";
+const std::string recovery_look_reset="pose-look-tail-reset=area-recovery-v1\n";
 const std::string receiver_sphere="area-receiver-sphere=1|0|10|20|10|50\n";
 const std::string receiver_capsule="area-receiver-capsule=2|-30|0|0|30|0|0|10|50\n";
 const std::string receiver_root="area-receiver-root-sphere=-16|0|10|20|10|50\n";
@@ -64,7 +66,7 @@ std::string changed(std::string text,std::string_view before,std::string_view af
 
 void parser(){
     auto parsed=profile(paid+carrier);
-    const std::string look="pose-look-tail=carry-v1|12|3|20480|-20480|-8192|8192|14336|-14336|-8192|2048\n";
+    const auto& look=look_tail;
     const std::string anchor="pose-look-anchor=0\n";
     const auto opted=profile(probe+look+anchor+receiver_sphere);
     check(!parsed->pose_look&&!parsed->pose_look_anchor&&opted->pose_look->joint==12&&opted->pose_look->reference==3&&
@@ -76,6 +78,17 @@ void parser(){
         auto unchanged=*parsed;
         check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.pose_look&&!unchanged.pose_look_anchor,
               "foreign or malformed look profiles refuse transactionally");
+    }
+    const auto recurring=profile(probe+recovery_look_reset+look+area_recovery+area_landing);
+    check(recurring->pose_look_recovery_tail_reset&&!opted->pose_look_recovery_tail_reset,
+          "recurring reset is an explicit opt-in on a recovering look recipient");
+    for(const auto& bad:{probe+recovery_look_reset,probe+look+recovery_look_reset,
+                         probe+area_landing+area_recovery+recovery_look_reset,
+                         probe+look+area_landing+area_recovery,
+                         probe+look+area_landing+area_recovery+recovery_look_reset+recovery_look_reset}){
+        auto unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.pose_look_recovery_tail_reset,
+              "unbound, undeclared or duplicate recurring reset is refused");
     }
     check(!parsed->area_reaction_landing&&profile(probe+area_landing)->area_reaction_landing->feet[1]==19,
           "landing is receiver-owned and opt-in");
@@ -1491,11 +1504,12 @@ void placement_area_pose_floor(PoseFloorCase mode){
     check(false,"pose-floor visit did not finish in the bounded window");
 }
 enum class RecoveryCase {Clean,Wall,MissingPose,MissingEntry};
-void placement_area_recovery(RecoveryCase mode){
+void placement_area_recovery(RecoveryCase mode,bool look=false){
     struct Plane final:IBattleMvpTerrain {
         bool wall=false;
         bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
         bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{*out={};return true;}
+        bool look_publication_current(const NativeBattleMvp&)const override{return true;} // detached scheduler test
         bool body_partition_sweep(BattlePoint,BattlePoint,f32,f32* portion)const override{*portion=wall?0.f:1.f;return true;}
     } terrain;
     struct Origins final:IBorgBattleOrigins {
@@ -1514,7 +1528,7 @@ void placement_area_recovery(RecoveryCase mode){
     } poses;
     poses.refuse=mode==RecoveryCase::MissingEntry;
     auto config=setup(paid+carrier+command+command_area+changed(area_reaction,"|1|2|30","|0.25|2|40"),
-                      probe+area_landing+area_recovery,225);
+                       probe+area_landing+area_recovery+(look?look_tail+recovery_look_reset:""),225);
     NativeBattleMvp world;
     check(world.start(config,&terrain),"start authored area recovery round");
     const auto tick=[&](BorgBattleInputs a={},BorgBattleInputs b={},GamePadState pad={}){
@@ -1522,6 +1536,8 @@ void placement_area_recovery(RecoveryCase mode){
                                 false,&terrain,{},nullptr,nullptr,&poses),"advance authored recovery round");
     };
     tick(press);tick();tick(command_press);tick();
+    check(world.area_look_tail_reset_active(1)==look&&!world.area_look_tail_reset_active(0),
+          "the admitted area seed owns the recipient tail only when authored");
     for(unsigned n=0;n<40&&!event(world,Event::PlacementAreaReactionHandoff);++n)tick();
     const auto* landed=event(world,Event::PlacementAreaReactionHandoff);
     check(landed&&landed->value==u16(BattleAreaReactionHandoff::PoseFloor)&&world.hits()==1&&
@@ -1529,13 +1545,15 @@ void placement_area_recovery(RecoveryCase mode){
     if(mode==RecoveryCase::MissingEntry){
         check(!event(world,Event::PlacementAreaRecoveryPhase)&&event(world,Event::PlacementAreaRecoveryHandoff)&&
               world.actors()[1].landing_ticks==BattleMvpActor::landing_duration&&!world.actors()[1].package_recovery_sample,
-              "missing first clip sample leaves ordinary native landing intact");
+               "missing first clip sample leaves ordinary native landing intact");
+        check(!world.area_look_tail_reset_active(1),"a refused entry cannot keep the tail after landing");
         return;
     }
     const auto initial=world.actors()[1];
     const auto at=world.tick();
     check(initial.package_recovery_sample==BattleLandingProgramSample{BorgLandingProgramSlot::Drag,10}&&!initial.landing_ticks&&
-          event(world,Event::PlacementAreaRecoveryPhase)&&world.set_paused(true),"bound landing opens at the first frame, not a timer");
+           event(world,Event::PlacementAreaRecoveryPhase)&&world.set_paused(true),"bound landing opens at the first frame, not a timer");
+    check(world.area_look_tail_reset_active(1)==look,"accepted landing transfers the tail to recovery");
     tick();
     check(world.tick()==at&&world.actors()[1].package_recovery_sample==initial.package_recovery_sample&&poses.visits==1&&
           world.set_paused(false),"paused world cannot sample or consume recovery");
@@ -1546,7 +1564,8 @@ void placement_area_recovery(RecoveryCase mode){
         check(handoff&&handoff->value==u16(terrain.wall?BattleAreaRecoveryHandoff::Contact:BattleAreaRecoveryHandoff::Pose)&&
               !event(world,Event::PlacementAreaRecoveryPhase)&&!world.actors()[1].package_recovery_sample&&
               poses.visits==(terrain.wall?1u:2u)&&(!terrain.wall||world.actors()[1].position==initial.position),
-              "contact and scoped pose refusal cannot publish a slide or advance its cursor");
+               "contact and scoped pose refusal cannot publish a slide or advance its cursor");
+        check(!world.area_look_tail_reset_active(1),"a refused recovery step releases the tail immediately");
         return;
     }
     GamePadState steer;steer.stick_x=127;
@@ -1557,7 +1576,9 @@ void placement_area_recovery(RecoveryCase mode){
         const auto& actor=world.actors()[1];
         check(actor.grounded&&actor.position[1]==0&&actor.facing==initial.facing&&actor.action==BattleMvpAction::Land&&
               actor.package_recovery_sample&&!event(world,Event::Started)&&world.hits()==1,
-              "active recovery owns motion, and refuses new input including on its completion visit");
+               "active recovery owns motion, and refuses new input including on its completion visit");
+        check(world.area_look_tail_reset_active(1)==(look&&n!=19),
+              "only program completion releases the tail, not grounding or pose markers");
         check((n<=4)==(actor.position!=previous)&&(!actor.velocity.x||n<=4),"only the drag windows travel");
         const auto* phase=event(world,Event::PlacementAreaRecoveryPhase);
         const auto phase_at=std::find(change_at.begin(),change_at.end(),n);
@@ -1572,15 +1593,16 @@ void placement_area_recovery(RecoveryCase mode){
     check(!world.actors()[1].package_recovery_sample&&event(world,Event::Started)&&!event(world,Event::PlacementAreaRecoveryPhase),
           "only a fresh action on the following native visit is admitted");
 }
-void superseded_area_reaction(){
+void superseded_area_reaction(bool look=false){
     struct Plane : IBattleMvpTerrain {
         bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
         bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{
             *out={0,{0,1,0},0};return true;
         }
+        bool look_publication_current(const NativeBattleMvp&)const override{return true;}
     } terrain;
     const auto config=setup(paid+carrier+command+changed(command_area,"|108|76|200|","|250|10|270|")+area_reaction+area_retention,
-                            probe,225);
+                            probe+(look?area_landing+area_recovery+look_tail+recovery_look_reset:""),225);
     NativeBattleMvp world;
     check(world.start(config,&terrain),"start two separate area carriers");
     const auto step=[&](BorgBattleInputs input={}){
@@ -1591,6 +1613,7 @@ void superseded_area_reaction(){
     step(command_press);step();
     const auto* first=event(world,Event::PlacementAreaReactionQueued);
     check(first,"first admitted hit queues a seed");
+    check(world.area_look_tail_reset_active(1)==look,"first seed owns the authored tail");
     const auto source=first->object;
     const auto retention=world.area_retained_pose(1);
     check(retention&&retention->area==source&&retention->born==world.tick()&&retention->generation==world.actor_generation(1),
@@ -1604,8 +1627,9 @@ void superseded_area_reaction(){
     const auto* hit=event(world,Event::Hit);
     check(ended&&ended->value==u16(BattleAreaReactionHandoff::Superseded)&&hit&&hit->object!=source&&
           event(world,Event::PlacementAreaReactionRefused,hit->object)&&!event(world,Event::PlacementAreaReactionQueued)&&
-          !world.area_retained_pose(1)&&world.actors()[1].health==78,
-          "later positive debit ends both owners; currently airborne receiver cannot reseed");
+           !world.area_retained_pose(1)&&world.actors()[1].health==78,
+           "later positive debit ends both owners; currently airborne receiver cannot reseed");
+    check(!world.area_look_tail_reset_active(1),"supersession without a replacement seed does not keep the tail");
     const auto before=world.actors()[1];
     step();
     check(!event(world,Event::PlacementAreaReactionStarted)&&
@@ -1654,8 +1678,11 @@ int main(){
                    AirCase::Stage,AirCase::Guard,AirCase::Lethal,AirCase::Origin,AirCase::OriginRefused})
         placement_area_reaction(mode);
     superseded_area_reaction();
+    superseded_area_reaction(true);
     for(auto mode:{PoseFloorCase::Delayed,PoseFloorCase::Missing,PoseFloorCase::Invalid,PoseFloorCase::Wall,PoseFloorCase::ChangedFloor})
         placement_area_pose_floor(mode);
-    for(auto mode:{RecoveryCase::Clean,RecoveryCase::Wall,RecoveryCase::MissingPose,RecoveryCase::MissingEntry})
+    for(auto mode:{RecoveryCase::Clean,RecoveryCase::Wall,RecoveryCase::MissingPose,RecoveryCase::MissingEntry}){
         placement_area_recovery(mode);
+        placement_area_recovery(mode,true);
+    }
 }

@@ -7,6 +7,7 @@ namespace gf {
 struct BattleLookTailInput {
     bool gates_declared=false;u8 scene_maskd2=0,owner_mask3e5=0,field741=0,field660=0,control1d98=0,phase18=0;u32 behavior5e0=0;
     bool yaw72_declared=false,target_flag_declared=false,target_present=false,position20_declared=false,destination50c_declared=false,prior12_declared=false;
+    bool clear_prior=false; // explicit authored tail request; never a pose inlet write
     s16 yaw72=0;std::array<f32,3> position20{},destination50c{};std::array<s16,2> prior12{};
 };
 struct BattleLookTailWrite {u16 offset=0;s16 value=0;bool operator==(const BattleLookTailWrite&)const=default;};
@@ -36,7 +37,7 @@ inline bool battle_pose_look_tail_plan(const BattleLookTailProfile& p,const Char
     auto done=[&](){*out=std::move(next);if(error)error->clear();return true;};
     if(input.scene_maskd2&input.owner_mask3e5)return done();
     if(input.field741||input.field660||(input.control1d98&0xf0u)==0x10u){next.branch=BattleLookTailBranch::ActorSkipped;return done();}
-    std::array<s16,2> prior{};next.reset=input.phase18!=1||(input.behavior5e0&0x01000000u);
+    std::array<s16,2> prior{};next.reset=input.clear_prior||input.phase18!=1||(input.behavior5e0&0x01000000u);
     if(next.reset){next.writes.push_back({0x191e,0});next.writes.push_back({0x191c,0});}
     else{if(!input.prior12_declared)return fail("reached retained bone12 angles unknown");prior=input.prior12;}
     if(!input.yaw72_declared||!input.target_flag_declared)return fail("reached yaw/target flag unknown");

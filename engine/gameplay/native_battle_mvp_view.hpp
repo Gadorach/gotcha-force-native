@@ -579,7 +579,8 @@ public:
                (borg.package_profile_&&borg.package_profile_->ground_pose)))
                 borg.reset_control_test_pose();
             if((!reserve_body_hidden(i)||staged)&&
-               !borg.update_bound_pose(world.actors()[i],world.tick(),error,this,world.area_retained_pose(i)))return false;
+               !borg.update_bound_pose(world.actors()[i],world.tick(),error,this,world.area_retained_pose(i),
+                                       world.area_look_tail_reset_active(i)))return false;
         }
         if(world.has_pose_look()&&!prepare_next_look(world,error))return false;
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);

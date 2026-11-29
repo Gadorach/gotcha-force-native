@@ -45,8 +45,8 @@ the native engine. Any native opt-in needs a real recovery completion
 event; neither clearing at native landing nor copying the measured
 visit counts would reproduce this route. Default packages, body
 heading, and retail keys **19/20** remain unchanged.
-The existing native look policy and clip-driven recovery still refuse
-their combination; that boundary needs its own live qualification.
+The later [authored native combination](native-look-recovery-reset-checkpoint.md)
+uses flight and recovery ownership rather than copying these counts.
 
 The O1/O2 source modules and ASan/UBSan and GCC `-O2` probes
 produced the same receipt. The prior post-hit receipt reproduced

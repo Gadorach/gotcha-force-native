@@ -42,6 +42,9 @@ fallback clips are refused. The row does not combine with `ground-pose`.
   the terminal sample. Fresh input is eligible on the following native
   visit. Grounding and either pose marker are not input grants.
 
+The [authored recurring look tail](native-look-recovery-reset-checkpoint.md)
+can use this program's completion without changing clip or input ownership.
+
 The trace publishes `placement-area-recovery-phase` (landing entry,
 drag, stop, landing wait, recovery entry, recovery wait, complete:
 `0..6`) and `placement-area-recovery-pose` (idle bit `1`, ground-pose

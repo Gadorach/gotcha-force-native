@@ -610,8 +610,16 @@ release=arc-twin|6|arc-stock|1|arc
   Targets without an anchor are not replaced by an actor root.
   The previous completed view supplies the next visit's target and
   inlet; a surviving HP debit can reset the late pose without changing
-  ordinary queries. Recovery-program, trailing-chain and legacy
-  contact-pose-hold combinations are refused on opted bodies.
+  ordinary queries. Trailing-chain and legacy contact-pose-hold
+  combinations are refused on opted bodies.
+- `pose-look-tail-reset=area-recovery-v1` explicitly
+  [combines look with clip-driven recovery](native-look-recovery-reset-checkpoint.md).
+  It requires `pose-look-tail` and `area-reaction-recovery` on that
+  recipient. The reset clears the tail's input to the **next cache**,
+  not current angles. An accepted area flight or its admitted recovery
+  owns it until completion or cancellation. The terminal recovery
+  frame still publishes before fresh action input is admitted.
+  The look/recovery combination without this row is refused.
 - `body-mount=record|bone|x|y|z` explicitly assembles a record-zero body
   from static same-bank rigid subtrees. At most 16 mounts are allowed;
   each record/bone pair must be unique. The root uses the named logical

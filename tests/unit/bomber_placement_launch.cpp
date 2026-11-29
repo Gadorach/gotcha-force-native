@@ -853,20 +853,35 @@ void installed_retained_pose(const char* root,const char* art){
         bool received=false,grounded=false;
     };
     struct Trace {
-        std::array<Frame,41> frames{};
+        std::vector<Frame> frames;
         unsigned hit=0,handoff=0,first_query=0,landing_queries=0,landing_samples=0;
         unsigned recovery_samples=0,recovery_denied=0;
+        unsigned complete=0,released_input=0,marked_poses=0;
+        bool preceding_cache_applied=false;
         u16 handoff_why=0;
         BattleMvpVec attempted{};
     };
+    struct LookTrial {u16 last=30;unsigned deny_sample=0;};
     const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0,
-                       bool recovery=false,bool scaled_idle=false){
+                       bool recovery=false,bool scaled_idle=false,std::optional<LookTrial> look={}){
         Trace out;
+        out.frames.resize(look?72:41);
         auto profile=std::make_shared<BorgGameplayProfile>(*pkg[0].definition);
         if(scaled_idle)profile->idle_joint_translation_scale=BorgIdleJointTranslationScale{{0,0},1,.5f};
         if(landing)profile->area_reaction_landing=BorgAreaReactionLanding{12,{16,19},0,0,1};
         if(recovery)
             profile->area_reaction_recovery=BorgAreaReactionRecovery{{{{{0,0},5,9},{{0,0},10,15},{{0,0},20,30}}},23,25};
+        auto opponent=pkg[1].definition;
+        if(look){
+            check(landing&&recovery,"look trial owns an exact landing and recovery program");
+            profile->area_reaction_recovery->windows[2].last=look->last;
+            profile->pose_look=BattlePoseLookSpec{12,3,{20480,-20480,-8192,8192,14336,-14336,-8192,2048}};
+            profile->pose_look_recovery_tail_reset=true;
+            auto target=std::make_shared<BorgGameplayProfile>(*opponent);
+            target->area_receivers={{BorgAreaReceiverKind::Sphere,3,{0,70,0},{},10,0}};
+            target->pose_look_anchor=0;
+            opponent=target;
+        }
         profile->area_receivers={{BorgAreaReceiverKind::Capsule,4,{3,0,-2},{1,24,2},14,2},
                                  {BorgAreaReceiverKind::Sphere,0,{0,80,0},{},14,2,3.f}};
         auto& p=profile->projectiles[0];
@@ -880,7 +895,7 @@ void installed_retained_pose(const char* root,const char* art){
         headless::Render backend;RenderEngine render(backend);
         NativeBattleMvpView view;NativeBattleMvp world;
         BattleMvpConfig c;
-        c.packages={profile,pkg[1].definition};c.spawn={BattlePoint{0,300},BattlePoint{0,620}};
+        c.packages={profile,opponent};c.spawn={BattlePoint{0,300},BattlePoint{0,620}};
         if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visual,&error)||
            !world.start(c,&view)||!view.update(world,&error))check(false,error.c_str());
         check(world.has_area_pose_retention()==bool(ticks),"author retains only by explicit duration");
@@ -888,12 +903,15 @@ void installed_retained_pose(const char* root,const char* art){
         struct Origins final:IBorgBattleOrigins {
             NativeBattleMvpView& view;
             Trace& trace;
-            explicit Origins(NativeBattleMvpView& v,Trace& t):view(v),trace(t){}
+            unsigned deny_sample=0;
+            explicit Origins(NativeBattleMvpView& v,Trace& t,unsigned deny):view(v),trace(t),deny_sample(deny){}
             bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
             bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
                 return view.package_placement_launch(q,out);
             }
             bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
+                if(q.target()==1&&q.world().config().packages[1]->pose_look_anchor)
+                    return view.package_area_receivers(q,out);
                 check(q.target()==0&&out.size()==2,"one authored self receiver");
                 auto& row=trace.frames.at(q.world().tick());
                 if(!view.package_area_receivers(q,out))return false;
@@ -923,12 +941,14 @@ void installed_retained_pose(const char* root,const char* art){
                 ++trace.recovery_samples;
                 check(q.seat()==0&&view.package_area_recovery_pose_ready(q)&&!view.update(q.world(),&error),
                       "the bound recovery sample is repeatable but cannot advance or republish its view");
-                return true;
+                return trace.recovery_samples!=deny_sample;
             }
-        } origins(view,out);
+        } origins(view,out,look?look->deny_sample:0);
         for(unsigned n=1;n<out.frames.size();++n){
-            const std::array<BorgBattleInputs,2> input{{n==1?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:
-                                                            BorgBattleInputs{}, {}}};
+            const bool try_recovery=look&&!look->deny_sample&&world.actors()[0].package_recovery_sample&&!out.complete;
+            const bool try_fresh=look&&out.complete&&n==out.complete+1;
+            const std::array<BorgBattleInputs,2> input{{n==1||try_recovery||try_fresh?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:
+                                                             BorgBattleInputs{}, {}}};
             check(world.step({},false,&view,nullptr,nullptr,nullptr,input,&origins),"run authored reaction with live views");
             const auto& actor=world.actors()[0];
             auto& row=out.frames[n];
@@ -936,14 +956,21 @@ void installed_retained_pose(const char* root,const char* art){
             for(const auto& e:world.package_events()){
                 if(e.kind==Event::PlacementAreaReactionQueued&&e.recipient==0)out.hit=n;
                 if(e.kind==Event::PlacementAreaReactionHandoff&&e.recipient==0){out.handoff=n;out.handoff_why=e.value;}
-                if(e.kind==Event::PlacementAreaRecoveryHandoff&&e.recipient==0&&e.value==u16(BattleAreaRecoveryHandoff::Pose))
-                    out.recovery_denied=n;
+                 if(e.kind==Event::PlacementAreaRecoveryHandoff&&e.recipient==0&&e.value==u16(BattleAreaRecoveryHandoff::Pose))
+                     out.recovery_denied=n;
+                 if(e.kind==Event::PlacementAreaRecoveryPhase&&e.recipient==0&&e.value==u16(BattleLandingPhase::Complete))
+                     out.complete=n;
+                 if(e.kind==Event::PlacementAreaRecoveryPose&&e.recipient==0)out.marked_poses|=e.value;
+                 if(e.kind==Event::Started&&e.actor==0){
+                     check(!try_recovery,"the terminal sample still owns input after releasing the look tail");
+                     if(try_fresh)out.released_input=n;
+                 }
              }
             check(bool(world.area_retained_pose(0))==(ticks&&out.hit&&!out.handoff&&n-out.hit<=ticks),
                   "logical-pose lease owns its own length and ends on flight handoff");
              if(skip_capture&&n==out.hit)continue;
             if(n==skip_view_at)continue;
-            if(out.handoff==n&&landing&&!skip_view_at)
+             if(out.handoff==n&&landing&&!skip_view_at&&out.recovery_denied!=n)
                  check(actor.position==BattleMvpVec{out.attempted[0],0,out.attempted[2]}&&actor.action==BattleMvpAction::Land&&
                        actor.landing_ticks==(recovery?0u:BattleMvpActor::landing_duration)&&
                        bool(actor.package_recovery_sample)==recovery,"installed rig admits X/Z and snaps to native standing height");
@@ -960,15 +987,33 @@ void installed_retained_pose(const char* root,const char* art){
             BattleMvpVec twice_low{},twice_high{};
             check(view.update(world,&error)&&view.package_body_bounds(world,0,&twice_low,&twice_high)&&
                   twice_low==row.low&&twice_high==row.high,"same-tick publication does not consume retention");
+            if(look){
+                const auto cache=view.package_look_publication(world,0);
+                const bool active=out.hit&&!out.complete&&!out.recovery_denied&&
+                    (!out.handoff||out.handoff_why==u16(BattleAreaReactionHandoff::PoseFloor));
+                check(cache&&cache->tail_reset==active&&world.area_look_tail_reset_active(0)==active&&
+                      cache->reset==(out.hit==n)&&cache->applied==(out.hit==n?std::array<s16,2>{}:cache->inlet),
+                      "the tail lifetime reaches actual publication without re-clearing the composed pose");
+                out.preceding_cache_applied|=active&&n>out.hit&&cache->applied!=std::array<s16,2>{};
+                if(out.complete==n)
+                    check(actor.package_recovery_sample&&actor.package_recovery_sample->frame()==look->last&&
+                          out.marked_poses==3,"the terminal clip stays published after the tail is released");
+            }
             if(row.received)check(near(row.points[1].first,{row.position[0],row.position[1]+83,row.position[2]}),
                                   "separate receiver root follows the current actor independently of retention");
+            if(try_fresh)break;
         }
         check(out.hit&&out.handoff>out.hit+5&&world.hits()==1&&world.actors()[0].health==unsigned(profile->health)-4u&&
               world.actors()[1].health==pkg[1].definition->health,"same accepted HP and ordinary motor handoff");
         if(ticks){
             NativeBattleMvp foreign;
-            check(foreign.start(c,&view)&&foreign.step({},false,&view)&&!view.update(foreign,&error),
-                  "a matching body in a foreign round cannot borrow publication");
+            check(foreign.start(c,&view),"declare a matching body in a separate round");
+            if(look)
+                check(!foreign.step({},false,&view)&&!view.package_look_publication(foreign,0),
+                      "a foreign look round refuses the step before it can borrow any publication");
+            else
+                check(foreign.step({},false,&view)&&!view.update(foreign,&error),
+                      "a matching body in a foreign round cannot borrow publication");
             BattleMvpVec begin_low{},begin_high{};
             check(world.start(c,&view)&&view.update(world,&error)&&view.package_body_bounds(world,0,&begin_low,&begin_high)&&
                   begin_low==out.frames[0].low&&begin_high==out.frames[0].high,"restart invalidates retained state and clocks");
@@ -1041,6 +1086,23 @@ void installed_retained_pose(const char* root,const char* art){
     check(stale_program.handoff==landed.handoff&&stale_program.recovery_samples==1&&
           stale_program.recovery_denied==landed.handoff+1,"a stale installed view cannot consume a recovery sample");
     std::puts("Native recovery sample: exact bound rig, repeatable and stale refusal PASS");
+    const auto look=run(4,false,true,0,true,false,LookTrial{});
+    const auto longer=run(4,false,true,0,true,false,LookTrial{36,0});
+    check(look.hit==program.hit&&look.handoff==program.handoff&&look.complete&&
+          longer.handoff==look.handoff&&longer.complete==look.complete+6&&
+          look.released_input==look.complete+1&&longer.released_input==longer.complete+1&&
+          look.preceding_cache_applied&&longer.preceding_cache_applied,
+          "live look follows two authored program lengths while the composed pose still carries its inlet");
+    for(unsigned i=0;i<program.frames.size()&&i<=look.complete;++i)
+        check(look.frames[i].position==program.frames[i].position&&look.frames[i].facing==program.frames[i].facing&&
+              look.frames[i].grounded==program.frames[i].grounded,"recurring look does not own contact, heading or travel");
+    for(unsigned denial:{1u,2u}){
+        const auto refused=run(0,false,true,0,true,false,LookTrial{30,denial});
+        check(refused.handoff==program.handoff&&refused.recovery_denied==refused.handoff+denial-1&&
+              refused.recovery_samples==denial&&!refused.complete,"refused entry or later sample cannot leak a recurring tail");
+    }
+    std::printf("Native recurring look: landing %u, release %u/%u, terminal input closed, refusals PASS\n",
+                look.handoff,look.complete,longer.complete);
 }
 
 // Independent observation over an authored installed roster. The input

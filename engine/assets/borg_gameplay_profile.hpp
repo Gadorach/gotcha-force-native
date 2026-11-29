@@ -549,6 +549,7 @@ struct BorgGameplayProfile {
     std::vector<BorgGroundPoseLeg> ground_legs;
     std::optional<BattlePoseLookSpec> pose_look;
     std::optional<u8> pose_look_anchor;
+    bool pose_look_recovery_tail_reset=false;
     bool idle_authored_loop=false;
     bool idle_wrap_end_exclusive=false;
     bool walk_authored_loop=false;
@@ -946,7 +947,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
     if((p.pose_look||p.pose_look_anchor)&&(!p.opening_pose_supported()||p.damage_kind||p.contact_pose_hold_receive||
-       p.trailing_chain||p.area_reaction_recovery))return false;
+       p.trailing_chain||(p.area_reaction_recovery&&!p.pose_look_recovery_tail_reset)))return false;
+    if(p.pose_look_recovery_tail_reset&&(!p.pose_look||!p.area_reaction_recovery))return false;
     if(p.pose_look&&!battle_pose_look_valid(*p.pose_look))return false;
     if(p.pose_look_anchor&&(*p.pose_look_anchor>=p.area_receivers.size()||
        p.area_receivers[*p.pose_look_anchor].kind!=BorgAreaReceiverKind::Sphere||
@@ -1745,6 +1747,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             u16 index=0;
             if(next.pose_look_anchor||!number(value,0,kBorgAreaReceivers-1,&index))return fail("invalid or duplicate pose look anchor");
             next.pose_look_anchor=u8(index);
+        }else if(key=="pose-look-tail-reset"){
+            if(next.pose_look_recovery_tail_reset||value!="area-recovery-v1")
+                return fail("invalid or duplicate pose look tail reset");
+            next.pose_look_recovery_tail_reset=true;
         }else if(key=="ground-pose"){
             std::array<std::string_view,4> a;
             BorgGroundPose spec;

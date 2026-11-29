@@ -14,7 +14,7 @@ struct BorgPoseLookPublication {
     std::array<s16,2> inlet{},applied{},completed{};
     std::optional<BattleMvpVec> target;
     u8 target_seat=255;
-    bool reset=false,aimed=false;
+    bool reset=false,aimed=false,tail_reset=false;
     bool operator==(const BorgPoseLookPublication&)const=default;
 };
 struct ProvisionalBorgJumpClips {BattleMvpMotionChoice takeoff,air,land;};
@@ -431,11 +431,11 @@ public:
     }
 private:
     bool update_bound_pose(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
-                           std::optional<BattleAreaPoseLease> retention={}){
+                           std::optional<BattleAreaPoseLease> retention={},bool look_tail_reset=false){
         package_pose_held_=false;
         if(!ready_||actor.model!=model_id_||actor.source_ground_motion){presentation_ready_=false;if(error)*error="native Borg: accepted source pose required for source movement";return false;}
         if(package_profile_&&package_profile_->movement!=BorgBattleMovement::NormalGRed)
-            return update_package(actor,tick,error,terrain,retention);
+            return update_package(actor,tick,error,terrain,retention,look_tail_reset);
         if(provisional_cruise_&&(actor.grounded||actor.attack_ticks||actor.dash_ticks)){
             presentation_ready_=false;if(error)*error="cruise lab requires an airborne no-combat pose";return false;
         }
@@ -969,7 +969,7 @@ private:
         return true;
     }
     bool update_package(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
-                         const std::optional<BattleAreaPoseLease>& retention){
+                         const std::optional<BattleAreaPoseLease>& retention,bool look_tail_reset){
         const auto role=package_locomotion_role(actor);
         if(const auto phase=actor.package_opening_idle_frame;phase&&
            (!package_profile_->opening_pose_supported()||*phase>=package_idle_period()||(!tick&&role!=0))){
@@ -1001,6 +1001,7 @@ private:
             in.gates_declared=in.yaw72_declared=in.target_flag_declared=in.position20_declared=
                 in.destination50c_declared=in.prior12_declared=true;
             in.phase18=1;in.position20=actor.position;in.prior12=look->applied;
+            in.clear_prior=look_tail_reset;
             in.target_present=look->target.has_value();
             if(look->target)in.destination50c=*look->target;
             BattleLookTailPlan next;
@@ -1008,7 +1009,7 @@ private:
             if(!source_heading_s16(actor.facing.x,actor.facing.z,&in.yaw72)||
                !battle_pose_look_tail_plan(policy,scene_.rig(),world_,in,[&]{return package_profile_->pose_look;},&next,error))
                 return false;
-            look->completed=next.next12;look->aimed=next.frame_used;
+            look->completed=next.next12;look->aimed=next.frame_used;look->tail_reset=next.reset;
         }
         if(hold){
             // Only presentation borrows the last sample. The current root,

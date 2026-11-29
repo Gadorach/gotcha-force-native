@@ -51,6 +51,8 @@ does not bind retail keys **19/20**, support borrowed poses or reserve
 handoffs, or change the damage and flight admission rules. See the
 [source inlet comparison](remote-look-inlets-checkpoint.md) for the
 separate evidence about the original target and reset.
+An independently authored [recurring tail reset](native-look-recovery-reset-checkpoint.md)
+can follow clip-driven area recovery without changing this hit-pose rule.
 
 The installed terminal witness checks read-only paid and receiving
 queries, same-tick idempotence, foreign and stale view refusal, and a

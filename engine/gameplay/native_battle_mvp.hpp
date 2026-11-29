@@ -911,6 +911,13 @@ public:
     bool pose_look_terrain_is(const IBattleMvpTerrain& terrain)const{return pose_look_terrain_==&terrain;}
     bool has_area_reaction()const{return area_reaction_terrain_!=nullptr;}
     bool has_area_pose_retention()const{return area_pose_retention_;}
+    bool area_look_tail_reset_active(unsigned seat)const{
+        // The accepted seed and its admitted recovery own this lifecycle.
+        // At completion, stored recovery is gone even though the exact
+        // terminal pose sample remains for this publication.
+        return actor_participating(seat)&&config_.packages[seat]&&config_.packages[seat]->pose_look_recovery_tail_reset&&
+               (area_reactions_[seat]||area_recoveries_[seat]);
+    }
     bool has_ordered_area_amount()const{return ordered_area_amount_;}
     bool ground_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return ground_pose_terrain_==&terrain;}
     bool area_pose_terrain_is(const IBattleMvpTerrain& terrain)const{return area_reaction_terrain_==&terrain;}

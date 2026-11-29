@@ -471,10 +471,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   starts after the ordinary hit pose and clears before the first
   publisher after recovery-program completion. It survives landing,
   two-foot pose return, and any discarded fork that delays program end.
-- **Next:** qualify an authored recurring tail reset driven by native
-  recovery completion, not by measured visit counts or grounding.
-  Keep pose spring, body heading and the positive-HP pose reset
-  independent. Do not bind keys 19/20 on these cuts alone.
+- **Landed:** the [authored recurring look reset](native-look-recovery-reset-checkpoint.md)
+  follows accepted flight and recovery ownership, and releases at
+  clip completion while the terminal sample still closes input.
+- **Next:** qualify the remaining pose-composition boundaries, including
+  the flat ground spring versus clip recovery. Keep body heading
+  and recovery contact independent; do not bind keys 19/20 on these
+  cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the
