@@ -79,8 +79,38 @@ void source(){
     std::printf("Live stock schedule: 2700 world visits, %u paid requests PASS\n",commits);
 }
 
+void wire(){
+    constexpr std::array visits{180u,180u,180u,50u};
+    const auto observed=[](){return WeaponStockState{s16(decimal(1)),s16(decimal(1)),0,bits_to_f32(word())};};
+    unsigned paid=0,returned=0;
+    for(const auto horizon:visits){
+        WeaponStockState stock{1,1,0,0};
+        for(unsigned n=0;n<horizon;++n){
+            const auto count=decimal(6);
+            for(unsigned j=0;j<count;++j){
+                const auto kind=decimal(3);
+                check(same(stock,observed()),"wire call sees the correct prior channel state");
+                if(kind==0){
+                    WeaponStockPlan plan;
+                    check(weapon_stock_plan(stock,WeaponStockRefillMode::ClearClockOnDebit,WeaponStockOperation::Debit,1,&plan)&&
+                          plan.accepted,"live paid X must have stock");
+                    stock=plan.state;++paid;
+                }else if(kind==3){
+                    check(weapon_stock_return_one(stock,1,&stock),"return one to the paying channel");
+                    ++returned;
+                }
+            }
+            check(same(stock,observed()),"live wire tail has the predicted stock and clock");
+        }
+    }
+    std::cin>>std::ws;
+    check(paid==3&&returned==2&&std::cin.eof()&&!std::cin.bad(),"exact live wire extent");
+    std::printf("Live wire stock: 590 visits, %u debits and %u returns PASS\n",paid,returned);
+}
+
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source"){source();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--wire"){wire();return 0;}
     check(argc==1,"expected no arguments or a bounded source comparison");
     WeaponStockPlan plan;
     check(weapon_stock_plan({1,1,300,0},WeaponStockRefillMode::SeedOnDepletion,WeaponStockOperation::Debit,1,&plan)&&

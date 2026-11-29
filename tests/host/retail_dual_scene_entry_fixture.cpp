@@ -19,6 +19,7 @@
 #include "retail_world_allied_ko.hpp"
 #include "retail_live_type60.hpp"
 #include "retail_live_b_stock.hpp"
+#include "retail_live_wire_stock.hpp"
 #include "retail_live_type33.hpp"
 #include "retail_type60_flight.hpp"
 #include "retail_type60_turn_contact.hpp"
@@ -170,6 +171,7 @@ class Replay {
     const retail_live_type60::Route* size_sibling=nullptr;
     const retail_live_b_stock::Pilot* stock_pilot=nullptr;
     bool suppress_stock_retry=false;
+    bool live_wire=false;
     u8* at(u32 a){return contact::at(ram,a);}
     u32 word(u32 a){return be32(at(a));}
     u16 half(u32 a){return contact::half(ram,a);}
@@ -228,7 +230,8 @@ class Replay {
         const auto& expected=departure?(alternate_departure?alt_drop_members:scaled_departure?scaled_drop_members:drop_members):
             live_size?live_size_members:hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
         const auto member=seat==2?melee_members[0]:ledge_pair?ledge_pair[seat].member:
-            size_sibling&&seat==1?size_sibling->member:stock_pilot&&seat==1?stock_pilot->member:expected[seat];
+            size_sibling&&seat==1?size_sibling->member:stock_pilot&&seat==1?stock_pilot->member:
+            live_wire&&seat==1?retail_live_wire_stock::member:expected[seat];
         if(request.lr!=0x8004124C||request.gpr[3]!=member||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
            word(outputs+12)!=motion||word(outputs+16)!=view||word(outputs+20)!=0xF0000000||
@@ -278,7 +281,8 @@ class Replay {
         const auto& pair=departure?(alternate_departure?alt_drop_models:scaled_departure?scaled_drop_models:drop_models):
             live_size?live_size_models:hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
         for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?
-            (ledge_pair?ledge_pair[i].model:size_sibling&&i==1?size_sibling->model:stock_pilot&&i==1?stock_pilot->model:pair[i]):
+            (ledge_pair?ledge_pair[i].model:size_sibling&&i==1?size_sibling->model:stock_pilot&&i==1?stock_pilot->model:
+             live_wire&&i==1?retail_live_wire_stock::model:pair[i]):
             i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
@@ -2886,6 +2890,68 @@ class Replay {
             }
         }
     }
+    void observe_live_wire(const retail_stage_grid_replay::Grids& grids){
+        namespace live=retail_live_wire_stock;
+        constexpr auto caster=live::caster,target=live::victim;
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        put_float(at(scene+5636),900.f);put_float(at(scene+5644),1100.f);
+        put_float(at(scene+5648),280.f);put_float(at(scene+5656),300.f);
+        unsigned opened=0;
+        for(unsigned n=1;n<=200;++n){
+            auto cpu=seeded_cpu();
+            if(mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20)!=body_pass_end||
+               cpu.lr!=0x80029490)fail("live wire opening left the ordinary actor pass");
+            if(byte(scene+69)==4){opened=n;break;}
+        }
+        const auto first_shape=word(contact::free_head+16);
+        const auto original_descriptors=half(pools+18);
+        if(opened!=174||half(caster+0x3E8)!=live::model||half(caster+0x1C6)!=live::hp||
+           half(target+0x3E8)!=0x000A||half(target+0x1C6)!=180||half(live::stock)!=1||
+           half(live::stock+2)!=1||word(live::stock+4)||half(caster+0x79E)!=1||half(caster+0x7A0)!=3||
+           half(caster+0x7A2)||!first_shape||half(contact::free_count+6)||word(contact::free_head+12)||!original_descriptors)
+            fail("live wire requires its real opened stock and shape pools");
+        std::printf("wire-open: %u %u %u %u %u %08X\n",opened,half(caster+0x774),half(live::stock),
+                    half(caster+0x7A0),original_descriptors,word(caster+0x4B0));
+        const auto ready=ram;
+        for(unsigned arm=0;arm<live::visits.size();++arm){
+            ram=ready;
+            if(arm>=2){
+                at(bomb+2)[0]=3;store(contact::free_head+12,bomb);store(contact::free_tail+12,bomb);store16(contact::free_count+6,1);
+            }
+            // Only spare cells vary; both bodies stay published and no
+            // installed shape or descriptor is replaced by the harness.
+            store(contact::free_head+16,arm==3?first_shape:0);
+            store(contact::free_tail+16,arm==3?first_shape:0);
+            store16(contact::free_count+8,u16(arm==3));
+            if(arm==3)store(first_shape+4,0);
+            for(unsigned n=1;n<=live::visits[arm];++n){
+                const bool pressed=arm&&n==12;
+                store(pad,0);store(pad+32,pressed?0x400:0);
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                live::Calls reads;
+                CallObservation pay{live::debit},request{live::factory},bind{live::bind_shape},grant{live::grant};
+                pay.next=&request;request.next=&bind;bind.next=&grant;
+                pay.visit=live::Calls::pay;request.visit=live::Calls::request;bind.visit=live::Calls::bind;grant.visit=live::Calls::returned;
+                pay.context=request.context=bind.context=grant.context=&reads;
+                auto cpu=seeded_cpu();
+                const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&pay,1u<<20);
+                const auto attacks=half(attack_count),carrier_free=half(contact::free_count+6),shape_free=half(contact::free_count+8);
+                if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+                   half(caster+0x774)!=4||half(caster+0x1C6)!=live::hp||half(target+0x1C6)!=180||
+                   half(target+0x20C)||word(target+0x41C)||word(caster+0x418)||attacks>1||
+                   (attacks&&word(attack_list)!=first_shape)||carrier_free>1||shape_free>1||
+                   (carrier_free&&word(contact::free_head+12)!=bomb)||(shape_free&&word(contact::free_head+16)!=first_shape)){
+                    std::fprintf(stderr,"wire world arm=%u visit=%u cut=%08X lr=%08X\n",arm,n,cut,cpu.lr);
+                    fail("live wire reached an unsupported contact or world boundary");
+                }
+                reads.print(arm,n);
+                std::printf("wire-visit: %u %u %u %u %u %08X %u %u %u %u %u %u %u %u\n",arm,n,unsigned(pressed),
+                            half(live::stock),half(live::stock+2),word(live::stock+4),byte(bomb),byte(bomb+0x18),
+                            byte(first_shape),attacks,half(pools+18),carrier_free,shape_free,f(1,0x540));
+            }
+        }
+    }
     void observe_live_b_stock(const retail_stage_grid_replay::Grids& grids){
         namespace live=retail_live_b_stock;
         const auto pilot=*stock_pilot;
@@ -3163,12 +3229,13 @@ class Replay {
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr,const LedgeBody* cohort=nullptr,
-           const retail_live_type60::Route* sibling=nullptr,const retail_live_b_stock::Pilot* stock=nullptr,bool no_retry=false):
+           const retail_live_type60::Route* sibling=nullptr,const retail_live_b_stock::Pilot* stock=nullptr,bool no_retry=false,
+           bool wire=false):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
          emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(live_size_world(mode)),departure(departure_world(mode)),
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
           area_team(remote_team_world(mode)),ally(team_ally),near_context(near),ledge_pair(cohort),size_sibling(sibling),
-          stock_pilot(stock),suppress_stock_retry(no_retry){
+          stock_pilot(stock),suppress_stock_retry(no_retry),live_wire(wire){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
                                    area_team||departure||live_size;
         if(explicit_layout){
@@ -3197,6 +3264,7 @@ public:
         if(hover){if(!grids)fail("missing hover stage inlet");observe_hover(*grids);return;}
         if(live_size){
             if(!grids)fail("missing live size stage inlet");
+            if(live_wire){observe_live_wire(*grids);return;}
             if(stock_pilot){observe_live_b_stock(*grids);return;}
             const bool select=mode==Run::type60_selection||mode==Run::type60_ledge_selection;
             const bool more=select||mode==Run::type60_turn_contact||mode==Run::type60_ledge_turn_contact;
@@ -3332,6 +3400,7 @@ int main(int argc,char** argv){
     const retail_live_type60::Route* sibling=nullptr;
     const retail_live_b_stock::Pilot* stock=nullptr;
     const bool no_retry=argc==4&&!std::strcmp(argv[3],"--live-b-stock-retry-control");
+    const bool wire=argc==4&&!std::strcmp(argv[3],"--live-wire-stock");
     if(argc==4){
         const std::string_view option=argv[3];
         constexpr std::string_view prefix="--type60-sibling-";
@@ -3344,6 +3413,7 @@ int main(int argc,char** argv){
         }
     }
     if(no_retry){stock=&retail_live_b_stock::pilots[2];mode=Run::live_size;}
+    if(wire)mode=Run::live_size;
     const bool flat_norm=argc==4&&!std::strcmp(argv[3],"--type60-norm");
     const bool ledge_norm=argc==4&&!std::strcmp(argv[3],"--type60-ledge-norm");
     if(flat_norm||(argc==4&&!std::strcmp(argv[3],"--type60-turn-contact")))mode=Run::type60_turn_contact;
@@ -3417,6 +3487,7 @@ int main(int argc,char** argv){
             a.view.resize(stock->view_bytes);a.motion.resize(stock->motion_bytes);
             a.spec_tail.resize(stock->spec_bytes-a.spec.size());
         }
+        if(wire&&i==1){a.motion.resize(retail_live_wire_stock::motion_bytes);a.view.resize(retail_live_wire_stock::view_bytes);}
         read(a.spec);if(!a.spec_tail.empty())read(a.spec_tail);
         read(a.hit);read(a.motion);read(a.view);
     }
@@ -3442,7 +3513,7 @@ int main(int argc,char** argv){
     }else if(context_world(mode)){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
-                  remote_team_world(mode)?&third:nullptr,nullptr,sibling,stock,no_retry)
+                  remote_team_world(mode)?&third:nullptr,nullptr,sibling,stock,no_retry,wire)
           .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get(),
                    nullptr,flat_geometry||ledge_geometry,trace_lock_loss,flat_norm||ledge_norm,fx);
 }

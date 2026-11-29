@@ -609,8 +609,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates entry-stock refusal from a later paid cue, with before/on/after
   refill controls. Existing authored rows suffice for that behavior; no
   original input-buffer or B binding is implied.
-- **Next:** qualify another shared stock consumer or carrier-return route
-  without changing unrelated entry or debit defaults. Hardware estimate,
+- **Landed:** the [live Thunder Wire comparison](live-wire-stock-checkpoint.md)
+  separates the paid X cue, factory and shape-refusal grants, and later
+  carrier/descriptor cleanup. The admitted prefix publishes but does not
+  reach qualified linked contact or retirement; no native binding changes.
+- **Next:** compare another shared stock or carrier path where a live
+  result would decide a reusable binding. Hardware estimate,
   cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver

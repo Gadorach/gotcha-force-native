@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"carrier_reclaimed_visit":null,"case":"no-press","cue_calls":[],"cue_visit":null,"samples":[{"action_phase":0,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":0,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":12},{"action_phase":0,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":0,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":28},{"action_phase":0,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":0,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":180}],"visits":180},
+    {"carrier_reclaimed_visit":null,"case":"carrier-refused","cue_calls":[{"kind":"debit","site":"800D84B8","stock_at_call":1},{"kind":"factory-request","site":"800D84C8","stock_at_call":0},{"kind":"owner-stock-grant","site":"800DA0AC","stock_at_call":0}],"cue_visit":28,"samples":[{"action_phase":1,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":0,"free_descriptors":50,"free_shape_cells":0,"pressed":true,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":12},{"action_phase":3,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":0,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":28},{"action_phase":0,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":0,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":180}],"visits":180},
+    {"carrier_reclaimed_visit":30,"case":"opening-shape-refused","cue_calls":[{"kind":"debit","site":"800D84B8","stock_at_call":1},{"kind":"factory-request","site":"800D84C8","stock_at_call":0},{"kind":"group-8-bind-attempt","site":"800DA260","stock_at_call":0},{"kind":"owner-stock-grant","site":"800DA274","stock_at_call":0}],"cue_visit":28,"samples":[{"action_phase":1,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":1,"free_descriptors":50,"free_shape_cells":0,"pressed":true,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":12},{"action_phase":3,"carrier_active":true,"carrier_phase":2,"free_carrier_cells":0,"free_descriptors":49,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":28},{"action_phase":3,"carrier_active":true,"carrier_phase":3,"free_carrier_cells":0,"free_descriptors":49,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":29},{"action_phase":3,"carrier_active":false,"carrier_phase":3,"free_carrier_cells":1,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":30},{"action_phase":0,"carrier_active":false,"carrier_phase":3,"free_carrier_cells":1,"free_descriptors":50,"free_shape_cells":0,"pressed":false,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":180}],"visits":180},
+    {"carrier_reclaimed_visit":null,"case":"admitted-prefix","cue_calls":[{"kind":"debit","site":"800D84B8","stock_at_call":1},{"kind":"factory-request","site":"800D84C8","stock_at_call":0},{"kind":"group-8-bind-attempt","site":"800DA260","stock_at_call":0}],"cue_visit":28,"samples":[{"action_phase":1,"carrier_active":false,"carrier_phase":0,"free_carrier_cells":1,"free_descriptors":50,"free_shape_cells":1,"pressed":true,"published_attacks":0,"shape_active":false,"stock":[1,1,"00000000"],"visit":12},{"action_phase":3,"carrier_active":true,"carrier_phase":1,"free_carrier_cells":0,"free_descriptors":49,"free_shape_cells":0,"pressed":false,"published_attacks":1,"shape_active":true,"stock":[0,1,"00000000"],"visit":28},{"action_phase":3,"carrier_active":true,"carrier_phase":1,"free_carrier_cells":0,"free_descriptors":49,"free_shape_cells":0,"pressed":false,"published_attacks":1,"shape_active":true,"stock":[0,1,"00000000"],"visit":50}],"visits":50}
+  ],
+  "kind": "gf-retail-live-wire-stock",
+  "matched_world_visits": 590,
+  "owner_stock_grants": 2,
+  "paid_debits": 3,
+  "pilot": "gg4e08:0404",
+  "prior_stock_returns_sha256": "3446ac9aaed274350a66bf7180f91bd3b8f6f6c8c56413e72ede6328a9a6fb1e",
+  "receiver": "gg4e08:000a",
+  "refill_preset": 0,
+  "revision": 1,
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836",
+  "source_report_sha256": "25f5a6070aa8837a0bbfdd40f2fc961ef26c30825f3d08997d47dd1c25c383bb",
+  "stage": "st42",
+  "stock_capacity": 1,
+  "stock_channel": 2,
+  "stock_mode": 3
+}

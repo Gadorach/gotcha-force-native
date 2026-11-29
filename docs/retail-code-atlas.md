@@ -1773,9 +1773,11 @@ The bounded X release spends that unit before the type-43 request.
 Returns name the paying actor, not the stored target. Shape, carrier,
 and descriptor resources are released at their own boundaries, with
 no repeat stock write on cleanup. All **21 cases** matched on
-O0/O1/O2. The cue, pose, and stage controls are declared; linked
-Thunder Wire contact, live scheduling, and native gameplay remain
-unqualified.
+O0/O1/O2. In that replay the cue, pose, and stage controls are
+declared. The [live X follow-up](live-wire-stock-checkpoint.md)
+qualifies factory and opening-shape refusal under normal input and
+world scheduling, plus an admitted prefix. Linked Thunder Wire
+contact and native gameplay remain unqualified.
 
 ```sh
 python3 -m tools.analyze.retail_stock_returns \
