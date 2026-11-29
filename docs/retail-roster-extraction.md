@@ -1289,6 +1289,14 @@ and `140` for normal Machine Red. It leaves upward steps, body and
 attack roles, and all other packages alone. See the
 [installed comparison and standalone census](installed-ground-drop-checkpoint.md).
 
+The separate `--ground-drop-short-ledge-test` flag requires the same
+`--basic-shot-test` workflow and installs `40` for normal Sasuke,
+`50` for normal Acceleration Ninja, and `70` for normal Alien Worm.
+Each changes the native default verdict on a measured short ledge.
+The two flags can be combined; neither promotes unnamed actors
+with a matching coefficient. See the
+[installed short-ledge comparison](installed-short-ledge-checkpoint.md).
+
 #### Normal Tau KO Force cost
 
 Add `--ko-force-cost-test` to a fresh `--basic-melee-test` extraction.

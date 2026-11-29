@@ -7,6 +7,7 @@ import re
 from subprocess import run
 
 from tools.analyze import retail_ground_drop_binding as binding, retail_natural_ledge as ledge
+from tools.analyze import retail_ledge_thresholds as short
 
 
 def paths(root):
@@ -60,10 +61,77 @@ def compare_play(binary, base, enabled, art, afs):
     return result
 
 
+def compare_short_extracts(base, enabled):
+    before, after = map(paths, (base, enabled))
+    expected = {"roster-extraction.json"} | {
+        f"gg4e08-{model:04x}/{role}" for model in binding.SHORT_BINDINGS for role in ("gameplay.txt", "source-index.json")}
+    if before.keys() != after.keys() or {name for name in before if before[name] != after[name]} != expected:
+        raise ValueError("short ledge opt-in changed a file outside its three named packages")
+    old = json.loads((base/"roster-extraction.json").read_bytes())
+    new = json.loads((enabled/"roster-extraction.json").read_bytes())
+    declared = new.pop(binding.SHORT_TEST_KEY)
+    byte_delta = sum((enabled/name).stat().st_size-(base/name).stat().st_size
+                     for name in expected if name != "roster-extraction.json")
+    if (new.pop("package_bytes")-old.pop("package_bytes") != byte_delta or new != old
+            or set(declared) != {f"gg4e08:{m:04x}" for m in binding.SHORT_BINDINGS}):
+        raise ValueError("short ledge opt-in changed unrelated roster evidence")
+    for model, (value, stage, drop, _) in binding.SHORT_BINDINGS.items():
+        folder = f"gg4e08-{model:04x}"
+        name = f"gg4e08:{model:04x}"
+        game = (enabled/folder/"gameplay.txt").read_bytes()
+        if game != (base/folder/"gameplay.txt").read_bytes()+f"ground-drop-limit={value}\n".encode("ascii"):
+            raise ValueError("short ledge opt-in changed more than the declared gameplay row")
+        old = json.loads((base/folder/"source-index.json").read_bytes())
+        new = json.loads((enabled/folder/"source-index.json").read_bytes())
+        proof = new.pop(binding.SHORT_TEST_KEY)
+        if (proof != declared[name] or (proof["observed_step_limit"], proof["source_stage_member"], proof["observed_drop_height"],
+                                       proof["source_evidence_sha256"], proof["retail_behavior_verified"]) !=
+                (value, stage, drop, binding.SHORT_LEDGE_SHA256, False)
+                or new["asset_sha256"]["gameplay.txt"] != sha256(game).hexdigest()):
+            raise ValueError("short ledge proof or gameplay digest changed")
+        new["asset_sha256"]["gameplay.txt"] = old["asset_sha256"]["gameplay.txt"]
+        if new != old:
+            raise ValueError("short ledge changed another source-index field")
+    return len(before)
+
+
+def compare_short_play(binary, base, enabled, art, afs):
+    grids = short.stage_inputs(afs)
+    reply = run([binary.resolve(strict=True), "--short-ledges", base.resolve(strict=True), enabled.resolve(strict=True),
+                 art.resolve(strict=True)], input=grids[446][0]+grids[444][0], capture_output=True, timeout=75)
+    if reply.returncode or reply.stderr or not reply.stdout.isascii() or len(reply.stdout)>512:
+        raise ValueError("installed short ledge failed: "+reply.stderr.decode("utf-8", "replace").strip())
+    result = []
+    for line, model in zip(reply.stdout.decode("ascii").splitlines(), binding.SHORT_BINDINGS, strict=True):
+        match = re.fullmatch(r"installed-short-ledge: gg4e08:([0-9a-f]{4}) (\d{1,3}) (\d{1,3}) (\d{1,3})"
+                             r" ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8})", line)
+        if not match or int(match[1], 16) != model:
+            raise ValueError("unrecognized installed short ledge row")
+        cross, base_contact, opted_contact = map(int, match.groups()[1:4])
+        entering, base_y, opted_y = map(short.d.scalar, match.groups()[4:])
+        narrow = model == 0x000A
+        lower = 5 if narrow else 0
+        limit = binding.SHORT_BINDINGS[model][0]
+        drop = entering-lower
+        if (not 1 <= cross < (opted_contact if narrow else base_contact) <= 160
+                or (base_contact if narrow else opted_contact) != cross
+                or (base_y, opted_y) != ((lower, entering) if narrow else (entering, lower))
+                or not (limit < drop <= 45 if narrow else 45 < drop <= limit)
+                or (model == 0x0501 and drop != limit)):
+            raise ValueError("installed short ledge no longer distinguishes the accepted native step")
+        result.append({"borg": f"gg4e08:{model:04x}", "crossing": cross, "native_entering_y": match[5],
+                       "baseline_ground_contact": base_contact, "opted_ground_contact": opted_contact,
+                       "baseline_crossing_y": match[6], "opted_crossing_y": match[7]})
+    return result
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     for name in ("binary", "base", "enabled", "art", "afs"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--short-ledges", action="store_true")
     a = parser.parse_args()
-    print(json.dumps({"file_pairs": compare_extracts(a.base, a.enabled),
-                      "installed": compare_play(a.binary, a.base, a.enabled, a.art, a.afs)}, sort_keys=True))
+    compare_files = compare_short_extracts if a.short_ledges else compare_extracts
+    compare_worlds = compare_short_play if a.short_ledges else compare_play
+    print(json.dumps({"file_pairs": compare_files(a.base, a.enabled),
+                      "installed": compare_worlds(a.binary, a.base, a.enabled, a.art, a.afs)}, sort_keys=True))

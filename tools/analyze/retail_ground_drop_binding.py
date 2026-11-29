@@ -1,4 +1,4 @@
-"""Bind two natural-ledge operands and index the other standalone candidates."""
+"""Bind named natural-ledge operands without promoting the standalone census."""
 import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256
@@ -11,14 +11,23 @@ from tools.extract.battle_initial_target import SOURCE_SHA256
 from tools.extract.source_image import DolImage
 
 TEST_KEY = "ground_drop_limit_test"
+SHORT_TEST_KEY = "ground_drop_short_ledge_test"
 LEDGE = "gg4e08-natural-ledge.json"
 LEDGE_SHA256 = "3c2e7cd58c113abe5b2068876c77b7e82d9128c21a518e086d0b82820093730b"
+SHORT_LEDGE = "gg4e08-ledge-thresholds.json"
+SHORT_LEDGE_SHA256 = "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f"
 ATLAS = "gg4e08-code-atlas.json"
 ATLAS_SHA256 = "1bfb0ac7d8885156336b7de2e40e0019daca170b25b4afd762bf172662f36eae"
 INSTALLERS = "gg4e08-standalone-installers.json"
 INSTALLERS_SHA256 = "afc01c017966b0646bba7654f052d8d2fe5fef6989bb217524e71c831608906b"
 MAPS = Path(__file__).resolve().parents[2]/"docs/api-map"
 BINDINGS = {0x0102: 40, 0x0600: 140}
+# Model -> observed limit, stage member, drop, normal actor-role digest.
+SHORT_BINDINGS = {
+    0x000A: (40, 446, 45, "bd5c6a7611df76737868e6d34580ff4e8dc464e288d23340c753e3f45cfec6c5"),
+    0x0004: (50, 446, 50, "7ada930c6b4c3b5341b582b0289e8ac3641785ef9b9a747bbca490818844c08e"),
+    0x0501: (70, 444, 70, "05221cb8d1c9ef0a8b71e5a0cfad83afe0fef6a89cf0534cb80d82ed2df86864"),
+}
 
 
 def metadata(name, digest, limit=32 << 10):
@@ -92,28 +101,90 @@ def qualify(image):
     return proofs
 
 
-def bind(model, digest, spec, gameplay, receipt, proof):
-    if model not in BINDINGS:
-        return gameplay
-    from tools.analyze import retail_support_departure as departure
+def short_witnesses(evidence, classes):
+    from tools.analyze import retail_ledge_thresholds as short
 
-    _, _, hp, member_sha, roles = next(row for row in departure.ORDINARY if row[0] == model)
-    _, size, spec_sha = roles[0]
+    if (evidence["kind"], evidence["revision"], evidence["source_dol_sha256"], evidence["source_afs_sha256"],
+            evidence["native_default_limit"], evidence["prior_receipts"]) != (
+            "gf-retail-ledge-thresholds", 1, SOURCE_SHA256, short.s.AFS_SHA256, 45, short.PRIOR):
+        raise ValueError("short ledge binding scope changed")
+    proof = {}
+    identities = {source[0]: source for source in short.cohort.CASES}
+    for model, (limit, stage, drop, _) in SHORT_BINDINGS.items():
+        _, member, hp, _, config, _, digest = identities[model]
+        borg = f"gg4e08:{model:04x}"
+        matches = [a for row in evidence["routes"] if (row["stage_member"], row["drop_height"]) == (stage, drop)
+                   for a in row["actors"] if a["borg"] == borg]
+        cls = classes[model]
+        if len(matches) != 1:
+            raise ValueError("short ledge binding needs exactly one named crossing")
+        observed = matches[0]
+        edge = observed["crossing"]
+        keeps = observed["source_keeps_upper_y"]
+        default = observed["native_default_keeps_upper_y"]
+        if ((observed["member"], observed["level_one_hp"], observed["member_sha256"], observed["normal_spec_record"],
+             observed["observed_unscaled_limit"], observed["live_class_config"], observed["class_profile"],
+             cls["unit_scale_limit"], cls["config"], edge["limit_bits"]) != (
+                member, hp, digest, 0, limit, config, cls["profile"], limit, config, cls["class_step_bits"])
+                or keeps is not (drop > limit) or default is not (drop > 45) or keeps == default
+                or not 1 <= edge["visit"] <= 220):
+            raise ValueError("short ledge does not distinguish the exact normal limit from default")
+        proof[model] = {"source_evidence": SHORT_LEDGE, "source_evidence_sha256": SHORT_LEDGE_SHA256,
+                        "source_stage_member": stage, "observed_drop_height": drop, "observed_step_limit": limit,
+                        "observed_source_crossing": edge["visit"], "source_keeps_upper_y": keeps,
+                        "native_default_keeps_upper_y": default, "class_step": cls, "retail_behavior_verified": False}
+    return proof
+
+
+def qualify_short(image):
+    from tools.analyze import retail_natural_ledge as ledge
+
+    ledge.verify_source(image)
+    _, _, classes = census(image)
+    return short_witnesses(metadata(SHORT_LEDGE, SHORT_LEDGE_SHA256), classes)
+
+
+def bind(model, digest, spec, gameplay, receipt, proof):
+    if model in BINDINGS:
+        from tools.analyze import retail_support_departure as departure
+
+        _, _, hp, member_sha, roles = next(row for row in departure.ORDINARY if row[0] == model)
+        _, size, spec_sha = roles[0]
+        key_name, limit = TEST_KEY, BINDINGS[model]
+    elif model in SHORT_BINDINGS:
+        from tools.analyze import retail_ledge_cohort as cohort
+
+        _, _, hp, _, _, sizes, member_sha = next(row for row in cohort.CASES if row[0] == model)
+        limit, stage, drop, spec_sha = SHORT_BINDINGS[model]
+        if (proof.get("source_evidence"), proof.get("source_evidence_sha256"),
+                proof.get("source_stage_member"), proof.get("observed_drop_height")) != (SHORT_LEDGE, SHORT_LEDGE_SHA256, stage, drop):
+            raise ValueError("short ledge opt-in requires its pinned crossing evidence")
+        size, key_name = sizes[0], SHORT_TEST_KEY
+    else:
+        return gameplay
     lines = gameplay.splitlines()
 
     def key(name):
         return [line for line in lines if line.startswith(name+b"=")]
 
+    level_one = bool(receipt and receipt.get("source_level") == 1)
+    if model == 0x0004 and receipt and "source_level" not in receipt:
+        # The authored X stance receipt describes the charge, not its HP
+        # level. The pinned member/spec and health row establish it here.
+        entry = receipt.get("source_profile") or {}
+        level_one = (entry.get("button"), entry.get("entry_leaf"), receipt.get("preview_clip")) == ("x", "80162804", "none")
     if (digest != member_sha or len(spec) != size or sha256(spec).hexdigest() != spec_sha
-            or not receipt or receipt.get("source_level") != 1 or receipt.get("retail_behavior_verified") is not False
-            or TEST_KEY in receipt or key(b"variant") != [b"variant=normal"] or key(b"body-record") != [b"body-record=0"]
+             or not level_one or receipt.get("retail_behavior_verified") is not False
+             or TEST_KEY in receipt or SHORT_TEST_KEY in receipt
+             or key(b"variant") != [b"variant=normal"] or key(b"body-record") != [b"body-record=0"]
             or not gameplay.endswith(b"\n") or key(b"health") != [f"health={hp}".encode("ascii")]
             or len(key(b"movement")) != 1 or not key(b"movement")[0].startswith(b"movement=grounded-v1|")
             or any(key(name) for name in (b"body-motion", b"cruise-boost", b"cruise-entry", b"ground-drop-limit"))
-            or len(key(b"walk")) != 1 or proof.get("observed_step_limit") != BINDINGS[model]):
+             or len(key(b"walk")) != 1 or proof.get("observed_step_limit") != limit):
         raise ValueError("ground drop opt-in requires the exact normal authored walking profile")
-    receipt[TEST_KEY] = dict(proof)
-    return gameplay+f"ground-drop-limit={BINDINGS[model]}\n".encode("ascii")
+    if key_name == TEST_KEY:
+        receipt[key_name] = dict(proof)
+    return gameplay+f"ground-drop-limit={limit}\n".encode("ascii")
 
 
 def export(dol, output):

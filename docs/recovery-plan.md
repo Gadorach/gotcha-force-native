@@ -536,10 +536,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   `st01`. Sasuke, Acceleration Ninja, and Alien Worm each have an
   observed limit that changes one native default verdict; the last
   two also show exact equality in the original walk.
-- **Next:** carry those three named limits through an installed
-  opt-in without changing extraction defaults or expanding by
-  coefficient alone. Before installing dynamic support, test the
-  entering-scale refresh separately from current collider publication.
+- **Landed:** the [installed short-ledge opt-in](installed-short-ledge-checkpoint.md)
+  appends only the three named constant limits. The installed
+  normal actors change their support verdicts without changing
+  their approach or the independently moving peer.
+- **Next:** test the entering-scale support refresh separately
+  from current collider publication before introducing any dynamic
+  support row. Fixed drop rows and the standalone census do not
+  opt in to dynamic size.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

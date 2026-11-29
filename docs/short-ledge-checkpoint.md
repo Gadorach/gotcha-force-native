@@ -31,8 +31,8 @@ respectively. Alien Worm's next actor pass is at Y=0 while its
 next completed world reaches about 69.995. These later corrections
 do not change what the walk step decided.
 
-This qualifies three named operands for a future opt-in rather
-than promoting a roster-wide coefficient table. Nearby geometric
+This qualifies three named operands for an [installed opt-in](installed-short-ledge-checkpoint.md)
+rather than promoting a roster-wide coefficient table. Nearby geometric
 paths can encounter another floor or a stage correction. No
 package defaults, movement paces, world corrections, or dynamic
 size/support bindings changed.
