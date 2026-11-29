@@ -35,6 +35,9 @@ This is an installed native pose and collision witness, not
 the original type-60 trajectory or exact lane timing.
 The [original cast-to-ledge result](live-size-ledge-checkpoint.md)
 hits on visit 36 and samples a different approach clock.
+The [original flight comparison](type60-flight-checkpoint.md)
+also separates its joint-space birth, pre-step ramp, and
+scheduled shape-centre updates from this authored sweep.
 No runtime rules, generated package rows, or default
 extraction options changed in this checkpoint.
 

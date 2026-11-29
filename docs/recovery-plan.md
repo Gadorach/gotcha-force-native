@@ -553,9 +553,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   muzzle. The current pose emits and changes support; a stale pose
   spends stock but refuses emission. The primary stage inlet and
   motion remain native-authored.
-- **Next:** distinguish the original carrier's launch pose and
-  early flight operands from the authored sweep before promoting
-  any exact retail cast or dynamic support extraction binding.
+- **Landed:** the [original carrier flight comparison](type60-flight-checkpoint.md)
+  separates the joint-7 point, lock-dependent aim, pre-motion
+  ramp and scheduled shape-centre turns from the authored sweep.
+  The contact world can rewrite the root after movement.
+- **Next:** qualify the live turn inputs and contact-time root
+  writer before installing an exact retail carrier. The portable
+  arithmetic does not solve the original guidance or world tail.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20
