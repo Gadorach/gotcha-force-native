@@ -565,9 +565,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates broad admission, narrow decisions and actual
   receiver-centre-to-sweep-start ranking. Ranking by the
   selected contact point instead changes all three live winners.
-- **Next:** match the narrow geometry on the captured scratch
-  inputs and distinguish the steering lock-loss branch before an
-  exact retail carrier binding. Neither test is runtime parity.
+- **Landed:** the [narrow geometry replay](type60-narrow-checkpoint.md)
+  matches 37 decisions and their intermediate and final points on the
+  captured scratch inputs. Portable admission also preserves the
+  three nearest-pair winners. This does not change runtime collision.
+- **Next:** distinguish steering lock loss and the remaining
+  normalization inputs before an exact retail carrier binding.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

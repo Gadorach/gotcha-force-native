@@ -1,55 +1,17 @@
 #pragma once
 #include "engine/assets/collider_visibility.hpp"
+#include "engine/gameplay/collider_directed_segment.hpp"
 #include "engine/gameplay/collider_initial_shape.hpp"
 namespace gf {
 struct ColliderVisibilityHit {std::array<f32,3> point{};bool hit=false,start_inside=false,closest_nudged=false;u8 box_clip_mask=0;};
 namespace collider_visibility_detail {
-using namespace source_intersection_detail;
-using collider_plane_detail::length;
-inline Vec add(const Vec& a,const Vec& b){Vec out;for(unsigned i=0;i<3;++i)out[i]=f32(a[i]+b[i]);return out;}
-struct Segment {Vec start,end,delta,reverse,normal,negative;};
+using namespace collider_segment_detail;
 inline bool segment(Vec start,Vec end,Segment* out){
     if(!out||!valid(start)||!valid(end))return false;
     if(start==end)end[1]=f32(end[1]+1);
     Segment next;next.start=start;next.end=end;next.delta=sub(end,start);next.reverse=sub(start,end);
     const auto n=length(next.delta);if(!(n>0)||!std::isfinite(n))return false;
     next.normal=scale(next.delta,f32(1/n));next.negative=scale(next.reverse,f32(1/n));*out=next;return true;
-}
-//38C00's nonparallel branch, including last-qualifying projection selection and
-//its two ordered endpoint/reprojection clamps. Parallel table paths stay closed.
-inline bool closest_nonparallel(const Segment& a,const Segment& b,Vec* pa,Vec* pb,bool* nudged,std::string* error){
-    auto normal=cross(a.delta,b.delta);const auto square=dot(normal,normal);
-    if(!std::isfinite(square)||square<=0){if(error)*error="visibility capsule: parallel source38C00 branch unsupported";return false;}
-    normal=scale(normal,f32(1/length(normal)));f32 separation=dot(sub(a.start,b.start),normal);
-    if(std::abs(separation)<bits_to_f32(0x3a83126f))separation=0;
-    const auto offset=scale(normal,separation),delta=sub(add(b.start,offset),a.start);
-    const f32 d1=f32(f32(b.delta[0]*a.delta[1])-f32(b.delta[1]*a.delta[0]));
-    const f32 d2=f32(f32(b.delta[0]*a.delta[2])-f32(b.delta[2]*a.delta[0]));
-    const f32 d3=f32(f32(b.delta[2]*a.delta[1])-f32(b.delta[1]*a.delta[2]));
-    unsigned choice=0;const f32 threshold=bits_to_f32(0x3c23d70a);
-    if(std::abs(d1)>threshold)choice=1;
-    if(std::abs(d2)>threshold)choice=2;
-    if(std::abs(d3)>threshold)choice=3;
-    bool clamped=false;
-    if(!choice){*pa=a.start;*pb=b.start;clamped=true;}
-    else{
-        const f32 numerator=choice==1?f32(f32(a.delta[0]*delta[1])-f32(a.delta[1]*delta[0])):choice==2?f32(f32(a.delta[0]*delta[2])-f32(a.delta[2]*delta[0])):f32(f32(a.delta[2]*delta[1])-f32(a.delta[1]*delta[2]));
-        const f32 t=f32(numerator/(choice==1?d1:choice==2?d2:d3));if(!std::isfinite(t))return false;
-        *pb=add(b.start,scale(b.delta,t));*pa=add(*pb,offset);
-        if(dot(sub(*pa,a.start),a.delta)<0){*pa=a.start;clamped=true;}
-        if(dot(sub(*pa,a.end),a.reverse)<0){*pa=a.end;clamped=true;}
-        if(dot(sub(*pb,b.start),b.delta)<0){*pb=b.start;clamped=true;}
-        if(dot(sub(*pb,b.end),b.reverse)<0){*pb=b.end;clamped=true;}
-    }
-    if(clamped){
-        auto candidate=add(*pa,scale(a.normal,dot(sub(*pb,*pa),a.normal)));
-        if(dot(sub(candidate,a.start),a.delta)>0&&dot(sub(candidate,a.end),a.reverse)>0)*pa=candidate;
-        candidate=add(*pb,scale(b.normal,dot(sub(*pa,*pb),b.normal)));
-        if(dot(sub(candidate,b.start),b.delta)>0&&dot(sub(candidate,b.end),b.reverse)>0)*pb=candidate;
-    }
-    *nudged=length(sub(*pa,*pb))<bits_to_f32(0x3a83126f);
-    if(*nudged)(*pa)[0]=f32((*pa)[0]+2); //3951C's source80436F9C, not an epsilon
-    return valid(*pa)&&valid(*pb);
 }
 inline bool box(const ColliderBoxInitial& box,Vec start,Vec end,ColliderVisibilityHit* out){
     u8 clip=0;
@@ -119,7 +81,7 @@ inline bool collider_visibility_segment(const ColliderVisibilityProfile& profile
         //published normalized directions rather than a second normalization.
         axis.delta=capsule.directions[0];axis.reverse=capsule.directions[1];axis.normal=capsule.normals[0];axis.negative=capsule.normals[1];
         Vec ray_point,axis_point;
-        if(!closest_nonparallel(ray,axis,&ray_point,&axis_point,&hit.closest_nudged,error))return false;
+        if(!closest_nonparallel(ray,axis,&ray_point,&axis_point,&hit.closest_nudged))return fail("unsupported capsule closest-points path");
         hit.hit=length(sub(ray_point,axis_point))<radius;if(hit.hit)hit.point=ray_point;
     }else if(shape.shape58==4){
         ColliderPlaneSegmentResult plane;if(!collider_plane_segment(geometry.geometry(),shape.plane,start,end,&plane,error))return false;

@@ -2877,7 +2877,7 @@ class Replay {
             }
         }
     }
-    void observe_live_size(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,bool trace_selection){
+    void observe_live_size(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,bool trace_selection,bool geometry){
         namespace live=retail_live_type60;
         constexpr u32 victim=fighter(0),caster=fighter(1),stock=live::stock;
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
@@ -2937,7 +2937,7 @@ class Replay {
                     if(trace_turn_contact&&n==hit_visit)
                         retail_type60_turn_contact::contact_root(mod,inlet,ram,seeded_cpu(),arm,n);
                     if(trace_selection&&(hit_visit?n+1>=hit_visit:n==27))
-                        retail_type60_selection::probe(mod,inlet,seeded_cpu(),arm,n,n==hit_visit);
+                        retail_type60_selection::probe(mod,inlet,seeded_cpu(),arm,n,n==hit_visit,geometry);
                 }
                 const auto sphere=live::sasuke_core_sphere(ram);
                 std::printf("live-size-visit: %u %u %u %u %u %u %u %u %u %u %u",
@@ -2951,7 +2951,7 @@ class Replay {
             }
         }
     }
-    void observe_live_size_ledge(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,bool trace_selection){
+    void observe_live_size_ledge(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,bool trace_selection,bool geometry){
         namespace live=retail_live_type60;
         constexpr auto route=ledge_thresholds[0];
         constexpr float start_x=995.f;
@@ -3040,7 +3040,7 @@ class Replay {
                     if(trace_turn_contact&&n==36)
                         retail_type60_turn_contact::contact_root(mod,inlet,ram,seeded_cpu(),arm,n);
                     if(trace_selection&&n>=35)
-                        retail_type60_selection::probe(mod,inlet,seeded_cpu(),arm,n,n==36);
+                        retail_type60_selection::probe(mod,inlet,seeded_cpu(),arm,n,n==36,geometry);
                 }
                 if(!hit&&half(a+0x20C)){
                     if(!can_hit)fail("cast ledge live contact escaped its bounded release");
@@ -3080,7 +3080,7 @@ public:
         setup(assets,area,explicit_layout,third);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next,
-                 const LedgeRoute* route=nullptr){
+                 const LedgeRoute* route=nullptr,bool geometry=false){
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
@@ -3094,8 +3094,8 @@ public:
             if(!grids)fail("missing live size stage inlet");
             const bool select=mode==Run::type60_selection||mode==Run::type60_ledge_selection;
             const bool more=select||mode==Run::type60_turn_contact||mode==Run::type60_ledge_turn_contact;
-            if(live_size_ledge_world(mode))observe_live_size_ledge(*grids,more||mode==Run::type60_ledge_flight,more,select);
-            else observe_live_size(*grids,more||mode==Run::type60_flight,more,select);
+            if(live_size_ledge_world(mode))observe_live_size_ledge(*grids,more||mode==Run::type60_ledge_flight,more,select,geometry);
+            else observe_live_size(*grids,more||mode==Run::type60_flight,more,select,geometry);
             return;
         }
         if(departure){
@@ -3221,8 +3221,10 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--type60-ledge-flight"))mode=Run::type60_ledge_flight;
     if(argc==4&&!std::strcmp(argv[3],"--type60-turn-contact"))mode=Run::type60_turn_contact;
     if(argc==4&&!std::strcmp(argv[3],"--type60-ledge-turn-contact"))mode=Run::type60_ledge_turn_contact;
-    if(argc==4&&!std::strcmp(argv[3],"--type60-selection"))mode=Run::type60_selection;
-    if(argc==4&&!std::strcmp(argv[3],"--type60-ledge-selection"))mode=Run::type60_ledge_selection;
+    const bool flat_geometry=argc==4&&!std::strcmp(argv[3],"--type60-narrow");
+    const bool ledge_geometry=argc==4&&!std::strcmp(argv[3],"--type60-ledge-narrow");
+    if(flat_geometry||(argc==4&&!std::strcmp(argv[3],"--type60-selection")))mode=Run::type60_selection;
+    if(ledge_geometry||(argc==4&&!std::strcmp(argv[3],"--type60-ledge-selection")))mode=Run::type60_ledge_selection;
     if(argc==4&&!std::strcmp(argv[3],"--world-moving-receiver"))mode=Run::moving_receiver;
     if(argc==4&&!std::strcmp(argv[3],"--world-ko"))mode=Run::world_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;
@@ -3308,5 +3310,5 @@ int main(int argc,char** argv){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
                  remote_team_world(mode)?&third:nullptr)
-         .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get());
+          .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get(),nullptr,flat_geometry||ledge_geometry);
 }

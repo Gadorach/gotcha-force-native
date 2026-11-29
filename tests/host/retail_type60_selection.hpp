@@ -68,7 +68,35 @@ struct Reads{
     }
 };
 
-inline void probe(const Module& mod,const Memory& before,const CPUState& seed,unsigned arm,unsigned visit,bool taken){
+// Inspect the first subtraction after each geometric construction. The
+// capsule solver supplies both closest points; the sphere fallback supplies
+// its projected axis point. A sphere crossing bypasses the fallback.
+struct NarrowCut {
+    unsigned route=0;
+    bool nonparallel=false;
+    Words first{},second{};
+    static void observe(const CPUState& cpu,void* context){
+        auto& cut=*static_cast<NarrowCut*>(context);
+        if(cpu.lr==0x80038C80){
+            if(cut.nonparallel)fail("duplicate nonparallel capsule path");
+            cut.nonparallel=true;
+        }else if(cpu.lr==0x80030A94){
+            if(cut.route)fail("duplicate sphere fallback inlet");
+            cut.route=1;
+        }else if(cpu.lr==0x80030B74){
+            if(cut.route!=1)fail("unexpected sphere closest point");
+            cut.route=2;
+            cut.first=triple(cpu,cpu.gpr[4]);
+        }else if(cpu.lr==0x80031E9C){
+            if(cut.route)fail("duplicate capsule closest points");
+            cut.route=3;
+            cut.first=triple(cpu,cpu.gpr[3]);cut.second=triple(cpu,cpu.gpr[4]);
+        }
+    }
+};
+
+inline void probe(const Module& mod,const Memory& before,const CPUState& seed,unsigned arm,unsigned visit,bool taken,
+                  bool geometry=false){
     auto pair=before;auto inlet=seed;
     if(mod.run_to_or_return(inlet,pair,retail_scene_entry::dispatch,{pair_pass,0x80264290},nullptr,1u<<20)!=pair_pass||
        inlet.lr!=0x8002C4D0||half(pair,contact::receiver_count)!=slots||half(pair,attack_count)!=1)
@@ -128,7 +156,11 @@ inline void probe(const Module& mod,const Memory& before,const CPUState& seed,un
         std::memcpy(contact::at(scratch,b_scratch),r.operands.data()+shape_bytes,shape_bytes);
         auto cpu=inlet;
         cpu.gpr[3]=a_scratch;cpu.gpr[4]=b_scratch;cpu.gpr[5]=r.category;
-        mod.run(cpu,scratch,narrow,4096);
+        NarrowCut cut;
+        if(geometry){
+            CallObservation marker{0x8020BA78};marker.visit=NarrowCut::observe;marker.context=&cut;
+            mod.run_observed(cpu,scratch,narrow,marker,4096);
+        }else mod.run(cpu,scratch,narrow,4096);
         const bool hit=cpu.gpr[3]!=0;
         positive|=u32(hit)<<i;
         if(hit!=r.scored)fail("type-60 discarded narrow replay did not agree with the live rank calls");
@@ -146,6 +178,14 @@ inline void probe(const Module& mod,const Memory& before,const CPUState& seed,un
             dump(shape_bytes,0x34,3);dump(shape_bytes,0x40,3);
         }else std::printf(" 00000000 00000000 00000000 00000000 00000000 00000000");
         std::putchar('\n');
+        if(geometry){
+            std::printf("type60-geometry: %u %u %u %u %u",arm,visit,i,cut.route,unsigned(cut.nonparallel));
+            print(cut.first);print(cut.second);
+            dump(0,0x4C,12);
+            if(r.kind==2)dump(shape_bytes,0x4C,12);
+            else for(unsigned j=0;j<12;++j)std::printf(" 00000000");
+            std::putchar('\n');
+        }
     }
     if(positive!=rank_mask||bool(trace.selected)!=taken||(trace.selected&&!(positive&(1u<<(trace.selected-1)))))
         fail("type-60 nearest path lost the actually selected pair");

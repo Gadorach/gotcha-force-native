@@ -44,8 +44,10 @@ all seven selection outcomes, using the original narrow
 decisions as inputs. A separate authored tie control keeps
 the last tied admitted shape. The point-distance comparison is
 only a counterfactual on the same positive candidates, not a
-time-of-impact solver. There is no portable narrow parity
-claim or runtime/package binding.
+time-of-impact solver. This checkpoint used the source narrow
+decisions; the [narrow follow-up](type60-narrow-checkpoint.md)
+matches their geometry and supplies portable decisions to the
+same ranking test. Neither changes the runtime/package binding.
 
 GCC with the O2 source module and Clang ASan/UBSan with the
 O1 module produced byte-identical receipts. The existing
