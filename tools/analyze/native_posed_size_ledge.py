@@ -35,29 +35,31 @@ ASSETS = {
 }
 
 
+def installed_actor(root, model, identity, digests, clip=None):
+    folder = root/f"gg4e08-{model}"
+    if folder.is_symlink() or (folder/"visual").is_symlink():
+        raise ValueError("the posed test requires regular installed package directories")
+    index = json.loads(s.read_bounded(folder/"source-index.json", 256 << 10))
+    manifest = s.read_bounded(folder/"borg.manifest", 4096).decode("ascii").splitlines()
+    if ((index["id"], index["variant"], index["member"], index["member_sha256"])
+            != (identity["borg"], 0, identity["member"], identity["member_sha256"])
+            or not {f"id={identity['borg']}", "gameplay=gameplay.txt", "animations=visual/body.motions",
+                    "model=visual/body.hsd"}.issubset(manifest)):
+        raise ValueError("wrong installed normal body for the posed ledge")
+    if clip is not None and clip not in index["raw_animation_slots"]:
+        raise ValueError("local clip lost its exact archive selection")
+    qualified = {}
+    for (role, budget), digest in zip(ROLES.items(), digests, strict=True):
+        if sha256(s.read_bounded(folder/role, budget)).hexdigest() != digest or index["asset_sha256"][role] != digest:
+            raise ValueError(f"wrong installed role for the posed ledge: {model} {role}")
+        qualified[role] = digest
+    return {**identity, "installed_role_sha256": qualified}
+
+
 def installed_inputs(root):
-    actors = []
-    for model, digests in ASSETS.items():
-        folder = root/f"gg4e08-{model}"
-        if folder.is_symlink() or (folder/"visual").is_symlink():
-            raise ValueError("the posed test requires regular installed package directories")
-        row = next(r for r in live.PAIR if r[0] == int(model, 16))
-        identity = d.actor(row)
-        index = json.loads(s.read_bounded(folder/"source-index.json", 256 << 10))
-        manifest = s.read_bounded(folder/"borg.manifest", 4096).decode("ascii").splitlines()
-        if ((index["id"], index["variant"], index["member_sha256"]) != (identity["borg"], 0, identity["member_sha256"])
-                or not {f"id={identity['borg']}", "gameplay=gameplay.txt", "animations=visual/body.motions",
-                        "model=visual/body.hsd"}.issubset(manifest)):
-            raise ValueError("wrong installed normal body for the posed ledge")
-        if model == "0902" and [4, 1, 178208] not in index["raw_animation_slots"]:
-            raise ValueError("Patra's local clip 4:1 lost its exact archive selection")
-        qualified = {}
-        for (role, budget), digest in zip(ROLES.items(), digests, strict=True):
-            if sha256(s.read_bounded(folder/role, budget)).hexdigest() != digest or index["asset_sha256"][role] != digest:
-                raise ValueError(f"wrong installed role for the posed ledge: {model} {role}")
-            qualified[role] = digest
-        actors.append({**identity, "installed_role_sha256": qualified})
-    return actors
+    return [installed_actor(root, model, d.actor(next(r for r in live.PAIR if r[0] == int(model, 16))), digests,
+                            [4, 1, 178208] if model == "0902" else None)
+            for model, digests in ASSETS.items()]
 
 
 def decode(text, powered=False):

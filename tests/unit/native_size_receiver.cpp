@@ -406,11 +406,11 @@ auto floor_bytes(f32 height){
     rect(-1000,edge,height);rect(edge,1000,0);
     return stage_ground_fixture::bytes(triangles);
 }
-auto installed_bodies(const char* root){
+auto installed_bodies(const char* root,const char* caster="gg4e08:0902"){
     const auto packages=pc::scan_borg_packages(root);
     std::array<pc::BorgBattlePackageFiles,2> files;
     std::string error;
-    if(!pc::load_borg_battle_package(root,packages,"gg4e08:0902","normal",&files[0],&error)||
+    if(!pc::load_borg_battle_package(root,packages,caster,"normal",&files[0],&error)||
        !pc::load_borg_battle_package(root,packages,"gg4e08:000a","normal",&files[1],&error))check(false,error.c_str());
     check(!borg_package_casts_size(*files[0].definition)&&!files[1].definition->size_receiver,"default files remain unmodified");
     return files;
@@ -451,14 +451,20 @@ void installed(const char* root,const char* stage){
 
 // Test-only overlay on the installed definitions. The source's local clip
 // and bone choices are useful inlets, not a recovered native cast trajectory.
-BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files,bool powered,bool recipient_effect){
+struct PosedSizeRoute {
+    s8 steps=1;
+    bool full_table=false,excluded=false,follow_expiry=false;
+    f32 goal()const{return excluded?1.f:std::array{.7f,.81f,1.f,1.4f,1.8f}[unsigned(steps+2)];}
+};
+BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files,bool powered,bool recipient_effect,
+                                  PosedSizeRoute route){
     auto patra=std::make_shared<BorgGameplayProfile>(*files[0].definition);
     auto sasuke=std::make_shared<BorgGameplayProfile>(*files[1].definition);
     const auto stock=u8(patra->stocks.size()),projectile=u8(patra->projectiles.size());
     patra->stocks.push_back({"growth-stock",2,600});
     BorgBattleProjectileDefinition shot;
     shot.id="growth-orb";shot.visual=BorgAttackVisual::Orb;shot.count=1;shot.speed=powered?15.f:36.f;
-    shot.radius=50;shot.lifetime=30;shot.size_contact_steps=1;
+    shot.radius=50;shot.lifetime=30;shot.size_contact_steps=route.steps;
     if(powered){
         shot.socket=BorgBattleSocket{7,{-10,0,90},false};
         shot.size_carrier=BorgSizeCarrier{45,5,3,50,2,3};
@@ -475,6 +481,11 @@ BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2
     patra->moves.push_back(cast);
     BorgSizeProfile scale;
     scale.minimum=scale.base=16;scale.maximum=17;scale.scales[16]=1;scale.scales[17]=1.4f;
+    if(route.full_table){
+        scale.minimum=14;scale.maximum=18;scale.scales[14]=.7f;scale.scales[15]=.81f;scale.scales[18]=1.8f;
+        scale.exclude_growth=route.excluded&&route.steps>0;
+        scale.exclude_shrink=route.excluded&&route.steps<0;
+    }
     check(!sasuke->ground_drop_limit&&!sasuke->scaled_ground_drop_limit&&sasuke->area_receivers.empty(),
           "posed-ledges needs the unchanged normal movement package");
     sasuke->size_receiver=scale;
@@ -526,30 +537,36 @@ struct PosedLedgeResult{
     unsigned release=0,contact=0,crossing=0,lower=0,returned=0,refreshes=0;
     unsigned fx_reserved=0,fx_anchored=0,fx_returned=0,first_draws=0,second_draws=0;
     BattleMvpVec before{},at_cross{},muzzle{},hit_centre{},impact{},fx_anchor{};
-    f32 used_limit=0;
+    unsigned size_expiry=0,neutral_return=0;
+    f32 used_limit=0,target=1,first_applied=1,first_expired=1;
     std::vector<BattleMvpVec> approach;
 };
 PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& render,
-                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm,bool powered,ByteView effect_bank){
+                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm,bool powered,ByteView effect_bank,
+                            PosedSizeRoute route={}){
     constexpr unsigned press=12,release=30,walk=55;
     constexpr std::array<f32,3> start{995,50,4100};
-    const bool cast=arm!=0,grows=arm==1,stale=arm==2;
+    const bool cast=arm!=0,emits=arm==1,stale=arm==2;
+    const f32 target=emits?route.goal():1.f;
+    const bool snaps=target>1;
     NativeBattleMvpView view;
     NativeBattleMvp world;
     std::string error;
     const bool with_fx=effect_bank.size!=0;
-    const auto config=posed_ledge_config(files,powered,with_fx);
+    const auto config=posed_ledge_config(files,powered,with_fx,route);
     std::array visuals{files[0].visuals(),files[1].visuals()};
     if(with_fx)visuals[0].impact_record_bank=effect_bank;
-    if(!view.load_packages(terrain,stage,render,std::span(config.packages).first(2),visuals,&error)||
-       !world.start(config,&view)||!view.update(world,&error))check(false,error.c_str());
+    if(!view.load_packages(terrain,stage,render,std::span(config.packages).first(2),visuals,&error))
+        check(false,error.empty()?"installed visual loading refused":error.c_str());
+    check(world.start(config,&view),"installed size duel admission refused");
+    if(!view.update(world,&error))check(false,error.empty()?"installed opening pose refused":error.c_str());
     check(world.actors()[1].position==start&&world.actors()[0].position==BattleMvpVec{1245,0,4140},
           "the installed world admits both declared st03 roots");
     InstalledPoses poses(view,world);
     PosedLedgeResult result;
     u32 object=0;
     u8 countdown=0;
-    for(unsigned n=1;n<=130;++n){
+    for(unsigned n=1;n<=(route.follow_expiry?1000u:130u);++n){
         const auto previous=world.actors()[1].position;
         const bool grounded=world.actors()[1].grounded;
         const auto before=*world.recipient_size(1);
@@ -561,7 +578,7 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
         check(world.step(pads,false,&view,nullptr,nullptr,nullptr,actions,&poses),"the posed cast world returns each visit");
         const auto& sasuke=world.actors()[1];
         const auto after=*world.recipient_size(1);
-        check(world.tick()==n&&sasuke.health==180&&world.actors()[0].health==150&&!world.hits()&&!sasuke.damage_taken&&
+        check(world.tick()==n&&sasuke.health==180&&world.actors()[0].health==config.packages[0]->health&&!world.hits()&&!sasuke.damage_taken&&
               !world.actors()[0].damage_credited&&world.last_attacker()==255&&world.last_receiver()==255&&
               world.team_force()==config.team_force,
               "posed growth has no HP, credit or Force write");
@@ -573,7 +590,7 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
                       "one stock is paid on the authored marker");
                 result.release=n;ordered.push_back(event.kind);break;
             case Event::SocketLaunch:
-                check(grows&&n==release&&event.value==7&&event.object,"the emitted carrier owns the joint-seven socket");
+                check(emits&&n==release&&event.value==7&&event.object,"the emitted carrier owns the joint-seven socket");
                 object=event.object;ordered.push_back(event.kind);break;
             case Event::Emitted:
                 check(event.object==object,"same carrier crosses socket and emission");
@@ -582,23 +599,27 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
                 check(stale&&n==release,"only stale release refuses its socket");
                 ordered.push_back(event.kind);break;
             case Event::ProjectileContact:
-                check(grows&&!result.contact&&event.object==object&&event.recipient==1&&!event.value&&n<walk,
+                check(emits&&!result.contact&&event.object==object&&event.recipient==1&&!event.value&&n<walk,
                       "one posed zero-HP collision from the emitted carrier");
                 result.contact=n;ordered.push_back(event.kind);break;
             case Event::Retired:
                 check(event.object==object&&!result.returned,"the sole carrier returns once");
                 result.returned=n;ordered.push_back(event.kind);break;
-            case Event::ProjectileContactClosed:case Event::SizeContactRefused:
+            case Event::SizeContactRefused:
+                check(route.excluded&&event.value==u16(BorgSizeContactRefusal::Excluded)&&event.recipient==1,
+                      "only the authored polarity exclusion may refuse contact size");
+                ordered.push_back(event.kind);break;
+            case Event::ProjectileContactClosed:
                 ordered.push_back(event.kind);break;
             case Event::SizeRecipientEffectReserved:
-                check(with_fx&&grows&&n==result.contact&&event.object==object&&event.recipient==1&&event.value==3,
+                check(with_fx&&emits&&n==result.contact&&event.object==object&&event.recipient==1&&event.value==3,
                       "the installed cast reserves all three presentation records");
                 result.fx_reserved=n;break;
             case Event::SizeRecipientEffectAnchored:
-                check(with_fx&&grows&&n==result.contact+1&&event.value==1,"one installed recipient joint snapshot");
+                check(with_fx&&emits&&n==result.contact+1&&event.value==1,"one installed recipient joint snapshot");
                 result.fx_anchored=n;result.fx_anchor=poses.effect_anchor;break;
             case Event::SizeRecipientEffectReturned:
-                check(with_fx&&grows&&n==result.contact+32&&after.remaining==868,"separate installed presentation return");
+                check(with_fx&&emits&&n==result.contact+32&&after.remaining==868,"separate installed presentation return");
                 result.fx_returned=n;break;
             case Event::SizeRecipientEffectRefused:
                 check(false,"qualified installed anchor and capacity should not refuse");
@@ -614,19 +635,22 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
             check(stale?world.shots_spawned()==0:
                   carrier!=world.projectiles().end()&&carrier->previous==poses.origin&&carrier->package_radius==50,
                   "the carrier starts at the queried socket, or never exists");
-            if(grows)result.muzzle=poses.origin;
-            if(grows&&powered){
+            if(emits)result.muzzle=poses.origin;
+            if(emits&&powered){
                 check(carrier->size_carrier&&carrier->position==poses.origin&&carrier->life==30&&
                       carrier->size_carrier->shape_lock==CarrierShapeHandle{1,0}&&poses.receiver_reads==reads+1,
                       "installed powered birth uses the resolved socket and one current aim sample without motion");
                 countdown=carrier->size_carrier->countdown;
             }
         }else if(result.contact==n){
-            check(ordered==(powered?std::vector{Event::ProjectileContact,Event::ProjectileContactClosed}:
-                                    std::vector{Event::ProjectileContact,Event::Retired})&&poses.receiver_reads==reads+1&&
+            std::vector expected{Event::ProjectileContact};
+            if(route.excluded)expected.push_back(Event::SizeContactRefused);
+            expected.push_back(powered?Event::ProjectileContactClosed:Event::Retired);
+            check(ordered==expected&&poses.receiver_reads==reads+1&&
                    carrier!=world.projectiles().end()&&!carrier->active&&carrier->package_damage==0&&
-                  before.applied==1.f&&after.applied==1.f&&after.target==1.4f&&after.remaining==900,
-                  "contact closes the carrier; only the target changes on that visit");
+                   before.applied==1.f&&after.applied==1.f&&after.target==target&&after.remaining==(route.excluded?0:900),
+                   "contact closes the carrier; only the target changes on that visit");
+            result.target=after.target;
             result.hit_centre=poses.receiver_centre;result.impact=carrier->position;
             const auto& p=result.impact;const auto& q=result.hit_centre;
             check(std::abs(std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])-(powered?22.f:72.f))<.002f,
@@ -635,17 +659,30 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
             check(ordered==std::vector{Event::Retired}&&result.contact&&n==result.contact+3&&
                   carrier!=world.projectiles().end()&&carrier->slot_free(),"closed carrier returns through existing slot custody");
         }else check(ordered.empty(),"no fallback or additional debit/contact");
-        if(grows&&powered&&n>release&&carrier!=world.projectiles().end()&&carrier->active){
+        if(emits&&powered&&n>release&&carrier!=world.projectiles().end()&&carrier->active){
             check(carrier->size_carrier&&poses.receiver_reads==reads+1&&carrier->life==30-(n-release),
                   "posed size carrier spends one powered visit on the frozen receiver publication");
             const auto& flight=*carrier->size_carrier;
             if(flight.shape_lock&&countdown==1&&flight.countdown==2)++result.refreshes;
             countdown=flight.countdown;
         }
-        if(result.contact&&n==result.contact+1)
-            check(after.remaining==899&&f32_to_bits(after.applied)==0x3F866666,"first applied growth follows the world contact");
-        if(!stale||n!=release-1)if(!view.update(world,&error))check(false,error.c_str());
-        if(grows&&powered&&n==release){
+        if(result.contact&&n==result.contact+1){
+            const f32 first=target>1?1.05f:target<1?.95f:1.f;
+            check(after.remaining==(route.excluded?0:899)&&after.applied==first,"first applied size follows the world contact");
+            result.first_applied=after.applied;
+        }
+        if(route.full_table&&result.contact&&n>result.contact){
+            const auto age=n-result.contact;
+            const auto remaining=route.excluded||age>=900?0u:900-age;
+            const f32 wanted=remaining?target:1.f;
+            const auto applied=before.applied<wanted?std::min(wanted,f32(before.applied+.05f)):
+                               before.applied>wanted?std::max(wanted,f32(before.applied-.05f)):before.applied;
+            check(after.remaining==remaining&&after.target==wanted&&after.applied==applied,
+                  "native size clock advances exactly once per visit, including the return ramp");
+        }
+        if((!route.follow_expiry||!result.lower)&&(!stale||n!=release-1))
+            if(!view.update(world,&error))check(false,error.c_str());
+        if(emits&&powered&&n==release){
             render.begin_frame({});render.reset_arena();
             check(view.draw(render,world,640,480,&error)>0&&render.end_frame()&&view.package_body_draws(0)&&
                   view.package_body_draws(1),"the authored carrier uses the installed shared view");
@@ -676,8 +713,8 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
             f32 floor=0;
             check(view.height(sasuke.position[0],sasuke.position[2],previous[1],&floor),"accepted installed floor sample");
             if(sasuke.position[0]<826.01327f&&floor==5.f){
-                check(grounded&&previous[1]>45&&previous[1]<=50&&sasuke.grounded==grows&&
-                      sasuke.position[1]==(grows?5.f:previous[1])&&after.applied==(grows?1.4f:1.f),
+                check(grounded&&previous[1]>45&&previous[1]<=50&&sasuke.grounded==snaps&&
+                      sasuke.position[1]==(snaps?5.f:previous[1])&&after.applied==target,
                       "same native stage step, opposite support verdict");
                 result.crossing=n;result.before=previous;result.at_cross=sasuke.position;
                 result.used_limit=*character_scaled_support_limit(40.f,before.applied);
@@ -688,19 +725,32 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
         }
         if(result.crossing&&!result.lower&&sasuke.grounded&&sasuke.position[1]==5.f){
             result.lower=n;
-            if(!grows)break;
+            if(!snaps&&!route.follow_expiry)break;
         }
-        if(grows&&result.crossing&&n==result.crossing+1){
+        if(snaps&&result.crossing&&n==result.crossing+1){
             check(sasuke.grounded&&sasuke.position[1]==5.f,"the native snap stays on the lower plane next visit");
-            break;
+            if(!route.follow_expiry)break;
+        }
+        if(route.follow_expiry&&result.contact){
+            const unsigned end=result.contact+900;
+            if(n==end-1)check(after.remaining==1&&after.applied==target&&after.target==target,"last leased size sample");
+            if(n==end){
+                check(!after.remaining&&after.target==1.f&&after.applied==(target>1?f32(target-.05f):f32(target+.05f)),
+                      "live native expiry clears the target before the first return step");
+                result.size_expiry=n;result.first_expired=after.applied;
+            }
+            if(n>=end&&after.applied==1.f){
+                result.neutral_return=n;break;
+            }
         }
     }
-    check(bool(result.release)==cast&&bool(result.contact)==grows&&result.crossing&&result.lower&&
-          poses.socket_reads==unsigned(cast)&&world.shots_spawned()==unsigned(grows)&&
-          ((grows&&result.lower==result.crossing)||(!grows&&result.lower>result.crossing)),
+    check(bool(result.release)==cast&&bool(result.contact)==emits&&result.crossing&&result.lower&&
+          poses.socket_reads==unsigned(cast)&&world.shots_spawned()==unsigned(emits)&&
+          ((snaps&&result.lower==result.crossing)||(!snaps&&result.lower>result.crossing)),
           "the complete posed route keeps its release, contact and support ownership");
-    if(grows&&powered)check(result.refreshes&&result.returned==result.contact+3,"powered lane reaches a refresh and separate return");
-    if(with_fx)check(poses.effect_reads==unsigned(grows)&&bool(result.fx_returned)==grows,
+    if(emits&&powered)check(result.refreshes&&result.returned==result.contact+3,"powered lane reaches a refresh and separate return");
+    if(route.follow_expiry)check(result.size_expiry&&result.neutral_return,"one complete native size lease returned to neutral");
+    if(with_fx)check(poses.effect_reads==unsigned(emits)&&bool(result.fx_returned)==emits,
                      "only the accepted installed cast allocates and returns a recipient effect");
     return result;
 }
@@ -739,6 +789,39 @@ void installed_posed_ledge(const char* root,const char* stage,bool powered,bool 
     }
     render.shutdown();
 }
+
+void installed_size_cohort(const char* root,const char* stage){
+    Files terrain;
+    terrain.floor.resize(94812);
+    check(std::fread(terrain.floor.data(),1,terrain.floor.size(),stdin)==terrain.floor.size()&&
+          std::getc(stdin)==EOF&&!std::ferror(stdin),"bounded shared primary st03 grid");
+    struct Sibling {const char* id;s8 steps;};
+    for(const auto& sibling: {Sibling{"gg4e08:0902",1},Sibling{"gg4e08:0907",-1},
+                              Sibling{"gg4e08:0909",2},Sibling{"gg4e08:090c",-2}}){
+        const auto files=installed_bodies(root,sibling.id);
+        // Each installed body owns a distinct texture binding. Do not reuse
+        // the previous body's shared texture IDs across different packages.
+        headless::Render backend;RenderEngine render(backend);
+        std::string error;
+        if(!render.initialize({},nullptr,&error))check(false,error.c_str());
+        const auto live=posed_ledge(terrain,stage,render,files,1,true,{}, {sibling.steps,true,false,true});
+        const auto masked=posed_ledge(terrain,stage,render,files,1,true,{}, {sibling.steps,true,true,false});
+        check(live.release==masked.release&&live.contact==masked.contact&&live.returned==masked.returned&&
+              live.impact==masked.impact&&live.approach==masked.approach&&live.crossing==masked.crossing&&
+              live.at_cross[0]==masked.at_cross[0]&&live.at_cross[2]==masked.at_cross[2],
+              "the authored mask changes size only, not stock, contact, custody or approach");
+        const std::array rows{live,masked};
+        for(unsigned i=0;i<rows.size();++i){
+            const auto& row=rows[i];
+            std::printf("installed-size-cohort: %s %u %u %u %u %u %u %u %u %u %08X %08X %08X %08X %08X %08X %08X\n",
+                        sibling.id+7,i,row.release,row.contact,row.returned,row.refreshes,row.crossing,row.lower,
+                        row.size_expiry,row.neutral_return,f32_to_bits(row.target),f32_to_bits(row.first_applied),
+                        f32_to_bits(row.first_expired),f32_to_bits(row.used_limit),f32_to_bits(row.impact[0]),
+                        f32_to_bits(row.impact[1]),f32_to_bits(row.impact[2]));
+        }
+        render.shutdown();
+    }
+}
 }
 
 int main(int argc,char** argv){
@@ -747,8 +830,9 @@ int main(int argc,char** argv){
         if(mode=="--posed-ledge"||mode=="--carrier-ledge"||mode=="--recipient-effect-ledge"){
             installed_posed_ledge(argv[2],argv[3],mode!="--posed-ledge",mode=="--recipient-effect-ledge");return 0;
         }
+        if(mode=="--size-cohort"){installed_size_cohort(argv[2],argv[3]);return 0;}
     }
-    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge|--carrier-ledge|--recipient-effect-ledge] [BORG_ROOT STAGE_ART]");
+    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge|--carrier-ledge|--recipient-effect-ledge|--size-cohort] [BORG_ROOT STAGE_ART]");
     authored();
     scaled_authored();
     if(argc==3)installed(argv[1],argv[2]);

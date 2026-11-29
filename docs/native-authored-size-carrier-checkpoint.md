@@ -37,6 +37,8 @@ parity. It does not render a type-33 recipient visual, enable
 capsule receivers, or relax the two-seat refusals.
 The [authored presentation follow-up](native-size-recipient-effect-checkpoint.md)
 uses a separate opt-in row and the shared impact view.
+The [signed-size cohort](native-size-carrier-cohort-checkpoint.md)
+reuses the same authored lane across four installed normal casters.
 
 Eight C++ tests passed under Clang ASan/UBSan, including the
 installed control and powered runs. The asset-free scheduler
