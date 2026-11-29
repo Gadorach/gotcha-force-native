@@ -57,6 +57,9 @@ The [authored sphere binding](native-size-receiver-checkpoint.md)
 does not install Patra's retail cast or change the default
 packages. Allocated type-33 behavior, retail expiry in a live
 round, and other receiver shape kinds remain separate.
+The [allocated-effect follow-up](type33-recipient-effect-checkpoint.md)
+offers one cell at each known contact and tracks its separate
+model, heap and descriptor lifetime.
 The [live ledge follow-up](live-size-ledge-checkpoint.md) uses
 the normal original cast to change Sasuke's decision at a
 natural `st03` ledge.

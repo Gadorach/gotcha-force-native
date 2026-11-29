@@ -70,7 +70,7 @@ inline void observe_shape(const Module& mod,const Memory& before,Memory& joined,
                 word(joined,cell+0x64),word(joined,cell+0x68),word(joined,cell+0x6C));
 }
 
-inline void observe_hit(const Module& mod,const Memory& before,const CPUState& seed,unsigned arm,unsigned visit){
+inline void observe_hit(const Module& mod,const Memory& before,const CPUState& seed,unsigned arm,unsigned visit,u32 effect_cell=0){
     auto copy=before;auto cpu=seed;
     CallObservation hp{contact::hp_write};
     if(mod.run_to_or_return(cpu,copy,retail_scene_entry::dispatch,{0x80264290},&hp,1u<<20)||
@@ -80,15 +80,17 @@ inline void observe_hit(const Module& mod,const Memory& before,const CPUState& s
     CallObservation fx{effect};
     if(mod.run_to_or_return(cpu,copy,retail_scene_entry::dispatch,{0x80264290},&fx,1u<<20)||
        fx.count!=1||fx.caller!=0x8002F848||fx.arguments[0]!=victim||fx.arguments[1]!=1||
-       fx.arguments[2]!=1||half(copy,contact::free_count+4))
-        fail("live contact did not request a separate unavailable recipient effect");
+        fx.arguments[2]!=1||half(copy,contact::free_count+4)||
+        (effect_cell&&(!byte(copy,effect_cell)||byte(copy,effect_cell+0x10)!=33||word(copy,effect_cell+0x8C)!=victim)))
+         fail("live contact did not request its separate recipient effect with the offered resources");
     copy=before;cpu=seed;
     const auto stop=mod.run_to_or_return(cpu,copy,retail_scene_entry::dispatch,{consume,0x80264290},nullptr,1u<<20);
     if(stop!=consume||cpu.lr!=0x8002C5D4||cpu.gpr[3]!=victim||cpu.gpr[4]!=1||
        byte(copy,delta)!=1||byte(copy,delta+1)||half(copy,victim+0x20C)!=1||half(copy,victim+0x750)||
        word(copy,victim+0xB4)!=0x3F800000||word(copy,victim+0xB8)!=0x3F800000)
         fail("live zero-HP contact did not queue +1 before the separate size consumer");
-    std::printf("live-size-hit: %u %u %08X 0 %08X 1 1 0 %08X 1 1 %08X %08X\n",arm,visit,hp.caller,fx.caller,
-                cpu.lr-4,word(copy,victim+0xB4),word(copy,victim+0xB8));
+    std::printf("live-size-hit: %u %u %08X 0 %08X 1 1 %u %08X 1 1 %08X %08X\n",arm,visit,hp.caller,fx.caller,
+                 unsigned(bool(effect_cell)),
+                 cpu.lr-4,word(copy,victim+0xB4),word(copy,victim+0xB8));
 }
 } // namespace retail_live_type60

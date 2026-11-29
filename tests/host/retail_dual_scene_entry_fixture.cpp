@@ -18,6 +18,7 @@
 #include "retail_world_team_pair.hpp"
 #include "retail_world_allied_ko.hpp"
 #include "retail_live_type60.hpp"
+#include "retail_live_type33.hpp"
 #include "retail_type60_flight.hpp"
 #include "retail_type60_turn_contact.hpp"
 #include "retail_type60_selection.hpp"
@@ -2879,7 +2880,7 @@ class Replay {
         }
     }
     void observe_live_size(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,
-                           bool trace_selection,bool geometry,bool trace_lock_loss,bool trace_norm){
+                           bool trace_selection,bool geometry,bool trace_lock_loss,bool trace_norm,retail_live_type33::Run fx){
         namespace live=retail_live_type60;
         constexpr u32 victim=fighter(0),caster=fighter(1),stock=live::stock;
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
@@ -2908,16 +2909,19 @@ class Replay {
         }
         for(unsigned arm=0;arm<3;++arm){
             ram=ready[arm!=0];
+            retail_live_type33::Observer effect;
+            const bool funded=fx==retail_live_type33::Run::Funded&&arm;
             const auto hit_visit=std::array{0u,36u,41u}[arm];
             const unsigned cast_at=arm?12u:1u,release_visit=cast_at+18;
-            for(unsigned n=1;n<=63;++n){
+            for(unsigned n=1;n<=(fx==retail_live_type33::Run::Off?63u:retail_live_type33::last);++n){
                 store(pad,arm==2&&n<=32?0x100:0);
                 store(pad+32,n==cast_at?0x400:0);
                 const bool birth=n==release_visit;
                 const bool flight=trace_flight&&n>release_visit&&n<=(hit_visit?hit_visit:27);
-                auto inlet=birth||flight?ram:std::vector<u8>{};
+                const bool anchor=funded&&n==hit_visit+1;
+                auto inlet=birth||flight||anchor?ram:std::vector<u8>{};
                 if(birth)live::observe_release(mod,inlet,seeded_cpu(),arm);
-                if(n==hit_visit)live::observe_hit(mod,ram,seeded_cpu(),arm,n);
+                if(n==hit_visit)live::observe_hit(mod,ram,seeded_cpu(),arm,n,funded?retail_live_type33::cell:0);
                 const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
                 auto cpu=seeded_cpu();
                 CallObservation factory{live::cast};
@@ -2932,6 +2936,7 @@ class Replay {
                     live::observe_shape(mod,inlet,ram,seeded_cpu(),arm);
                     if(trace_flight)retail_type60_flight::launch(mod,inlet,ram,seeded_cpu(),arm,n,trace_norm);
                 }
+                if(anchor)retail_live_type33::anchor(mod,inlet,seeded_cpu(),ram,arm,n);
                 if(flight){
                     retail_type60_flight::flight(mod,inlet,ram,seeded_cpu(),arm,n);
                     if(trace_turn_contact&&arm&&(n-release_visit)%2==0)
@@ -2952,7 +2957,10 @@ class Replay {
                              bomb+0x20,bomb+0x24,bomb+0x28})
                     std::printf(" %08X",word(loc));
                 std::putchar('\n');
+                if(funded&&n+1==hit_visit)effect.offer(ram);
+                if(funded&&n+1>=hit_visit)effect.sample(ram,arm,n);
             }
+            if(funded&&!effect.returned)fail("type-33 did not retire within the bounded world");
         }
     }
     void observe_live_size_ledge(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,
@@ -3085,7 +3093,8 @@ public:
         setup(assets,area,explicit_layout,third);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next,
-                 const LedgeRoute* route=nullptr,bool geometry=false,bool trace_lock_loss=false,bool trace_norm=false){
+                 const LedgeRoute* route=nullptr,bool geometry=false,bool trace_lock_loss=false,bool trace_norm=false,
+                 retail_live_type33::Run fx=retail_live_type33::Run::Off){
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
@@ -3100,7 +3109,7 @@ public:
             const bool select=mode==Run::type60_selection||mode==Run::type60_ledge_selection;
             const bool more=select||mode==Run::type60_turn_contact||mode==Run::type60_ledge_turn_contact;
             if(live_size_ledge_world(mode))observe_live_size_ledge(*grids,more||mode==Run::type60_ledge_flight,more,select,geometry,trace_norm);
-            else observe_live_size(*grids,more||mode==Run::type60_flight,more,select,geometry,trace_lock_loss,trace_norm);
+            else observe_live_size(*grids,more||mode==Run::type60_flight,more,select,geometry,trace_lock_loss,trace_norm,fx);
             return;
         }
         if(departure){
@@ -3220,7 +3229,10 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--aircraft-departure"))mode=Run::aircraft_departure;
     if(argc==4&&!std::strcmp(argv[3],"--natural-ledge"))mode=Run::natural_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--scaled-ledge"))mode=Run::scaled_ledge;
-    if(argc==4&&!std::strcmp(argv[3],"--live-size"))mode=Run::live_size;
+    using Fx=retail_live_type33::Run;
+    const auto fx=argc!=4?Fx::Off:!std::strcmp(argv[3],"--live-type33")?Fx::Funded:
+        !std::strcmp(argv[3],"--live-type33-no-cell")?Fx::Dry:Fx::Off;
+    if(fx!=Fx::Off||(argc==4&&!std::strcmp(argv[3],"--live-size")))mode=Run::live_size;
     if(argc==4&&!std::strcmp(argv[3],"--live-size-ledge"))mode=Run::live_size_ledge;
     const bool trace_lock_loss=argc==4&&!std::strcmp(argv[3],"--type60-lock-loss");
     if(trace_lock_loss||(argc==4&&!std::strcmp(argv[3],"--type60-flight")))mode=Run::type60_flight;
@@ -3282,8 +3294,8 @@ int main(int argc,char** argv){
     const bool live_size=live_size_world(mode);
     const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure,scaled=mode==Run::scaled_ledge;
     const bool remote=remote_world(mode);
-    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
-                    !live_size&&!placement_world(mode);
+    const bool area=fx!=Fx::Off||(mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
+                            !live_size&&!placement_world(mode));
     std::array<Assets,2> assets{};
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
@@ -3319,5 +3331,5 @@ int main(int argc,char** argv){
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
                  remote_team_world(mode)?&third:nullptr)
           .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get(),
-                   nullptr,flat_geometry||ledge_geometry,trace_lock_loss,flat_norm||ledge_norm);
+                   nullptr,flat_geometry||ledge_geometry,trace_lock_loss,flat_norm||ledge_norm,fx);
 }

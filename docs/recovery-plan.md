@@ -577,8 +577,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches the sampled post-estimate arithmetic, derives the live cosine
   and axis, and tests the original cap, parallel fallback and coincident
   bypass in detached controls. Host square root is not word-exact.
-- **Next:** qualify type-33 effect lifetime. Keep the hardware estimate and
-  cumulative trajectory limits explicit before any retail carrier binding.
+- **Landed:** the [allocated type-33 follow-up](type33-recipient-effect-checkpoint.md)
+  joins the two live contacts to original model anchors, two playback waves,
+  and resource return. With or without the cell the combat/size reports match.
+- **Next:** join the portable carrier and recipient seams in an authored test
+  before considering a retail binding. Keep hardware estimate, cumulative
+  trajectory, and unqualified keys explicit.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20
