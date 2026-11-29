@@ -513,10 +513,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   follows normal Claw Robot and Machine Red through the same crossing
   with a declared original size-consumer request. The refreshed limit
   can lag the later applied scale and change the actual decision.
-- **Next:** keep runtime size effects and fixed drop rows separate.
-  Join the live caster/receiver and collider-size owners before
-  binding a dynamic limit; qualify additional unscaled crossings
-  independently of that effect path.
+- **Landed:** the [loaded type-60 comparison](live-type60-checkpoint.md)
+  joins normal Patra's X and zero-HP contact to the recipient's
+  target scale, live core radius, and earlier step refresh. One
+  declared layout misses; the grounded and jumping layouts each
+  grow Sasuke without an available effect cell.
+- **Next:** qualify a portable size lease and zero-HP contact entry
+  without turning it into damage credit. Keep dynamic size and fixed
+  drop rows separate until the size owner, collider and support
+  refresh handoffs have an installed test.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

@@ -1554,6 +1554,10 @@ cue do not qualify live casts, continued flight, complete team eligibility,
 effect lifetime, or native gameplay. The next replay joins the separate
 size-change path.
 
+The [loaded key-0 follow-up](live-type60-checkpoint.md) starts from
+ordinary X input, then joins zero-HP contact and the real recipient
+size write to the normal Sasuke sphere.
+
 Compile [`retail_type60_fixture.cpp`](../tests/host/retail_type60_fixture.cpp)
 with the [phase fixture](#shared-action-gate) flags:
 

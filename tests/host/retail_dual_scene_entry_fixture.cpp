@@ -17,6 +17,7 @@
 #include "retail_world_match_end.hpp"
 #include "retail_world_team_pair.hpp"
 #include "retail_world_allied_ko.hpp"
+#include "retail_live_type60.hpp"
 #include <algorithm>
 #include <memory>
 #include <string_view>
@@ -46,6 +47,8 @@ constexpr std::array<u16,2> emperor_models{0x0E04,0x0106},emperor_members{684,50
 constexpr std::array<size_t,2> emperor_motion_sizes{0,435104},emperor_view_sizes{174048,171236};
 constexpr std::array<u16,2> hover_models{0x0900,0x0A00},hover_members{634,647};
 constexpr std::array<size_t,2> hover_motion_sizes{204096,398528},hover_view_sizes{214208,214868};
+constexpr std::array<u16,2> live_size_models{0x000A,0x0902},live_size_members{495,636};
+constexpr std::array<size_t,2> live_size_motion_sizes{368160,222304},live_size_view_sizes{241128,182700};
 constexpr std::array<u16,2> drop_models{0x0102,0x0600},drop_members{500,575};
 constexpr std::array<size_t,2> drop_motion_sizes{407232,350016},drop_view_sizes{215948,180648};
 constexpr std::array<u16,2> scaled_drop_models{0x0400,0x0600},scaled_drop_members{539,575};
@@ -58,7 +61,7 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size};
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
 }
@@ -121,6 +124,7 @@ class Replay {
     bool melee=false;
     bool emperor=false;
     bool hover=false;
+    bool live_size=false;
     bool departure=false,alternate_departure=false,scaled_departure=false;
     bool remote=false;
     bool area_team=false;
@@ -152,19 +156,19 @@ class Replay {
     }
     void offer_pools(bool area){
         constexpr u32 bases[]{0x81066000,0x81064000,0x81069000,0x81120000};
-        const unsigned bytes[]{44*(area_team?96u:64u),32*(area_team?4u:(area||ally)?3u:2u),16*32,16*8};
+        const unsigned bytes[]{44*((area_team||live_size)?96u:64u),32*(area_team?4u:(area||ally)?3u:2u),16*32,16*8};
         archive::Setup sdk(mod,ram);
         sdk.init_heap(archive::arena+0x100000);
         store(0x8043B5A0-21352,basis);store(0x8043B5A0-21024,pools);
-        for(unsigned kind=0;kind<((hover||departure)?4u:3u);++kind){
+        for(unsigned kind=0;kind<((hover||departure||live_size)?4u:3u);++kind){
             const auto row=pools+28*kind;
             store(row,bases[kind]-basis);store(row+4,bytes[kind]);
             std::memcpy(at(row+16),at(0x8036F5B8+28*kind+16),12);
             call(0x80197950,kind);
         }
         // The exact area-team bodies reserve 16 + 16 + 3 cells at opening.
-        const unsigned cells=(emperor||hover||departure)?64:melee?48:area_team?35:32;
-        const u32 shapes=(emperor||hover||departure)?0x81110000:shape;
+        const unsigned cells=(emperor||hover||departure||live_size)?64:melee?48:area_team?35:32;
+        const u32 shapes=(emperor||hover||departure||live_size)?0x81110000:shape;
         for(unsigned i=0;i<cells;++i){
             const auto cell=shapes+shape_stride*i;
             at(cell+2)[0]=4;
@@ -182,7 +186,7 @@ class Replay {
         auto request=seeded_cpu();request.gpr[3]=seat;
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
         const auto& expected=departure?(alternate_departure?alt_drop_members:scaled_departure?scaled_drop_members:drop_members):
-            hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
+            live_size?live_size_members:hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
         if(request.lr!=0x8004124C||request.gpr[3]!=(seat==2?melee_members[0]:expected[seat])||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
            word(outputs+12)!=motion||word(outputs+16)!=view||word(outputs+20)!=0xF0000000||
@@ -229,7 +233,7 @@ class Replay {
         at(0x803D3AE8+852)[0]=1;
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
         const auto& pair=departure?(alternate_departure?alt_drop_models:scaled_departure?scaled_drop_models:drop_models):
-            hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
+            live_size?live_size_models:hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
         for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?pair[i]:i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
@@ -2731,14 +2735,84 @@ class Replay {
             }
         }
     }
+    void observe_live_size(const retail_stage_grid_replay::Grids& grids){
+        namespace live=retail_live_type60;
+        constexpr u32 victim=fighter(0),caster=fighter(1),stock=live::stock;
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        const auto staged=ram;
+        std::array<std::vector<u8>,2> ready;
+        for(unsigned layout=0;layout<ready.size();++layout){
+            ram=staged;
+            put_float(at(scene+5636),layout?320.f:150.f);put_float(at(scene+5644),layout?550.f:300.f);
+            put_float(at(scene+5648),280.f);
+            unsigned opened=0;
+            for(unsigned n=1;n<=200;++n){
+                auto cpu=seeded_cpu();
+                if(mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20)!=body_pass_end||
+                   cpu.lr!=0x80029490)fail("live size opening left the actor pass");
+                if(byte(scene+69)==4){opened=n;break;}
+            }
+            if(opened!=174||half(victim+0x1C6)!=180||half(caster+0x1C6)!=150||half(stock)!=2||
+               word(victim+0xB4)!=one||word(victim+0xB8)!=one||half(victim+0x750)||
+               half(contact::free_count+6)||word(contact::free_head+12)||half(contact::free_count+4))
+                fail("live size needs exact open bodies and empty carrier/effect pools");
+            std::printf("live-size-open: %u %u %u %u %08X %08X %08X %08X\n",layout,opened,half(stock),
+                        half(contact::free_count+8),word(victim+0x20),word(caster+0x20),word(caster+0x4B0),word(caster+0xCC));
+            at(bomb+2)[0]=3;store(contact::free_head+12,bomb);store(contact::free_tail+12,bomb);store16(contact::free_count+6,1);
+            ready[layout]=ram;
+        }
+        for(unsigned arm=0;arm<3;++arm){
+            ram=ready[arm!=0];
+            const auto hit_visit=std::array{0u,36u,41u}[arm];
+            const unsigned cast_at=arm?12u:1u,release_visit=cast_at+18;
+            for(unsigned n=1;n<=63;++n){
+                store(pad,arm==2&&n<=32?0x100:0);
+                store(pad+32,n==cast_at?0x400:0);
+                auto inlet=n==release_visit?ram:std::vector<u8>{};
+                if(!inlet.empty())live::observe_release(mod,inlet,seeded_cpu(),arm);
+                if(n==hit_visit)live::observe_hit(mod,ram,seeded_cpu(),arm,n);
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                auto cpu=seeded_cpu();
+                CallObservation factory{live::cast};
+                const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&factory,1u<<20);
+                if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+                   factory.count!=unsigned(n==release_visit)||half(victim+0x1C6)!=180||half(caster+0x1C6)!=150||
+                   word(victim+0x41C)||word(caster+0x418)||word(caster+0x42C)){
+                    std::fprintf(stderr,"live size arm=%u visit=%u cut=%08X lr=%08X\n",arm,n,cut,cpu.lr);
+                    fail("live size left the returning world or changed HP/credit");
+                }
+                if(!inlet.empty())live::observe_shape(mod,inlet,ram,seeded_cpu(),arm);
+                const auto count=half(contact::receiver_count);
+                if(count!=18||half(attack_count)>1)fail("live size receiver registry left the normal body/attack lists");
+                u32 sphere=0;
+                for(unsigned j=0;j<count;++j){
+                    const auto cell=word(contact::receiver_registry+4*j);
+                    if(word(cell+0x20)!=victim||word(cell+0x28)!=word(victim+0x3FC)+32+9*80)continue;
+                    if(sphere||word(cell+0x58))fail("live Sasuke sphere identity");
+                    sphere=cell;
+                }
+                if(!sphere)fail("the grown body lost its live sphere");
+                std::printf("live-size-visit: %u %u %u %u %u %u %u %u %u %u %u",
+                            arm,n,half(stock),f(1,0x5E4),f(1,0x540),byte(bomb),byte(bomb+0x18),
+                            half(attack_count),half(victim+0x20C),byte(live::delta),half(victim+0x750));
+                for(u32 loc:{victim+0xB4,victim+0xB8,victim+0xC0,victim+0x674,
+                             sphere+0x88,sphere+0x7C,victim+0x24,sphere+0x64,sphere+0x68,sphere+0x6C,
+                             bomb+0x20,bomb+0x24,bomb+0x28})
+                    std::printf(" %08X",word(loc));
+                std::putchar('\n');
+            }
+        }
+    }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
-        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),departure(departure_world(mode)),
+        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(mode==Run::live_size),departure(departure_world(mode)),
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
         area_team(remote_team_world(mode)),ally(team_ally),near_context(near){
-        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||area_team||departure;
+        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
+                                   area_team||departure||live_size;
         if(explicit_layout){
             // The original boot initializes the signed-angle format.
             // Keep its registers, not its unrelated arena/console state.
@@ -2760,6 +2834,7 @@ public:
         if(melee){observe_melee();return;}
         if(emperor){if(!grids)fail("missing Emperor stage inlet");observe_emperor(*grids);return;}
         if(hover){if(!grids)fail("missing hover stage inlet");observe_hover(*grids);return;}
+        if(live_size){if(!grids)fail("missing live size stage inlet");observe_live_size(*grids);return;}
         if(departure){
             if(!grids)fail("missing departure stage inlet");
             if(mode==Run::natural_ledge)observe_natural_ledge(*grids);
@@ -2851,6 +2926,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--aircraft-departure"))mode=Run::aircraft_departure;
     if(argc==4&&!std::strcmp(argv[3],"--natural-ledge"))mode=Run::natural_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--scaled-ledge"))mode=Run::scaled_ledge;
+    if(argc==4&&!std::strcmp(argv[3],"--live-size"))mode=Run::live_size;
     if(argc==4&&!std::strcmp(argv[3],"--world-moving-receiver"))mode=Run::moving_receiver;
     if(argc==4&&!std::strcmp(argv[3],"--world-ko"))mode=Run::world_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;
@@ -2897,9 +2973,11 @@ int main(int argc,char** argv){
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
+    const bool live_size=mode==Run::live_size;
     const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure,scaled=mode==Run::scaled_ledge;
     const bool remote=remote_world(mode);
-    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&!placement_world(mode);
+    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
+                    !live_size&&!placement_world(mode);
     std::array<Assets,2> assets{};
     const auto read=[](auto& field){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
@@ -2907,10 +2985,10 @@ int main(int argc,char** argv){
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
         a.motion.resize(departure?(alternate?alt_drop_motion_sizes:scaled?scaled_drop_motion_sizes:drop_motion_sizes)[i]:
-                        hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
+                        live_size?live_size_motion_sizes[i]:hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
                         (remote?remote_motion_sizes:motion_sizes)[i]);
         a.view.resize(departure?(alternate?alt_drop_view_sizes:scaled?scaled_drop_view_sizes:drop_view_sizes)[i]:
-                       hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
+                       live_size?live_size_view_sizes[i]:hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
                        (remote?remote_view_sizes:view_sizes)[i]);
         read(a.spec);read(a.hit);read(a.motion);read(a.view);
     }
@@ -2922,7 +3000,7 @@ int main(int argc,char** argv){
         read(third.spec);read(third.hit);read(third.motion);read(third.view);
     }
     retail_stage_grid_replay::Grids grids{};
-    if(emperor||hover||moving||departure)grids=retail_stage_grid_replay::input();
+    if(emperor||hover||moving||departure||live_size)grids=retail_stage_grid_replay::input();
     auto next=std::unique_ptr<retail_world_body_exit::Delivery>{};
     if(queued_world(mode)){
         next=std::make_unique<retail_world_body_exit::Delivery>();
@@ -2936,5 +3014,5 @@ int main(int argc,char** argv){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
                  remote_team_world(mode)?&third:nullptr)
-         .observe(mode,(emperor||hover||moving||departure)?&grids:nullptr,next.get());
+         .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get());
 }

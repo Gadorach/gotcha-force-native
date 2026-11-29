@@ -56,6 +56,10 @@ transfer, or change any existing package. The authored
 infer the rest of the roster's live contact behavior or the
 original size effect's render and lifetime pipeline.
 
+The [loaded Patra/Sasuke follow-up](live-type60-checkpoint.md)
+joins an ordinary X input, zero-HP contact, and the separate
+size consumer to the growth of a live receiving sphere.
+
 GCC `-O2` and Clang ASan/UBSan passed the portable step tests.
 Their O2/O1 source comparisons produced the same receipt
 byte-for-byte; the earlier unscaled natural ledge receipt was
