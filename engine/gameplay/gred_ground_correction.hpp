@@ -33,10 +33,12 @@ inline bool gred_ground_correction_plan(const CharacterMovementProfile& p,const 
     if((input.flags5e0&0x40u)||fields.state4a0==2){*out=plan;if(error)error->clear();return true;}
     if(!ground.height(input.position,&plan.queried_height,error))return false;
     plan.queried=true;plan.motion.position[1]=plan.queried_height;
-    plan.height_difference=f32(plan.queried_height-fields.previous2c[1]);
-    if(!std::isfinite(plan.height_difference))return fail("height-difference domain");
+    CharacterSupportStep step;
+    if(!character_support_step(plan.queried_height,fields.previous2c[1],ground.step674,&step))
+        return fail("height-difference domain");
+    plan.height_difference=step.difference;
     plan.kind=GRedGroundCorrectionKind::Height;
-    if(plan.height_difference< -ground.step674){
+    if(step.band==CharacterSupportStepBand::Drop){
         //Restore incoming24, NOT previous30. Horizontal history can increase
         //44 and change travel5AE only when distance/5F8 is strictly greater.
         plan.motion.position[1]=input.position[1];
@@ -52,7 +54,7 @@ inline bool gred_ground_correction_plan(const CharacterMovementProfile& p,const 
         plan.motion.flags5e0=input.flags5e0&0x00ff0041u;
         plan.kind=GRedGroundCorrectionKind::Falling;
         plan.falling=GRedGroundLossTransition{6,1,13,p.ground_loss_zero,p.ground_loss_contact_delay,true};
-    }else if(plan.height_difference>ground.step674&&
+    }else if(step.band==CharacterSupportStepBand::Rise&&
              (input.position[0]!=fields.previous2c[0]||input.position[2]!=fields.previous2c[2])){
         plan.motion.position=fields.previous2c;plan.kind=GRedGroundCorrectionKind::Rewound;
     }

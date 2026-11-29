@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/assets/character_movement.hpp"
 #include "engine/core/source_heading.hpp"
+#include "engine/gameplay/character_support_step.hpp"
 #include "engine/gameplay/stage_ground_normal.hpp"
 #include "engine/gameplay/stage_ground_surface.hpp"
 namespace gf {
@@ -68,9 +69,11 @@ inline bool character_movement_ground_step(const CharacterMovementProfile& p,con
         else s.position[1]=y;
         s.speed44=std::max(0.f,std::fma(s.planar_change4c,rate5f4,s.speed44));
         if(!(s.flags5e0&0x40u)){
-            const f32 difference=f32(s.position[1]-input.position[1]);
-            if(difference< -ground.step674)s.position[1]=input.position[1];
-            else if(difference>ground.step674)s.position=input.position;
+            CharacterSupportStep step;
+            if(!character_support_step(s.position[1],input.position[1],ground.step674,&step))
+                return fail("height-difference domain");
+            if(step.band==CharacterSupportStepBand::Drop)s.position[1]=input.position[1];
+            else if(step.band==CharacterSupportStepBand::Rise)s.position=input.position;
         }
     }
     if(!character_movement_motion_valid(s))return fail("derived motion domain");

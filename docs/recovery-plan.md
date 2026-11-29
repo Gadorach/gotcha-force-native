@@ -496,12 +496,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   publishes a separate body turn at a declared pose rate. Landing
   queries use the candidate heading without committing it. Flight,
   camera input, active aim and recovery keep separate ownership.
-- **Next:** qualify a shared support-loss → static contact → renewed
-  control route on normal actors, with the alternate type-6 aircraft
-  as a contrast rather than ordinary fall substitutes. Keep the
-  verified cruise refill independent of grounding. Revisit the source
-  pose-rate producer and later receiver residuals when they decide a
-  shared binding; do not bind keys 19/20 on the warmed cuts alone.
+- **Landed:** the [static support departure comparison](static-support-departure-checkpoint.md)
+  joins two ordinary thresholds, landing and renewed direction from
+  supplied suspended roots, and contrasts two alternate type-6 routes.
+  The shared numeric step matches the strict threshold; no new actor
+  permissions or package bindings follow from it.
+- **Next:** qualify a natural departure across an actual stage ledge
+  before binding a shared support-loss policy. Keep alternate aircraft
+  landing and cruise refill independent of ordinary grounding.
+  Revisit source pose-rate and later receiver residuals when they
+  decide a shared binding; do not bind keys 19/20 on the warmed cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

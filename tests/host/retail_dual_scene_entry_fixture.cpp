@@ -46,13 +46,18 @@ constexpr std::array<u16,2> emperor_models{0x0E04,0x0106},emperor_members{684,50
 constexpr std::array<size_t,2> emperor_motion_sizes{0,435104},emperor_view_sizes{174048,171236};
 constexpr std::array<u16,2> hover_models{0x0900,0x0A00},hover_members{634,647};
 constexpr std::array<size_t,2> hover_motion_sizes{204096,398528},hover_view_sizes{214208,214868};
+constexpr std::array<u16,2> drop_models{0x0102,0x0600},drop_members{500,575};
+constexpr std::array<size_t,2> drop_motion_sizes{407232,350016},drop_view_sizes{215948,180648};
+constexpr std::array<u16,2> alt_drop_models{0x0D02,0x0D03},alt_drop_members{674,675};
+constexpr std::array<size_t,2> alt_drop_motion_sizes{0,0},alt_drop_view_sizes{141940,130044};
 struct Assets {
     contact::ActorSpec spec;
     contact::HitBlock hit;
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure};
+constexpr bool departure_world(Run mode){return mode==Run::ground_departure||mode==Run::aircraft_departure;}
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
@@ -112,6 +117,7 @@ class Replay {
     bool melee=false;
     bool emperor=false;
     bool hover=false;
+    bool departure=false,alternate_departure=false;
     bool remote=false;
     bool area_team=false;
     unsigned ally=0;
@@ -146,15 +152,15 @@ class Replay {
         archive::Setup sdk(mod,ram);
         sdk.init_heap(archive::arena+0x100000);
         store(0x8043B5A0-21352,basis);store(0x8043B5A0-21024,pools);
-        for(unsigned kind=0;kind<(hover?4u:3u);++kind){
+        for(unsigned kind=0;kind<((hover||departure)?4u:3u);++kind){
             const auto row=pools+28*kind;
             store(row,bases[kind]-basis);store(row+4,bytes[kind]);
             std::memcpy(at(row+16),at(0x8036F5B8+28*kind+16),12);
             call(0x80197950,kind);
         }
         // The exact area-team bodies reserve 16 + 16 + 3 cells at opening.
-        const unsigned cells=(emperor||hover)?64:melee?48:area_team?35:32;
-        const u32 shapes=(emperor||hover)?0x81110000:shape;
+        const unsigned cells=(emperor||hover||departure)?64:melee?48:area_team?35:32;
+        const u32 shapes=(emperor||hover||departure)?0x81110000:shape;
         for(unsigned i=0;i<cells;++i){
             const auto cell=shapes+shape_stride*i;
             at(cell+2)[0]=4;
@@ -171,7 +177,8 @@ class Replay {
         const auto view=basis+0x270000+0x58000*seat-0x4400;
         auto request=seeded_cpu();request.gpr[3]=seat;
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
-        const auto& expected=hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
+        const auto& expected=departure?(alternate_departure?alt_drop_members:drop_members):
+            hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
         if(request.lr!=0x8004124C||request.gpr[3]!=(seat==2?melee_members[0]:expected[seat])||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
            word(outputs+12)!=motion||word(outputs+16)!=view||word(outputs+20)!=0xF0000000||
@@ -217,7 +224,8 @@ class Replay {
         at(mode+2)[0]=count==3?7:3;at(mode+12)[0]=1;
         at(0x803D3AE8+852)[0]=1;
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
-        const auto& pair=hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
+        const auto& pair=departure?(alternate_departure?alt_drop_models:drop_models):
+            hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
         for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?pair[i]:i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
@@ -2359,13 +2367,173 @@ class Replay {
         else if(next)retail_world_body_exit::observe(mod,ram,opening,*next,kind==Run::funded_handoff);
         else retail_world_moving_receiver::observe(mod,ram,opening);
     }
+    void observe_departure(const retail_stage_grid_replay::Grids& grids){
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        const auto visit=[&](CallObservation* marker=nullptr){
+            auto cpu=seeded_cpu();
+            const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},marker,1u<<20);
+            if(cut!=body_pass_end||cpu.lr!=0x80029490){
+                std::fprintf(stderr,"departure actor cut=%08X lr=%08X info=%08X\n",cut,cpu.lr,cpu.gpr[4]);
+                fail("ground departure left the actor scheduler prefix");
+            }
+        };
+        unsigned opens=0;
+        for(unsigned n=1;n<=200;++n){
+            visit();
+            if(byte(scene+69)==4){opens=n;break;}
+        }
+        if(opens!=174)fail("ground departure did not open both exact bodies");
+        const auto open=ram;
+        if(alternate_departure){
+            for(unsigned n=0;n<=12;++n){
+                if(n)visit();
+                for(unsigned seat=0;seat<2;++seat){
+                    const auto a=fighter(seat);
+                    std::printf("aircraft-open: %u %u %u %u %u %u %u %08X %08X %08X %08X\n",seat,n,
+                                f(seat,0x661),f(seat,0x5E4),f(seat,0x5DA),f(seat,0x5DB),f(seat,0x87),
+                                word(a+0x24),word(a+0x674),word(a+0x754),word(a+0x1E0));
+                }
+            }
+            for(unsigned seat=0;seat<2;++seat){
+                ram=open;
+                const auto a=fighter(seat);
+                put_float(at(a+0x24),151.f);
+                bool fell=false,returned=false;
+                unsigned renewed=0;
+                for(unsigned n=0;n<=128;++n){
+                    const bool direction=returned;
+                    if(direction)at(pad+32*seat+22)[0]=63;
+                    CallObservation correction{0x80068DF8};
+                    retail_remote_landing::Inlet gate{};
+                    gate.target=a;gate.caller=0x80059178;
+                    if(n==1){correction.visit=retail_remote_landing::Inlet::capture;correction.context=&gate;}
+                    if(n==(seat?70u:83u)){
+                        auto detached=ram;auto cpu=seeded_cpu();
+                        const auto cut=mod.run_to_or_return(cpu,detached,scheduler::dispatch,
+                                                          {0x80065E64,body_pass_end,0x80264290},nullptr,1u<<20);
+                        if(cut!=0x80065E64||cpu.lr!=0x800679AC||cpu.gpr[3]!=a)fail("aircraft lost its alternate contact continuation");
+                        const auto rd=[&](u32 off){return be32(contact::at(detached,a+off));};
+                        std::printf("aircraft-contact: %u %u %08X %08X %08X\n",seat,n,rd(0x24),rd(0x6D0),rd(0x1E0));
+                    }
+                    if(n)visit(&correction);
+                    if(n==1){
+                        if(gate.ram.empty())fail("aircraft alternate idle did not reach the correction's early guard");
+                        auto cpu=gate.seed;
+                        const auto flags=be32(contact::at(gate.ram,a+0x5E0));
+                        const auto incoming=be32(contact::at(gate.ram,a+0x24));
+                        const auto stop=mod.run_to_or_return(cpu,gate.ram,0x80068DF8,{0x8003D6E4},nullptr,4096);
+                        if(stop||cpu.gpr[3]||!(flags&0x40)||be32(contact::at(gate.ram,a+0x24))!=incoming)
+                            fail("aircraft correction is not the airborne early guard before any height query");
+                        std::printf("aircraft-guard: %u %08X %08X\n",seat,flags,incoming);
+                    }
+                    bool corrected=false;
+                    for(unsigned j=0;j<std::min(correction.count,8u);++j)corrected|=correction.first_arguments[j]==a;
+                    std::printf("aircraft-drop: %u %u %u %u %u %u %u %u",seat,n,
+                                f(seat,0x5E4),f(seat,0x5DA),f(seat,0x5DB),f(seat,0x87),
+                                unsigned(corrected),unsigned(direction));
+                    for(u32 off:{0x20u,0x24u,0x28u,0x48u,0x568u,0x674u,0x698u,0x754u,0x1E0u,0x6D0u})
+                        std::printf(" %08X",word(a+off));
+                    std::putchar('\n');
+                    fell|=f(seat,0x5DB)==39;
+                    returned|=fell&&f(seat,0x5E4)==0;
+                    if(direction&&f(seat,0x5E4)!=0)++renewed;
+                    if(renewed==2)break;
+                }
+                if(renewed!=2)fail("aircraft did not reach alternate return and renewed direction");
+            }
+            return;
+        }
+        for(unsigned seat=0;seat<2;++seat)for(unsigned arm=0;arm<3;++arm){
+            ram=open;
+            const auto a=fighter(seat);
+            const auto type=f(seat,0x661);
+            const auto threshold=std::bit_cast<float>(word(a+0x674));
+            const auto floor=std::bit_cast<float>(word(a+0x24));
+            if(f(seat,0x5E4)||f(seat,0x87)||word(a+0x1E0)||floor!=10.f||type!=0||
+               threshold!=(seat?140.f:40.f)||half(a+0x3E8)!=drop_models[seat]||
+               half(a+0x1C6)!=(seat?500u:250u))
+                fail("ground departure needs a neutral placed normal actor over the static plane");
+            // The fork supplies only an unsupported start height. The actor
+            // wrapper owns the subsequent previous-root snapshot and gate.
+            put_float(at(a+0x24),floor+threshold+(int(arm)-1));
+            const auto line=[&](unsigned n,bool correction,bool input){
+                std::printf("departure: %u %u %u %u %u %u %u %u %u %u %u",seat,arm,n,type,
+                            f(seat,0x5E4),f(seat,0x5DA),f(seat,0x5DB),f(seat,0x87),f(seat,0x544),
+                            unsigned(correction),unsigned(input));
+                for(u32 off:{0x20u,0x24u,0x28u,0x30u,0x44u,0x48u,0x50u,0x674u,0x698u,0x754u,0x1E0u,0x6D0u})
+                    std::printf(" %08X",word(a+off));
+                std::printf(" %u %u\n",half(a+0x736),f(seat,0x747));
+            };
+            line(0,false,false);
+            bool airborne=false,returned=false;
+            unsigned renewed=0;
+            for(unsigned n=1;n<=(arm==2?128u:3u);++n){
+                const bool direction=returned;
+                if(direction)at(pad+32*seat+22)[0]=63;
+                CallObservation correction{0x80068DF8};
+                retail_remote_landing::Inlet gate{};
+                gate.target=a;gate.caller=0x80059178;
+                if(n==1){correction.visit=retail_remote_landing::Inlet::capture;correction.context=&gate;}
+                if(arm==2&&n==(seat?15u:13u)){
+                    auto detached=ram;auto cpu=seeded_cpu();
+                    const auto cut=mod.run_to_or_return(cpu,detached,scheduler::dispatch,
+                                                      {0x80065E64,body_pass_end,0x80264290},nullptr,1u<<20);
+                    if(cut!=0x80065E64||cpu.lr!=0x800679AC||cpu.gpr[3]!=a)fail("departure lost its owned static landing callback");
+                    const auto rd=[&](u32 off){return be32(contact::at(detached,a+off));};
+                    if(std::abs(std::bit_cast<float>(rd(0x24))+std::bit_cast<float>(rd(0x6D0))-floor)>.00001f||
+                       rd(0x1E0)||rd(0x754)!=0x80065E64)
+                        fail("departure callback did not use the static floor and current pose offset");
+                    std::printf("departure-contact: %u %u %08X %08X\n",seat,n,rd(0x24),rd(0x6D0));
+                }
+                visit(&correction);
+                if(n==1){
+                    if(gate.ram.empty())fail("first departure did not pass through the normal neutral correction");
+                    const auto rd=[&](u32 off){return be32(contact::at(gate.ram,a+off));};
+                    const auto byte_at=[&](u32 off){return *contact::at(gate.ram,a+off);};
+                    const auto incoming=rd(0x24),previous=rd(0x30);
+                    if(previous!=incoming||byte_at(0x87)||byte_at(0x732)||rd(0x754)||rd(0x6D0))
+                        fail("departure gate did not use a neutral, newly written source snapshot");
+                    auto query=gate.ram;auto cpu=gate.seed;cpu.gpr[4]=a+0x20;cpu.fpr[1]=std::bit_cast<float>(rd(0x668));
+                    mod.run(cpu,query,0x8003D6E4,4096);
+                    const auto sampled_floor=float(cpu.fpr[1]);
+                    if(arm==2){
+                        auto history=gate.ram;auto fork=gate.seed;
+                        put_float(contact::at(history,a+0x30),floor+threshold);
+                        mod.run(fork,history,0x80068DF8,4096);
+                        if(fork.gpr[3]||be32(contact::at(history,a+0x24))!=std::bit_cast<u32>(floor)||
+                           be32(contact::at(history,a+0x30))!=std::bit_cast<u32>(floor+threshold))
+                            fail("correction did not respect exact equality of the substituted previous height");
+                        std::printf("departure-history: %u %08X %08X %08X %08X %u\n",seat,incoming,
+                                    std::bit_cast<u32>(floor+threshold),std::bit_cast<u32>(floor),rd(0x674),fork.gpr[3]);
+                    }
+                    cpu=gate.seed;mod.run(cpu,gate.ram,0x80068DF8,4096);
+                    if(sampled_floor!=floor||cpu.gpr[3]!=unsigned(arm==2)||byte_at(0x5E4)!=(arm==2?6:0)||
+                       byte_at(0x87)||rd(0x754)||rd(0x48)||rd(0x24)!=(arm==2?incoming:std::bit_cast<u32>(floor)))
+                        fail("correction is not the separate departure gate before the lower falling handler");
+                    std::printf("departure-gate: %u %u %08X %08X %08X %08X %u %08X %u %08X\n",seat,arm,
+                                incoming,previous,std::bit_cast<u32>(sampled_floor),rd(0x674),cpu.gpr[3],rd(0x24),
+                                byte_at(0x590),rd(0x698));
+                }
+                bool called=false;
+                for(unsigned j=0;j<std::min(correction.count,8u);++j)called|=correction.first_arguments[j]==a;
+                line(n,called,direction);
+                airborne|=f(seat,0x87)!=0;
+                returned|=airborne&&!f(seat,0x87)&&!f(seat,0x5E4);
+                if(direction&&f(seat,0x5E4)!=0)++renewed;
+                if(renewed==2)break;
+            }
+            if(arm==2&&renewed!=2)fail("departure did not complete return and renewed direction");
+        }
+    }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
-        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),remote(remote_world(mode)),
+        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),departure(departure_world(mode)),
+        alternate_departure(mode==Run::aircraft_departure),remote(remote_world(mode)),
         area_team(remote_team_world(mode)),ally(team_ally),near_context(near){
-        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||area_team;
+        const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||area_team||departure;
         if(explicit_layout){
             // The original boot initializes the signed-angle format.
             // Keep its registers, not its unrelated arena/console state.
@@ -2387,6 +2555,7 @@ public:
         if(melee){observe_melee();return;}
         if(emperor){if(!grids)fail("missing Emperor stage inlet");observe_emperor(*grids);return;}
         if(hover){if(!grids)fail("missing hover stage inlet");observe_hover(*grids);return;}
+        if(departure){if(!grids)fail("missing departure stage inlet");observe_departure(*grids);return;}
         if(mode==Run::sasuke_air){observe_sasuke_air();return;}
         const bool world=mode!=Run::entry;
         const auto start=ram;
@@ -2467,6 +2636,8 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--sasuke-air-points"))mode=Run::sasuke_air;
     if(argc==4&&!std::strcmp(argv[3],"--emperor-pin"))mode=Run::emperor;
     if(argc==4&&!std::strcmp(argv[3],"--hover-floor"))mode=Run::hover_floor;
+    if(argc==4&&!std::strcmp(argv[3],"--ground-departure"))mode=Run::ground_departure;
+    if(argc==4&&!std::strcmp(argv[3],"--aircraft-departure"))mode=Run::aircraft_departure;
     if(argc==4&&!std::strcmp(argv[3],"--world-moving-receiver"))mode=Run::moving_receiver;
     if(argc==4&&!std::strcmp(argv[3],"--world-ko"))mode=Run::world_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;
@@ -2513,17 +2684,20 @@ int main(int argc,char** argv){
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
+    const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure;
     const bool remote=remote_world(mode);
-    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!placement_world(mode);
+    const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&!placement_world(mode);
     std::array<Assets,2> assets{};
     const auto read=[](auto& field){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
     };
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
-        a.motion.resize(hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
+        a.motion.resize(departure?(alternate?alt_drop_motion_sizes:drop_motion_sizes)[i]:
+                        hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
                         (remote?remote_motion_sizes:motion_sizes)[i]);
-        a.view.resize(hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
+        a.view.resize(departure?(alternate?alt_drop_view_sizes:drop_view_sizes)[i]:
+                       hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
                        (remote?remote_view_sizes:view_sizes)[i]);
         read(a.spec);read(a.hit);read(a.motion);read(a.view);
     }
@@ -2535,7 +2709,7 @@ int main(int argc,char** argv){
         read(third.spec);read(third.hit);read(third.motion);read(third.view);
     }
     retail_stage_grid_replay::Grids grids{};
-    if(emperor||hover||moving)grids=retail_stage_grid_replay::input();
+    if(emperor||hover||moving||departure)grids=retail_stage_grid_replay::input();
     auto next=std::unique_ptr<retail_world_body_exit::Delivery>{};
     if(queued_world(mode)){
         next=std::make_unique<retail_world_body_exit::Delivery>();
@@ -2549,5 +2723,5 @@ int main(int argc,char** argv){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
                  remote_team_world(mode)?&third:nullptr)
-        .observe(mode,(emperor||hover||moving)?&grids:nullptr,next.get());
+         .observe(mode,(emperor||hover||moving||departure)?&grids:nullptr,next.get());
 }

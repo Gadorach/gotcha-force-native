@@ -371,3 +371,10 @@ visit 46. Proto Red `0616/0` independently showed the same threshold and
 ordering in the same supplied-height tests. In both replays, a separate
 refill probe was refused on contact and admitted after landing entry
 cleared the airborne cache.
+
+The [loaded support-departure follow-up](static-support-departure-checkpoint.md)
+tests the strict equality edge and explicit previous-Y input on Gatling
+Gunner and Machine Red. It also reaches alternate fall and renewed
+direction on both aircraft without substituting an ordinary landing.
+The starting heights are supplied; a natural ledge crossing remains a
+separate witness.
