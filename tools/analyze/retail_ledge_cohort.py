@@ -37,7 +37,7 @@ CASES = (
 VISITS = (80, 220, 80, 80)
 
 
-def source_inputs(image, afs):
+def source_bodies(image, afs, cases):
     ledge.verify_source(image)
     _, _, candidates = binding.census(image)
     installers = binding.metadata(binding.INSTALLERS, binding.INSTALLERS_SHA256, 128 << 10)
@@ -47,7 +47,7 @@ def source_inputs(image, afs):
         stamp = s.archive_stamp(stream)
         s.verify_archive(stream)
         archive = s.RetailArchive(stream)
-        for model, index, hp, limit, config, sizes, digest in CASES:
+        for model, index, hp, limit, config, sizes, digest in cases:
             borg = f"gg4e08:{model:04x}"
             cls = candidates[model]
             if (image.read(source_table(image, 0x802D0584, model), 4) != struct.pack(">I", index)
@@ -69,6 +69,11 @@ def source_inputs(image, afs):
                         "observed_unscaled_limit": limit})
         if s.archive_stamp(stream) != stamp:
             raise ValueError("ledge cohort archive changed while reading")
+    return ids, bodies
+
+
+def source_inputs(image, afs):
+    ids, bodies = source_bodies(image, afs, CASES)
     grids = ledge.stage_payload(ledge.st42.source_inputs(afs))
     pairs = [bodies[i]+bodies[i+1]+grids for i in range(0, len(bodies), 2)]
     return ids, pairs, grids

@@ -1,4 +1,4 @@
-// Scoped st42 STIH inlet: byte-locked source grids, copied only into guest RAM.
+// Scoped STIH inlets: byte-locked 42x42 source grids, copied only into guest RAM.
 #pragma once
 #include "retail_stationary_contact.hpp"
 
@@ -10,15 +10,18 @@ inline constexpr std::array<std::uint64_t,3> fingerprints{
 };
 using Grids=std::array<std::vector<u8>,3>;
 
-inline Grids input(){
+inline Grids input(const std::array<u32,3>& sizes=extents,
+                   const std::array<std::uint64_t,3>& signatures=fingerprints){
     Grids out;
     for(unsigned i=0;i<out.size();++i){
         auto& bytes=out[i];
-        bytes.resize(extents[i]);
-        if(std::fread(bytes.data(),1,bytes.size(),stdin)!=bytes.size())fail("st42 STIH input extent");
+        if(sizes[i]<40||sizes[i]>0x40000)fail("STIH input budget");
+        bytes.resize(sizes[i]);
+        if(std::fread(bytes.data(),1,bytes.size(),stdin)!=bytes.size())fail("STIH input extent");
         std::uint64_t fingerprint=14695981039346656037ULL;
         for(auto b:bytes)fingerprint=(fingerprint^b)*1099511628211ULL;
-        if(fingerprint!=fingerprints[i])fail("st42 STIH input identity");
+        if(fingerprint!=signatures[i]||be32(bytes.data()+16)!=42||be32(bytes.data()+20)!=42)
+            fail("STIH input identity");
     }
     return out;
 }

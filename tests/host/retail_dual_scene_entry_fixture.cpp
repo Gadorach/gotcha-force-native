@@ -66,6 +66,16 @@ constexpr std::array<LedgeBody,8> ledge_cohort{{
     {0x0621,599,420,150,0x80344920,864,438080,193912},
     {0x0600,575,500,140,0x8030A130,432,350016,180648},
 }};
+struct LedgeRoute {float x,y,z,edge;bool right;unsigned visits;};
+constexpr std::array<LedgeRoute,3> ledge_thresholds{{
+    {997.f,50.f,4100.f,826.01327f,false,80},
+    {-3404.f,50.f,-3098.f,-3304.61885f,true,80},
+    {-4050.f,70.f,-381.f,-3950.0029296875f,true,150},
+}};
+constexpr std::array<LedgeBody,2> ledge_seventy{ledge_cohort[3],ledge_cohort[5]};
+constexpr std::array<u32,3> st01_sizes{38260,108564,28332},st03_sizes{94812,52556,14356};
+constexpr std::array<std::uint64_t,3> st01_signatures{0x460EF83682A9FC8EULL,0x605AFADBFEF403CFULL,0x0A0D20C9695B72F6ULL};
+constexpr std::array<std::uint64_t,3> st03_signatures{0xC2AAF12C811B58C8ULL,0xC24ADEFD2121B3A4ULL,0xF08ED9A903413705ULL};
 struct Assets {
     contact::ActorSpec spec;
     contact::HitBlock hit;
@@ -2643,9 +2653,9 @@ class Replay {
             }
         }
     }
-    void observe_ledge_cohort(const retail_stage_grid_replay::Grids& grids){
-        constexpr float edge=3802.6435546875f;
-        constexpr u32 upper=std::bit_cast<u32>(110.f);
+    void observe_ledge_cohort(const retail_stage_grid_replay::Grids& grids,const LedgeRoute& route){
+        const u32 upper=std::bit_cast<u32>(route.y);
+        const auto stick=u8(route.right?32:-32);
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
         at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
         const auto staged=ram;
@@ -2661,7 +2671,7 @@ class Replay {
         for(unsigned seat=0;seat<2;++seat){
             ram=staged;
             const auto a=fighter(seat),slot=scene+5636+12*seat;
-            put_float(at(slot),3920.f);put_float(at(slot+4),110.f);put_float(at(slot+8),-950.f);
+            put_float(at(slot),route.x);put_float(at(slot+4),route.y);put_float(at(slot+8),route.z);
             unsigned opened=0;
             for(unsigned n=1;n<=200;++n){visit(ram,false);if(byte(scene+69)==4){opened=n;break;}}
             const auto& set=ledge_pair[seat];
@@ -2677,8 +2687,12 @@ class Replay {
             };
             ready();
             const std::array start{word(a+0x20),word(a+0x24),word(a+0x28)};
-            if(opened!=174||start!=std::array{std::bit_cast<u32>(3920.f),upper,std::bit_cast<u32>(-950.f)}||
-               f(seat,0x5E4)||f(seat,0x87))fail("ledge cohort did not open on the untouched upper plane");
+            if(opened!=174||start!=std::array{std::bit_cast<u32>(route.x),upper,std::bit_cast<u32>(route.z)}||
+               f(seat,0x5E4)||f(seat,0x87)){
+                std::fprintf(stderr,"ledge opening %04X n=%u root=%08X/%08X/%08X selector=%u cache=%u\n",
+                             set.model,opened,start[0],start[1],start[2],f(seat,0x5E4),f(seat,0x87));
+                fail("ledge cohort did not open on the untouched upper plane");
+            }
             std::printf("cohort-open: %04X %u %u %u %08X %08X\n",set.model,seat,opened,set.hp,set.config,limit);
             const auto open=ram;
             const auto world=[&]{
@@ -2689,23 +2703,25 @@ class Replay {
             };
             for(unsigned control=0;control<2;++control){
                 ram=open;
-                at(pad+32*seat+22)[0]=control?u8(-32):0;
+                at(pad+32*seat+22)[0]=control?stick:0;
                 for(unsigned n=0;n<4;++n){
                     world();
                     if(word(a+0x20)!=start[0]||word(a+0x24)!=start[1]||word(a+0x28)!=start[2]||
-                       word(a+0x5B4)||f(seat,0x5E4)||f(seat,0x87)||f(seat,0x5CA)!=(control?u8(-32):0))
+                       word(a+0x5B4)||f(seat,0x5E4)||f(seat,0x87)||f(seat,0x5CA)!=(control?stick:0)){
+                        std::fprintf(stderr,"ledge control %04X arm=%u visit=%u root=%08X/%08X/%08X selector=%u cache=%u\n",
+                                     set.model,control,n+1,word(a+0x20),word(a+0x24),word(a+0x28),f(seat,0x5E4),f(seat,0x87));
                         fail("ledge cohort control moved or accepted an unheld direction");
+                    }
                 }
                 std::printf("cohort-control: %04X %u 4 %u %08X %08X %08X\n",set.model,control,
                             f(seat,0x5CA),word(a+0x20),word(a+0x24),word(a+0x28));
             }
             ram=open;
             unsigned crossed=0;
-            const unsigned visits=ledge_pair==ledge_cohort.data()+2?220u:80u;
-            for(unsigned n=1;n<=visits;++n){
+            for(unsigned n=1;n<=route.visits;++n){
                 const bool held=!crossed;
-                at(pad+32*seat+22)[0]=held?u8(-32):0;
-                store(pad+32*seat,held?0x10000:0);
+                at(pad+32*seat+22)[0]=held?stick:0;
+                store(pad+32*seat,held?(route.right?0x20000:0x10000):0);
                 if(held||n==crossed+1){
                     auto actor=ram;
                     const auto rd=[&](u32 off){return be32(contact::at(actor,a+off));};
@@ -2713,7 +2729,8 @@ class Replay {
                     CallObservation travel{0x800670DC};
                     travel.sample=[](const CPUState& cpu){return be32(cpu.ram+cpu.gpr[3]-GC_RAM_BASE+0x674);};
                     visit(actor,false,&travel);
-                    if(held&&std::bit_cast<float>(rd(0x20))<edge){
+                    const auto actor_x=std::bit_cast<float>(rd(0x20));
+                    if(held&&(route.right?actor_x>route.edge:actor_x<route.edge)){
                         crossed=n;
                         unsigned owned=0;u32 step=0;
                         for(unsigned j=0;j<std::min(travel.count,8u);++j)if(travel.first_arguments[j]==a){
@@ -2739,7 +2756,7 @@ class Replay {
                 std::printf("cohort-world: %04X %u %u %08X %08X %08X %u %u %u %08X\n",set.model,n,unsigned(held),
                             word(a+0x20),word(a+0x24),word(a+0x28),f(seat,0x5E4),f(seat,0x5DB),f(seat,0x87),word(a+0x6D0));
             }
-            if(!crossed||crossed==visits)fail("ledge cohort did not cross with a next world visit inside the bound");
+            if(!crossed||crossed==route.visits)fail("ledge cohort did not cross with a next world visit inside the bound");
         }
     }
     void observe_scaled_ledge(const retail_stage_grid_replay::Grids& grids){
@@ -2939,8 +2956,9 @@ public:
         }
         setup(assets,area,explicit_layout,third);
     }
-    void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
-        if(ledge_pair){if(!grids)fail("missing cohort stage inlet");observe_ledge_cohort(*grids);return;}
+    void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next,
+                 const LedgeRoute* route=nullptr){
+        if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
             if(!grids||queued_world(mode)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
@@ -3030,9 +3048,13 @@ int main(int argc,char** argv){
     const auto read=[](auto& field){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
     };
-    if(argc==5&&!std::strcmp(argv[3],"--ledge-cohort")){
-        if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>'3')fail("expected a fixed ledge cohort index (0..3)");
-        const auto* pair=ledge_cohort.data()+2*unsigned(argv[4][0]-'0');
+    if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold"))){
+        const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
+        if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>(threshold?'2':'3'))fail("expected a fixed ledge replay index");
+        const auto index=unsigned(argv[4][0]-'0');
+        const auto* pair=threshold?(index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
+        const LedgeRoute route=threshold?ledge_thresholds[index]:
+            LedgeRoute{3920.f,110.f,-950.f,3802.6435546875f,false,index==1?220u:80u};
         std::array<Assets,2> assets{};
         for(unsigned i=0;i<2;++i){
             auto& a=assets[i];
@@ -3042,10 +3064,11 @@ int main(int argc,char** argv){
             a.motion.resize(pair[i].motion);a.view.resize(pair[i].view);
             read(a.motion);read(a.view);
         }
-        const auto grids=retail_stage_grid_replay::input();
+        const auto grids=!threshold?retail_stage_grid_replay::input():index==2?
+            retail_stage_grid_replay::input(st01_sizes,st01_signatures):retail_stage_grid_replay::input(st03_sizes,st03_signatures);
         if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
         const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
-        Replay(mod,original,assets,nullptr,Run::natural_ledge,0,false,nullptr,pair).observe(Run::natural_ledge,&grids,nullptr);
+        Replay(mod,original,assets,nullptr,Run::natural_ledge,0,false,nullptr,pair).observe(Run::natural_ledge,&grids,nullptr,&route);
         return 0;
     }
     Run mode=Run::entry;

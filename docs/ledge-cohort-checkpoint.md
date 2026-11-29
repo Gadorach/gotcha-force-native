@@ -50,6 +50,10 @@ size/support bindings. Other normal classes, particularly the
 200-unit candidates with additional archive roles, are not
 admitted by analogy.
 
+The [short-ledge follow-up](short-ledge-checkpoint.md) checks
+45-, 50-, and 70-unit edges that distinguish named limits from
+the native default.
+
 GCC with the O2 source module and Clang ASan/UBSan with the O1
 module produced byte-identical receipts. The earlier natural and
 scaled receipts were unchanged. Python unit discovery:

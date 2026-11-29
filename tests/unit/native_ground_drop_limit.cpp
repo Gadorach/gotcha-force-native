@@ -12,8 +12,7 @@ void check(bool ok,const char* why){
 }
 struct Floor final:IBattleMvpTerrain{
     std::array<StihGrid,3> grids;
-    bool read_stage(bool exact=true){
-        constexpr std::array sizes{215748u,126948u,36484u};
+    bool read_stage(bool exact=true,std::array<unsigned,3> sizes={215748,126948,36484}){
         for(unsigned i=0;i<sizes.size();++i){
             std::vector<u8> raw(sizes[i]);
             if(std::fread(raw.data(),1,raw.size(),stdin)!=raw.size()||
@@ -111,6 +110,36 @@ void cohort(const Floor& stage){
     std::puts("Ledge cohort: eight native endpoint/plane verdicts PASS");
 }
 
+void threshold(const Floor& stage,unsigned height){
+    unsigned changes=0;
+    for(unsigned i=0;i<2;++i){
+        std::array<u8,9*4> row{};
+        check(std::fread(row.data(),1,row.size(),stdin)==row.size(),"bounded threshold endpoint");
+        std::array<f32,9> field;
+        for(unsigned k=0;k<field.size();++k)field[k]=load_be_f32(row.data()+4*k);
+        const auto [x0,y0,z0,x1,y1,z1,from,to,limit]=field;
+        check(z0==z1&&std::abs(x1-x0)>0&&std::abs(x1-x0)<=32&&from-to==f32(height)&&y0==from&&
+              (y1==from||y1==to)&&limit>0&&limit<=300,"exact threshold endpoint domain");
+        f32 floor_from=0,floor_to=0;
+        check(stage.height(x0,z0,y0,&floor_from)&&stage.height(x1,z1,y0,&floor_to)&&
+              floor_from==from&&floor_to==to,"threshold grids select both original planes");
+        const auto test=[&](std::optional<f32> drop_limit,f32 expected_y){
+            NativeBorgContactRequest request;
+            request.arena_half=7500;request.position={x0,y0,z0};request.delta={x1-x0,z1-z0};
+            request.ground_drop_limit=drop_limit;
+            NativeBorgContactResult got;
+            check(native_borg_resolve_contact(request,&stage,&got)&&got.position==BattleMvpVec{x1,expected_y,z1}&&
+                  got.grounded==(expected_y==to),"keeps the accepted X/Z with the expected support verdict");
+        };
+        test(limit,y1);
+        const auto baseline=height>45?from:to;
+        test({},baseline);
+        changes+=unsigned(baseline!=y1);
+    }
+    check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of ledge thresholds");
+    std::printf("Ledge threshold %u: 2 native endpoint verdicts, %u differ from default\n",height,changes);
+}
+
 unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
     NativeBattleMvp world;
     auto body=std::make_shared<BorgGameplayProfile>(),peer=std::make_shared<BorgGameplayProfile>();
@@ -151,6 +180,14 @@ unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
 
 int main(int argc,char** argv){
     Floor floor;
+    if(argc==3&&std::string_view(argv[1])=="--threshold"){
+        const std::string_view value=argv[2];
+        check(value=="45"||value=="50"||value=="70","declared short ledge height");
+        check(floor.read_stage(false,value=="70"?std::array{38260u,108564u,28332u}:std::array{94812u,52556u,14356u}),
+              "bounded threshold grids");
+        threshold(floor,value=="45"?45u:value=="50"?50u:70u);
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--cohort-st42"){
         check(floor.read_stage(false),"bounded cohort grids");
         cohort(floor);
