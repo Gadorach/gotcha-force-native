@@ -41,27 +41,32 @@ ROUTES = (
 )
 
 
+def bounded_stage(archive, index, definition):
+    name, digest, specs = definition
+    packed = archive.payload(index, 2 << 20)
+    if archive.names[index] != name or archive.names.count(name) != 1 or sha256(packed).hexdigest() != digest:
+        raise ValueError("short ledge stage member changed")
+    stage = PzzArchive(RangeFile(BytesIO(packed), 0, len(packed)))
+    if len(stage.entries) != 4:
+        raise ValueError("short ledge stage role count")
+    grids = []
+    for slot, (size, signature) in enumerate(specs, 1):
+        raw = stage.read(slot, size)[0]
+        if (len(raw) != size or sha256(raw).hexdigest() != signature
+                or struct.unpack_from(">6I", raw) != (0x53544948, size, 500, 500, 42, 42)):
+            raise ValueError("short ledge grid identity")
+        grids.append(raw)
+    return grids
+
+
 def stage_inputs(afs):
     result = {}
     with s.open_regular(afs) as stream:
         stamp = s.archive_stamp(stream)
         s.verify_archive(stream)
         archive = s.RetailArchive(stream)
-        for index, (name, digest, specs) in STAGES.items():
-            packed = archive.payload(index, 2 << 20)
-            if archive.names[index] != name or archive.names.count(name) != 1 or sha256(packed).hexdigest() != digest:
-                raise ValueError("short ledge stage member changed")
-            stage = PzzArchive(RangeFile(BytesIO(packed), 0, len(packed)))
-            grids = []
-            if len(stage.entries) != 4:
-                raise ValueError("short ledge stage role count")
-            for slot, (size, signature) in enumerate(specs, 1):
-                raw = stage.read(slot, size)[0]
-                if (len(raw) != size or sha256(raw).hexdigest() != signature
-                        or struct.unpack_from(">6I", raw) != (0x53544948, size, 500, 500, 42, 42)):
-                    raise ValueError("short ledge grid identity")
-                grids.append(raw)
-            result[index] = grids
+        for index, definition in STAGES.items():
+            result[index] = bounded_stage(archive, index, definition)
         if s.archive_stamp(stream) != stamp:
             raise ValueError("short ledge archive changed while reading")
     for stage, (_, up, z), edge, sign, down, _, _, faces in ROUTES:
@@ -82,14 +87,20 @@ def stage_inputs(afs):
 
 
 def decode(text, route, endpoints=None):
-    _, start, edge, sign, down, visits, actors, _ = ROUTES[route]
+    _, *layout, actors, _ = ROUTES[route]
+    return decode_pair(text, layout, tuple(cohort.CASES[i] for i in actors), endpoints)
+
+
+def decode_pair(text, layout, cases, endpoints=None, *, tails=False, floor_targets=None):
+    start, edge, sign, declared_down, visits = layout
     upper = start[1]
-    up_word, down_word = d.bits(upper), d.bits(down)
+    up_word = d.bits(upper)
     start = tuple(map(d.bits, start))
     report = d.Report(text, 2*(5+visits))
     outcomes = []
-    for seat, idx in enumerate(actors):
-        model, _, hp, step_limit, config, *_ = cohort.CASES[idx]
+    for seat, (model, _, hp, step_limit, config, *_rest) in enumerate(cases):
+        down = floor_targets[seat] if floor_targets is not None else declared_down
+        down_word = d.bits(down)
         tag = f"{model:04X}"
         if report.take("cohort-open", (tag,), "dddhh") != (seat, 174, hp, config, d.bits(step_limit)):
             raise ValueError("short ledge did not open its exact normal class")
@@ -100,6 +111,7 @@ def decode(text, route, endpoints=None):
         previous = start
         end_pass = {}
         world_samples = {}
+        landing, idle = None, None
         fall = upper-down > step_limit
         for n in range(1, visits+1):
             held = cross is None
@@ -138,11 +150,27 @@ def decode(text, route, endpoints=None):
                                    or (fall and y != up_word)):
                 raise ValueError("short ledge world lost its next dispatch")
             world_samples[n] = {"visit": n, "root": root, "selector": selector, "lower": lower, "airborne_cache": cache}
+            if tails:
+                world_samples[n]["pose_clearance"] = pose_y
+                if cross is not None and n > cross:
+                    if fall and selector == 7 and landing is None:
+                        if not cache or d.bits(d.scalar(y)+d.scalar(pose_y)) != down_word:
+                            raise ValueError("short ledge landing lost its pose-adjusted floor")
+                        landing = n
+                    if not selector and not cache and abs(d.scalar(y)-down) < .01 and idle is None:
+                        idle = n
             previous = root
         if cross is None:
             raise ValueError("missing short ledge crossing")
+        keep = {1, cross-1, cross, cross+1}
+        additional = {}
+        if tails:
+            if idle is None or (fall and (landing is None or not cross < landing < idle)):
+                raise ValueError("short ledge did not return to idle within its world horizon")
+            keep |= {idle} | ({landing, landing+1} if landing else set())
+            additional = {"first_static_landing": landing, "returned_idle": idle}
         outcomes.append({"seat": seat, "source_keeps_upper_y": fall, "native_default_keeps_upper_y": upper-down > 45,
-                         "crossing": end_pass, "world_samples": [world_samples[n] for n in (1, cross-1, cross, cross+1)]})
+                         "crossing": end_pass, "world_samples": [world_samples[n] for n in sorted(keep)], **additional})
     return outcomes
 
 

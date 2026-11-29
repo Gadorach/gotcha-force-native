@@ -180,6 +180,11 @@ unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
 
 int main(int argc,char** argv){
     Floor floor;
+    if(argc==2&&std::string_view(argv[1])=="--p125-ledge"){
+        check(floor.read_stage(false,std::array{94812u,52556u,14356u}),"bounded p125 st03 grids");
+        threshold(floor,45,4);
+        return 0;
+    }
     if(argc==3&&std::string_view(argv[1])=="--p076-ledge"){
         const std::string_view value=argv[2];
         check(value=="100"||value=="185","declared p076 ledge height");

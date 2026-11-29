@@ -651,6 +651,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins all four exact normal walkers to a 100-unit snap and a
   185-unit fall. The constant downward opt-in covers the other
   three p076 packages; fall clocks and pose clearance stay authored.
+- **Landed:** the [p125 short-ledge comparison](ledge-p125-checkpoint.md)
+  verifies the effect of the actual step endpoint: four units of
+  starting alignment switch slope versus flat for the three p125
+  walkers and the Sasuke control. Only the fixed 40-unit verdict is
+  bound in the three additional named opt-ins.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

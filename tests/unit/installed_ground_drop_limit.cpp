@@ -160,9 +160,24 @@ void p076_ledges(const char* base_root,const char* opted_root,const char* art){
     }
     check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of p076 primary grids");
 }
+
+void p125_ledge(const char* base_root,const char* opted_root,const char* art){
+    Files files;
+    read_floor(files,94812u);
+    check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of p125 primary grid");
+    for(std::string_view id:{"gg4e08:0900","gg4e08:0908","gg4e08:090d"}){
+        const Route route{id,"gg4e08:0000",40,{993,50,4100},{150,0,300},826.01327f,5,false,true};
+        const auto [base,opted]=compare(files,art,base_root,opted_root,route,false,true);
+        check(base.lower==base.crossing&&opted.lower>opted.crossing,"the p125 limit only changes the accepted down step");
+        std::printf("installed-p125-ledge: %.*s %u %u %u %08X %08X %08X\n",int(id.size()),id.data(),
+                    base.crossing,base.lower,opted.lower,f32_to_bits(base.previous_root[1]),
+                    f32_to_bits(base.crossed_root[1]),f32_to_bits(opted.crossed_root[1]));
+    }
+}
 }
 
 int main(int argc,char** argv){
+    if(argc==5&&std::string_view(argv[1])=="--p125-ledge"){p125_ledge(argv[2],argv[3],argv[4]);return 0;}
     if(argc==5&&std::string_view(argv[1])=="--p076-ledges"){p076_ledges(argv[2],argv[3],argv[4]);return 0;}
     if(argc==5&&std::string_view(argv[1])=="--short-ledges"){short_ledges(argv[2],argv[3],argv[4]);return 0;}
     check(argc==1||argc==4,"expected BASE_BORGS ENABLED_BORGS STAGE_ART");

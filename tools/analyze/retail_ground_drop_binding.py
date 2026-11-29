@@ -31,6 +31,13 @@ SHORT_BINDINGS = {
     0x0004: (50, 446, 50, "7ada930c6b4c3b5341b582b0289e8ac3641785ef9b9a747bbca490818844c08e"),
     0x0501: (70, 444, 70, "05221cb8d1c9ef0a8b71e5a0cfad83afe0fef6a89cf0534cb80d82ed2df86864"),
 }
+P125_LEDGE = "gg4e08-ledge-p125.json"
+P125_LEDGE_SHA256 = "92fdd481660781969414fd0f3d44664433c86236c50848198dbcd98abf06aed0"
+P125_SPEC_SHA = {
+    0x0900: "409d8ba4bb1c7d8c173f9700350f432a4110c2b12ec410798e615e54d9883c88",
+    0x0908: "c48c9ba271d08711bba0a01d5558ac7a7f60703696176e2ee04f946ed157f2e8",
+    0x090D: "70e6ba9173fcd6506605b419441fa0d67f4f86c002c7a445350e2e42794a173b",
+}
 
 
 def metadata(name, digest, limit=32 << 10):
@@ -147,6 +154,50 @@ def qualify_short(image):
     return short_witnesses(metadata(SHORT_LEDGE, SHORT_LEDGE_SHA256), classes)
 
 
+def p125_witnesses(evidence, classes):
+    from tools.analyze import retail_ledge_p125 as p125
+
+    if (evidence["kind"], evidence["revision"], evidence["source_dol_sha256"], evidence["source_afs_sha256"],
+            evidence["controller_profile"], evidence["stage_member"], evidence["flat_drop"], evidence["native_default_limit"],
+            evidence["native_matched_flat_endpoints"], evidence["prior_receipts"]) != (
+            "gf-retail-ledge-p125", 1, SOURCE_SHA256, p125.s.AFS_SHA256, "p125", 446, 45, 45, 4, p125.PRIOR):
+        raise ValueError("p125 ledge binding scope changed")
+    slope, flat = evidence["cases"]
+    if [slope["start"], flat["start"]] != list(map(list, p125.STARTS)):
+        raise ValueError("p125 ledge lost its same-edge alignment control")
+    proofs = {}
+    for pilot, ramp, drop in zip(p125.live.INLETS, slope["cases"][:3], flat["cases"][:3], strict=True):
+        model = pilot.model
+        cls = classes[model]
+        for row in (ramp, drop):
+            if ((row["borg"], row["member"], row["member_sha256"], row["normal_spec_record"], row["normal_spec_sha256"],
+                 row["live_class_config"], row["class_profile"], row["observed_unscaled_limit"],
+                 cls["profile"], cls["config"], cls["unit_scale_limit"], row["crossing"]["limit_bits"]) != (
+                    pilot.borg, pilot.member, pilot.member_digest, 0, P125_SPEC_SHA[model],
+                    p125.live.CONFIG, "p125", 40, "p125", p125.live.CONFIG, 40, cls["class_step_bits"])):
+                raise ValueError("p125 ledge changed its exact normal member or spec")
+        within = ramp["crossing"]
+        step = drop["crossing"]
+        if (ramp["source_keeps_upper_y"] is not False or within["to_floor"] != "423F95E6"
+                or drop["source_keeps_upper_y"] is not True or drop["native_default_keeps_upper_y"] is not False
+                or (step["from_floor"], step["to_floor"], step["actor_root"][1]) != ("42480000", "40A00000", "42480000")
+                or step["next_actor_pass"]["selector"] != 6):
+            raise ValueError("p125 ledge lost the slope control or flat-drop verdict")
+        proofs[model] = {
+            "source_evidence": P125_LEDGE, "source_evidence_sha256": P125_LEDGE_SHA256,
+            "source_stage_member": 446, "observed_drop_height": 45, "observed_step_limit": 40,
+            "observed_source_crossing": step["visit"], "source_keeps_upper_y": True,
+            "native_default_keeps_upper_y": False, "class_step": cls, "retail_behavior_verified": False,
+        }
+    return proofs
+
+
+def qualify_short_extended(image):
+    earlier = qualify_short(image)
+    _, _, classes = census(image)
+    return {**earlier, **p125_witnesses(metadata(P125_LEDGE, P125_LEDGE_SHA256), classes)}
+
+
 def p076_witnesses(evidence, classes):
     from tools.analyze import retail_ledge_p076 as p076
 
@@ -215,6 +266,15 @@ def bind(model, digest, spec, gameplay, receipt, proof):
                 proof.get("source_stage_member"), proof.get("observed_drop_height")) != (SHORT_LEDGE, SHORT_LEDGE_SHA256, stage, drop):
             raise ValueError("short ledge opt-in requires its pinned crossing evidence")
         size, key_name = sizes[0], SHORT_TEST_KEY
+    elif model in P125_SPEC_SHA:
+        from tools.analyze import retail_live_b_p125 as p125
+
+        pilot = next(row for row in p125.INLETS if row.model == model)
+        if (proof.get("source_evidence"), proof.get("source_evidence_sha256"),
+                proof.get("source_stage_member"), proof.get("observed_drop_height")) != (P125_LEDGE, P125_LEDGE_SHA256, 446, 45):
+            raise ValueError("p125 ledge opt-in requires its pinned 45-unit crossing")
+        hp, size, member_sha, spec_sha = pilot.hp, 432, pilot.member_digest, P125_SPEC_SHA[model]
+        key_name, limit = SHORT_TEST_KEY, 40
     else:
         return gameplay
     lines = gameplay.splitlines()

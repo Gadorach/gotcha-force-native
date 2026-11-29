@@ -1,7 +1,7 @@
 # Installed short-ledge limits
 
-`--ground-drop-short-ledge-test` installs one constant
-`ground-drop-limit` row on each of three exact normal packages:
+`--ground-drop-short-ledge-test` originally installed one constant
+`ground-drop-limit` row on each of these three exact normal packages:
 
 | Package | Limit | Original witness |
 | --- | ---: | --- |
@@ -11,8 +11,9 @@
 
 The extractor checks the pinned [short-ledge receipt](short-ledge-checkpoint.md),
 the normal archive member and actor role, and the authored
-animated walking profile. The older `--ground-drop-limit-test`
-is still the separate Gatling Gunner/Machine Red option. Neither
+animated walking profile. The [p125 follow-up](ledge-p125-checkpoint.md)
+adds three exact normal packages at `40`. The older `--ground-drop-limit-test`
+is still a separate option for [Gatling Gunner and p076](installed-ground-drop-checkpoint.md). Neither
 option is on by default; their sets are disjoint and the flags
 can be used together. No other normal or form inherits a row
 through a shared coefficient.

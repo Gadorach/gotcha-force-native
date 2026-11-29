@@ -1502,7 +1502,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         "movement_and_move_mapping": "unresolved",
         "asset_sha256": {name: sha256(data).hexdigest() for name, data in files.items()},
     }
-    if ground_drop_source is not None and row.model in ground_drop_binding.SHORT_BINDINGS and row.model in ground_drop_source:
+    if ground_drop_source is not None and row.model in ground_drop_source and (
+            row.model in ground_drop_binding.SHORT_BINDINGS or row.model in ground_drop_binding.P125_SPEC_SHA):
         # Keep this movement evidence out of shared combat/charge receipts.
         summary[ground_drop_binding.SHORT_TEST_KEY]=ground_drop_source[row.model]
     if air_dash_starts and raw_preview:
@@ -1731,7 +1732,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     cruise_boost_cohort_source=cruise_boost_cohort.qualify(dol) if cruise_boost_cohort_test else None
     conditional_cruise_boost_source=conditional_cruise_boost.qualify(dol) if conditional_cruise_boost_test else None
     ground_drop_long=ground_drop_binding.qualify_extended(dol) if ground_drop_limit_test else None
-    ground_drop_short=ground_drop_binding.qualify_short(dol) if ground_drop_short_ledge_test else None
+    ground_drop_short=ground_drop_binding.qualify_short_extended(dol) if ground_drop_short_ledge_test else None
     ground_drop_source={**(ground_drop_long or {}), **(ground_drop_short or {})} or None
     ko_force_source=ko_force_cost.qualify(dol) if ko_force_cost_test else None
     time_bomber_reserve_source=time_bomber_reserve.qualify(dol) if time_bomber_reserve_test else None
@@ -2197,7 +2198,7 @@ def main():
     parser.add_argument("--ground-drop-limit-test", action="store_true",
                           help="use witnessed downward limits on Gatling Gunner and the four normal p076 Borgs; requires --basic-shot-test")
     parser.add_argument("--ground-drop-short-ledge-test", action="store_true",
-                         help="use the witnessed downward limit on normal Sasuke, Acceleration Ninja and Alien Worm; requires --basic-shot-test")
+                          help="use the witnessed downward limits on six exact normal short-ledge walkers; requires --basic-shot-test")
     parser.add_argument("--ninja-bomb-test", action="store_true",
                          help="append an authored grounded X bomb for normal Normal Ninja and Sasuke; requires --basic-shot-test")
     parser.add_argument("--basic-melee-test", action="store_true",

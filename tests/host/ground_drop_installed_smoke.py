@@ -9,6 +9,7 @@ from subprocess import run
 from tools.analyze import retail_ground_drop_binding as binding, retail_natural_ledge as ledge
 from tools.analyze import retail_ledge_thresholds as short
 from tools.analyze import retail_ledge_p076 as p076
+from tools.analyze import retail_ledge_p125 as p125
 
 
 def paths(root):
@@ -65,19 +66,21 @@ def compare_play(binary, base, enabled, art, afs):
 
 def compare_short_extracts(base, enabled):
     before, after = map(paths, (base, enabled))
+    scope = {m: (value, stage, drop, binding.SHORT_LEDGE_SHA256) for m, (value, stage, drop, _) in binding.SHORT_BINDINGS.items()}
+    scope.update({m: (40, 446, 45, binding.P125_LEDGE_SHA256) for m in binding.P125_SPEC_SHA})
     expected = {"roster-extraction.json"} | {
-        f"gg4e08-{model:04x}/{role}" for model in binding.SHORT_BINDINGS for role in ("gameplay.txt", "source-index.json")}
+        f"gg4e08-{model:04x}/{role}" for model in scope for role in ("gameplay.txt", "source-index.json")}
     if before.keys() != after.keys() or {name for name in before if before[name] != after[name]} != expected:
-        raise ValueError("short ledge opt-in changed a file outside its three named packages")
+        raise ValueError("short ledge opt-in changed a file outside its named packages")
     old = json.loads((base/"roster-extraction.json").read_bytes())
     new = json.loads((enabled/"roster-extraction.json").read_bytes())
     declared = new.pop(binding.SHORT_TEST_KEY)
     byte_delta = sum((enabled/name).stat().st_size-(base/name).stat().st_size
                      for name in expected if name != "roster-extraction.json")
     if (new.pop("package_bytes")-old.pop("package_bytes") != byte_delta or new != old
-            or set(declared) != {f"gg4e08:{m:04x}" for m in binding.SHORT_BINDINGS}):
+            or set(declared) != {f"gg4e08:{m:04x}" for m in scope}):
         raise ValueError("short ledge opt-in changed unrelated roster evidence")
-    for model, (value, stage, drop, _) in binding.SHORT_BINDINGS.items():
+    for model, (value, stage, drop, digest) in scope.items():
         folder = f"gg4e08-{model:04x}"
         name = f"gg4e08:{model:04x}"
         game = (enabled/folder/"gameplay.txt").read_bytes()
@@ -88,7 +91,7 @@ def compare_short_extracts(base, enabled):
         proof = new.pop(binding.SHORT_TEST_KEY)
         if (proof != declared[name] or (proof["observed_step_limit"], proof["source_stage_member"], proof["observed_drop_height"],
                                        proof["source_evidence_sha256"], proof["retail_behavior_verified"]) !=
-                (value, stage, drop, binding.SHORT_LEDGE_SHA256, False)
+                                        (value, stage, drop, digest, False)
                 or new["asset_sha256"]["gameplay.txt"] != sha256(game).hexdigest()):
             raise ValueError("short ledge proof or gameplay digest changed")
         new["asset_sha256"]["gameplay.txt"] = old["asset_sha256"]["gameplay.txt"]
@@ -152,6 +155,28 @@ def compare_p076_play(binary, base, enabled, art, afs):
     return out
 
 
+def compare_p125_play(binary, base, enabled, art, afs):
+    grid = short.stage_inputs(afs)[p125.STAGE][0]
+    reply = run([binary.resolve(strict=True), "--p125-ledge", base.resolve(strict=True), enabled.resolve(strict=True),
+                 art.resolve(strict=True)], input=grid, capture_output=True, timeout=85)
+    if reply.returncode or reply.stderr or not reply.stdout.isascii() or len(reply.stdout)>512:
+        raise ValueError("installed p125 ledge failed: "+reply.stderr.decode("utf-8", "replace").strip())
+    out = []
+    for line, p in zip(reply.stdout.decode("ascii").splitlines(), p125.live.INLETS, strict=True):
+        row = re.fullmatch(r"installed-p125-ledge: (gg4e08:[0-9a-f]{4}) (\d{1,3}) (\d{1,3}) (\d{1,3})"
+                           r" ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8})", line)
+        if row is None or row[1] != p.borg:
+            raise ValueError("installed p125 route identity changed")
+        crossing, base_contact, opted_contact = map(int, row.groups()[1:4])
+        entering, base_y, opted_y = map(p125.d.scalar, row.groups()[4:])
+        if (not 1<=crossing==base_contact<opted_contact<=160 or (base_y, opted_y) != (5, entering)
+                or not 40<entering-5<=45):
+            raise ValueError("installed p125 step did not distinguish the fixed limit from default")
+        out.append({"borg": p.borg, "crossing": crossing, "entering_y": row[5],
+                    "baseline_ground_contact": base_contact, "opted_ground_contact": opted_contact})
+    return out
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     for name in ("binary", "base", "enabled", "art", "afs"):
@@ -159,8 +184,10 @@ if __name__ == "__main__":
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--short-ledges", action="store_true")
     variant.add_argument("--p076-ledges", action="store_true")
+    variant.add_argument("--p125-ledge", action="store_true")
     a = parser.parse_args()
-    compare_files = compare_short_extracts if a.short_ledges else compare_extracts
-    compare_worlds = compare_short_play if a.short_ledges else compare_p076_play if a.p076_ledges else compare_play
+    compare_files = compare_short_extracts if a.short_ledges or a.p125_ledge else compare_extracts
+    compare_worlds = (compare_p125_play if a.p125_ledge else compare_short_play if a.short_ledges else
+                      compare_p076_play if a.p076_ledges else compare_play)
     print(json.dumps({"file_pairs": compare_files(a.base, a.enabled),
                       "installed": compare_worlds(a.binary, a.base, a.enabled, a.art, a.afs)}, sort_keys=True))

@@ -31,6 +31,7 @@ RECEIPTS = {
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
     "ledge-p076": "1912a5a9cbf419ad13168ab959c642e7afe0be3e2582428ca612ac3eac00c9ef",
+    "ledge-p125": "92fdd481660781969414fd0f3d44664433c86236c50848198dbcd98abf06aed0",
     "bomber-b-sequence": "bc8df7ff402a9844d95fda5fd2158750ba512dc612aa7c2565730ea79afc7b78",
     "remote-x-sequence": "2ee8ea50a5c99b99ab5fe63938053aa27192d557acdcc225b2d4e7160cda92d9",
     "live-b-stock": "fb4ba1713a53d29cb23d8c762faa26e359a60be7edd0555198ef8331c0b8876c",
@@ -207,6 +208,19 @@ def build(root=DOCS):
         "Unedited upper and lower floors, unit-scale step, separate fall or snap and later idle.", crossings)
     add("p076-native-drop-verdict", "movement", "native-matched", "ledge-p076",
         "Downward endpoint decisions only. Native does not match original fall clocks or pose-clearance updates.", crossings)
+    p125_ledge = data["ledge-p125"]
+    if (p125_ledge["controller_profile"] != "p125" or any(
+            (rows[a["borg"]]["static_action"]["selected_profile"], rows[a["borg"]]["selected_actor_spec_record"]) != ("p125", 0)
+            for route in p125_ledge["cases"] for a in route["cases"][:3])):
+        raise ValueError("p125 ledge evidence escaped its exact normal walking profiles")
+    p125_steps = [(row["borg"], {"start_x": case["start"][0], "floor_to": row["crossing"]["to_floor"],
+                               "source_falls": row["source_keeps_upper_y"]})
+                  for case in p125_ledge["cases"] for row in case["cases"][:3]]
+    add("p125-live-ledge", "movement", "source-live", "ledge-p125",
+        "Exact st03 slope and flat alignments; source follow-up includes pose-adjusted floor contact.", p125_steps)
+    add("p125-native-drop-verdict", "movement", "native-matched", "ledge-p125",
+        "Flat endpoint support verdict only. No slope-equivalence or pose/fall-clock claim.",
+        ((ident, step) for ident, step in p125_steps if step["source_falls"]))
     add("gred-takeoff-and-landing", "movement", "source-live", "borg-movement-families.md",
         "Selected scheduled takeoff, fall, dash and static-floor routes; some stop before landing completes.",
         (("gg4e08:0000", {}),), anchor="recovered-examples-and-remaining-limits")
