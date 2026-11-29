@@ -56,8 +56,10 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure};
-constexpr bool departure_world(Run mode){return mode==Run::ground_departure||mode==Run::aircraft_departure;}
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge};
+constexpr bool departure_world(Run mode){
+    return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge;
+}
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
@@ -2526,6 +2528,100 @@ class Replay {
             if(arm==2&&renewed!=2)fail("departure did not complete return and renewed direction");
         }
     }
+    void observe_natural_ledge(const retail_stage_grid_replay::Grids& grids){
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        const auto stage_ready=ram;
+        const auto visit=[&](bool full=false,CallObservation* marker=nullptr){
+            auto cpu=seeded_cpu();
+            const auto cut=full?mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},marker,1u<<20):
+                mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},marker,1u<<20);
+            if((full&&cut)||(!full&&(cut!=body_pass_end||cpu.lr!=0x80029490))){
+                std::fprintf(stderr,"natural ledge cut=%08X lr=%08X info=%08X\n",cut,cpu.lr,cpu.gpr[4]);
+                fail("natural ledge actor scheduler left its qualified extent");
+            }
+        };
+        const auto height=[&](auto& copy,u32 actor){
+            auto cpu=seeded_cpu();cpu.gpr[3]=actor;cpu.gpr[4]=actor+0x20;
+            cpu.fpr[1]=std::bit_cast<float>(be32(contact::at(copy,actor+0x668)));
+            mod.run(cpu,copy,0x8003D6E4,4096);
+            return std::bit_cast<u32>(float(cpu.fpr[1]));
+        };
+        for(unsigned seat=0;seat<2;++seat){
+            ram=stage_ready;
+            // Original explicit stage slots own placement. The subject is
+            // declared above the upper floor before its constructor runs.
+            const auto slot=scene+5636+12*seat;
+            put_float(at(slot),3920.f);put_float(at(slot+4),110.f);put_float(at(slot+8),-950.f);
+            unsigned opens=0;
+            for(unsigned n=1;n<=200;++n){
+                visit();
+                if(byte(scene+69)==4){opens=n;break;}
+            }
+            const auto a=fighter(seat);
+            if(opens!=174||word(a+0x24)!=std::bit_cast<u32>(110.f)||f(seat,0x5E4)||f(seat,0x87)){
+                std::fprintf(stderr,"ledge opening seat=%u visit=%u root=%08X/%08X/%08X selector=%u cache=%u\n",
+                             seat,opens,word(a+0x20),word(a+0x24),word(a+0x28),f(seat,0x5E4),f(seat,0x87));
+                fail("natural ledge did not settle on the upper plane");
+            }
+            const auto opened=ram;
+            const unsigned depart=seat?11u:21u,neutral=seat?22u:66u;
+            const auto hp_before=half(a+0x1C6);
+            // Same analog byte without the processed held-direction bit.
+            at(pad+32*seat+22)[0]=u8(-32);
+            visit(true);
+            if(word(a+0x5B4)||f(seat,0x5CA)!=u8(-32)||f(seat,0x5E4)||word(a+0x20)!=std::bit_cast<u32>(3920.f))
+                fail("analog-only contrast selected ordinary walking");
+            std::printf("ledge-analog-only: %u %u %04X %u %08X\n",seat,f(seat,0x5CA),half(a+0x5D8),
+                        f(seat,0x5E4),word(a+0x20));
+            for(unsigned arm=0;arm<2;++arm){
+                ram=opened;
+                bool crossed=false;
+                for(unsigned n=0;n<=neutral+2;++n){
+                    const bool steer=arm&&n&&(!crossed||n>neutral);
+                    at(pad+32*seat+22)[0]=steer?u8(-32):0;
+                    store(pad+32*seat,steer?0x10000:0);
+                    auto fork=arm&&(n==depart||n==depart+1)?ram:std::vector<u8>{};
+                    if(!fork.empty()){
+                        const auto before_floor=height(fork,a);
+                        fork=ram;
+                        auto cpu=seeded_cpu();
+                        if(mod.run_to_or_return(cpu,fork,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20)!=body_pass_end||
+                           cpu.lr!=0x80029490)fail("ledge fork did not reach the exact end of actor movement");
+                        const auto rd=[&](u32 off){return be32(contact::at(fork,a+off));};
+                        const std::array root{rd(0x20),rd(0x24),rd(0x28)};
+                        const auto after_floor=height(fork,a);
+                        std::printf("ledge-actor-pass: %u %u %08X %08X %08X %08X %08X\n",seat,n,
+                                    before_floor,after_floor,root[0],root[1],root[2]);
+                    }
+                    if(arm&&!seat&&n==40){
+                        auto landing=ram;auto cpu=seeded_cpu();
+                        const auto cut=mod.run_to_or_return(cpu,landing,scheduler::dispatch,
+                                                          {0x80065E64,body_pass_end,0x80264290},nullptr,1u<<20);
+                        if(cut!=0x80065E64||cpu.lr!=0x800679AC||cpu.gpr[3]!=a)
+                            fail("natural ledge lost the actual ordinary landing continuation");
+                        const auto rd=[&](u32 off){return be32(contact::at(landing,a+off));};
+                        std::printf("ledge-contact: %u %u %08X %08X %08X\n",seat,n,rd(0x24),rd(0x6D0),rd(0x1E0));
+                    }
+                    CallObservation travel{0x800670DC};
+                    const std::array counters{word(scene+168),word(scene+172),word(scene+176)};
+                    if(n)visit(true,&travel);
+                    if(n&&(word(scene+168)!=counters[0]+1||word(scene+172)!=counters[1]+1||word(scene+176)!=counters[2]+1||
+                          half(a+0x1C6)!=hp_before||half(fighter(1-seat)+0x1C6)!=(seat?250u:500u)))
+                        fail("natural ledge left the returning world or changed HP");
+                    bool called=false;
+                    for(unsigned j=0;j<std::min(travel.count,8u);++j)called|=travel.first_arguments[j]==a;
+                    crossed|=std::bit_cast<float>(word(a+0x20))<3802.6435546875f;
+                    if(crossed!=bool(arm&&n>=depart))fail("natural walk did not cross the original ledge on its selected visit");
+                    std::printf("natural-ledge: %u %u %u %u %u %u %u %u %u",seat,arm,n,
+                                unsigned(steer),unsigned(called),f(seat,0x5E4),f(seat,0x5DB),f(seat,0x87),unsigned(crossed));
+                    for(u32 off:{0x20u,0x24u,0x28u,0x2Cu,0x30u,0x34u,0x44u,0x48u,0x674u,0x698u,0x754u,0x1E0u})
+                        std::printf(" %08X",word(a+off));
+                    std::putchar('\n');
+                }
+            }
+        }
+    }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
@@ -2555,7 +2651,12 @@ public:
         if(melee){observe_melee();return;}
         if(emperor){if(!grids)fail("missing Emperor stage inlet");observe_emperor(*grids);return;}
         if(hover){if(!grids)fail("missing hover stage inlet");observe_hover(*grids);return;}
-        if(departure){if(!grids)fail("missing departure stage inlet");observe_departure(*grids);return;}
+        if(departure){
+            if(!grids)fail("missing departure stage inlet");
+            if(mode==Run::natural_ledge)observe_natural_ledge(*grids);
+            else observe_departure(*grids);
+            return;
+        }
         if(mode==Run::sasuke_air){observe_sasuke_air();return;}
         const bool world=mode!=Run::entry;
         const auto start=ram;
@@ -2638,6 +2739,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--hover-floor"))mode=Run::hover_floor;
     if(argc==4&&!std::strcmp(argv[3],"--ground-departure"))mode=Run::ground_departure;
     if(argc==4&&!std::strcmp(argv[3],"--aircraft-departure"))mode=Run::aircraft_departure;
+    if(argc==4&&!std::strcmp(argv[3],"--natural-ledge"))mode=Run::natural_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--world-moving-receiver"))mode=Run::moving_receiver;
     if(argc==4&&!std::strcmp(argv[3],"--world-ko"))mode=Run::world_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;

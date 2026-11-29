@@ -112,7 +112,7 @@ class Report:
         self.at += 1
         values = row[len(prefix):]
         if row[:len(prefix)] != prefix or len(values) != len(fmt) or any(
-                re.fullmatch(r"\d{1,5}" if kind == "d" else "[0-9A-F]{8}", x) is None
+                re.fullmatch({"d": r"\d{1,5}", "h": "[0-9A-F]{8}", "s": "[0-9A-F]{4}"}[kind], x) is None
                 for kind, x in zip(fmt, values, strict=True)):
             raise ValueError(f"support departure row {self.at} changed: {tag}")
         return tuple(int(x) if kind == "d" else x for kind, x in zip(fmt, values, strict=True))

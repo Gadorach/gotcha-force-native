@@ -385,6 +385,15 @@ release=arc-twin|6|arc-stock|1|arc
   movement component, not a recovered retail controller. `stationary-v1`
   uses just `idle` and no moves or stock. `normal-gred-gfmm9` must bind the
   exact qualified normal G-Red practice assets and supplies its own locomotion.
+- `ground-drop-limit=<units>` (`0..300`) overrides only the downhill
+  threshold for ordinary, non-dash ground motion on a normal animated
+  `grounded-v1` body. After native contact accepts X/Z, a drop at or
+  below the limit snaps to the selected floor; a larger drop preserves
+  root Y and leaves the floor. The step-up limit, peer and wall checks,
+  air motion and landing stay native. The round must use its start
+  terrain; this option does not combine with source-owned movement,
+  the provisional walk lab, or reserve handoffs. See the
+  [natural ledge comparison](natural-ledge-checkpoint.md).
 - `dash-policy=disabled` is an explicit `grounded-v1` policy for animated,
   non-cruise bodies. Omit `dash` and bind exact `idle`, `walk` and `air`
   clips. Both ground and airborne dash inputs are refused; no other

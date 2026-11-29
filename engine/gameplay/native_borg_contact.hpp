@@ -5,6 +5,7 @@
 #include <span>
 #include "engine/assets/stage_body_partition.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
+#include "engine/gameplay/character_support_step.hpp"
 namespace gf {
 class NativeBattleMvp;
 struct NativeBorgStaticSurface {
@@ -92,6 +93,7 @@ struct NativeBorgContactRequest {
     bool grounded=true,other_active=false;
     std::optional<f32> vertical_end_y{}; // explicit airborne proxy endpoint; default preserves ordinary MVP response
     std::optional<f32> verified_airborne_floor{}; // already admitted same-plane collider gate, never a grounded/step override
+    std::optional<f32> ground_drop_limit{}; // authored ordinary descent only; does not replace the step-up limit
 };
 struct NativeBorgContactResult {
     std::array<f32,3> position{};BattlePoint actual_delta{};
@@ -108,6 +110,8 @@ inline bool native_borg_resolve_contact(const NativeBorgContactRequest& request,
     if(request.vertical_end_y&&(!std::isfinite(*request.vertical_end_y)||std::abs(*request.vertical_end_y)>1e5f))return false;
     if(request.verified_airborne_floor&&(!terrain||request.grounded||!request.vertical_end_y||
        !std::isfinite(*request.verified_airborne_floor)||std::abs(*request.verified_airborne_floor)>20000))return false;
+    if(request.ground_drop_limit&&(!terrain||!request.grounded||!std::isfinite(*request.ground_drop_limit)||
+       *request.ground_drop_limit<0||*request.ground_drop_limit>300))return false;
     for(auto v:{request.delta.x,request.delta.z,request.arena_half,request.radius,request.height,request.step})if(!std::isfinite(v)||std::abs(v)>1e5f)return false;
     if(request.arena_half<=0||request.radius<=0||request.radius*2>=request.arena_half||request.height<=0||request.step<0)return false;
     auto delta=request.delta;const auto& position=request.position;const f32 bound=request.arena_half-request.radius;
@@ -158,7 +162,16 @@ inline bool native_borg_resolve_contact(const NativeBorgContactRequest& request,
     result.terrain_blocked=blocked;result.body_hit=selected.peer;result.bounds_hit=clamped_x!=requested_x||clamped_z!=requested_z;result.slid=slid;
     if(!selected.blocked){
         result.position[0]+=selected.delta.x;result.position[2]+=selected.delta.z;
-        if(result.grounded){if(result.position[1]-selected.y>request.step)result.grounded=false;else result.position[1]=selected.y;}
+        if(result.grounded){
+            bool drops=result.position[1]-selected.y>request.step;
+            if(request.ground_drop_limit){
+                CharacterSupportStep step;
+                if(!character_support_step(selected.y,position[1],*request.ground_drop_limit,&step))return false;
+                drops=step.band==CharacterSupportStepBand::Drop;
+            }
+            if(drops)result.grounded=false;
+            else result.position[1]=selected.y;
+        }
     }
     result.actual_delta={result.position[0]-position[0],result.position[2]-position[2]};*out=result;return true;
 }

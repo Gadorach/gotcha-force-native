@@ -771,6 +771,9 @@ public:
         const bool has_ground_pose=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&p->ground_pose.has_value();
         });
+        const bool has_ground_drop=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&p->ground_drop_limit.has_value();
+        });
         const bool has_pose_look=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&p->pose_look.has_value();
         });
@@ -779,7 +782,7 @@ public:
                 return shot.placement_terminal_area&&shot.placement_terminal_area->reaction_flight;
             });
         });
-        if((has_ground_pose||has_area_reaction||has_pose_look)&&(!terrain||config.allow_multi_source||config.provisional_walk||
+        if((has_ground_pose||has_ground_drop||has_area_reaction||has_pose_look)&&(!terrain||config.allow_multi_source||config.provisional_walk||
            std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
                return p&&p->movement==BorgBattleMovement::NormalGRed;
            })))return false;
@@ -820,6 +823,7 @@ public:
         NativeBattleMvp next;next.config_=config;next.team_force_=config.team_force;
         next.ordered_area_amount_=battle_mvp_has_ordered_area_amount(config);
         next.ground_pose_terrain_=has_ground_pose?terrain:nullptr;
+        next.ground_drop_terrain_=has_ground_drop?terrain:nullptr;
         next.pose_look_terrain_=has_pose_look?terrain:nullptr;
         next.area_reaction_terrain_=has_area_reaction?terrain:nullptr;
         next.area_pose_retention_=has_area_reaction&&std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
@@ -917,6 +921,7 @@ public:
                                 origins,source_offers,local_input);
     }
     bool has_ground_pose()const{return ground_pose_terrain_!=nullptr;}
+    bool has_ground_drop_limit()const{return ground_drop_terrain_!=nullptr;}
     bool has_pose_look()const{return pose_look_terrain_!=nullptr;}
     bool pose_look_terrain_is(const IBattleMvpTerrain& terrain)const{return pose_look_terrain_==&terrain;}
     bool has_area_reaction()const{return area_reaction_terrain_!=nullptr;}
@@ -955,7 +960,8 @@ private:
                           BattleMvpLocalRosterInput local_input){
         if(!ready_||active_placement_query_||active_area_receiver_query_||!bound_pose_publishable()||
            tick_==std::numeric_limits<u32>::max())return false;
-        if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
+        if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(ground_drop_terrain_&&terrain!=ground_drop_terrain_)||
+           (area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
         if(pose_look_terrain_&&(terrain!=pose_look_terrain_||!terrain->look_publication_current(*this)))return false;
         bound_pose_visiting_=has_ground_pose()||has_area_pose_retention()||has_pose_look();
         struct PoseVisit {bool& active;~PoseVisit(){active=false;}} pose_visit{bound_pose_visiting_};
@@ -2293,10 +2299,13 @@ private:
                 actor.velocity=native_borg_velocity(actor.velocity,{direction.x*pace,direction.z*pace},actor.grounded?(has_input?config_.ground_acceleration:config_.ground_braking):config_.air_acceleration);
             }
             const bool was_dashing=actor.dash_ticks!=0;
-            const u8 contact_slot=actor_target(i);
-            NativeBorgContactResult contact;
-            if(!resolve_native_body_motion(i,contact_slot==255?(i==0?1:0):contact_slot,
-                                          actor.velocity,actor.grounded,terrain,&contact)){ready_=false;return false;}
+             const u8 contact_slot=actor_target(i);
+             NativeBorgContactResult contact;
+             const auto drop_limit=definition&&actor.grounded&&!was_dashing?definition->ground_drop_limit:std::nullopt;
+             if(!resolve_native_body_motion(i,contact_slot==255?(i==0?1:0):contact_slot,
+                                           actor.velocity,actor.grounded,terrain,&contact,{},{},drop_limit)){
+                 ready_=false;return false;
+             }
             if(config_.provisional_walk&&!config_.provisional_jump&&!contact.grounded){
                 contact.position=actor.position;contact.actual_delta={};contact.grounded=true;
             }
@@ -2714,10 +2723,11 @@ private:
     }
     bool resolve_native_body_motion(unsigned owner,unsigned legacy_peer,BattlePoint delta,bool grounded,
                                     const IBattleMvpTerrain* terrain,NativeBorgContactResult* out,
-                                    std::optional<f32> vertical_end={},std::optional<f32> verified_airborne_floor={})const{
+                                    std::optional<f32> vertical_end={},std::optional<f32> verified_airborne_floor={},
+                                    std::optional<f32> ground_drop_limit={})const{
         const auto& actor=actors_[owner];const auto& other=actors_[legacy_peer];
         const NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
-            config_.actor_height,config_.step_height,grounded,other.health!=0,vertical_end,verified_airborne_floor};
+             config_.actor_height,config_.step_height,grounded,other.health!=0,vertical_end,verified_airborne_floor,ground_drop_limit};
         if(actor_count()<=2||!config_.packages[owner])return native_borg_resolve_contact(request,terrain,out);
 
         // Physical peers are not attack targets. Allies and immune actors
@@ -5454,6 +5464,7 @@ private:
     const BattleMvpAreaLandingQuery* active_area_landing_query_=nullptr;
     const BattleMvpAreaRecoveryQuery* active_area_recovery_query_=nullptr;
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
+    const IBattleMvpTerrain* ground_drop_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* pose_look_terrain_=nullptr;
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;
     std::array<std::optional<LiveAreaReaction>,kBattleMvpMaxActors> area_reactions_{};

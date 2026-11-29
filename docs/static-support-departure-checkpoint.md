@@ -49,6 +49,10 @@ dynamic contact, and native support admission are not inferred from
 the comparison. Meter was full on the ordinary runs, so the receipt
 does not establish a new refill or jump-point rule.
 
+The [natural ledge follow-up](natural-ledge-checkpoint.md) takes the
+two ordinary actors from real upper-floor placement into a shared
+100-unit drop, without the supplied suspended-root fork.
+
 GCC `-O2` and Clang ASan/UBSan passed the numeric, G-Red correction,
 and native ledge tests. Their O2/O1 source comparisons produced the
 same receipt byte-for-byte, and the previous Nurse/Wing source

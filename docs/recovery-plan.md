@@ -501,11 +501,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   supplied suspended roots, and contrasts two alternate type-6 routes.
   The shared numeric step matches the strict threshold; no new actor
   permissions or package bindings follow from it.
-- **Next:** qualify a natural departure across an actual stage ledge
-  before binding a shared support-loss policy. Keep alternate aircraft
-  landing and cruise refill independent of ordinary grounding.
-  Revisit source pose-rate and later receiver residuals when they
-  decide a shared binding; do not bind keys 19/20 on the warmed cuts alone.
+- **Landed:** the [natural ledge comparison](natural-ledge-checkpoint.md)
+  joins a shared 100-unit stage drop to two ordinary thresholds and
+  returning world visits. The portable downward threshold is opt-in
+  and does not widen climbing or claim the original world correction.
+- **Next:** qualify installed package use and broader downward-step
+  candidates without copying walk/fall clocks. Keep alternate aircraft
+  contact and cruise refill separate from ordinary grounding. Revisit
+  source pose-rate and later receiver residuals when they decide a
+  shared binding; do not bind keys 19/20 on the warmed cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

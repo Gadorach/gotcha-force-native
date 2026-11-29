@@ -554,6 +554,7 @@ struct BorgGameplayProfile {
     std::optional<BorgIdleJointTranslationScale> idle_joint_translation_scale;
     std::optional<BorgTrailingChainSpec> trailing_chain;
     std::optional<BorgGroundPose> ground_pose;
+    std::optional<f32> ground_drop_limit;
     std::vector<BorgGroundPoseLeg> ground_legs;
     std::optional<f32> ground_pose_reaction_damping;
     bool ground_pose_recovery_clip_exclusive=false;
@@ -956,6 +957,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.movement==BorgBattleMovement::Grounded&&(!finite(p.walk,.4f,16)||!finite(p.jump,2,24)||!finite(p.dash,p.walk,32)))return false;
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
+    if(p.ground_drop_limit&&(!p.opening_pose_supported()||p.damage_kind||!finite(*p.ground_drop_limit,0,300)))return false;
     if((p.pose_look||p.pose_look_anchor)&&(!p.opening_pose_supported()||p.damage_kind||p.contact_pose_hold_receive||
        p.trailing_chain||(p.area_reaction_recovery&&!p.pose_look_recovery_tail_reset)))return false;
     if(p.pose_look_recovery_tail_reset&&(!p.pose_look||!p.area_reaction_recovery))return false;
@@ -1715,6 +1717,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="idle-wrap"){
             if(next.idle_wrap_end_exclusive||value!="end-exclusive")return fail("invalid or duplicate idle wrap policy");
             next.idle_wrap_end_exclusive=true;
+        }else if(key=="ground-drop-limit"){
+            f32 limit=0;
+            if(next.ground_drop_limit||!scalar(value,0,300,&limit))return fail("invalid or duplicate ground drop limit");
+            next.ground_drop_limit=limit;
         }else if(key=="area-reaction-heading"){
             std::array<std::string_view,3> a;
             BorgAreaReactionHeading spec;

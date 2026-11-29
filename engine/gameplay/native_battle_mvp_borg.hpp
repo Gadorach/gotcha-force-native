@@ -129,7 +129,7 @@ public:
     static bool reserve_body_profile(const BorgGameplayProfile& p){
         // Whole-seat effect and sound owners are not reserved here.
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
-                !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.pose_look&&!p.pose_look_anchor&&
+                !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.ground_drop_limit&&!p.pose_look&&!p.pose_look_anchor&&
                 !p.area_reaction_landing&&p.area_receivers.empty()&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
