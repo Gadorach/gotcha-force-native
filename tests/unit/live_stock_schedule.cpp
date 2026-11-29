@@ -36,47 +36,60 @@ bool same(WeaponStockState a,WeaponStockState b){
 }
 }
 
+unsigned compare_clock(Pilot pilot,unsigned visits){
+    unsigned commits=0;
+    WeaponStockState carry{pilot.limit,pilot.limit,300,0};
+    for(unsigned n=0;n<visits;++n){
+        const auto cuts=decimal(6);
+        check(same(carry,state()),"visit starts on the previous published stock");
+        bool paid=false,paid_seen=false,refilled=false,requested=false;
+        for(unsigned i=0;i<cuts;++i){
+            const auto kind=decimal(3);
+            check(same(carry,state()),"live operation inlet carries the predicted count and float clock");
+            const auto base=bits_to_f32(word());
+            const bool fast=decimal(1),inhibit=decimal(1);
+            if(kind==0){
+                check(!refilled,"one original refill call per returning visit");
+                refilled=true;
+                const f32 step=fast?f32(f64(base)*10):base;
+                const bool ok=pilot.mode==WeaponStockRefillMode::AddOnDebit?
+                    weapon_stock_mode_one_refill(carry,pilot.limit,step,inhibit,&carry):
+                    weapon_stock_mode_zero_refill(carry,pilot.limit,step,inhibit,&carry);
+                check(ok,"live clock in the supported refill domain");
+            }else if(kind==3){
+                check(paid&&!requested,"factory request must follow one accepted channel debit");
+                requested=true;
+            }else{
+                WeaponStockPlan plan;
+                check(weapon_stock_plan(carry,pilot.mode,kind==1?WeaponStockOperation::CheckOnly:WeaponStockOperation::Debit,1,&plan),
+                      "live B stock check or commitment is supported");
+                if(kind==2){
+                    check(!paid_seen,"one committing request per visit");
+                    paid_seen=true;paid=plan.accepted;commits+=paid;
+                }
+                carry=plan.state;
+            }
+        }
+        check(same(carry,state())&&refilled&&paid==requested,"world tail preserves both callback order and paid-only emission request");
+    }
+    return commits;
+}
+
 void source(){
     unsigned commits=0;
-    for(const auto pilot:pilots){
-        WeaponStockState carry{pilot.limit,pilot.limit,300,0};
-        for(unsigned n=0;n<900;++n){
-            const auto cuts=decimal(6);
-            check(same(carry,state()),"visit starts on the previous published stock");
-            bool paid=false,paid_seen=false,refilled=false,requested=false;
-            for(unsigned i=0;i<cuts;++i){
-                const auto kind=decimal(3);
-                check(same(carry,state()),"live operation inlet carries the predicted count and float clock");
-                const auto base=bits_to_f32(word());
-                const bool fast=decimal(1),inhibit=decimal(1);
-                if(kind==0){
-                    check(!refilled,"one original refill call per returning visit");
-                    refilled=true;
-                    const f32 step=fast?f32(f64(base)*10):base;
-                    const bool ok=pilot.mode==WeaponStockRefillMode::AddOnDebit?
-                        weapon_stock_mode_one_refill(carry,pilot.limit,step,inhibit,&carry):
-                        weapon_stock_mode_zero_refill(carry,pilot.limit,step,inhibit,&carry);
-                    check(ok,"live clock in the supported refill domain");
-                }else if(kind==3){
-                    check(paid&&!requested,"factory request must follow one accepted channel debit");
-                    requested=true;
-                }else{
-                    WeaponStockPlan plan;
-                    check(weapon_stock_plan(carry,pilot.mode,kind==1?WeaponStockOperation::CheckOnly:WeaponStockOperation::Debit,1,&plan),
-                          "live B stock check or commitment is supported");
-                    if(kind==2){
-                        check(!paid_seen,"one committing request per visit");
-                        paid_seen=true;paid=plan.accepted;commits+=paid;
-                    }
-                    carry=plan.state;
-                }
-            }
-            check(same(carry,state())&&refilled&&paid==requested,"world tail preserves both callback order and paid-only emission request");
-        }
-    }
+    for(const auto pilot:pilots)commits+=compare_clock(pilot,900);
     std::cin>>std::ws;
     check(commits>0&&std::cin.eof()&&!std::cin.bad(),"exact witness extent");
     std::printf("Live stock schedule: 2700 world visits, %u paid requests PASS\n",commits);
+}
+
+void carrier(){
+    for(unsigned i=0;i<2;++i)
+        for(unsigned arm=0;arm<3;++arm)
+            check(compare_clock(pilots[i],340)==1,"one paid request regardless of carrier or shape availability");
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact live B carrier extent");
+    std::printf("Live B carrier: 2040 visits and six paid requests PASS\n");
 }
 
 void wire(){
@@ -111,6 +124,7 @@ void wire(){
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source"){source();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--wire"){wire();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--carrier"){carrier();return 0;}
     check(argc==1,"expected no arguments or a bounded source comparison");
     WeaponStockPlan plan;
     check(weapon_stock_plan({1,1,300,0},WeaponStockRefillMode::SeedOnDepletion,WeaponStockOperation::Debit,1,&plan)&&

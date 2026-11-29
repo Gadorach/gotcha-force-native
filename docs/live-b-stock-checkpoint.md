@@ -37,6 +37,9 @@ does not implement or verify Gold Hero's input buffering.
 The [native cue comparison](native-stock-cue-checkpoint.md)
 tests the existing authored entry check and later debit
 separately.
+The [live carrier follow-up](live-b-carrier-checkpoint.md)
+offers the original carrier and shape cells, then compares
+contact and retirement without changing the stock clock.
 
 Kung-Fu Master `0800` was not replayed through B in this
 fixture. His opening requests a class-2 visual, then reaches

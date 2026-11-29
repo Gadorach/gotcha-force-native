@@ -7,6 +7,10 @@ three. A miss or seeded duplicate leaves it flying. The
 paid carrier dealing damage to two distinct receivers without accepting the
 same token twice on the first body.
 
+The [live carrier follow-up](live-b-carrier-checkpoint.md) confirms the
+three-visit contact-to-return interval for Tao Master and Gold Hero from
+normal B input, and separates an opening-shape refusal from a paid hit.
+
 The [stock relationship comparison](contact-relationship-checkpoint.md)
 separately checks what happens when the overlapping body is allied: the
 rifle still continues and the three type-0 shots still close.

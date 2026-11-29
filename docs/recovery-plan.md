@@ -613,8 +613,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates the paid X cue, factory and shape-refusal grants, and later
   carrier/descriptor cleanup. The admitted prefix publishes but does not
   reach qualified linked contact or retirement; no native binding changes.
-- **Next:** compare another shared stock or carrier path where a live
-  result would decide a reusable binding. Hardware estimate,
+- **Landed:** the [live ordinary B carriers](live-b-carrier-checkpoint.md)
+  join normal input and debit to type-0 hits for Tao Master and Gold Hero.
+  The original shape returns after one visit and the carrier after three;
+  refusal does not refund stock. The current authored slot interval
+  already matches the observed contact-to-return interval.
+- **Next:** qualify which existing hit and slot policies generalize to
+  a broader normal projectile cohort without replacing authored defaults.
+  Hardware estimate,
   cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver

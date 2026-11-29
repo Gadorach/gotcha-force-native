@@ -6,6 +6,7 @@ namespace retail_live_b_stock {
 using namespace retail_live_type60;
 inline constexpr u32 debit=0x8006DBE0,refill=0x8006DCC0,factory=0x80082824,channel=caster+0x774;
 inline constexpr unsigned visits=900;
+inline constexpr unsigned carrier_visits=340;
 struct Pilot {
     u16 model,member,hp,spec_bytes;
     u32 motion_bytes,view_bytes,debit_site,factory_site;
