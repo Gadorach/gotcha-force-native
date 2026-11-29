@@ -127,10 +127,19 @@ struct Assets {
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge,type60_flight,type60_ledge_flight,type60_turn_contact,type60_ledge_turn_contact,type60_selection,type60_ledge_selection,
                 live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air,
-                dragon_air,dragon_air_heavy,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset};
+                dragon_air,dragon_air_heavy,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset,
+                dragon_fall_wide_left,dragon_fall_air_right,dragon_fall_air_left,
+                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded};
+constexpr bool dragon_receiver_control(Run mode){
+    return mode==Run::dragon_fall_air_right||mode==Run::dragon_fall_air_left||
+        mode==Run::dragon_fall_air_right_grounded||mode==Run::dragon_fall_air_left_grounded;
+}
+constexpr bool dragon_fall_world(Run mode){
+    return mode==Run::dragon_fall_near||mode==Run::dragon_fall_mirror||mode==Run::dragon_fall_offset||
+        mode==Run::dragon_fall_wide_left||dragon_receiver_control(mode);
+}
 constexpr bool dragon_air_world(Run mode){
-    return mode==Run::dragon_air||mode==Run::dragon_air_heavy||mode==Run::dragon_fall_near||
-        mode==Run::dragon_fall_mirror||mode==Run::dragon_fall_offset;
+    return mode==Run::dragon_air||mode==Run::dragon_air_heavy||dragon_fall_world(mode);
 }
 constexpr bool rifle_team_world(Run mode){return mode==Run::live_rifle_team||mode==Run::live_rifle_team_offset;}
 constexpr bool live_size_ledge_world(Run mode){
@@ -2260,14 +2269,18 @@ class Replay {
     }
     void observe_dragon_air(const retail_stage_grid_replay::Grids& grids,Run run){
         constexpr u32 a=fighter(1),peer=fighter(0);
-        const bool heavy=run==Run::dragon_air_heavy;
-        const bool fall_probe=run!=Run::dragon_air&&!heavy;
-        const unsigned layout=run==Run::dragon_fall_near?1:run==Run::dragon_fall_mirror?2:0;
+        constexpr std::array<std::array<float,2>,6> receiver_xz{{{-800.f,-300.f},{640.f,300.f},{260.f,300.f},
+                                                               {-160.f,100.f},{650.f,155.f},{-10.f,80.f}}};
+        const bool fall_probe=dragon_fall_world(run);
+        const bool receiver_control=dragon_receiver_control(run);
+        const unsigned layout=run==Run::dragon_fall_near?1:run==Run::dragon_fall_mirror?2:
+            run==Run::dragon_fall_wide_left?3:run==Run::dragon_fall_air_right?4:run==Run::dragon_fall_air_left?5:
+            run==Run::dragon_fall_air_right_grounded?6:run==Run::dragon_fall_air_left_grounded?7:0;
+        const auto& spawn=receiver_xz[layout>=6?layout-2:layout];
         const auto& dragon=ledge_pair[1];
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
         at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
-        put_float(at(scene+5636),layout==1?640.f:layout==2?260.f:-800.f);
-        put_float(at(scene+5644),layout?300.f:-300.f);
+        put_float(at(scene+5636),spawn[0]);put_float(at(scene+5644),spawn[1]);
         put_float(at(scene+5648),450.f);put_float(at(scene+5656),300.f);
         unsigned opening=0;
         for(unsigned n=1;n<=200;++n){
@@ -2301,7 +2314,9 @@ class Replay {
             for(unsigned n=1;n<=260;++n){
                 const bool jump=arm&&n<=110;
                 const bool right=arm==0?(8<=n&&n<=20):arm==2&&ascent&&(ascent+4<=n&&n<=ascent+21);
-                store(pad,0);store(pad+32,(jump?0x100:0)|(right?0x20000:0));
+                const bool receiver_jump=(layout==4||layout==5)&&170<=n&&n<=201;
+                store(pad,receiver_jump?0x100:0);
+                store(pad+32,(jump?0x100:0)|(right?0x20000:0));
                 at(pad+32+22)[0]=right?63:0;
                 const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
                 const auto before=half(a+0x736);
@@ -2384,10 +2399,14 @@ class Replay {
                                     amount.samples[j]>>16,amount.samples[j]&0xFFFF);
                     for(unsigned j=0;j<hit.count;++j)
                         std::printf("dragon-fall-hp: %u %u %u\n",n,hit.second_arguments[j],hit.samples[j]);
-                    if((140<=n&&n<=201)||n==260)
+                    if((140<=n&&n<=(receiver_control?206u:201u))||hit.count||n==260){
                         std::printf("dragon-fall-peer: %u %u %u %u %u %u %08X %08X %08X\n",
                             n,half(peer+0x1C6),half(peer+0x20C),byte(peer+0x26E),word(peer+0x41C),word(a+0x418),
                             word(peer+0x20),word(peer+0x24),word(peer+0x28));
+                        if(receiver_control)
+                            std::printf("dragon-fall-air-peer: %u %u %u %u %u %u %u\n",n,unsigned(receiver_jump),
+                                f(0,0x5E4),f(0,0x87),half(peer+0x20C),half(peer+0x20E),half(peer+0x210));
+                    }
                     for(unsigned j=0;j<attacks;++j){
                         const auto q=word(attack_list+4*j);
                         const auto record=word(q+0x28),block=word(a+0x3FC);
@@ -3737,23 +3756,34 @@ int main(int argc,char** argv){
     const auto read=[](auto& field){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
     };
+    const std::string_view option=argc==5?argv[3]:"";
+    const auto dragon_mode=option=="--dragon-air"?Run::dragon_air:
+        option=="--dragon-air-heavy"?Run::dragon_air_heavy:
+        option=="--dragon-fall-near"?Run::dragon_fall_near:
+        option=="--dragon-fall-mirror"?Run::dragon_fall_mirror:
+        option=="--dragon-fall-offset"?Run::dragon_fall_offset:
+        option=="--dragon-fall-wide-left"?Run::dragon_fall_wide_left:
+        option=="--dragon-fall-air-right"?Run::dragon_fall_air_right:
+        option=="--dragon-fall-air-left"?Run::dragon_fall_air_left:
+        option=="--dragon-fall-air-right-grounded"?Run::dragon_fall_air_right_grounded:
+        option=="--dragon-fall-air-left-grounded"?Run::dragon_fall_air_left_grounded:Run::entry;
     if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
-                 !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||
-                 !std::strcmp(argv[3],"--dragon-air")||!std::strcmp(argv[3],"--dragon-air-heavy")||!std::strcmp(argv[3],"--dragon-fall-near")||
-                 !std::strcmp(argv[3],"--dragon-fall-offset")||!std::strcmp(argv[3],"--dragon-fall-mirror"))){
+                 !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||dragon_air_world(dragon_mode))){
         const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
         const bool p076=!std::strcmp(argv[3],"--ledge-p076");
         const bool p125=!std::strcmp(argv[3],"--ledge-p125");
-        const auto dragon_mode=!std::strcmp(argv[3],"--dragon-air")?Run::dragon_air:
-            !std::strcmp(argv[3],"--dragon-air-heavy")?Run::dragon_air_heavy:
-            !std::strcmp(argv[3],"--dragon-fall-near")?Run::dragon_fall_near:
-            !std::strcmp(argv[3],"--dragon-fall-mirror")?Run::dragon_fall_mirror:
-            !std::strcmp(argv[3],"--dragon-fall-offset")?Run::dragon_fall_offset:Run::entry;
         const bool dragon=dragon_air_world(dragon_mode);
-        if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>(dragon?'5':threshold?'2':'3'))
+        const std::string_view selection=argv[4];
+        const bool heavy_fall=dragon_fall_world(dragon_mode)&&
+            selection.size()==2&&selection.front()=='h';
+        if(!heavy_fall&&(dragon_mode==Run::dragon_fall_wide_left||dragon_receiver_control(dragon_mode)))
+            fail("expected exact cohort actor for additional Dragon fall layout");
+        const auto digit=heavy_fall?selection.substr(1):selection;
+        if(digit.size()!=1||digit.front()<'0'||digit.front()>(dragon?'5':threshold?'2':'3'))
             fail("expected an exact two-body replay index");
-        const auto index=unsigned(argv[4][0]-'0');
-        const std::array dragon_pair{ledge_cohort[0],(dragon_mode==Run::dragon_air_heavy?heavy_dragons:winged_dragons)[dragon?index:0]};
+        const auto index=unsigned(digit.front()-'0');
+        const auto& dragon_bodies=dragon_mode==Run::dragon_air_heavy||heavy_fall?heavy_dragons:winged_dragons;
+        const std::array dragon_pair{ledge_cohort[0],dragon_bodies[dragon?index:0]};
         const auto* pair=dragon?dragon_pair.data():p125?ledge_p125.data()+2*(index%2):p076?ledge_p076.data()+2*(index%2):threshold?
             (index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
         const LedgeRoute route=p125?(index<2?ledge_thresholds[0]:ledge_p125_flat):

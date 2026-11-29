@@ -151,19 +151,26 @@ def decode(text, pilot, packet):
             "cases": cases, "source_report_sha256": sha256(text.encode("ascii")).hexdigest()}
 
 
+def verify_source(image, prior):
+    air.verify_source(image, prior)
+    air.verify_pilots(image, prior, PILOTS, {p.profile: (p.hp, p.config, p.hit) for p in PILOTS})
+
+
+def payloads(afs):
+    return air.checked_payloads(afs, PILOTS, lambda p: ((0, 432, p.spec_sha256), (2, 7840, p.hit),
+                                                      (3, *p.motion), (4, *p.view)), lambda p: p.costs)
+
+
 def export(dol, afs, fixture, module, native, output):
     if output.exists() or output.is_symlink():
         raise FileExistsError("type-4 Dragon cohort output already exists")
     dol = dol.resolve(strict=True)
     image = s.DolImage(s.read_bounded(dol, 8 << 20), s.SOURCE_SHA256)
     prior = {name: s.read_metadata(s.MAPS/name, digest) for name, digest in PRIOR.items()}
-    air.verify_source(image, prior)
-    air.verify_pilots(image, prior, PILOTS, {p.profile: (p.hp, p.config, p.hit) for p in PILOTS})
-    archive_roles = lambda p: ((0, 432, p.spec_sha256), (2, 7840, p.hit), (3, *p.motion), (4, *p.view))
-    payloads = air.checked_payloads(afs, PILOTS, archive_roles, lambda p: p.costs)
+    verify_source(image, prior)
     packet = []
     pilots = [decode(s.fixture_report(fixture, dol, module, ("--dragon-air-heavy", str(i)), payload), p, packet)
-              for i, (p, payload) in enumerate(zip(PILOTS, payloads, strict=True))]
+              for i, (p, payload) in enumerate(zip(PILOTS, payloads(afs), strict=True))]
     result = run([native.resolve(strict=True), "--source-archived-costs"],
                  input="".join(" ".join(map(str, row))+"\n" for row in packet), capture_output=True, text=True, timeout=20)
     if result.returncode or result.stderr or result.stdout != "Dragon air meter: 4680 visits, 555 observed charges PASS\n":

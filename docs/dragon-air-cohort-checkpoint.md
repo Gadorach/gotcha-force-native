@@ -35,9 +35,10 @@ even though each dash trial returns to idle.
 The straight fall publishes two actor-owned attack shapes starting
 on 151 for the Cyber and Machine pairs, or 159 for Cosmic and Space.
 Neither actor loses HP in this layout. That establishes publication,
-not wing descriptors, hit amount, or history for these six. The
-[earlier wing-contact results](live-dragon-fall-checkpoint.md)
-still apply only to the first six exact models.
+not wing descriptors, hit amount, or history for these six.
+The [separate fall-contact trials](dragon-fall-cohort-checkpoint.md)
+identify both wing hits for these exact models and observe Cosmic's
+re-hits against an airborne Sasuke.
 
 The shared portable meter helpers match **4,680 additional visits
 and 555 additional charge calls**, using exact archived costs and

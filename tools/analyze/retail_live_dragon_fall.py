@@ -1,5 +1,6 @@
 """Join the live Dragon fall shapes to exact source HP and retirement cuts."""
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 import struct
@@ -19,30 +20,85 @@ RECORDS = {
 VISIT_ROW = "d"*9+"h"+"d"*7+"shhhh"
 
 
+@dataclass(frozen=True)
+class ShapeBank:
+    group: int
+    steps: tuple[int, int]  # Live publication order.
+    record: int
+    power: int
+    local_y: float
+    local_z: float
+    radius: float
+    duration: int
+
+
+@dataclass(frozen=True)
+class ExpectedHit:
+    visit: int
+    wing: int
+    receiver: int
+    amount: int
+    token: int = 4
+
+
+@dataclass(frozen=True)
+class Route:
+    layout: int
+    name: str
+    first_shape: int
+    contact: int
+    tokens: tuple[tuple[int, int], ...]
+    hits: tuple[ExpectedHit, ...] = ()
+    contact_y: str = air.FLOOR
+    receiver_jumps: bool = False
+
+
 def qualify_shapes(image, payload, pilot):
+    record, power, _, radius, z, _ = RECORDS[pilot.profile]
+    bank = ShapeBank(GROUP, STEPS, record, power, 0., z, radius, 20)
+    return qualify_shape_bank(image, payload, pilot, bank)
+
+
+def qualify_shape_bank(image, payload, pilot, bank):
     # Both actors are the exact already-qualified archive roles in air.payloads.
     start = sum(n for _, n, _ in air.scene.PAIR[0][-1])+432
     block = payload[start:start+hit.HIT_BYTES]
-    record, power, _, radius, z, _ = RECORDS[pilot.profile]
-    if hit.read_group(block, GROUP) != [(10, 6), (11, 6)]:
+    if hit.read_group(block, bank.group) != [(step, bank.group) for step in reversed(bank.steps)]:
         raise ValueError("Dragon fall queue is not the exact two normal wing descriptors")
     _, table = hit.reaction_installer_tables.model_table(image, pilot.model)
     size = hit.reaction_attack_table.SIZE
-    params = hit.reaction_attack_table.entry(image, table, 6)
-    if (table+6*size != record or int.from_bytes(image.read(record, 2, "data"), "big") != power or
+    params = hit.reaction_attack_table.entry(image, table, bank.group)
+    if (table+bank.group*size != bank.record or int.from_bytes(image.read(bank.record, 2, "data"), "big") != bank.power or
             (params["mode"], params["flags"], params["yaw"], params["pitch"], params["repeat"]) != (4, 33, 0, -64, 30)):
         raise ValueError("Dragon fall source amount or reaction record changed")
     shapes = []
-    for step, joint in ((10, 23), (11, 26)):
+    for step, joint in zip(reversed(bank.steps), (23, 26), strict=True):
         at = hit.STEPS+step*hit.STEP_SIZE
-        if (struct.unpack_from(">BBHHhh", block, at) != (0, joint, 1, 6, 20, -2) or
-                struct.unpack_from(">4f", block, at+12) != (0., 0., z, radius)):
+        if (struct.unpack_from(">BBHHhh", block, at) != (0, joint, 1, bank.group, bank.duration, -2) or
+                struct.unpack_from(">4f", block, at+12) != (0., bank.local_y, bank.local_z, bank.radius)):
             raise ValueError("Dragon fall archived wing shape changed")
-        shapes.append({"step": step, "joint": joint, "authored_kind": "sphere", "local_z": z, "radius": radius})
-    return {"group": GROUP, "source_amount_record": f"{record:08X}", "raw_power": power, "reaction": params, "shapes": shapes}
+        shapes.append({"step": step, "joint": joint, "authored_kind": "sphere", "local_z": bank.local_z, "radius": bank.radius})
+    return {"group": bank.group, "source_amount_record": f"{bank.record:08X}", "raw_power": bank.power, "reaction": params, "shapes": shapes}
+
+
+def verify_contact_source(image):
+    s.verify_text(image, tuple((pc, *contact.CONTACT_SLICES[pc]) for pc in contact.PAIR_TEXT))
+    s.link(image, 0x8002F108, 0x8003CD5C)
+    s.link(image, 0x8002F1D8, 0x8003D344)
 
 
 def decode(text, pilot, layout):
+    hp, config, _ = air.MOVEMENT[pilot.profile]
+    record, power, amount, radius, z, alignments = RECORDS[pilot.profile]
+    bank = ShapeBank(GROUP, STEPS, record, power, 0., z, radius, 20)
+    accepted = ExpectedHit(alignments[layout-1][0], STEPS[layout-1], alignments[layout-1][1], amount) if layout else None
+    route = Route(layout, LAYOUTS[layout], 141, 199 if layout else 194, TOKENS, (accepted,) if accepted else ())
+    result = decode_route(text, pilot, hp, config, air.COSTS, bank, route)
+    hits = result.pop("accepted_hits")
+    return {**result, "accepted_hit": hits[0] if hits else None}
+
+
+def decode_route(text, pilot, hp, config, costs, bank, route):
     if not text.isascii() or len(text) > 55_000:
         raise ValueError("live Dragon fall report extent")
     lines = iter(text.splitlines())
@@ -50,21 +106,21 @@ def decode(text, pilot, layout):
     def take(tag, shape):
         return air.fields(next(lines, ""), tag, shape)
 
-    hp, config, _ = air.MOVEMENT[pilot.profile]
     if (take("dragon-air-open", "sddhdddhdd") != (f"{pilot.model:04X}", 174, hp, config, 4, 1, 5, air.FLOOR, 0, air.CAP)
             or next(lines, "") != "dragon-air-warm: 64"):
         raise ValueError("Dragon fall lost the selected normal warm actor")
     choice, *start = take("dragon-fall-layout", "dhhhh")
-    if choice != layout:
+    if choice != route.layout:
         raise ValueError("Dragon fall report used the wrong receiver layout")
-    record, _, amount, radius, _, alignments = RECORDS[pilot.profile]
-    hit_visit, receiver_shape = alignments[layout-1] if layout else (0, None)
-    attack_shape = STEPS[layout-1] if layout else None
-    contact_visit = 199 if layout else 194
+    hit_schedule = {h.visit: h for h in route.hits}
+    contact_visit = route.contact
     token_changes, shape_samples, receiver_samples = [], [], []
-    accepted = None
+    accepted, receiver_tokens = [], []
+    damage = 0
     carry = air.CAP
-    keep = {141, 142, 171, 172, hit_visit, contact_visit, contact_visit+1, contact_visit+2, air.WINDOW}
+    keep = {n for n, _ in route.tokens} | hit_schedule.keys() | {contact_visit, contact_visit+1, contact_visit+2, air.WINDOW}
+    if route.layout >= 4:
+        keep.update((169, 170, 172, 184))
     previous_token = 0
     landing = []
     for n in range(1, air.WINDOW+1):
@@ -79,44 +135,57 @@ def decode(text, pilot, layout):
                 or any((d0, p0, d1, p1)) or before != carry):
             raise ValueError("Dragon fall input or accounting changed outside contact")
         after_refill = min(air.CAP, before+air.REFILL) if not resource_cache else before
-        if int(recovered, 16) != after_refill<<16 or meter != after_refill-(air.COSTS[slot] if slot < 4 else 0):
+        if int(recovered, 16) != after_refill<<16 or meter != after_refill-(costs[slot] if slot < 4 else 0):
             raise ValueError("Dragon fall contact unexpectedly changed meter accounting")
         carry = meter
-        if attacks != (2 if 141 <= n <= contact_visit else 0):
+        if attacks != (2 if route.first_shape <= n <= contact_visit else 0):
             raise ValueError("Dragon fall published a different shape lifetime")
         if n in (contact_visit, contact_visit+1, contact_visit+2):
             first_refill = n == contact_visit+2
+            remaining = air.CAP-costs[0]-58*costs[1]
             if ((selector, lower, cache, resource_cache, pose, meter) !=
-                    (7, 8, int(n == contact_visit), int(not first_refill), air.ZERO, air.CAP if first_refill else 8450)
-                    or (n == contact_visit and y != air.FLOOR)):
+                    (7, 8, int(n == contact_visit), int(not first_refill), air.ZERO,
+                     min(remaining+air.REFILL, air.CAP) if first_refill else remaining)
+                    or (n == contact_visit and y != route.contact_y)):
                 raise ValueError("Dragon fall shapes did not separate contact from landing unlink")
             landing.append({"visit": n, "root_y": y, "previous_cache": resource_cache,
                             "airborne_cache": cache, "owned_attack_shapes": attacks, "meter_after": meter})
-        if n == hit_visit:
-            if (take("dragon-fall-amount", "dhdd") != (n, f"{record:08X}", hit.STEPS+attack_shape*hit.STEP_SIZE,
-                                                     BODY_START+receiver_shape*hit.STEP_SIZE)
-                    or take("dragon-fall-hp", "ddd") != (n, amount, 180)):
-                raise ValueError(f"Dragon fall amount or HP call changed: {pilot.borg}/{LAYOUTS[layout]}/{n}")
-        if 140 <= n <= 201 or n == air.WINDOW:
+        expected_hit = hit_schedule.get(n)
+        hp_before = 180-damage
+        if expected_hit:
+            if (take("dragon-fall-amount", "dhdd") != (n, f"{bank.record:08X}", hit.STEPS+expected_hit.wing*hit.STEP_SIZE,
+                                                     BODY_START+expected_hit.receiver*hit.STEP_SIZE)
+                    or take("dragon-fall-hp", "ddd") != (n, expected_hit.amount, hp_before)):
+                raise ValueError(f"Dragon fall amount or HP call changed: {pilot.borg}/{route.name}/{n}")
+            receiver_tokens.append(expected_hit.token)
+            damage += expected_hit.amount
+        if 140 <= n <= (206 if route.layout >= 4 else 201) or expected_hit or n == air.WINDOW:
             seen, health, token, cursor, received, credit, x, fy, z = take("dragon-fall-peer", "ddddddhhh")
-            landed = bool(hit_visit and hit_visit <= n)
-            damage = amount*int(landed)
-            if (seen, health, token, cursor, received, credit) != (n, 180-damage, 4*int(landed), int(landed), damage, damage):
+            if ((seen, health, token, cursor, received, credit) !=
+                    (n, 180-damage, next(iter(receiver_tokens), 0), len(receiver_tokens), damage, damage)):
                 raise ValueError("Dragon fall admitted an extra hit or miscredited removal")
+            sample = {"visit": n, "hp": health, "receiver_token": token, "cursor": cursor,
+                      "received": received, "owner_credit": credit, "root": (x, fy, z)}
+            if route.layout >= 4:
+                inlet, jump, peer_selector, airborne, *history = take("dragon-fall-air-peer", "ddddddd")
+                if ((inlet, jump) != (n, int(route.receiver_jumps and 170 <= n <= 201)) or airborne not in (0, 1)
+                        or history != receiver_tokens+[0]*(3-len(receiver_tokens))):
+                    raise ValueError("Cosmic fall changed the receiver input or exact token history")
+                sample.update(jump_held=bool(jump), selector=peer_selector, airborne_cache=airborne, tokens=history)
             if n in keep or n == 140:
-                receiver_samples.append({"visit": n, "hp": health, "receiver_token": token, "cursor": cursor,
-                                         "received": received, "owner_credit": credit, "root": (x, fy, z)})
-            if n == hit_visit:
-                accepted = {"visit": n, "source_amount_record": f"{record:08X}", "wing_step": attack_shape,
-                            "receiver_body_step": receiver_shape, "token": token, "requested_hp": amount,
-                            "hp_before": 180, "hp_after": health, "hp_removed": 180-health, "credited_hp": credit}
+                receiver_samples.append(sample)
+            if expected_hit:
+                accepted.append({"visit": n, "source_amount_record": f"{bank.record:08X}", "wing_step": expected_hit.wing,
+                                 "receiver_body_step": expected_hit.receiver, "token": expected_hit.token, "requested_hp": expected_hit.amount,
+                                 "hp_before": hp_before, "hp_after": health, "hp_removed": hp_before-health,
+                                 "credited_hp": credit-(180-hp_before)})
         for j in range(attacks):
             seen, ordinal, descriptor, token, shape, sx, sy, sz, broad, narrow = take("dragon-fall-shape", "ddddhhhhhh")
-            expected = STEPS[j]
+            expected = bank.steps[j]
             if ((seen, ordinal, descriptor) != (n, j, hit.STEPS+expected*hit.STEP_SIZE) or shape not in ("00000000", "00000002")
-                    or narrow != d.bits(radius) or d.scalar(broad) < radius or
+                    or narrow != d.bits(bank.radius) or d.scalar(broad) < bank.radius or
                     not all(abs(d.scalar(q)) < 6000 for q in (sx, sy, sz, broad)) or
-                    (n == 141 and shape != "00000000") or (n == 142 and shape != "00000002")):
+                    (n == route.first_shape and shape != "00000000") or (n == route.first_shape+1 and shape != "00000002")):
                 raise ValueError("Dragon fall world shape no longer matches its original wing descriptor")
             if j == 0 and token != previous_token:
                 token_changes.append((n, token))
@@ -127,11 +196,13 @@ def decode(text, pilot, layout):
                 shape_samples.append({"visit": n, "step": expected, "token": token,
                                       "kind": "sphere" if shape == air.ZERO else "swept-capsule",
                                       "centre": (sx, sy, sz), "broad_radius_bits": broad, "base_radius_bits": narrow})
-    if next(lines, None) is not None or tuple(token_changes) != TOKENS or (accepted is None) != (not layout):
+        if expected_hit and (not attacks or previous_token != expected_hit.token):
+            raise ValueError("Dragon fall contact used another actor token")
+    if next(lines, None) is not None or tuple(token_changes) != route.tokens or len(accepted) != len(route.hits):
         raise ValueError("Dragon fall token chronology or completed report changed")
-    return {"layout": LAYOUTS[layout], "opened_xz_receiver_then_caster": start,
-            "first_published_visit": 141, "token_changes": token_changes, "floor_contact_visit": contact_visit,
-            "landing_unpublish_visit": contact_visit+1, "landing_samples": landing, "accepted_hit": accepted,
+    return {"layout": route.name, "opened_xz_receiver_then_caster": start,
+            "first_published_visit": route.first_shape, "token_changes": token_changes, "floor_contact_visit": contact_visit,
+            "landing_unpublish_visit": contact_visit+1, "landing_samples": landing, "accepted_hits": accepted,
             "shape_samples": shape_samples, "receiver_samples": receiver_samples,
             "source_report_sha256": sha256(text.encode("ascii")).hexdigest()}
 
@@ -143,9 +214,7 @@ def export(dol, afs, fixture, module, output):
     image = s.DolImage(s.read_bounded(dol, 8 << 20), s.SOURCE_SHA256)
     prior = {name: s.read_metadata(s.MAPS/name, digest) for name, digest in PRIOR.items()}
     air.verify_source(image, prior)
-    s.verify_text(image, tuple((pc, *contact.CONTACT_SLICES[pc]) for pc in contact.PAIR_TEXT))
-    s.link(image, 0x8002F108, 0x8003CD5C)
-    s.link(image, 0x8002F1D8, 0x8003D344)
+    verify_contact_source(image)
     pilots = []
     for i, (pilot, payload) in enumerate(zip(air.PILOTS, air.payloads(afs), strict=True)):
         evidence = qualify_shapes(image, payload, pilot)

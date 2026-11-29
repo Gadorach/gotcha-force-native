@@ -32,7 +32,7 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         live = linked("ordinary-b-live-tail")
         self.assertEqual({i for i, claim in live if claim.get("role") != "receiver"}, {"gg4e08:0801", "gg4e08:0802"})
         self.assertEqual({i for i, claim in live if claim.get("role") == "receiver"}, {"gg4e08:000a"})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 19)
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 25)
         p125 = linked("p125-b-live-tail")
         self.assertEqual({(i, row["type0_key"]) for i, row in p125 if row.get("role") != "receiver"},
                          {("gg4e08:0900", 24), ("gg4e08:0908", 99), ("gg4e08:090d", 100)})
@@ -64,6 +64,11 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         self.assertEqual(first | second, {i for i, row in self.rows.items() if row["static_movement_type_candidates"] == [4]})
         self.assertEqual({i for i, r in cohort if r["meter_costs"] == [150, 50, 200, 25]}, {"gg4e08:050f", "gg4e08:0512"})
         self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 30)
+        new_wings = {i: c["attack_group"] for i, c in linked("type4-dragon-cohort-fall-contact") if c.get("role") != "receiver"}
+        self.assertEqual(new_wings.keys(), second)
+        self.assertEqual({i for i, group in new_wings.items() if group == 4}, {"gg4e08:0504", "gg4e08:0510"})
+        self.assertEqual({i: r for i, r in linked("cosmic-fall-token-rehit") if r.get("role") != "receiver"},
+                         {"gg4e08:0504": {"ref": "cosmic-fall-token-rehit", "observed_tokens": [2, 3, 4]}})
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
         row = self.rows["gg4e08:0620"]

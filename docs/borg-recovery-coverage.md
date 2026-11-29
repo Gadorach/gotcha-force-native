@@ -58,9 +58,10 @@ not complete locomotion.
 The [type-4 Dragon flight comparisons](dragon-air-cohort-checkpoint.md)
 cover meter timing for all 12 exact normal type-4 actors without treating
 their static five-action field as a verified jump-count policy.
-The [Dragon fall contact comparison](live-dragon-fall-checkpoint.md)
-tracks the two wing shapes separately through HP removal, credit, and
-landing unlink on the first six normals only.
+The [Dragon fall contact comparisons](dragon-fall-cohort-checkpoint.md)
+track both wings through HP removal, credit, and landing unlink on all
+12 normal type-4 Dragons. The repeated-contact evidence is specific
+to Cosmic Dragon and the two jump controls against Sasuke.
 The [p076 follow-up](live-b-p076-checkpoint.md) verifies a
 different split: four models share B arbitration, but their one
 debit can fund either one or two rifle requests.

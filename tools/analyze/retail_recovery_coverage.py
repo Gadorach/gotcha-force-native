@@ -31,6 +31,7 @@ RECEIPTS = {
     "live-dragon-air": "123b53b820b5d527094615f91f3831b72d11214eb1f86b6c4ea90e507125d9d3",
     "live-dragon-fall": "94b91ad06b676cf78ca10838819f9b75e9979099ce047b7ccf72b10eabfd057b",
     "dragon-air-cohort": "dbfb71dc5d82c2a53fb96b16999ff01ebfd3625657c5d50bda676f3e546759bf",
+    "dragon-fall-cohort": "8a68575c5e834f923ffe96cfdec9047a708b6b0599c5474dbd4f1fb7c352c253",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -283,6 +284,22 @@ def build(root=DOCS):
     add("type4-dragon-cohort-meter", "movement", "native-matched", "dragon-air-cohort",
         "Portable meter arithmetic using exact per-profile costs; does not bind type-4 motion or attacks.",
         [(i, {"meter_costs": r["meter_costs"], "meter_capacity": cohort["meter_capacity"]}) for i, r in more.items()])
+    other_fall = data["dragon-fall-cohort"]
+    other_wings = keyed(other_fall["pilots"], "borg")
+    if (other_wings.keys() != more.keys() or other_fall["receiver"] != fall["receiver"]
+            or any(r["profile"] != more[i]["profile"] or r["source"]["group"] not in (4, 6) for i, r in other_wings.items())):
+        raise ValueError("second Dragon fall evidence escaped its normal movement cohort")
+    receiver = (other_fall["receiver"], {"role": "receiver"})
+    add("type4-dragon-cohort-fall-contact", "combat", "source-live", "dragon-fall-cohort",
+        "Both wings reach the HP writer against Sasuke on six additional normals, then unpublish at landing.",
+        [(i, {"attack_group": r["source"]["group"]}) for i, r in other_wings.items()]+[receiver])
+    repeats = [(i, c) for i, r in other_wings.items() for c in r["cases"] if len(c["accepted_hits"]) > 1]
+    if ([(i, c["layout"]) for i, c in repeats] != [("gg4e08:0504", "air-right"), ("gg4e08:0504", "air-left")]
+            or any([h["token"] for h in c["accepted_hits"]] != [2, 3, 4] for _, c in repeats)):
+        raise ValueError("Cosmic-only repeated contact evidence changed")
+    add("cosmic-fall-token-rehit", "combat", "source-live", "dragon-fall-cohort",
+        "Same wing hits on tokens 2, 3 and 4 in two jump controls; neutral receiver takes one hit per layout.",
+        [("gg4e08:0504", {"observed_tokens": [2, 3, 4]}), receiver])
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:

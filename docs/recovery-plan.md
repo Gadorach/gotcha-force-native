@@ -675,6 +675,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   actors. The second six use an earlier dash handoff; two spend more per
   visit and Space Dragon spends on fewer visits. Meter arithmetic is
   matched, not native type-4 locomotion or additional wing hits.
+- **Landed:** the [second Dragon fall comparison](dragon-fall-cohort-checkpoint.md)
+  follows both wing hits on the other six normal type-4 Dragons.
+  Cosmic Dragon hits through three successive tokens against a jumping
+  Sasuke; matched neutral trials hit once. No native attack or general
+  re-hit rule is bound.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

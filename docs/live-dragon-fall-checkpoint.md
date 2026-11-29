@@ -29,7 +29,9 @@ visit 141 is spherical; the next update publishes swept capsules.
 The Dragon's actor token changes on visits 141, 142, 171, and 172.
 The admitted hits for both wings use token 4. This does not
 establish a per-fall hit cap or what happens if contact spans a token
-change.
+change for these six. The [second cohort](dragon-fall-cohort-checkpoint.md)
+shows what happens in two Cosmic Dragon trials where contact does
+span token changes.
 
 | Layout | Floor contact | Both shapes leave; airborne cache clears | Meter refills |
 | --- | ---: | ---: | ---: |
