@@ -55,10 +55,22 @@ constexpr std::array<u16,2> scaled_drop_models{0x0400,0x0600},scaled_drop_member
 constexpr std::array<size_t,2> scaled_drop_motion_sizes{167104,350016},scaled_drop_view_sizes{183480,180648};
 constexpr std::array<u16,2> alt_drop_models{0x0D02,0x0D03},alt_drop_members{674,675};
 constexpr std::array<size_t,2> alt_drop_motion_sizes{0,0},alt_drop_view_sizes{141940,130044};
+struct LedgeBody {u16 model,member,hp,limit;u32 config,spec,motion,view;};
+constexpr std::array<LedgeBody,8> ledge_cohort{{
+    {0x000A,495,180,40,0x802D3EE0,432,368160,241128},
+    {0x0004,489,200,50,0x8034C8A0,432,291808,202524},
+    {0x050D,565,150,35,0x8032B7C0,432,320256,186900},
+    {0x0501,554,300,70,0x8032B6A8,432,320256,186964},
+    {0x0401,540,350,80,0x802F58D0,432,173120,212316},
+    {0x0629,604,400,60,0x80365AC8,432,355264,197300},
+    {0x0621,599,420,150,0x80344920,864,438080,193912},
+    {0x0600,575,500,140,0x8030A130,432,350016,180648},
+}};
 struct Assets {
     contact::ActorSpec spec;
     contact::HitBlock hit;
     std::vector<u8> motion,view;
+    std::vector<u8> spec_tail; // archive members with more than one spec record
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size};
@@ -130,6 +142,7 @@ class Replay {
     bool area_team=false;
     unsigned ally=0;
     bool near_context=false;
+    const LedgeBody* ledge_pair=nullptr; // one of the four fixed two-seat comparisons
     u8* at(u32 a){return contact::at(ram,a);}
     u32 word(u32 a){return be32(at(a));}
     u16 half(u32 a){return contact::half(ram,a);}
@@ -156,7 +169,7 @@ class Replay {
     }
     void offer_pools(bool area){
         constexpr u32 bases[]{0x81066000,0x81064000,0x81069000,0x81120000};
-        const unsigned bytes[]{44*((area_team||live_size)?96u:64u),32*(area_team?4u:(area||ally)?3u:2u),16*32,16*8};
+        const unsigned bytes[]{44*((area_team||live_size||ledge_pair)?96u:64u),32*(area_team?4u:(area||ally)?3u:2u),16*32,16*8};
         archive::Setup sdk(mod,ram);
         sdk.init_heap(archive::arena+0x100000);
         store(0x8043B5A0-21352,basis);store(0x8043B5A0-21024,pools);
@@ -187,12 +200,14 @@ class Replay {
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
         const auto& expected=departure?(alternate_departure?alt_drop_members:scaled_departure?scaled_drop_members:drop_members):
             live_size?live_size_members:hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
-        if(request.lr!=0x8004124C||request.gpr[3]!=(seat==2?melee_members[0]:expected[seat])||request.gpr[4]!=outputs||
+        const auto member=seat==2?melee_members[0]:ledge_pair?ledge_pair[seat].member:expected[seat];
+        if(request.lr!=0x8004124C||request.gpr[3]!=member||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
            word(outputs+12)!=motion||word(outputs+16)!=view||word(outputs+20)!=0xF0000000||
            word(view_owner))
             fail("dual scene initial archive request changed its exact seat or model roles");
         std::memcpy(at(data),a.spec.data(),a.spec.size());
+        if(!a.spec_tail.empty())std::memcpy(at(data+a.spec.size()),a.spec_tail.data(),a.spec_tail.size());
         std::memcpy(at(hit),a.hit.data(),a.hit.size());
         if(!a.motion.empty())std::memcpy(at(motion),a.motion.data(),a.motion.size());
         std::memcpy(at(view),a.view.data(),a.view.size());
@@ -234,7 +249,7 @@ class Replay {
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
         const auto& pair=departure?(alternate_departure?alt_drop_models:scaled_departure?scaled_drop_models:drop_models):
             live_size?live_size_models:hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
-        for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?pair[i]:i<count?melee_models[0]:0xFFFF);
+        for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?(ledge_pair?ledge_pair[i].model:pair[i]):i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
             store(scene+60*i+0x114,300);store(scene+60*i+0x118,300);
@@ -2628,6 +2643,105 @@ class Replay {
             }
         }
     }
+    void observe_ledge_cohort(const retail_stage_grid_replay::Grids& grids){
+        constexpr float edge=3802.6435546875f;
+        constexpr u32 upper=std::bit_cast<u32>(110.f);
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        const auto staged=ram;
+        const auto visit=[&](auto& memory,bool world,CallObservation* marker=nullptr){
+            auto cpu=seeded_cpu();
+            const auto cut=world?mod.run_to_or_return(cpu,memory,scheduler::dispatch,{0x80264290},marker,1u<<20):
+                mod.run_to_or_return(cpu,memory,scheduler::dispatch,{body_pass_end,0x80264290},marker,1u<<20);
+            if(world?cut!=0:(cut!=body_pass_end||cpu.lr!=0x80029490)){
+                std::fprintf(stderr,"cohort world=%u cut=%08X lr=%08X info=%08X\n",unsigned(world),cut,cpu.lr,cpu.gpr[4]);
+                fail("ledge cohort did not reach its original actor/world boundary");
+            }
+        };
+        for(unsigned seat=0;seat<2;++seat){
+            ram=staged;
+            const auto a=fighter(seat),slot=scene+5636+12*seat;
+            put_float(at(slot),3920.f);put_float(at(slot+4),110.f);put_float(at(slot+8),-950.f);
+            unsigned opened=0;
+            for(unsigned n=1;n<=200;++n){visit(ram,false);if(byte(scene+69)==4){opened=n;break;}}
+            const auto& set=ledge_pair[seat];
+            const auto limit=std::bit_cast<u32>(float(set.limit));
+            const auto ready=[&]{
+                for(unsigned i=0;i<2;++i)if(!f(i,0)||f(i,0x18)!=1||half(fighter(i)+0x3E8)!=ledge_pair[i].model||
+                    word(fighter(i)+0x4AC)!=word(0x803C4D94+4*i)||half(fighter(i)+0x1C6)!=ledge_pair[i].hp||
+                    word(fighter(i)+0x41C)||word(fighter(i)+0x418))
+                    fail("ledge cohort lost an exact normal actor or changed its HP/credit");
+                if(word(a+0x4B0)!=set.config||byte(set.config+1)||f(seat,0x661)||word(a+0xB4)!=one||word(a+0xB8)!=one||
+                   word(a+0xC0)!=one||word(a+0x674)!=limit||half(a+0x750)||word(a+0x1E0))
+                    fail("ledge cohort left its unscaled ordinary static-support route");
+            };
+            ready();
+            const std::array start{word(a+0x20),word(a+0x24),word(a+0x28)};
+            if(opened!=174||start!=std::array{std::bit_cast<u32>(3920.f),upper,std::bit_cast<u32>(-950.f)}||
+               f(seat,0x5E4)||f(seat,0x87))fail("ledge cohort did not open on the untouched upper plane");
+            std::printf("cohort-open: %04X %u %u %u %08X %08X\n",set.model,seat,opened,set.hp,set.config,limit);
+            const auto open=ram;
+            const auto world=[&]{
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                visit(ram,true);ready();
+                if(word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1)
+                    fail("ledge cohort did not complete a returning world visit");
+            };
+            for(unsigned control=0;control<2;++control){
+                ram=open;
+                at(pad+32*seat+22)[0]=control?u8(-32):0;
+                for(unsigned n=0;n<4;++n){
+                    world();
+                    if(word(a+0x20)!=start[0]||word(a+0x24)!=start[1]||word(a+0x28)!=start[2]||
+                       word(a+0x5B4)||f(seat,0x5E4)||f(seat,0x87)||f(seat,0x5CA)!=(control?u8(-32):0))
+                        fail("ledge cohort control moved or accepted an unheld direction");
+                }
+                std::printf("cohort-control: %04X %u 4 %u %08X %08X %08X\n",set.model,control,
+                            f(seat,0x5CA),word(a+0x20),word(a+0x24),word(a+0x28));
+            }
+            ram=open;
+            unsigned crossed=0;
+            const unsigned visits=ledge_pair==ledge_cohort.data()+2?220u:80u;
+            for(unsigned n=1;n<=visits;++n){
+                const bool held=!crossed;
+                at(pad+32*seat+22)[0]=held?u8(-32):0;
+                store(pad+32*seat,held?0x10000:0);
+                if(held||n==crossed+1){
+                    auto actor=ram;
+                    const auto rd=[&](u32 off){return be32(contact::at(actor,a+off));};
+                    const auto b=[&](u32 off){return unsigned(*contact::at(actor,a+off));};
+                    CallObservation travel{0x800670DC};
+                    travel.sample=[](const CPUState& cpu){return be32(cpu.ram+cpu.gpr[3]-GC_RAM_BASE+0x674);};
+                    visit(actor,false,&travel);
+                    if(held&&std::bit_cast<float>(rd(0x20))<edge){
+                        crossed=n;
+                        unsigned owned=0;u32 step=0;
+                        for(unsigned j=0;j<std::min(travel.count,8u);++j)if(travel.first_arguments[j]==a){
+                            ++owned;step=travel.samples[j];
+                        }
+                        const auto floor=[&](auto copy){
+                            auto cpu=seeded_cpu();cpu.gpr[3]=a;cpu.gpr[4]=a+0x20;
+                            cpu.fpr[1]=std::bit_cast<float>(be32(contact::at(copy,a+0x668)));
+                            mod.run(cpu,copy,0x8003D6E4,4096);
+                            return std::bit_cast<u32>(float(cpu.fpr[1]));
+                        };
+                        if(owned!=1||step!=rd(0x674)||step!=limit||rd(0xB4)!=one||b(0x87))
+                            fail("ledge cohort crossing did not use the exact unit-scale walk step");
+                        std::printf("cohort-edge: %04X %u %08X %08X %08X %08X %08X %08X %08X %08X %08X\n",
+                                    set.model,n,floor(ram),floor(actor),step,word(a+0x20),word(a+0x24),word(a+0x28),
+                                    rd(0x20),rd(0x24),rd(0x28));
+                    }else if(!held){
+                        std::printf("cohort-next: %04X %u %08X %08X %08X %u %u %u\n",
+                                    set.model,n,rd(0x20),rd(0x24),rd(0x28),b(0x5E4),b(0x5DB),b(0x87));
+                    }
+                }
+                world();
+                std::printf("cohort-world: %04X %u %u %08X %08X %08X %u %u %u %08X\n",set.model,n,unsigned(held),
+                            word(a+0x20),word(a+0x24),word(a+0x28),f(seat,0x5E4),f(seat,0x5DB),f(seat,0x87),word(a+0x6D0));
+            }
+            if(!crossed||crossed==visits)fail("ledge cohort did not cross with a next world visit inside the bound");
+        }
+    }
     void observe_scaled_ledge(const retail_stage_grid_replay::Grids& grids){
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
         at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
@@ -2806,11 +2920,11 @@ class Replay {
     }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
-           Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
+           Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr,const LedgeBody* cohort=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(mode==Run::live_size),departure(departure_world(mode)),
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
-        area_team(remote_team_world(mode)),ally(team_ally),near_context(near){
+         area_team(remote_team_world(mode)),ally(team_ally),near_context(near),ledge_pair(cohort){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
                                    area_team||departure||live_size;
         if(explicit_layout){
@@ -2826,6 +2940,7 @@ public:
         setup(assets,area,explicit_layout,third);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next){
+        if(ledge_pair){if(!grids)fail("missing cohort stage inlet");observe_ledge_cohort(*grids);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
             if(!grids||queued_world(mode)!=bool(next))fail("missing moving receiver stage or queued delivery inlet");
@@ -2912,6 +3027,27 @@ public:
 } // namespace
 
 int main(int argc,char** argv){
+    const auto read=[](auto& field){
+        if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
+    };
+    if(argc==5&&!std::strcmp(argv[3],"--ledge-cohort")){
+        if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>'3')fail("expected a fixed ledge cohort index (0..3)");
+        const auto* pair=ledge_cohort.data()+2*unsigned(argv[4][0]-'0');
+        std::array<Assets,2> assets{};
+        for(unsigned i=0;i<2;++i){
+            auto& a=assets[i];
+            read(a.spec);
+            if(pair[i].spec>a.spec.size()){a.spec_tail.resize(pair[i].spec-a.spec.size());read(a.spec_tail);}
+            read(a.hit);
+            a.motion.resize(pair[i].motion);a.view.resize(pair[i].view);
+            read(a.motion);read(a.view);
+        }
+        const auto grids=retail_stage_grid_replay::input();
+        if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
+        const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
+        Replay(mod,original,assets,nullptr,Run::natural_ledge,0,false,nullptr,pair).observe(Run::natural_ledge,&grids,nullptr);
+        return 0;
+    }
     Run mode=Run::entry;
     if(argc==4&&!std::strcmp(argv[3],"--world-bomb"))mode=Run::bomb;
     if(argc==4&&!std::strcmp(argv[3],"--world-area"))mode=Run::area;
@@ -2979,9 +3115,6 @@ int main(int argc,char** argv){
     const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
                     !live_size&&!placement_world(mode);
     std::array<Assets,2> assets{};
-    const auto read=[](auto& field){
-        if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
-    };
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
         a.motion.resize(departure?(alternate?alt_drop_motion_sizes:scaled?scaled_drop_motion_sizes:drop_motion_sizes)[i]:

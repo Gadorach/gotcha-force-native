@@ -527,9 +527,17 @@ not a dependency of an ordinary combat/movement checkpoint.
   checks that an opt-in zero-HP cast uses the grown current-pose sphere
   without scaling the actor's fixed drop threshold. No retail move or
   mesh resize is bound.
-- **Next:** qualify additional ordinary ledge crossings independently
-  of dynamic size. Before installing dynamic support, test the
-  entering-scale refresh separately from current collider publication.
+- **Landed:** the [unscaled ledge cohort](ledge-cohort-checkpoint.md)
+  matches eight ordinary actor-pass crossings on the same original
+  grids. Two slow Worms need a longer approach; Victory Duke repeats
+  Machine Red's snap followed by a distinct world correction.
+- **Next:** seek natural unscaled crossings that distinguish more
+  named thresholds from the native baseline, rather than promoting
+  the standalone census. A geometric scout of primary flat triangles
+  suggests `st01` faces 38/217 (70 units) and `st03` faces 745/903
+  (50 units) and 963/511 (45 units). These are not yet runtime
+  floor selections or crossings. Before installing dynamic support,
+  test the entering-scale refresh separately from current collider publication.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

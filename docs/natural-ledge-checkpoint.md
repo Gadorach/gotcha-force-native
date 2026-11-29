@@ -48,6 +48,9 @@ the next original actor gate. No default package or retail ID
 selects the row automatically.
 The [explicit extraction follow-up](installed-ground-drop-checkpoint.md)
 tests these limits on the exact two generated normal packages.
+The [eight-Borg follow-up](ledge-cohort-checkpoint.md) expands the
+unit-scale source and native endpoint comparisons without changing
+which packages the opt-in installs.
 
 GCC `-O2` and Clang ASan/UBSan passed the live drop, portable stage
 and reserve tests. O2/O1 source modules and the two native builds

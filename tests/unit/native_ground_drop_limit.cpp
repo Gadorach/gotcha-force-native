@@ -12,14 +12,14 @@ void check(bool ok,const char* why){
 }
 struct Floor final:IBattleMvpTerrain{
     std::array<StihGrid,3> grids;
-    bool read_stage(){
+    bool read_stage(bool exact=true){
         constexpr std::array sizes{215748u,126948u,36484u};
         for(unsigned i=0;i<sizes.size();++i){
             std::vector<u8> raw(sizes[i]);
             if(std::fread(raw.data(),1,raw.size(),stdin)!=raw.size()||
                !grids[i].load({raw.data(),raw.size()},nullptr))return false;
         }
-        return std::getc(stdin)==EOF&&!std::ferror(stdin);
+        return !exact||(std::getc(stdin)==EOF&&!std::ferror(stdin));
     }
     bool height(f32 x,f32 z,f32 ref,f32* out)const override{
         if(!grids[0].loaded()){*out=x>=edge?110:10;return true;}
@@ -88,6 +88,29 @@ void endpoints(const Floor& stage){
     check(!native_borg_resolve_contact(request,&stage,&got),"detached airborne callers cannot use the ground limit");
 }
 
+void cohort(const Floor& stage){
+    for(unsigned i=0;i<8;++i){
+        std::array<u8,9*4> row{};
+        check(std::fread(row.data(),1,row.size(),stdin)==row.size(),"bounded cohort endpoint");
+        std::array<f32,9> field;
+        for(unsigned k=0;k<field.size();++k)field[k]=load_be_f32(row.data()+4*k);
+        const auto [x0,y0,z0,x1,y1,z1,from,to,limit]=field;
+        check(x0>=edge&&x1<edge&&z0==z1&&from==110&&to==10&&y0==from&&
+              (y1==from||y1==to)&&limit>0&&limit<=300,"exact cross-edge endpoint domain");
+        f32 floor_from=0,floor_to=0;
+        check(stage.height(x0,z0,y0,&floor_from)&&stage.height(x1,z1,y0,&floor_to)&&
+              floor_from==from&&floor_to==to,"native grid selects the same old and new planes");
+        NativeBorgContactRequest request;
+        request.arena_half=7500;request.position={x0,y0,z0};request.delta={x1-x0,z1-z0};
+        request.ground_drop_limit=limit;
+        NativeBorgContactResult got;
+        check(native_borg_resolve_contact(request,&stage,&got)&&got.position==BattleMvpVec{x1,y1,z1}&&
+              got.grounded==(y1==to),"native support applies the actual source crossing decision");
+    }
+    check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of ledge cohort");
+    std::puts("Ledge cohort: eight native endpoint/plane verdicts PASS");
+}
+
 unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
     NativeBattleMvp world;
     auto body=std::make_shared<BorgGameplayProfile>(),peer=std::make_shared<BorgGameplayProfile>();
@@ -128,6 +151,11 @@ unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
 
 int main(int argc,char** argv){
     Floor floor;
+    if(argc==2&&std::string_view(argv[1])=="--cohort-st42"){
+        check(floor.read_stage(false),"bounded cohort grids");
+        cohort(floor);
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--st42")check(floor.read_stage(),"exact bounded static grid inlet");
     else check(argc==1,"expected a default or st42 test");
     parser();
