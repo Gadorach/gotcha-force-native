@@ -25,6 +25,7 @@ struct CallObservation {
     u32 (*sample)(const CPUState&)=nullptr;
     void (*visit)(const CPUState&,void*)=nullptr;
     void* context=nullptr;
+    CallObservation* next=nullptr; // optional read-only observers on the same returning visit
 };
 
 inline u32 be32(const u8* p){return u32(p[0])<<24|u32(p[1])<<16|u32(p[2])<<8|p[3];}
@@ -66,7 +67,10 @@ class Module {
     struct Boundary {std::initializer_list<u32> addresses;CallObservation* observe;u32 reached=0;};
     static bool cut(CPUState* cpu,u32 address){
         auto& mark=*static_cast<Boundary*>(cpu->external_user_data);
-        if(auto* obs=mark.observe;obs&&address==obs->entry){
+        unsigned observers=0;
+        for(auto* obs=mark.observe;obs;obs=obs->next){
+            if(++observers>4)fail("fixture observation chain bound");
+            if(address!=obs->entry)continue;
             if(obs->visit)obs->visit(*cpu,obs->context);
             if(!obs->count){
                 obs->caller=cpu->lr-4;

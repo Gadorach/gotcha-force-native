@@ -1732,6 +1732,9 @@ permission to widen the native stock domain.
 All rows and five timelines matched on O0/O1/O2. The requests, clocks
 and wrapper visits are bounded; they establish neither live input
 or actor ordering nor elapsed wall-clock refill duration.
+The [live B stock follow-up](live-b-stock-checkpoint.md)
+compares real range-selected B, the refill wrapper, and
+factory requests for two exact normal pilots.
 
 ```sh
 python3 -m tools.analyze.retail_stock_lifecycle \

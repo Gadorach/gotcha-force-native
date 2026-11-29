@@ -1,0 +1,77 @@
+// Read-only cuts at the actual stock and type-0 request sites in a loaded duel.
+#pragma once
+#include "retail_live_type60.hpp"
+
+namespace retail_live_b_stock {
+using namespace retail_live_type60;
+inline constexpr u32 debit=0x8006DBE0,refill=0x8006DCC0,factory=0x80082824,channel=caster+0x774;
+inline constexpr unsigned visits=900;
+struct Pilot {
+    u16 model,member,hp,spec_bytes;
+    u32 motion_bytes,view_bytes,debit_site,factory_site;
+    unsigned key,mode,capacity;
+};
+inline constexpr std::array pilots{
+    Pilot{0x0800,620,180,432,189280,205456,0x80076BFC,0x80076C10,12,1,5},
+    Pilot{0x0801,621,180,432,198656,183636,0x800A4028,0x800A403C,125,1,5},
+    Pilot{0x0802,622,200,864,308864,158128,0x8013D74C,0x8013D77C,45,0,10},
+};
+
+struct State {unsigned count=0,previous=0;u32 clock=0;};
+inline State stock(const CPUState& cpu){
+    const auto* p=cpu.ram+channel-GC_RAM_BASE;
+    return {unsigned(p[0])*256+p[1],unsigned(p[2])*256+p[3],be32(p+4)};
+}
+inline State stock(Memory& ram){return {half(ram,channel),half(ram,channel+2),word(ram,channel+4)};}
+inline void print(State state){std::printf(" %u %u %08X",state.count,state.previous,state.clock);}
+inline bool pressed(Pilot p,unsigned n){
+    if(p.mode)return n==12||n==52||n==720;
+    if(n==612||n==831)return true;
+    if(n<12||n>532)return false;
+    const auto within=(n-12)%120;
+    return within==0||within==40;
+}
+
+struct Calls {
+    struct Cut {unsigned kind;u32 caller;State before;u32 base;unsigned fast,inhibit;};
+    const Pilot& pilot;
+    std::array<Cut,6> sequence{};
+    unsigned size=0,refills=0,requests=0,commits=0;
+    void add(const CPUState& cpu,unsigned kind){
+        if(size==sequence.size())fail("stock observer exceeded its per-visit bound");
+        const auto* owner=cpu.ram+caster-GC_RAM_BASE;
+        sequence[size++]={kind,cpu.lr-4,stock(cpu),be32(owner+0x768),unsigned(owner[0x6FC]!=0),unsigned(owner[0x597]&1)};
+    }
+    static void read_refill(const CPUState& cpu,void* context){
+        if(cpu.gpr[3]!=caster)return;
+        auto& r=*static_cast<Calls*>(context);
+        if(cpu.lr!=0x80055D0C||r.refills++)fail("stock refill escaped the normal per-visit owner");
+        r.add(cpu,0);
+    }
+    static void read_debit(const CPUState& cpu,void* context){
+        if(cpu.gpr[3]!=caster)return;
+        auto& r=*static_cast<Calls*>(context);
+        if(cpu.gpr[4]!=0||cpu.gpr[5]!=1||cpu.gpr[6]>1||
+           (cpu.gpr[6]&&(cpu.lr-4!=r.pilot.debit_site||r.commits++))){
+            std::fprintf(stderr,"live B stock actor debit lr=%08X args=%u,%u,%u\n",cpu.lr,cpu.gpr[4],cpu.gpr[5],cpu.gpr[6]);
+            fail("live B stock selected another stock lane");
+        }
+        r.add(cpu,cpu.gpr[6]?2:1);
+    }
+    static void read_factory(const CPUState& cpu,void* context){
+        if(cpu.gpr[3]!=caster)return;
+        auto& r=*static_cast<Calls*>(context);
+        if(cpu.lr-4!=r.pilot.factory_site||cpu.gpr[4]!=r.pilot.key||r.requests++)
+            fail("live B stock selected another carrier factory lane");
+        r.add(cpu,3);
+    }
+    void print()const{
+        for(unsigned i=0;i<size;++i){
+            const auto& c=sequence[i];
+            std::printf("stock-call: %u %08X",c.kind,c.caller);
+            retail_live_b_stock::print(c.before);
+            std::printf(" %08X %u %u\n",c.base,c.fast,c.inhibit);
+        }
+    }
+};
+}

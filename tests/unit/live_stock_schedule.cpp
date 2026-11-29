@@ -1,0 +1,91 @@
+#include <array>
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <iomanip>
+#include <iostream>
+#include "engine/gameplay/weapon_stock_mode_zero.hpp"
+
+namespace {
+using namespace gf;
+void check(bool ok,const char* why){
+    if(!ok){std::fprintf(stderr,"live stock schedule: %s\n",why);std::abort();}
+}
+unsigned decimal(unsigned limit){
+    unsigned value=0;
+    check(bool(std::cin>>value)&&value<=limit,"bounded integer field");
+    return value;
+}
+u32 word(){
+    std::string token;
+    check(bool(std::cin>>std::setw(9)>>token)&&token.size()==8,"bounded source word");
+    u32 value=0;
+    const auto result=std::from_chars(token.data(),token.data()+token.size(),value,16);
+    check(result.ec==std::errc{}&&result.ptr==token.data()+token.size(),"hexadecimal source word");
+    return value;
+}
+WeaponStockState state(){
+    return {s16(decimal(10)),s16(decimal(10)),300,bits_to_f32(word())};
+}
+struct Pilot {s16 limit;WeaponStockRefillMode mode;};
+constexpr std::array pilots{Pilot{5,WeaponStockRefillMode::AddOnDebit},Pilot{10,WeaponStockRefillMode::SeedOnDepletion},
+                            Pilot{10,WeaponStockRefillMode::SeedOnDepletion}};
+bool same(WeaponStockState a,WeaponStockState b){
+    return a.current==b.current&&a.previous==b.previous&&a.refill_preset==b.refill_preset&&
+           f32_to_bits(a.refill_clock)==f32_to_bits(b.refill_clock);
+}
+}
+
+void source(){
+    unsigned commits=0;
+    for(const auto pilot:pilots){
+        WeaponStockState carry{pilot.limit,pilot.limit,300,0};
+        for(unsigned n=0;n<900;++n){
+            const auto cuts=decimal(6);
+            check(same(carry,state()),"visit starts on the previous published stock");
+            bool paid=false,paid_seen=false,refilled=false,requested=false;
+            for(unsigned i=0;i<cuts;++i){
+                const auto kind=decimal(3);
+                check(same(carry,state()),"live operation inlet carries the predicted count and float clock");
+                const auto base=bits_to_f32(word());
+                const bool fast=decimal(1),inhibit=decimal(1);
+                if(kind==0){
+                    check(!refilled,"one original refill call per returning visit");
+                    refilled=true;
+                    const f32 step=fast?f32(f64(base)*10):base;
+                    const bool ok=pilot.mode==WeaponStockRefillMode::AddOnDebit?
+                        weapon_stock_mode_one_refill(carry,pilot.limit,step,inhibit,&carry):
+                        weapon_stock_mode_zero_refill(carry,pilot.limit,step,inhibit,&carry);
+                    check(ok,"live clock in the supported refill domain");
+                }else if(kind==3){
+                    check(paid&&!requested,"factory request must follow one accepted channel debit");
+                    requested=true;
+                }else{
+                    WeaponStockPlan plan;
+                    check(weapon_stock_plan(carry,pilot.mode,kind==1?WeaponStockOperation::CheckOnly:WeaponStockOperation::Debit,1,&plan),
+                          "live B stock check or commitment is supported");
+                    if(kind==2){
+                        check(!paid_seen,"one committing request per visit");
+                        paid_seen=true;paid=plan.accepted;commits+=paid;
+                    }
+                    carry=plan.state;
+                }
+            }
+            check(same(carry,state())&&refilled&&paid==requested,"world tail preserves both callback order and paid-only emission request");
+        }
+    }
+    std::cin>>std::ws;
+    check(commits>0&&std::cin.eof()&&!std::cin.bad(),"exact witness extent");
+    std::printf("Live stock schedule: 2700 world visits, %u paid requests PASS\n",commits);
+}
+
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--source"){source();return 0;}
+    check(argc==1,"expected no arguments or a bounded source comparison");
+    WeaponStockPlan plan;
+    check(weapon_stock_plan({1,1,300,0},WeaponStockRefillMode::SeedOnDepletion,WeaponStockOperation::Debit,1,&plan)&&
+          plan.accepted&&plan.state.current==0&&plan.state.refill_clock==300,"authored depletion arms rather than immediately refilling");
+    auto carry=plan.state;
+    check(weapon_stock_mode_zero_refill(carry,1,1,false,&carry)&&carry.current==0&&carry.refill_clock==299,
+          "an independent visit spends the established clock");
+}

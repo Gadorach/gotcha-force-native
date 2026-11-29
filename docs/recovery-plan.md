@@ -601,9 +601,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins all four keys to ordinary X input in three shared layouts.
   Their sampled launches, motion and root corrections match; their
   size requests retain all four signed steps.
-- **Next:** carry the shared test pattern to other validated roster mechanics,
-  rather than generalizing these layouts into a retail binding. Hardware
-  estimate, cumulative trajectory and original type-33 art remain separate.
+- **Landed:** the [live B stock comparison](live-b-stock-checkpoint.md)
+  checks the original mode-0 and mode-1 clock under actual paid B cues,
+  and distinguishes an empty check from later payment after refill.
+  No native B buffering or stock defaults change.
+- **Next:** compare authored input and cue timing separately from stock
+  arithmetic before considering a B binding. Hardware estimate,
+  cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20
