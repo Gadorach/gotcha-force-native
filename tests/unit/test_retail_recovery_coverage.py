@@ -32,7 +32,7 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         live = linked("ordinary-b-live-tail")
         self.assertEqual({i for i, claim in live if claim.get("role") != "receiver"}, {"gg4e08:0801", "gg4e08:0802"})
         self.assertEqual({i for i, claim in live if claim.get("role") == "receiver"}, {"gg4e08:000a"})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 25)
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 27)
         p125 = linked("p125-b-live-tail")
         self.assertEqual({(i, row["type0_key"]) for i, row in p125 if row.get("role") != "receiver"},
                          {("gg4e08:0900", 24), ("gg4e08:0908", 99), ("gg4e08:090d", 100)})
@@ -67,6 +67,10 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         refill = linked("type2-bounded-refill")
         self.assertEqual({i for i, _ in glide}, {i for i, row in self.rows.items() if row["static_movement_type_candidates"] == [2]})
         self.assertEqual({i: r["bounded_refill_controls"] for i, r in refill}, {i: 8 for i, _ in glide})
+        self.assertEqual({i for i, _ in linked("type2-physical-x-fly")}, {i for i, _ in glide})
+        self.assertEqual({i for i, _ in linked("type2-fly-meter")}, {i for i, _ in glide})
+        self.assertEqual({i: r["owned_attack_shapes"] for i, r in linked("beam-wing-fly-publication")},
+                         {"gg4e08:0a03": 3, "gg4e08:0a06": 3})
         self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 49)
         new_wings = {i: c["attack_group"] for i, c in linked("type4-dragon-cohort-fall-contact") if c.get("role") != "receiver"}
         self.assertEqual(new_wings.keys(), second)

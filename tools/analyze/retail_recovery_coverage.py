@@ -33,6 +33,7 @@ RECEIPTS = {
     "dragon-air-cohort": "dbfb71dc5d82c2a53fb96b16999ff01ebfd3625657c5d50bda676f3e546759bf",
     "dragon-fall-cohort": "8a68575c5e834f923ffe96cfdec9047a708b6b0599c5474dbd4f1fb7c352c253",
     "type2-glide-cohort": "14935304bf1c54e6e26ae43ba70e1ab7f62d0d82c72a17bb4874bea04cf4c88a",
+    "type2-fly-cohort": "c776ffbde15bdcf3ae56883df7dc7205d2888bdf791e925aa9630b125ce928c0",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -314,6 +315,26 @@ def build(root=DOCS):
     add("type2-bounded-refill", "movement", "native-matched", "type2-glide-cohort",
         "Bounded refill forks match shared meter arithmetic for bit 0x80 and delay, not live bit producers or native motion.",
         [(i, {"bounded_refill_controls": len(r["refill_controls"])}) for i, r in wing.items()])
+    fly = data["type2-fly-cohort"]
+    flying = keyed(fly["pilots"], "borg")
+    if ((fly["movement_type"], fly["resource_policy"]) != (2, 2) or flying.keys() != wing.keys()
+            or any(r["profile"] != wing[i]["profile"] for i, r in flying.items())):
+        raise ValueError("Fly movement escaped the exact normal type-2 cohort")
+    add("type2-physical-x-fly", "action", "source-live", "type2-fly-cohort",
+        "Fresh X selects a movement state from idle, ascent or glide; not an ordinary or charged X action row.",
+        records(fly["pilots"]))
+    add("type2-scheduled-fly", "movement", "source-live", "type2-fly-cohort",
+        "Fly, depletion or another X press, recovery and return to idle; no steered route or native trajectory.",
+        records(fly["pilots"]))
+    add("type2-fly-meter", "resources", "native-matched", "type2-fly-cohort",
+        "Portable Fly meter arithmetic against live inhibit and debit visits; not a native Fly controller.",
+        records(fly["pilots"]))
+    beam_shapes = {i for i, r in flying.items() if any(c["owned_attack_publication_changes"] for c in r["cases"])}
+    if beam_shapes != {"gg4e08:0a03", "gg4e08:0a06"}:
+        raise ValueError("Fly shape-only scope escaped the exact Beam Wing pair")
+    add("beam-wing-fly-publication", "combat", "source-live", "type2-fly-cohort",
+        "Three actor-owned shapes publish after handoff and leave at recovery; no hit, HP or credit evidence.",
+        [(i, {"owned_attack_shapes": 3}) for i in sorted(beam_shapes)])
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:

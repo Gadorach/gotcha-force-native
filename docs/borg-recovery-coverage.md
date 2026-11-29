@@ -65,6 +65,9 @@ to Cosmic Dragon and the two jump controls against Sasuke.
 The [type-2 glide comparison](type2-glide-cohort-checkpoint.md) adds
 all 19 exact Wing and Valkyrie normals, with scheduled return to
 idle and bounded meter checks independent of airborne state.
+The [X Fly comparison](type2-fly-cohort-checkpoint.md) adds live
+X admission, inhibit timing, debit, and airborne refill for those
+same 19 exact actors. Beam Wing attack shapes are publication-only.
 The [p076 follow-up](live-b-p076-checkpoint.md) verifies a
 different split: four models share B arbitration, but their one
 debit can fund either one or two rifle requests.

@@ -685,6 +685,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   glide and glide dash to idle. Type-2 landing preserves the used air
   count, and bounded forks match the independent refill-inhibit rule.
   X Fly, steered glide contact and native movement admission remain separate.
+- **Landed:** the [normal type-2 X Fly cohort](type2-fly-cohort-checkpoint.md)
+  shows movement-state entry from X, metered flight through exhaustion
+  or a second press, and refill after the inhibit clears. The Beam Wing
+  pair's three attack shapes are observed without damage. No native
+  Fly or attack binding changes.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

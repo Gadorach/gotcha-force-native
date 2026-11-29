@@ -677,9 +677,10 @@ Wing Soldier also has a **scheduled** alternate dash witness:
 `18 → 22 → 23 → 24`, with the upper lane lagging the lower, the
 landing continuation suppressed, and no meter debit on those visits.
 The observed recovery pose uses local clip `0:12` at sample 0.
-That supports the selected raw review sample, not a full dash clock
-or the same binding for Quick Valkrie. Both X rows named **Fly**
-remain unresolved; do not infer their entry path from jump/glide.
+That supports the selected raw review sample, not the same pose
+binding for Quick Valkrie. The later [scheduled Fly cohort](type2-fly-cohort-checkpoint.md)
+verifies X as movement input, separate from ordinary X action rows
+and from jump/glide.
 
 **API gap:** an accepted locomotion owner that can keep floor snap,
 optional landing continuation, and logical air state separate;
@@ -687,8 +688,8 @@ per-lane glide/dash requests and waits; and a pre-selection resource
 visit with its own inhibit gate. An authored perpetual-flight boost or
 ordinary ground jump cannot express this sequence. Next witnesses:
 a scheduled steered near-floor snap and continuation refusal, the
-recovery tail after sample zero, and each model's own Fly
-input → program → refill-inhibit writer.
+model-specific recovery pose after sample zero, and native bindings
+that keep Fly resource handling distinct from glide dash.
 
 ### Beam Satellite: selected stage placement is not a universal altitude
 

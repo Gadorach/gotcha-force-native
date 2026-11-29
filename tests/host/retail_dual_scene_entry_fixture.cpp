@@ -150,7 +150,7 @@ enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emper
                 live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air,
                 dragon_air,dragon_air_heavy,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset,
                 dragon_fall_wide_left,dragon_fall_air_right,dragon_fall_air_left,
-                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded,type2_glide};
+                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded,type2_glide,type2_fly};
 constexpr bool dragon_receiver_control(Run mode){
     return mode==Run::dragon_fall_air_right||mode==Run::dragon_fall_air_left||
         mode==Run::dragon_fall_air_right_grounded||mode==Run::dragon_fall_air_left_grounded;
@@ -170,7 +170,8 @@ constexpr bool live_size_ledge_world(Run mode){
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
         mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
-        rifle_team_world(mode)||mode==Run::p125_air||mode==Run::type2_glide||dragon_air_world(mode)||live_size_ledge_world(mode);
+        rifle_team_world(mode)||mode==Run::p125_air||mode==Run::type2_glide||mode==Run::type2_fly||
+        dragon_air_world(mode)||live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
@@ -2288,7 +2289,7 @@ class Replay {
                          f(seat,selector),f(seat,0x5DB),f(seat,cache),f(seat,count),half(a+meter),word(a+0x24),word(a+0x6D0));
         }
     }
-    void observe_type2_glide(const retail_stage_grid_replay::Grids& grids){
+    void observe_type2_glide(const retail_stage_grid_replay::Grids& grids,bool fly){
         constexpr u32 a=fighter(1),peer=fighter(0);
         const auto& pilot=ledge_pair[1];
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
@@ -2330,19 +2331,22 @@ class Replay {
             }
         };
         const auto opened=ram;
-        for(unsigned arm=0;arm<3;++arm){
+        for(unsigned arm=0;arm<(fly?7u:3u);++arm){
             ram=opened;
             unsigned fall=0,glide=0;
-            for(unsigned n=1;n<=300;++n){
-                const bool jump=n<=18||(arm&&fall&&n>=fall+5&&n<=115);
-                const bool right=arm==2&&glide&&glide+4<=n&&n<=glide+6;
-                store(pad,0);store(pad+32,(jump?0x100:0)|(right?0x20000:0));
+            for(unsigned n=1;n<=(fly?440u:300u);++n){
+                const bool jump=fly?(2<=arm&&arm<=5&&(n<=18||(arm>=4&&51<=n&&n<=115))):
+                    n<=18||(arm&&fall&&n>=fall+5&&n<=115);
+                const bool x=fly&&(arm==1?n<=60:arm==3?20<=n&&n<=80:arm==5?72<=n&&n<=112:arm==6&&(n==1||n==30));
+                const bool right=!fly&&arm==2&&glide&&glide+4<=n&&n<=glide+6;
+                store(pad,0);store(pad+32,(jump?0x100:0)|(right?0x20000:0)|(x?0x400:0));
                 at(pad+32+22)[0]=right?63:0;
                 const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
                 const auto before=half(a+0x736),delay=half(a+0x73A);
                 const auto points=f(1,0x747),cached=f(1,0x87);
-                CallObservation recover{0x8005568C},inlet{0x80059068},debit{0x800664A0},touch{0x80065E64};
-                recover.next=&inlet;inlet.next=&debit;debit.next=&touch;
+                CallObservation recover{0x8005568C},inlet{0x80059068},debit{0x800664A0},touch{0x80065E64},
+                    request_selector{0x8006A750};
+                recover.next=&inlet;inlet.next=&debit;debit.next=fly?&request_selector:&touch;
                 recover.sample=[](const CPUState& cpu){return be32(cpu.ram+a-GC_RAM_BASE+0x5E0);};
                 inlet.sample=[](const CPUState& cpu){
                     if(cpu.gpr[3]!=a)return 0xFFFFFFFFu;
@@ -2350,31 +2354,43 @@ class Replay {
                     if(p[4])fail("type-2 recovery delay exceeded the report");
                     return (u32(p[0])<<24)|(u32(p[1])<<16)|(u32(p[5])<<8)|p[0x11];
                 };
+                debit.sample=[](const CPUState& cpu){return be32(cpu.ram+a-GC_RAM_BASE+0x5F4);};
+                request_selector.sample=[](const CPUState& cpu){return cpu.lr-4;};
                 touch.sample=[](const CPUState& cpu){return be32(cpu.ram+a-GC_RAM_BASE+0x24);};
                 auto cpu=seeded_cpu();
                 const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&recover,1u<<20);
                 unsigned gates=0,flags=0,entries=0,after=0;
                 for(unsigned j=0;j<std::min(recover.count,8u);++j)if(recover.first_arguments[j]==a){++gates;flags=recover.samples[j];}
                 for(unsigned j=0;j<std::min(inlet.count,8u);++j)if(inlet.first_arguments[j]==a){++entries;after=inlet.samples[j];}
+                const auto attacks=half(attack_count);
                 if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
-                   gates!=1||entries!=1||debit.count>1||half(a+0x1C6)!=pilot.hp||half(peer+0x1C6)!=180||
-                   word(a+0x418)||word(a+0x41C)||word(a+0x1E0)||half(attack_count)){
-                    std::fprintf(stderr,"type2-stop: %04X %u %u %08X %08X %u %u %u %u\n",pilot.model,arm,n,cut,cpu.lr,gates,entries,debit.count,half(attack_count));
+                   gates!=1||entries!=1||debit.count>1||request_selector.count>8||
+                   half(a+0x1C6)!=pilot.hp||half(peer+0x1C6)!=180||
+                   word(a+0x418)||word(a+0x41C)||word(a+0x1E0)||attacks>(fly?8u:0u)){
+                    std::fprintf(stderr,"type2-stop: %04X %u %u %08X %08X %u %u %u %u\n",pilot.model,arm,n,cut,cpu.lr,gates,entries,debit.count,attacks);
                     fail("type-2 glide left the returning movement scope");
                 }
                 if(debit.count){
                     if(debit.arguments[0]!=a||debit.arguments[1]>3)fail("type-2 charge lost its actor inlet");
-                    std::printf("type2-cost: %u %u %08X\n",n,debit.arguments[1],debit.caller);
+                    if(fly)std::printf("type2-fly-cost: %u %u %08X %08X\n",n,debit.arguments[1],debit.caller,debit.samples[0]);
+                    else std::printf("type2-cost: %u %u %08X\n",n,debit.arguments[1],debit.caller);
                 }
                 for(unsigned j=0;j<std::min(touch.count,8u);++j)if(touch.first_arguments[j]==a)
                     std::printf("type2-touch: %u %08X %08X\n",n,touch.caller,touch.samples[j]);
                 const auto selected=f(1,0x5E4);
                 if(!fall&&selected==6)fall=n;
                 if(!glide&&selected==18)glide=n;
+                if(fly){
+                    for(unsigned j=0;j<attacks;++j)if(word(word(attack_list+4*j)+0x20)!=a)
+                        fail("type-2 Fly published an attack outside its original owner");
+                    for(unsigned j=0;j<std::min(request_selector.count,8u);++j)if(request_selector.first_arguments[j]==a)
+                        std::printf("type2-x-select: %u %u %08X\n",n,request_selector.second_arguments[j],request_selector.samples[j]);
+                    std::printf("type2-x: %u %u %u %08X %u %u\n",arm,n,unsigned(x),word(a+0x5D4),f(1,0x71D),attacks);
+                }
                 std::printf("type2-visit: %u %u %u %u %u %u %u %08X %08X %u %u %u %u %u %u %08X %08X %08X %08X %08X\n",
                     arm,n,unsigned(jump),unsigned(right),before,delay,points,flags,after,half(a+0x736),half(a+0x73A),f(1,0x747),
                     selected,f(1,0x5DB),f(1,0x87),word(a+0x5E0),word(a+0x24),word(a+0x6D0),word(a+0x754),word(a+0x20));
-                if(!arm&&(n==17||(cached&&!f(1,0x87))))refill_controls(n);
+                if(!fly&&!arm&&(n==17||(cached&&!f(1,0x87))))refill_controls(n);
             }
         }
     }
@@ -3767,9 +3783,9 @@ public:
             if(!grids||!ledge_pair)fail("missing type-4 Dragon stage or actor inlet");
             observe_dragon_air(*grids,mode);return;
         }
-        if(mode==Run::type2_glide){
+        if(mode==Run::type2_glide||mode==Run::type2_fly){
             if(!grids||!ledge_pair)fail("missing type-2 glide stage or actor inlet");
-            observe_type2_glide(*grids);return;
+            observe_type2_glide(*grids,mode==Run::type2_fly);return;
         }
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
@@ -3882,7 +3898,7 @@ int main(int argc,char** argv){
         option=="--dragon-fall-air-left"?Run::dragon_fall_air_left:
         option=="--dragon-fall-air-right-grounded"?Run::dragon_fall_air_right_grounded:
         option=="--dragon-fall-air-left-grounded"?Run::dragon_fall_air_left_grounded:Run::entry;
-    const bool type2=option=="--type2-glide";
+    const bool type2=option=="--type2-glide"||option=="--type2-fly";
     if(argc==5&&(type2||!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
                  !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||dragon_air_world(dragon_mode))){
         const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
@@ -3924,7 +3940,7 @@ int main(int argc,char** argv){
         const auto grids=stage_input();
         if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
         const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
-        const auto mode=type2?Run::type2_glide:dragon?dragon_mode:Run::natural_ledge;
+        const auto mode=type2?(option=="--type2-fly"?Run::type2_fly:Run::type2_glide):dragon?dragon_mode:Run::natural_ledge;
         Replay(mod,original,assets,nullptr,mode,0,false,nullptr,pair).observe(mode,&grids,nullptr,&route);
         return 0;
     }

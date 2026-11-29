@@ -34,10 +34,37 @@ void compare_source_refill(){
     check(std::cin.eof()&&!std::cin.bad(),"exact original type-2 resource witness extent");
     std::puts("type-2 resource: 152 bounded refill controls PASS");
 }
+void compare_source_fly(){
+    using namespace gf;
+    constexpr auto rules=NormalType2GlideSource::meter;
+    constexpr unsigned visits=19*7*440;
+    unsigned charges=0;
+    for(unsigned n=0;n<visits;++n){
+        const auto flags=u32(field(0xffffffffu));
+        const auto before=state(),recovered=state();
+        const auto slot=u8(field(4)); // 4 means the original did not reach a debit.
+        const auto rate=bits_to_f32(field(0xffffffffu));
+        const auto after=state();
+        CharacterAirResourceState result;
+        check(character_air_resource_recover(before,rules,flags,0,&result)&&
+              result.value736==recovered.value736&&result.delay73a==recovered.delay73a&&result.air_actions747==recovered.air_actions747,
+              "Fly checks inhibit before the scheduled action");
+        if(slot<4){
+            check(character_air_resource_consume(result,rules,slot,rate,&result),"Fly runs a declared meter charge");
+            ++charges;
+        }
+        check(result.value736==after.value736&&result.delay73a==after.delay73a,
+              "Fly meter and delay agree with the original visit");
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact original Fly witness extent");
+    std::printf("type-2 Fly meter: %u visits, %u observed charges PASS\n",visits,charges);
+}
 }
 
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source-refill"){compare_source_refill();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--source-fly"){compare_source_fly();return 0;}
     check(argc==1,"expected default or bounded source refill comparison");
     using namespace gf;
     using S=NormalType2GlideSource;

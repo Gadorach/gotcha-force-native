@@ -49,6 +49,10 @@ class-owned writer of that bit, X Fly, a native glide controller,
 or pose/trajectory parity. No runtime gameplay or package defaults
 changed.
 
+The [separate X Fly cohort](type2-fly-cohort-checkpoint.md) shows the
+inhibit flag, live meter use and release behavior on the same 19
+normals without attributing them to glide dash.
+
 GCC with the O2 source module and Clang ASan/UBSan with the O1 module
 produced byte-identical receipts. The previous Dragon fall cohort
 receipt regenerated unchanged.
