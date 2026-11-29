@@ -41,6 +41,10 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
                          {"gg4e08:0600": [21], "gg4e08:0608": [51, 52], "gg4e08:0616": [62], "gg4e08:061c": [63, 64]})
         self.assertEqual({i for i, _ in linked("p076-native-continuation")}, {i for i, row in p076 if row.get("role") != "receiver"})
         self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["native-matched"], 19)
+        movement = linked("p076-native-drop-verdict")
+        self.assertEqual(len(movement), 8)
+        self.assertEqual({i for i, _ in movement}, {i for i, row in p076 if row.get("role") != "receiver"})
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 15)
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
         row = self.rows["gg4e08:0620"]

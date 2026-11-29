@@ -1,6 +1,6 @@
 # Installed ground-drop limits and the normal-roster census
 
-`--ground-drop-limit-test` installs the two downward thresholds from the
+`--ground-drop-limit-test` originally installed the two downward thresholds from the
 [natural st42 walk comparison](natural-ledge-checkpoint.md):
 
 | Normal package | Appended row | Decision on the witnessed 100-unit drop |
@@ -11,9 +11,11 @@
 The extractor checks the exact normal AFS member and actor record,
 level-one HP, authored animated walk profile, and the pinned source
 receipt. Nothing about pace, clips, attacks, body shape, or the upward
-step limit is replaced. No other package or default extraction enables
-the row. This binding is the downward decision only: it does not
-supply the retail fall clock or Machine Red's later world correction.
+step limit is replaced. Default extraction does not enable the row.
+The [p076 ledge follow-up](ledge-p076-checkpoint.md) expands the exact
+opt-in to Cyber Mars, Proto Red, and Proto Mars. This binding is the
+downward decision only: it does not supply the retail fall clock or
+Machine Red's later world correction.
 
 Both 206-package extractions compare across **2,712** file pairs.
 Only the two gameplay/source-index pairs and the top-level receipt
@@ -48,8 +50,8 @@ At unit scale, 116 of these coefficients classify a 100-unit drop
 as over the limit and 22 leave it within the limit. Those are
 arithmetic buckets, not 138 runtime support verdicts. The census
 does not verify live scale, floor selection, contact, alternate
-routes, or gameplay admission. Only the two loaded normal ledge
-witnesses above feed package extraction.
+routes, or gameplay admission. The opt-in still requires a
+separate loaded witness for each named package.
 
 The [scaled-ledge follow-up](scaled-ledge-checkpoint.md) shows why
 the live scale and its refresh boundary cannot be inferred from the

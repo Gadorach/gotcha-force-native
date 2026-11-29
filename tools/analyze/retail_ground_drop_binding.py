@@ -22,6 +22,9 @@ INSTALLERS = "gg4e08-standalone-installers.json"
 INSTALLERS_SHA256 = "afc01c017966b0646bba7654f052d8d2fe5fef6989bb217524e71c831608906b"
 MAPS = Path(__file__).resolve().parents[2]/"docs/api-map"
 BINDINGS = {0x0102: 40, 0x0600: 140}
+P076_LEDGE = "gg4e08-ledge-p076.json"
+P076_LEDGE_SHA256 = "1912a5a9cbf419ad13168ab959c642e7afe0be3e2582428ca612ac3eac00c9ef"
+P076_BINDINGS = {0x0608: 140, 0x0616: 140, 0x061C: 140}
 # Model -> observed limit, stage member, drop, normal actor-role digest.
 SHORT_BINDINGS = {
     0x000A: (40, 446, 45, "bd5c6a7611df76737868e6d34580ff4e8dc464e288d23340c753e3f45cfec6c5"),
@@ -144,6 +147,50 @@ def qualify_short(image):
     return short_witnesses(metadata(SHORT_LEDGE, SHORT_LEDGE_SHA256), classes)
 
 
+def p076_witnesses(evidence, classes):
+    from tools.analyze import retail_ledge_p076 as p076
+
+    if (evidence["kind"], evidence["revision"], evidence["source_dol_sha256"], evidence["controller_profile"],
+            evidence["source_afs_sha256"], evidence["prior_receipts"], evidence["native_matched_endpoints"]) != (
+            "gf-retail-ledge-p076", 1, SOURCE_SHA256, "p076", p076.s.AFS_SHA256, p076.PRIOR, 8):
+        raise ValueError("p076 ledge binding scope changed")
+    proofs = {}
+    for pilot, actor, under, over in zip(p076.rifle.INLETS, evidence["actors"], evidence["routes"][0]["cases"],
+                                         evidence["routes"][1]["cases"], strict=True):
+        cls = classes[pilot.model]
+        if ((actor["borg"], actor["member"], actor["member_sha256"], actor["normal_spec_sha256"],
+             actor["normal_spec_record"], actor["live_class_config"], actor["observed_unscaled_limit"],
+             cls["profile"], cls["config"], cls["unit_scale_limit"]) != (
+                 pilot.borg, pilot.member, pilot.member_sha, pilot.spec_sha, 0, p076.rifle.CONFIG, 140,
+                 "p076", p076.rifle.CONFIG, 140)
+                 or (under["borg"], over["borg"]) != (pilot.borg, pilot.borg)):
+            raise ValueError("p076 ledge changed its exact normal member or spec")
+        for route, result, height, expected_fall in zip(evidence["routes"], (under, over), (100, 185), (False, True), strict=True):
+            edge = result["crossing"]
+            floors = tuple(p076.d.scalar(edge[k]) for k in ("floor_from", "floor_to"))
+            root_y = p076.d.scalar(edge["actor_root"][1])
+            if (route["drop_height"] != height or route["stage_member"] != (473 if height == 100 else 444)
+                    or floors[0]-floors[1] != height or edge["scale_applied_limit"] != cls["class_step_bits"]
+                    or root_y != floors[0 if expected_fall else 1] or result["source_falls"] is not expected_fall
+                    or result["default_falls"] is not True):
+                raise ValueError("p076 ledge lost its within-limit and over-limit controls")
+        if pilot.model in P076_BINDINGS:
+            proofs[pilot.model] = {
+                "source_evidence": P076_LEDGE, "source_evidence_sha256": P076_LEDGE_SHA256,
+                "observed_step_limit": 140, "class_step": cls, "retail_behavior_verified": False,
+                "observed_crossings": [{"drop_height": route["drop_height"], "stage_member": route["stage_member"],
+                                        "source_falls": record["source_falls"], "visit": record["crossing"]["visit"]}
+                                       for route, record in zip(evidence["routes"], (under, over), strict=True)],
+            }
+    return proofs
+
+
+def qualify_extended(image):
+    earlier = qualify(image)
+    _, _, classes = census(image)
+    return {**earlier, **p076_witnesses(metadata(P076_LEDGE, P076_LEDGE_SHA256), classes)}
+
+
 def bind(model, digest, spec, gameplay, receipt, proof):
     if model in BINDINGS:
         from tools.analyze import retail_support_departure as departure
@@ -151,6 +198,14 @@ def bind(model, digest, spec, gameplay, receipt, proof):
         _, _, hp, member_sha, roles = next(row for row in departure.ORDINARY if row[0] == model)
         _, size, spec_sha = roles[0]
         key_name, limit = TEST_KEY, BINDINGS[model]
+    elif model in P076_BINDINGS:
+        from tools.analyze import retail_ledge_p076 as p076
+
+        pilot = next(row for row in p076.rifle.INLETS if row.model == model)
+        if (proof.get("source_evidence"), proof.get("source_evidence_sha256")) != (P076_LEDGE, P076_LEDGE_SHA256):
+            raise ValueError("p076 ledge opt-in requires its pinned crossing evidence")
+        hp, size, member_sha, spec_sha = 500, 432, pilot.member_sha, pilot.spec_sha
+        key_name, limit = TEST_KEY, P076_BINDINGS[model]
     elif model in SHORT_BINDINGS:
         from tools.analyze import retail_ledge_cohort as cohort
 

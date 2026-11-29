@@ -8,6 +8,7 @@ from subprocess import run
 
 from tools.analyze import retail_ground_drop_binding as binding, retail_natural_ledge as ledge
 from tools.analyze import retail_ledge_thresholds as short
+from tools.analyze import retail_ledge_p076 as p076
 
 
 def paths(root):
@@ -28,11 +29,12 @@ def paths(root):
 
 def compare_extracts(base, enabled):
     before, after = map(paths, (base, enabled))
+    scope = {**binding.BINDINGS, **binding.P076_BINDINGS}
     expected = {"roster-extraction.json"} | {
-        f"gg4e08-{model:04x}/{role}" for model in binding.BINDINGS for role in ("gameplay.txt", "source-index.json")}
+        f"gg4e08-{model:04x}/{role}" for model in scope for role in ("gameplay.txt", "source-index.json")}
     if before.keys() != after.keys() or {name for name in before if before[name] != after[name]} != expected:
         raise ValueError("ground drop flag changed a file outside the selected scope")
-    for model, value in binding.BINDINGS.items():
+    for model, value in scope.items():
         folder = f"gg4e08-{model:04x}"
         row = f"ground-drop-limit={value}\n".encode("ascii")
         if (enabled/folder/"gameplay.txt").read_bytes() != (base/folder/"gameplay.txt").read_bytes()+row:
@@ -125,13 +127,40 @@ def compare_short_play(binary, base, enabled, art, afs):
     return result
 
 
+def compare_p076_play(binary, base, enabled, art, afs):
+    low, high = p076.stage_inputs(afs)
+    packet = low[:ledge.st42.GRIDS[0][0]]+high[:short.STAGES[444][2][0][0]]
+    reply = run([binary.resolve(strict=True), "--p076-ledges", base.resolve(strict=True), enabled.resolve(strict=True),
+                 art.resolve(strict=True)], input=packet, capture_output=True, timeout=110)
+    if reply.returncode or reply.stderr or not reply.stdout.isascii() or len(reply.stdout)>1500:
+        raise ValueError("installed p076 ledge failed: "+reply.stderr.decode("utf-8", "replace").strip())
+    expected = [(route, p.model) for route in p076.ROUTES for p in p076.rifle.INLETS]
+    out = []
+    for line, (route, model) in zip(reply.stdout.decode("ascii").splitlines(), expected, strict=True):
+        match = re.fullmatch(r"installed-p076-ledge: gg4e08:([0-9a-f]{4}) (\d{3}) (\d{1,3}) (\d{1,3}) (\d{1,3})"
+                             r" ([0-9A-F]{8}) ([0-9A-F]{8})", line)
+        if not match or (int(match[1], 16), int(match[2])) != (model, route.height):
+            raise ValueError("installed p076 ledge route identity changed")
+        cross, base_lower, opted_lower = map(int, match.groups()[2:5])
+        base_y, opted_y = map(p076.d.scalar, match.groups()[5:])
+        falls = route.height > 140
+        if (not 1<=cross<base_lower<=160 or opted_lower != (base_lower if falls else cross)
+                or (base_y, opted_y) != (route.start[1], route.start[1] if falls else route.lower)):
+            raise ValueError("installed p076 limit changed another part of the approach or verdict")
+        out.append({"borg": f"gg4e08:{model:04x}", "stage": route.stage, "drop_height": route.height,
+                    "crossing": cross, "baseline_ground_contact": base_lower, "opted_ground_contact": opted_lower})
+    return out
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     for name in ("binary", "base", "enabled", "art", "afs"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--short-ledges", action="store_true")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--short-ledges", action="store_true")
+    variant.add_argument("--p076-ledges", action="store_true")
     a = parser.parse_args()
     compare_files = compare_short_extracts if a.short_ledges else compare_extracts
-    compare_worlds = compare_short_play if a.short_ledges else compare_play
+    compare_worlds = compare_short_play if a.short_ledges else compare_p076_play if a.p076_ledges else compare_play
     print(json.dumps({"file_pairs": compare_files(a.base, a.enabled),
                       "installed": compare_worlds(a.binary, a.base, a.enabled, a.art, a.afs)}, sort_keys=True))

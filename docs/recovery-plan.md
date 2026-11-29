@@ -647,6 +647,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   verifies separate carrier history for all six p076 keys. The native
   opt-in covers the four exact normal packages, including two direct
   continuing shots on one paid marker. Defaults remain unchanged.
+- **Landed:** the [p076 ledge comparison](ledge-p076-checkpoint.md)
+  joins all four exact normal walkers to a 100-unit snap and a
+  185-unit fall. The constant downward opt-in covers the other
+  three p076 packages; fall clocks and pose clearance stay authored.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

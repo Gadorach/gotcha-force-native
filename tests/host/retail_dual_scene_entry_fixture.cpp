@@ -80,6 +80,15 @@ constexpr std::array<LedgeRoute,3> ledge_thresholds{{
     {-4050.f,70.f,-381.f,-3950.0029296875f,true,150},
 }};
 constexpr std::array<LedgeBody,2> ledge_seventy{ledge_cohort[3],ledge_cohort[5]};
+constexpr auto ledge_p076=[]{
+    std::array<LedgeBody,4> bodies{};
+    for(unsigned i=0;i<bodies.size();++i){
+        const auto& pilot=retail_live_b_stock::rifles[i];
+        bodies[i]={pilot.model,pilot.member,pilot.hp,140,0x8030A130,pilot.spec_bytes,pilot.motion_bytes,pilot.view_bytes};
+    }
+    return bodies;
+}();
+constexpr LedgeRoute ledge_p076_high{-3000.f,185.f,-2800.f,-2884.899733f,true,100};
 constexpr std::array<u32,3> st01_sizes{38260,108564,28332},st03_sizes{94812,52556,14356};
 constexpr std::array<std::uint64_t,3> st01_signatures{0x460EF83682A9FC8EULL,0x605AFADBFEF403CFULL,0x0A0D20C9695B72F6ULL};
 constexpr std::array<std::uint64_t,3> st03_signatures{0xC2AAF12C811B58C8ULL,0xC24ADEFD2121B3A4ULL,0xF08ED9A903413705ULL};
@@ -3516,13 +3525,16 @@ int main(int argc,char** argv){
     const auto read=[](auto& field){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
     };
-    if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold"))){
+    if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
+                 !std::strcmp(argv[3],"--ledge-p076"))){
         const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
+        const bool p076=!std::strcmp(argv[3],"--ledge-p076");
         if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>(threshold?'2':'3'))fail("expected a fixed ledge replay index");
         const auto index=unsigned(argv[4][0]-'0');
-        const auto* pair=threshold?(index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
-        const LedgeRoute route=threshold?ledge_thresholds[index]:
-            LedgeRoute{3920.f,110.f,-950.f,3802.6435546875f,false,index==1?220u:80u};
+        const auto* pair=p076?ledge_p076.data()+2*(index%2):threshold?
+            (index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
+        const LedgeRoute route=p076&&index>=2?ledge_p076_high:threshold?ledge_thresholds[index]:
+            LedgeRoute{3920.f,110.f,-950.f,3802.6435546875f,false,!p076&&index==1?220u:80u};
         std::array<Assets,2> assets{};
         for(unsigned i=0;i<2;++i){
             auto& a=assets[i];
@@ -3532,7 +3544,8 @@ int main(int argc,char** argv){
             a.motion.resize(pair[i].motion);a.view.resize(pair[i].view);
             read(a.motion);read(a.view);
         }
-        const auto grids=!threshold?retail_stage_grid_replay::input():index==2?
+        const auto grids=p076&&index>=2?retail_stage_grid_replay::input(st01_sizes,st01_signatures):!threshold?
+            retail_stage_grid_replay::input():index==2?
             retail_stage_grid_replay::input(st01_sizes,st01_signatures):retail_stage_grid_replay::input(st03_sizes,st03_signatures);
         if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
         const auto original=load_ram(argv[1]);const Module mod(argv[2],original);

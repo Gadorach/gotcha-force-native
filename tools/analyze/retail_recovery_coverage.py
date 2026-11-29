@@ -30,6 +30,7 @@ RECEIPTS = {
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
+    "ledge-p076": "1912a5a9cbf419ad13168ab959c642e7afe0be3e2582428ca612ac3eac00c9ef",
     "bomber-b-sequence": "bc8df7ff402a9844d95fda5fd2158750ba512dc612aa7c2565730ea79afc7b78",
     "remote-x-sequence": "2ee8ea50a5c99b99ab5fe63938053aa27192d557acdcc225b2d4e7160cda92d9",
     "live-b-stock": "fb4ba1713a53d29cb23d8c762faa26e359a60be7edd0555198ef8331c0b8876c",
@@ -194,6 +195,18 @@ def build(root=DOCS):
         "Scheduled short ledges at the listed drop heights; not arbitrary support or pose.",
         ((actor["borg"], {"drop_height": route["drop_height"], "unscaled_limit": actor["observed_unscaled_limit"]})
          for route in data["ledge-thresholds"]["routes"] for actor in route["actors"]))
+    ledge_p076 = data["ledge-p076"]
+    if (ledge_p076["controller_profile"] != "p076" or any(
+            (rows[a["borg"]]["static_action"]["selected_profile"], rows[a["borg"]]["selected_actor_spec_record"]) != ("p076", 0)
+            for a in ledge_p076["actors"])):
+        raise ValueError("p076 ledge evidence escaped its exact normal walking profiles")
+    crossings = [(case["borg"], {"drop_height": route["drop_height"], "stage": route["stage"],
+                                  "source_falls": case["source_falls"]})
+                 for route in ledge_p076["routes"] for case in route["cases"]]
+    add("p076-live-ledge", "movement", "source-live", "ledge-p076",
+        "Unedited upper and lower floors, unit-scale step, separate fall or snap and later idle.", crossings)
+    add("p076-native-drop-verdict", "movement", "native-matched", "ledge-p076",
+        "Downward endpoint decisions only. Native does not match original fall clocks or pose-clearance updates.", crossings)
     add("gred-takeoff-and-landing", "movement", "source-live", "borg-movement-families.md",
         "Selected scheduled takeoff, fall, dash and static-floor routes; some stop before landing completes.",
         (("gg4e08:0000", {}),), anchor="recovered-examples-and-remaining-limits")

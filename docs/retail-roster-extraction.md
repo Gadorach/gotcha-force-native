@@ -1289,9 +1289,10 @@ and Death Bomb keep their current authored movement. See the
 
 Use `--ground-drop-limit-test` with `--basic-shot-test` to install
 only the witnessed downward limits: `40` for normal Gatling Gunner
-and `140` for normal Machine Red. It leaves upward steps, body and
-attack roles, and all other packages alone. See the
-[installed comparison and standalone census](installed-ground-drop-checkpoint.md).
+and `140` for normal Machine Red, Cyber Mars, Proto Red, and Proto Mars.
+It leaves upward steps, body and attack roles, and all other packages
+alone. See the [installed comparison and standalone census](installed-ground-drop-checkpoint.md)
+and the [two-ledge p076 comparison](ledge-p076-checkpoint.md).
 
 The separate `--ground-drop-short-ledge-test` flag requires the same
 `--basic-shot-test` workflow and installs `40` for normal Sasuke,

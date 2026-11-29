@@ -142,9 +142,28 @@ void short_ledges(const char* base_root,const char* opted_root,const char* art){
     }
     check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of short ledge grids");
 }
+
+void p076_ledges(const char* base_root,const char* opted_root,const char* art){
+    Files files;
+    for(bool high:{false,true}){
+        read_floor(files,high?38260u:215748u);
+        for(std::string_view id:{"gg4e08:0600","gg4e08:0608","gg4e08:0616","gg4e08:061c"}){
+            const Route route{id,"gg4e08:000a",140,high?BattleMvpVec{-3000,185,-2800}:BattleMvpVec{3920,110,-950},
+                              high?BattleMvpVec{150,0,300}:BattleMvpVec{3650,10,-650},
+                              high?-2884.899733f:3802.6435546875f,high?0.f:10.f,high,true};
+            const auto [base,opted]=compare(files,art,base_root,opted_root,route,true,high);
+            if(high)check(base.lower==opted.lower,"an over-limit p076 drop keeps the authored landing timeline");
+            else check(opted.lower==opted.crossing&&base.lower>opted.lower,"the within-limit p076 case snaps on the step");
+            std::printf("installed-p076-ledge: %.*s %u %u %u %u %08X %08X\n",int(id.size()),id.data(),high?185u:100u,
+                        base.crossing,base.lower,opted.lower,f32_to_bits(base.crossed_root[1]),f32_to_bits(opted.crossed_root[1]));
+        }
+    }
+    check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of p076 primary grids");
+}
 }
 
 int main(int argc,char** argv){
+    if(argc==5&&std::string_view(argv[1])=="--p076-ledges"){p076_ledges(argv[2],argv[3],argv[4]);return 0;}
     if(argc==5&&std::string_view(argv[1])=="--short-ledges"){short_ledges(argv[2],argv[3],argv[4]);return 0;}
     check(argc==1||argc==4,"expected BASE_BORGS ENABLED_BORGS STAGE_ART");
     if(argc==1)return 0;

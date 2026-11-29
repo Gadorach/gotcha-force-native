@@ -1730,7 +1730,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     blue_striker_boost_source=blue_striker_boost.qualify(dol) if blue_striker_boost_test else None
     cruise_boost_cohort_source=cruise_boost_cohort.qualify(dol) if cruise_boost_cohort_test else None
     conditional_cruise_boost_source=conditional_cruise_boost.qualify(dol) if conditional_cruise_boost_test else None
-    ground_drop_long=ground_drop_binding.qualify(dol) if ground_drop_limit_test else None
+    ground_drop_long=ground_drop_binding.qualify_extended(dol) if ground_drop_limit_test else None
     ground_drop_short=ground_drop_binding.qualify_short(dol) if ground_drop_short_ledge_test else None
     ground_drop_source={**(ground_drop_long or {}), **(ground_drop_short or {})} or None
     ko_force_source=ko_force_cost.qualify(dol) if ko_force_cost_test else None
@@ -2195,7 +2195,7 @@ def main():
     parser.add_argument("--conditional-cruise-boost-test", action="store_true",
                         help="bind the two normal Heads and two Jets to their selected unit-rate boost meter; requires --basic-shot-test and --cruise-lab")
     parser.add_argument("--ground-drop-limit-test", action="store_true",
-                         help="use the witnessed downward limit on normal Gatling Gunner and Machine Red; requires --basic-shot-test")
+                          help="use witnessed downward limits on Gatling Gunner and the four normal p076 Borgs; requires --basic-shot-test")
     parser.add_argument("--ground-drop-short-ledge-test", action="store_true",
                          help="use the witnessed downward limit on normal Sasuke, Acceleration Ninja and Alien Worm; requires --basic-shot-test")
     parser.add_argument("--ninja-bomb-test", action="store_true",

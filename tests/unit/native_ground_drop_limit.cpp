@@ -110,9 +110,9 @@ void cohort(const Floor& stage){
     std::puts("Ledge cohort: eight native endpoint/plane verdicts PASS");
 }
 
-void threshold(const Floor& stage,unsigned height){
+void threshold(const Floor& stage,unsigned height,unsigned count=2){
     unsigned changes=0;
-    for(unsigned i=0;i<2;++i){
+    for(unsigned i=0;i<count;++i){
         std::array<u8,9*4> row{};
         check(std::fread(row.data(),1,row.size(),stdin)==row.size(),"bounded threshold endpoint");
         std::array<f32,9> field;
@@ -137,7 +137,7 @@ void threshold(const Floor& stage,unsigned height){
         changes+=unsigned(baseline!=y1);
     }
     check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact end of ledge thresholds");
-    std::printf("Ledge threshold %u: 2 native endpoint verdicts, %u differ from default\n",height,changes);
+    std::printf("Ledge threshold %u: %u native endpoint verdicts, %u differ from default\n",height,count,changes);
 }
 
 unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
@@ -180,6 +180,14 @@ unsigned move(const Floor& stage,std::string_view row,bool drops,bool opted){
 
 int main(int argc,char** argv){
     Floor floor;
+    if(argc==3&&std::string_view(argv[1])=="--p076-ledge"){
+        const std::string_view value=argv[2];
+        check(value=="100"||value=="185","declared p076 ledge height");
+        check(value=="100"?floor.read_stage(false):floor.read_stage(false,std::array{38260u,108564u,28332u}),
+              "bounded p076 ledge grids");
+        threshold(floor,value=="100"?100u:185u,4);
+        return 0;
+    }
     if(argc==3&&std::string_view(argv[1])=="--threshold"){
         const std::string_view value=argv[2];
         check(value=="45"||value=="50"||value=="70","declared short ledge height");
