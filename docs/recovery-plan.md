@@ -690,6 +690,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   or a second press, and refill after the inhibit clears. The Beam Wing
   pair's three attack shapes are observed without damage. No native
   Fly or attack binding changes.
+- **Landed:** the [optional native Fly test](native-type2-fly-checkpoint.md)
+  installs the observed toggle and meter timings for those 19 exact
+  normals. It reuses the native movement and pose systems with authored
+  lift and no Fly attack; the default demo remains unchanged.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

@@ -7,6 +7,7 @@
 #include "engine/assets/borg_reflection_policy.hpp"
 #include "engine/assets/character_preview_mount.hpp"
 #include "engine/assets/borg_cruise_boost.hpp"
+#include "engine/assets/borg_fly_toggle.hpp"
 #include "engine/assets/battle_damage_indices.hpp"
 #include <optional>
 #include "engine/assets/borg_catalog_profile.hpp"
@@ -649,6 +650,7 @@ struct BorgGameplayProfile {
     struct DamageMatchupRow {std::string attacking_group;f32 factor=1;};
     std::vector<DamageMatchupRow> damage_matchup_from;
     f32 flight_lift=0;u16 flight_ticks=0;
+    std::optional<BorgFlyToggle> fly_toggle;
     std::optional<BorgCruiseBoost> cruise{};
     std::optional<BorgBattleClip> cruise_entry;
     // idle, walk, airborne, dash; stationary only uses idle. Source movement
@@ -1010,6 +1012,10 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                         !finite(p.flight_lift,2,16)):p.flight_lift!=0)||
        p.moves.empty()!=(p.movement==BorgBattleMovement::Stationary))return false;
     if(p.movement==BorgBattleMovement::Grounded&&(!finite(p.walk,.4f,16)||!finite(p.jump,2,24)||!finite(p.dash,p.walk,32)))return false;
+    if(p.fly_toggle&&(!p.opening_pose_supported()||!p.record_zero_body||p.damage_kind||p.flight_ticks||
+       p.ground_pose||p.size_receiver||p.placement_command||
+       !borg_fly_toggle_valid(*p.fly_toggle)||
+       std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return m.button==BorgBattleButton::X||m.charge.has_value();})))return false;
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
     if(p.ground_drop_limit&&(!p.opening_pose_supported()||p.damage_kind||!finite(*p.ground_drop_limit,0,300)))return false;
@@ -1997,6 +2003,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             std::array<std::string_view,2> a;
             if(next.flight_ticks||!split_fields(value,&a)||!scalar(a[0],2,16,&next.flight_lift)||
                !number(a[1],1,120,&next.flight_ticks))return fail("invalid or duplicate powered-flight policy");
+        }else if(key=="fly-toggle"){
+            std::array<std::string_view,7> a;
+            BorgFlyToggle fly;
+            u16 windup=0,recovery=0;
+            if(next.fly_toggle||!split_fields(value,&a)||!number(a[0],1,10000,&fly.capacity)||
+               !number(a[1],1,fly.capacity,&fly.refill)||!number(a[2],1,fly.capacity,&fly.handoff)||
+               !number(a[3],1,fly.capacity,&fly.burn)||!number(a[4],1,60,&windup)||
+               !number(a[5],1,120,&recovery)||!scalar(a[6],.5f,8.f,&fly.lift))
+                return fail("invalid or duplicate Fly toggle policy");
+            fly.windup=u8(windup);fly.recovery=u8(recovery);next.fly_toggle=fly;
         }else if(key=="air-jump-points"){
             u16 count=0;
             if(next.air_jump_points||!number(value,1,8,&count))return fail("invalid or duplicate air-jump count");

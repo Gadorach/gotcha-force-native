@@ -8,7 +8,7 @@ import shlex
 
 from tools.extract.demo_borgs import prepare as generate_sticks
 from tools.extract.portable_borg_preview import CUSTOM_NAMES, prepare as generate_example
-from tools.extract import battle_recovery_presets
+from tools.extract import battle_fly_presets, battle_recovery_presets
 
 
 def source_movement_rules(source, id, data, *, generated=False):
@@ -58,7 +58,7 @@ def source_movement_rules(source, id, data, *, generated=False):
     return data+("".join(row+"\n" for row in additions)).encode("ascii")
 
 
-def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=None, recovery_presets=False):
+def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=None, recovery_presets=False, fly_test=False):
     roster, executable, stage = (Path(p).resolve(strict=True) for p in (roster,executable,stage))
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
@@ -97,6 +97,10 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
             raise ValueError("mechanics demo needs the G-Red and Sasuke slots")
     overrides={"gg4e08:0615","gg4e08:000a"} if practice is not None else set()
     presets = battle_recovery_presets.plan(bank, set(ids)-overrides) if recovery_presets else {}
+    if fly_test and not recovery_presets:
+        raise ValueError("--fly-test requires --recovery-presets")
+    flight, flight_presets = battle_fly_presets.plan(bank, set(ids)-overrides) if fly_test else ({}, {})
+    presets.update(flight_presets)
     for id in sorted(ids):
         if id in overrides:
             continue
@@ -125,6 +129,7 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
                          gameplay_transform=lambda data:source_movement_rules(source_sasuke,"gg4e08:000a",data,generated=True))
         for name in sorted(CUSTOM_NAMES.keys()-{"target"}):
             generate_example(name,stage,output/"borgs"/name)
+    generated_fly = {}
     for source,relative,size,id in files:
         dest = output/relative
         dest.parent.mkdir(parents=True,exist_ok=True)
@@ -132,8 +137,16 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
             data = inp.read(size+1)
         if len(data)!=size:
             raise ValueError(f"package changed while copying: {relative}")
-        if practice is not None and relative.name=="gameplay.txt":
-            data=source_movement_rules(source.parent,id,data)
+        if relative.name=="gameplay.txt":
+            if id in flight and sha256(data).hexdigest()!=flight[id][0]:
+                raise ValueError(f"Fly gameplay changed while copying: {id}")
+            if practice is not None:
+                data=source_movement_rules(source.parent,id,data)
+            if id in flight:
+                data+=flight[id][2]
+                generated_fly[id]=data
+        if relative.name=="source-index.json" and id in flight:
+            data=battle_fly_presets.annotate(data,flight[id][1],generated_fly[id],flight[id][2])
         with dest.open("xb") as out:
             out.write(data)
     default = "gg4e08:0615" if "gg4e08:0615" in ids else sorted(ids)[0]
@@ -174,12 +187,14 @@ if __name__=="__main__":
     parser.add_argument("--movement-sfx",type=Path,help="optional qualified flight/jump/landing PCM for G-Red and Sasuke")
     parser.add_argument("--recovery-presets",action="store_true",
                         help="add labelled authored rifle, jump-point, and drop trials for the installed rules")
+    parser.add_argument("--fly-test",action="store_true",
+                        help="opt exact normal Wings/Valkyries into a metered X Fly mobility test with authored motion")
     args = parser.parse_args()
     try:
         if args.movement_sfx is not None and args.practice is None:
             raise ValueError("--movement-sfx requires --practice")
         count = prepare(args.roster,args.executable,args.stage,args.output,practice=args.practice,
-                        movement_sfx=args.movement_sfx,recovery_presets=args.recovery_presets)
+                        movement_sfx=args.movement_sfx,recovery_presets=args.recovery_presets,fly_test=args.fly_test)
     except (OSError,ValueError) as error:
         parser.exit(2,f"interactive Battle Test: {error}\n")
     print(f"{count} selectable combatants. Start with {args.output/'play.sh'}")

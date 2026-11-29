@@ -32,6 +32,7 @@
 #include "engine/gameplay/native_placement_shape.hpp"
 #include "engine/gameplay/projectile_ballistics.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
+#include "engine/gameplay/character_fly_toggle.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/core/source_surface_push.hpp"
@@ -169,6 +170,7 @@ struct BattleMvpActor {
     std::optional<BattleLandingProgramSample> package_recovery_sample;
     u8 package_air_points_used=0;
     u16 package_flight_used=0;
+    CharacterFlyState package_fly{};
     CharacterAirResourceState package_boost_meter{};
     u16 package_boost_age=0;
     bool package_boosting=false;
@@ -2173,6 +2175,7 @@ private:
         for(unsigned i=0;i<actor_count();++i){
             const auto* offer=offered(i);
             if(!offer)continue;
+            if(config_.packages[i]&&config_.packages[i]->fly_toggle)return false;
             const u8 target=actor_target(i);
             const unsigned other_index=target==255?(i==0?1:0):target;
             const GamePadState no_pad{};
@@ -2213,7 +2216,7 @@ private:
         for(auto& ink:ink_)if(ink.object&&tick_-ink.born>=ink.spec.ticks)ink={};
         for(auto& effect:accuracy_)if(effect.object&&tick_-effect.born>effect.spec.ticks)effect={};
         child_request_count_=0;
-        std::array<bool,kBattleMvpMaxActors> previously_grounded{},airborne_jump{},package_interrupted{},pulled{};
+        std::array<bool,kBattleMvpMaxActors> previously_grounded{},airborne_jump{},package_interrupted{},pulled{},fly_owns_input{};
         std::array<f32,kBattleMvpMaxActors> walk_distance{};
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
         for(unsigned i=0;i<actor_count();++i){
@@ -2249,7 +2252,19 @@ private:
             if(actor.attack_ticks)--actor.attack_ticks;
             if(actor.hit_flash)--actor.hit_flash;
             actor.damage_tier.advance();
+            const auto* definition=config_.packages[i].get();
+            const auto fly_visit=[&](bool interrupted){
+                if(!definition||!definition->fly_toggle)return;
+                auto& flight=actor.package_fly;
+                const auto entering=flight.phase;
+                const auto pulse=bool(package_input[i].pressed&BorgBattleInputs::x);
+                const bool admit=package_actions_[i].move==BorgBattleActionState::none&&!actor.dash_ticks&&
+                    !actor.landing_ticks&&!actor.takeoff_ticks;
+                character_fly_visit(flight,*definition->fly_toggle,pulse,admit,interrupted);
+                fly_owns_input[i]=entering!=CharacterFlyPhase::Idle||flight.phase!=CharacterFlyPhase::Idle;
+            };
             if(pulled[i]){
+                fly_visit(true);
                 finish_package_area_reaction(i,BattleAreaReactionHandoff::Displaced);
                 finish_package_area_recovery(i,BattleAreaRecoveryHandoff::Displaced);
                 continue; // one accepted movement for this actor visit
@@ -2270,9 +2285,9 @@ private:
             actor.source_ground_motion=false;
             if(step_package_area_recovery(i,terrain,ground[i],origins)||step_package_area_reaction(i,terrain,ground[i],origins)){
                 package_interrupted[i]=true;
+                fly_visit(true);
                 continue;
             }
-            const auto* definition=config_.packages[i].get();
             if(definition&&definition->movement==BorgBattleMovement::Stationary)continue;
             const auto* input_frame=i==0?player_frame:i==1?peer_frame:nullptr;
             const auto& cruise=definition?definition->cruise:config_.provisional_cruise;
@@ -2299,7 +2314,16 @@ private:
             if(lab_air&&actor.dash_airborne&&actor.dash_ticks==1)
                 actor.lab_air_recovery_ticks=BattleMvpActor::lab_air_recovery;
             if(actor.dash_ticks)--actor.dash_ticks;
-            if(pads[i].b&&!previous_[i].b){
+            fly_visit(package_interrupted[i]);
+            if(definition&&definition->fly_toggle&&actor.package_fly.powered()){
+                actor.grounded=false;actor.landing_ticks=0;
+                // Authored representation only. Integrate using the normal
+                // vertical path and shared world contact below.
+                actor.vertical_speed=std::max(actor.vertical_speed,definition->fly_toggle->lift);
+            }
+            if(actor.package_fly.phase==CharacterFlyPhase::Recovery)
+                actor.vertical_speed=std::max(actor.vertical_speed,-BattleMvpActor::lab_glide_sink);
+            if(!fly_owns_input[i]&&pads[i].b&&!previous_[i].b){
                 if(actor.grounded){
                     actor.grounded=false;actor.vertical_speed=jump;actor.takeoff_ticks=BattleMvpActor::takeoff_duration;
                     actor.landing_ticks=actor.dash_ticks=actor.air_dashes_used=0;
@@ -2341,7 +2365,7 @@ private:
                 actor.dash_airborne=true;actor.dash_ticks=actor.dash_duration=BattleMvpActor::lab_air_burst;
             }
             const bool dash_cooldown_clear=(lab_air&&!actor.grounded)||!actor.dash_cooldown;
-            if(dash_held&&!previous_dash&&!actor.dash_ticks&&!actor.lab_air_windup_ticks&&
+            if(!fly_owns_input[i]&&dash_held&&!previous_dash&&!actor.dash_ticks&&!actor.lab_air_windup_ticks&&
                !actor.lab_air_recovery_ticks&&dash_cooldown_clear&&dash_allowed){
                 auto dash=has_input?direction:actor.facing;unit(dash.x,dash.z,true);
                 const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
@@ -2464,7 +2488,7 @@ private:
             u8 available_anchors=0;
             for(unsigned set=0;set<kBorgBattleAnchorSets;++set)
                 if(anchor_paths_[i][set].count)available_anchors|=u8(1u<<set);
-            action.visit(*config_.packages[i],package_input[i],actor.grounded,package_interrupted[i],
+             action.visit(*config_.packages[i],fly_owns_input[i]?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
                 [&](const auto& shot,u8 move,u8 return_stock){return emit_package(i,move,shot,return_stock,origins);},
                 [&](auto kind,u8 move,u16 frame,u32 object,u16 value){
                     if(kind==BorgBattleEventKind::Started){
@@ -2820,6 +2844,7 @@ private:
         actor.damage_target_mask=package.damage_target_mask;
         actor.damage_immunity=package.damage_immunity;
         actor.health=package.health;
+        if(package.fly_toggle)actor.package_fly.meter.value736=s16(package.fly_toggle->capacity);
     }
     bool resolve_native_body_motion(unsigned owner,unsigned legacy_peer,BattlePoint delta,bool grounded,
                                     const IBattleMvpTerrain* terrain,NativeBorgContactResult* out,

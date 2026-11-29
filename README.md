@@ -309,6 +309,8 @@ build the install with `--recovery-presets` and open `play-recovery.sh`.
 The preset browser can show two-receiver rifle continuation, separate jump
 points, and fixed drop thresholds when the corresponding package opt-ins
 are installed. `play.sh` still opens the ordinary Borg picker.
+Add `--fly-test` to the demo assembly to try [metered X Fly](docs/native-type2-fly-checkpoint.md)
+on the 19 normal Wing and Valkyrie packages with authored motion.
 
 For a scripted attack showcase, run
 `local/interactive-battle/show-attacks.sh gg4e08:0500` (Flame Dragon).

@@ -1053,6 +1053,21 @@ Two optional rows require `air-jump-points`:
 These rows reproduce the [scoped Sasuke count edges](sasuke-air-points-checkpoint.md),
 not his original jump requests, animation clocks, or dash trajectory.
 
+`fly-toggle=capacity|refill|handoff-cost|active-cost|windup|recovery|lift`
+opts a grounded normal record-zero package into an X movement toggle.
+The meter uses capacity 1–10,000 and positive costs/refill no larger than
+capacity. Wind-up is 1–60 visits, recovery 1–120 visits, and lift is an
+authored vertical speed of 0.5–8 native units per visit. A package with
+another X move, charged motion, powered flight, or cruise refuses the row.
+Fresh X starts wind-up with no debit; the handoff pays once, then active
+visits pay until a fresh X or an empty meter requests recovery. After
+recovery, the first fall visit clears the inhibit for the following
+resource pass, not for the current one. The meter does not spend air
+counts. While Fly owns the movement visit, ordinary jump, dash and new
+attacks are suppressed; hit or forced displacement cancels the toggle.
+Fly uses the shared native movement, contact and pose systems and does
+not publish an attack. See the [experimental Fly test](native-type2-fly-checkpoint.md).
+
 `action-sound=move|path` attaches one bounded PCM clip to a move; it plays once
 when that move's start is accepted, through the same one-shot voice pool as the
 launch, release and impact cues. The move must exist and the path must be

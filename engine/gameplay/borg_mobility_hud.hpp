@@ -4,7 +4,7 @@
 
 namespace gf {
 
-enum class BorgMobilityKind:u8 {Lift,Jumps,AirActions,Boost};
+enum class BorgMobilityKind:u8 {Lift,Jumps,AirActions,Boost,Fly};
 
 struct BorgMobilityHud {
     BorgMobilityKind kind;
@@ -19,6 +19,7 @@ inline BorgMobilityLabels borg_mobility_labels(BorgMobilityKind kind){
     case BorgMobilityKind::Jumps:return {"jumps","JUMPS"};
     case BorgMobilityKind::AirActions:return {"air-actions","AIR ACTIONS"};
     case BorgMobilityKind::Boost:return {"boost","BOOST"};
+    case BorgMobilityKind::Fly:return {"fly","FLY"};
     }
     return {"-","-"};
 }
@@ -32,6 +33,11 @@ inline std::string borg_mobility_text(const BorgMobilityHud& row){
 // next input is allowed. Borrowed source motion keeps its own readout.
 inline std::optional<BorgMobilityHud> borg_mobility_hud(const BorgGameplayProfile& profile,const BattleMvpActor& actor){
     if(!actor.health||profile.movement!=BorgBattleMovement::Grounded||actor.source_ground_motion)return {};
+    if(profile.fly_toggle){
+        const auto value=actor.package_fly.meter.value736;
+        if(value<0||value>profile.fly_toggle->capacity)return {};
+        return BorgMobilityHud{BorgMobilityKind::Fly,u16(value),profile.fly_toggle->capacity};
+    }
     if(profile.cruise){
         const auto capacity=profile.cruise->capacity;
         const auto value=actor.package_boost_meter.value736;

@@ -7,6 +7,10 @@ trial. Both are **authored native tests**, not original gameplay. To compare
 the two policies on the same exact Borg, use two fresh installs; there is
 still only one package per identity in each install.
 
+The optional [native X Fly test](native-type2-fly-checkpoint.md) adds
+19 more layouts when the demo is assembled with `--fly-test`. It matches
+meter and toggle timing using authored motion and no Fly attack.
+
 ## Prepare and play
 
 Set `GF_CATALOG` to your local GG4E08 `catalog.gfbc` export, `GF_RETAIL_ROOT`
@@ -114,7 +118,7 @@ the shared helper can compute refill from an explicitly supplied inhibit
 bit. It is not a controller that owns the bit, separate air count,
 glide-dash transitions or floor callback. The
 [X Fly receipt](type2-fly-cohort-checkpoint.md) adds toggle, exhaustion and
-meter observations, but the playable package's lift/cruise cannot
-express that X handoff and recovery sequence. No substitute X attack or
-guessed Fly trajectory is installed. Beam Wing Blue/Red published
-Fly shapes without any proved hit, so Fly damage is not bound either.
+meter observations. The optional native Fly test owns those meter
+transitions but does not reproduce the retail trajectory. Beam Wing
+Blue/Red published Fly shapes without any proved hit, so Fly damage
+is not bound either.

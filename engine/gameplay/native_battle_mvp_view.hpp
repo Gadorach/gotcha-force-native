@@ -1306,7 +1306,8 @@ public:
             };
             status=std::string("PACKAGE BATTLE TEST / TEST COMBAT\n")+
                 (has_move(BorgBattleButton::B)?"SPACE B":"B NOT IMPLEMENTED")+(reserve_notice?"   ESC EXIT\n":"   Q RESTART\n")+
-                (has_move(BorgBattleButton::X)?"E: X MOVE":"X NOT IMPLEMENTED");
+                (profile&&profile->fly_toggle?"E: FLY TOGGLE / AUTHORED FLIGHT":
+                 has_move(BorgBattleButton::X)?"E: X MOVE":"X NOT IMPLEMENTED");
             if(world.config().local_aim_cycle){
                 status+="   Z TARGET";
                 if(locals==2)status+="\nP2: IJK/SEMI  U B  H JUMP  O X  . TARGET";

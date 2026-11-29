@@ -37,6 +37,9 @@ selector is seeded into the world visits. No native Fly controller,
 combat binding, or package default changed. Other movement types,
 steered Fly and pose/trajectory parity remain outside this checkpoint.
 
+The later [native Fly opt-in](native-type2-fly-checkpoint.md) reuses
+the verified meter and toggle timing with explicitly authored motion.
+
 GCC with the O2 source module and Clang ASan/UBSan with the O1 module
 produced byte-identical receipts. The previous glide receipt
 regenerated unchanged.
