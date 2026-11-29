@@ -196,7 +196,15 @@ struct BorgBattleBlast {
     u16 radius=0,damage=0;
     bool include_owner=false; // all living bodies in range; false restricts the pulse to opponents
 };
-struct BorgBattleClip {u8 group=0,choice=0;};
+struct BorgBattleClip {
+    u8 group=0,choice=0;
+    bool operator==(const BorgBattleClip&)const=default;
+};
+struct BorgIdleJointTranslationScale {
+    BorgBattleClip clip;
+    u8 joint=0;
+    f32 factor=1;
+};
 struct BorgBattlePoseFollowup {u16 frame=0;BorgBattleClip clip;u16 start=0;};
 struct BorgBattleStockDefinition {
     std::string id;u16 capacity=0,refill_ticks=0; // zero is explicit return-only stock
@@ -532,6 +540,7 @@ struct BorgGameplayProfile {
     std::vector<CharacterPreviewMount> body_mounts;
     std::vector<BorgZeroReflection> zero_reflections;
     u16 animated_translation_percent=100;
+    std::optional<BorgIdleJointTranslationScale> idle_joint_translation_scale;
     std::optional<BorgTrailingChainSpec> trailing_chain;
     std::optional<BorgGroundPose> ground_pose;
     std::vector<BorgGroundPoseLeg> ground_legs;
@@ -942,7 +951,10 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if((!p.zero_reflections.empty()&&!p.record_zero_body)||!borg_zero_reflections_valid(p.zero_reflections))return false;
     if(p.animated_translation_percent<25||p.animated_translation_percent>200||
        (p.animated_translation_percent!=100&&(!p.record_zero_body||p.static_body()||p.cruise||
-                                                p.movement!=BorgBattleMovement::Grounded)))return false;
+                                                 p.movement!=BorgBattleMovement::Grounded)))return false;
+    if(const auto& scale=p.idle_joint_translation_scale;scale&&
+       (!p.opening_pose_supported()||p.animated_translation_percent!=100||!clip(scale->clip)||
+        scale->clip!=p.locomotion[0]||!scale->joint||scale->joint>=32||!finite(scale->factor,.25f,2.f)))return false;
     if(p.trailing_chain&&(!p.record_zero_body||p.movement!=BorgBattleMovement::Grounded||p.cruise||
                          !borg_trailing_chain_valid(*p.trailing_chain)))return false;
     if(p.walk_authored_loop&&(p.movement!=BorgBattleMovement::Grounded||p.static_body()||p.cruise_entry))return false;
@@ -1687,6 +1699,15 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(!number(a[10],0,600,&spec.idle_frame)||!number(a[11],0,600,&spec.ground_frame)||
                !borg_area_reaction_recovery_valid(spec))return fail("invalid area reaction recovery pose markers");
             next.area_reaction_recovery=spec;
+        }else if(key=="idle-joint-translation-scale"){
+            std::array<std::string_view,3> a;
+            BorgIdleJointTranslationScale scale;
+            u16 joint=0;
+            if(next.idle_joint_translation_scale||!split_fields(value,&a)||!clip(a[0],&scale.clip)||
+               !number(a[1],1,31,&joint)||!scalar(a[2],.25f,2.f,&scale.factor))
+                return fail("invalid or duplicate idle joint translation scale");
+            scale.joint=u8(joint);
+            next.idle_joint_translation_scale=scale;
         }else if(key=="ground-pose"){
             std::array<std::string_view,4> a;
             BorgGroundPose spec;

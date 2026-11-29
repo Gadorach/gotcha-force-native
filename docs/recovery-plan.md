@@ -435,9 +435,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   identifies the exact selected joint-one XYZ scale and the 120-visit
   loop. Unity forks and the unchanged installed clip reproduce the raw
   locals; a Y-only or rounded-percent correction does not.
-- **Next:** qualify an authored exact joint/clip translation scale and
-  compare actual release and receiving publications on the joined
-  timing. Keep publication, pair admission, ordered damage and HP/credit
+- **Landed:** the [authored idle-joint scale](native-idle-joint-scale-checkpoint.md)
+  joins both live warmed Remote paid points to actual Tau receiving
+  samples at the matched idle phase. The sample-only scale neither
+  changes root motion nor travels with an unrelated clip.
+- **Next:** compare the broader live terminal sequence, including
+  receiving motion and overlap after hits, beyond the supplied static
+  cuts. Keep publication, pair admission, ordered damage and HP/credit
   writes separate before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.

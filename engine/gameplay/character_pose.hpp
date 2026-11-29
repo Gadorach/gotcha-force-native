@@ -46,6 +46,24 @@ inline bool character_pose_scale_translations(HsdBoneMotionSample& sample,u16 pe
         if(bone.present&(1u<<axis))bone.value[axis]*=scale;
     return true;
 }
+inline constexpr unsigned kCharacterKeyedXyz=7u<<5;
+inline bool character_pose_joint_translation_scale_valid(f32 scale){
+    return std::isfinite(scale)&&scale>=.25f&&scale<=2.f;
+}
+// The caller binds the exact clip and logical joint. No root or unkeyed
+// bind component is retargeted. Apply only to a fresh motion sample.
+inline bool character_pose_scale_joint_translation(HsdBoneMotionSample& sample,unsigned joint,f32 scale){
+    if(!joint||joint>=sample.bones.size()||!character_pose_joint_translation_scale_valid(scale))return false;
+    auto& bone=sample.bones[joint];
+    if((bone.present&kCharacterKeyedXyz)!=kCharacterKeyedXyz)return false;
+    std::array<f32,3> next;
+    for(unsigned i=0;i<next.size();++i){
+        next[i]=f32(bone.value[5+i]*scale);
+        if(!std::isfinite(next[i])||std::abs(next[i])>1e7f)return false;
+    }
+    std::copy(next.begin(),next.end(),bone.value.begin()+5);
+    return true;
+}
 // Single presentation lane; not source gameplay lane ownership or mirroring.
 inline bool character_pose_whole_body_profile(ByteView model,ByteView prefix,std::vector<u8>* out,std::string* error){
     HsdModelBones bones;

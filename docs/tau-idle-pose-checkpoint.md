@@ -50,9 +50,9 @@ not assume the current native idle clock already wraps that way.
 This qualifies the source operand and the sampled idle curve,
 not a whole-rig translation change or a generalized retargeting
 rule. No runtime policy, package, or retail key **19/20** changed.
-An authored consumer needs the exact scoped factor and playback
-window; it must not apply the factor again when recomposing a
-retained pose.
+The [authored idle-joint scale](native-idle-joint-scale-checkpoint.md)
+now supplies that scoped factor to the shared sampler. It uses an
+explicit playback window and does not rescale retained local poses.
 
 The O1/O2 source modules and ASan/UBSan reproduced the same receipt.
 The earlier terminal-pose receipt reproduced byte-for-byte.

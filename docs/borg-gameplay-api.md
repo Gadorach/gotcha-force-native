@@ -593,6 +593,13 @@ release=arc-twin|6|arc-stock|1|arc
   Rotations, unkeyed bind translations, model geometry, the world root,
   ground contact and animation timing are unchanged. Render poses and
   socket queries both use the retargeted animation.
+- `idle-joint-translation-scale=group:choice|joint|factor` retargets
+  keyed XYZ on one non-root joint in the exact declared `idle=` clip.
+  It requires an active pose lane and all three translation tracks,
+  accepts a finite factor in `[0.25,2]`, and cannot be combined with
+  `animated-translation-percent`. It affects only fresh idle samples,
+  not other playback roles, retained locals, or the actor/collider
+  roots. See the [live idle-scale comparison](native-idle-joint-scale-checkpoint.md).
 - `body-mount=record|bone|x|y|z` explicitly assembles a record-zero body
   from static same-bank rigid subtrees. At most 16 mounts are allowed;
   each record/bone pair must be unique. The root uses the named logical

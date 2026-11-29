@@ -385,7 +385,7 @@ struct InstalledLaunchBasis {
     HsdBoneMotionClip idle;
     u16 translation_percent=100;
     std::array<unsigned,2> source_cursors{};
-    void load(const pc::BorgBattlePackageFiles& files,bool read_cursors=true){
+    void load(const pc::BorgBattlePackageFiles& files,bool read_cursors=true,unsigned role=0){
         std::string error;
         const auto art=files.visuals();
         const auto& p=*files.definition;
@@ -393,12 +393,13 @@ struct InstalledLaunchBasis {
                                                        HsdStaticMaterialPolicy::Legacy;
         CharacterMotionBank bank;
         CharacterMotionSelection selected;
-        const auto clip=p.locomotion[0];
+        check(role<p.locomotion.size()&&(!read_cursors||!role),"scoped observed locomotion clip");
+        const auto clip=p.locomotion[role];
         if(!scene.load_record_zero(art.model,art.prefix,art.pose,&error,material)||
            !character_motion_bank_load(art.motions,&bank,&error)||
            !character_motion_select(bank,clip.group,clip.choice,&selected,&error)||selected.fallback||
            !hsd_bone_motion_load(selected.archive,scene.rig().binding,&idle,&error,
-               p.idle_authored_loop?HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))
+                !role&&p.idle_authored_loop?HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))
             check(false,error.c_str());
         translation_percent=p.animated_translation_percent;
         if(!read_cursors)return;
@@ -616,7 +617,7 @@ void opening_pose_controls(NativeBattleMvp& world,NativeBattleMvpView& view,cons
     std::puts("package-opening-controls: seam restart reentry invalid-frame stale-view");
 }
 
-void installed_flat_pose(const char* root,const char* art){
+void installed_flat_pose(const char* root,const char* art,bool retarget_tau=false){
     const auto catalog=pc::scan_borg_packages(root);
     std::array<pc::BorgBattlePackageFiles,3> files;
     std::array<BorgBattleVisualAssets,3> visual;
@@ -638,13 +639,27 @@ void installed_flat_pose(const char* root,const char* art){
     auto& projectile=opt->projectiles[0];
     projectile.lifetime=9;
     projectile.placement_terminal_area=BorgPlacementTerminalArea{BorgPlacementAreaTrigger::Expiry,{0,3,32,0},4,1,0,0,{},true};
+    if(retarget_tau)projectile.placement_terminal_area->queries=60; // bounded query witness, not the original terminal area
     c.packages[1]=opt;c.opening_pose[1]={0,9};
     check(borg_gameplay_profile_valid(*opt),"authored flat pose with unchanged paid launch descriptors");
     auto tau=std::make_shared<BorgGameplayProfile>(*c.packages[2]);
     // Same local centre and two different frame routes, on an actor that can jump.
-    tau->area_receivers={{BorgAreaReceiverKind::Sphere,0,{10,60,20},{},60,2},
-                         {BorgAreaReceiverKind::Sphere,0,{10,60,20},{},60,2,16.f}};
-    c.packages[2]=tau;c.opening_pose[2].heading=16384;
+    if(retarget_tau){
+        tau->idle_joint_translation_scale=BorgIdleJointTranslationScale{{0,0},1,bits_to_f32(0x3F6C4A56u)};
+        tau->idle_wrap_end_exclusive=true;
+        tau->ground_pose=BorgGroundPose{8.53f,50,10};
+        tau->ground_legs=opt->ground_legs;
+        tau->area_receivers={{BorgAreaReceiverKind::Sphere,3,{0,10,0},{},60,2},
+                             {BorgAreaReceiverKind::Sphere,0,{0,60,0},{},60,2,0.f}};
+        // With this explicit seed, the live query visits 128/129 cross
+        // the idle seam and then select the source receiver samples 25/26.
+        c.opening_pose[2]={0,17};
+    }else{
+        tau->area_receivers={{BorgAreaReceiverKind::Sphere,0,{10,60,20},{},60,2},
+                             {BorgAreaReceiverKind::Sphere,0,{10,60,20},{},60,2,16.f}};
+        c.opening_pose[2].heading=16384;
+    }
+    c.packages[2]=tau;
     check(borg_gameplay_profile_valid(*tau),"authored collider root and logical bone zero in one package");
 
     NativeBattleMvpBorg unbound;
@@ -656,6 +671,16 @@ void installed_flat_pose(const char* root,const char* art){
     check(unbound.load_package(opt,body.model,body.prefix,body.pose,body.motions,&error)&&
           !unbound.update({},0,&error)&&error.find("round-bound")!=std::string::npos,
           "unscoped body update cannot seed pose velocity");
+    if(retarget_tau){
+        auto refused=std::make_shared<BorgGameplayProfile>(*tau);
+        const auto& assets=visual[2];
+        refused->idle_joint_translation_scale->joint=31;
+        check(!unbound.load_package(refused,assets.model,assets.prefix,assets.pose,assets.motions,&error)&&
+              error.find("outside the exact rig")!=std::string::npos,"retarget needs a bound logical joint");
+        refused->idle_joint_translation_scale->joint=2;
+        check(!unbound.load_package(refused,assets.model,assets.prefix,assets.pose,assets.motions,&error)&&
+              error.find("active keyed XYZ")!=std::string::npos,"retarget cannot invent unkeyed translations");
+    }
 
     auto low=stage_ground_fixture::triangle(0),high=low;
     for(auto& vertex:high.vertices){vertex[0]=-vertex[0];vertex[2]=-vertex[2];}
@@ -717,11 +742,14 @@ void installed_flat_pose(const char* root,const char* art){
 
     InstalledLaunchBasis reference;
     reference.load(files[1],false);
+    InstalledLaunchBasis tau_air;
+    if(retarget_tau)tau_air.load(files[2],false,2);
     f32 velocity=0;
     bool sampled_moving_root=false;
+    unsigned tau_joined=0;
     for(unsigned n=0;n<=133;++n){
         if(n){
-            pads[2].b=n==125;
+            pads[2].b=n==(retarget_tau?131u:125u);
             inputs[1]=(n==117||n==122)?BorgBattleInputs{BorgBattleInputs::b,BorgBattleInputs::b,0}:BorgBattleInputs{};
             check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider),"run the live flat pose round");
         }
@@ -745,9 +773,32 @@ void installed_flat_pose(const char* root,const char* art){
             const auto& logical=provider.shapes[2][0].first;
             const auto& special=provider.shapes[2][1].first;
             const auto& p=tau_actor.position;
-            check(tau_actor.facing==BattlePoint{1,0}&&near(logical,{p[0]+20,p[1]+60,p[2]-10})&&
-                  near(special,{logical[0],logical[1]+16,logical[2]}),"separate root follows current heading and shifts only world Y");
-            sampled_moving_root|=!tau_actor.grounded&&p[1]>0;
+            if(retarget_tau){
+                check(tau_actor.facing==BattlePoint{0,1}&&special==BattleMvpVec{p[0],p[1]+60,p[2]},
+                      "the idle scale cannot move the separate collider root");
+                if(n==128||n==129){
+                    const auto source=n==128?std::array{0x43B4441Eu,0x42D57998u,0x433BDF35u}:
+                                             std::array{0x43B4441Fu,0x42D5880Au,0x433BD75Fu};
+                    const auto target=std::bit_cast<BattleMvpVec>(source);
+                    const auto delta=std::hypot(logical[0]-target[0],logical[1]-target[1],logical[2]-target[2]);
+                    std::printf("native-tau-current: %u %u",n,(n+17)%120);
+                    for(const auto& point:{logical,special})for(auto v:point)std::printf(" %08X",f32_to_bits(v));
+                    std::printf(" %.9f\n",delta);
+                    check(tau_actor.grounded&&p==BattleMvpVec{360,0,190}&&delta<.00005f,
+                          "live Tau receiver at resolved frame 25/26 matches the source centre without moving its root");
+                    ++tau_joined;
+                }
+                if(n==131){
+                    const auto air=tau_air.world_pose(tau_actor,tau_actor.facing,tau_air.local_pose(0));
+                    check(!tau_actor.grounded&&p[1]>0&&logical==battle_ground_ik_detail::point(air.matrices[3],{0,10,0}),
+                          "an airborne query uses the unscaled air clip immediately");
+                    sampled_moving_root=true;
+                }
+            }else{
+                check(tau_actor.facing==BattlePoint{1,0}&&near(logical,{p[0]+20,p[1]+60,p[2]-10})&&
+                       near(special,{logical[0],logical[1]+16,logical[2]}),"separate root follows current heading and shifts only world Y");
+                sampled_moving_root|=!tau_actor.grounded&&p[1]>0;
+            }
         }
         if(n==118||n==123){
             const auto& spec=n==118?*projectile.placement_launch:*projectile.placement_launch_even;
@@ -771,7 +822,7 @@ void installed_flat_pose(const char* root,const char* art){
               "same-tick republish is numerically stable");
     }
     check(provider.launches==2&&provider.receives[1]>=4&&provider.receives[2]==provider.receives[1]&&
-          sampled_moving_root&&!world.hits(),"bounded knee and moving root publication without a hit claim");
+          sampled_moving_root&&!world.hits()&&tau_joined==(retarget_tau?2u:0u),"bounded knee and moving root publication without a hit claim");
     check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider),"skip a publication during a live area");
     provider.stale=true;
     check(world.step_roster(pads,inputs,false,&view,{},nullptr,nullptr,&provider)&&provider.denied[1]&&provider.denied[2],
@@ -784,6 +835,7 @@ void installed_flat_pose(const char* root,const char* art){
           "a missed publication cannot be skipped or exposed as current bounds");
     render.shutdown();
     std::puts("Native flat pose: scope repeat restart paid markers and live receivers PASS");
+    if(retarget_tau)std::puts("Native idle scale: live Tau frame 25/26 receivers and unscaled air PASS");
 }
 
 void installed_retained_pose(const char* root,const char* art){
@@ -807,9 +859,11 @@ void installed_retained_pose(const char* root,const char* art){
         u16 handoff_why=0;
         BattleMvpVec attempted{};
     };
-    const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0,bool recovery=false){
+    const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0,
+                       bool recovery=false,bool scaled_idle=false){
         Trace out;
         auto profile=std::make_shared<BorgGameplayProfile>(*pkg[0].definition);
+        if(scaled_idle)profile->idle_joint_translation_scale=BorgIdleJointTranslationScale{{0,0},1,.5f};
         if(landing)profile->area_reaction_landing=BorgAreaReactionLanding{12,{16,19},0,0,1};
         if(recovery)
             profile->area_reaction_recovery=BorgAreaReactionRecovery{{{{{0,0},5,9},{{0,0},10,15},{{0,0},20,30}}},23,25};
@@ -951,6 +1005,21 @@ void installed_retained_pose(const char* root,const char* art){
         check(differs,"retained sample differs from the live control");
     }
     (void)run(4,true);
+    const auto scaled_idle=run(4,false,false,0,false,true);
+    const auto& captured=scaled_idle.frames[scaled_idle.hit];
+    check(scaled_idle.hit==baseline.hit&&captured.received&&
+          std::abs(captured.points[0].first[1]-baseline.frames[baseline.hit].points[0].first[1])>30,
+          "hit visit captures the actually scaled local sample");
+    for(unsigned n=scaled_idle.hit+1;n<=scaled_idle.hit+4;++n){
+        const auto& row=scaled_idle.frames[n];
+        auto point=captured.points[0].first,high=captured.high;
+        for(unsigned k=0;k<3;++k){
+            const auto delta=row.position[k]-captured.position[k];
+            point[k]+=delta;high[k]+=delta;
+        }
+        check(row.received&&near(point,row.points[0].first)&&near(high,row.high),
+              "retained pose drives receivers and rendering without applying the idle scale twice");
+    }
     std::puts("Native retained local pose: moving root, receivers/render, clock, expiry, handoff, stale view and restart PASS");
     const auto landed=run(0,false,true);
     check(landed.handoff_why==u16(BattleAreaReactionHandoff::PoseFloor)&&
@@ -1087,6 +1156,7 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-ground-spring"){installed_area_receivers(argv[2],argv[3],false,false,true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-leg-pose"){installed_area_receivers(argv[2],argv[3],false,false,true,true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-flat-pose"){installed_flat_pose(argv[2],argv[3]);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-idle-joint-scale"){installed_flat_pose(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-retained-pose"){installed_retained_pose(argv[2],argv[3]);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }

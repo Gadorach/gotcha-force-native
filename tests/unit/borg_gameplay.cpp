@@ -3,6 +3,7 @@
 #include <bit>
 #include "engine/gameplay/native_battle_mvp.hpp"
 #include "engine/gameplay/borg_movement_audio.hpp"
+#include "engine/gameplay/character_pose.hpp"
 
 namespace {
 using namespace gf;
@@ -52,6 +53,35 @@ void opening_pose(){
                           std::string(target)+"idle-wrap=end-exclusive\n"}){
         check(!borg_read_gameplay_profile(text,&refused,nullptr),"unsupported or duplicate idle wrap refused");
     }
+    const std::string keyed="idle-joint-translation-scale=0:0|1|0.92300928\n";
+    const auto retarget=parse(std::string(player)+keyed);
+    check(!baseline->idle_joint_translation_scale&&retarget->idle_joint_translation_scale&&
+          retarget->idle_joint_translation_scale->joint==1&&f32_to_bits(retarget->idle_joint_translation_scale->factor)==0x3F6C4A56u,
+          "a decimal opt-in retains the exact binary32 joint scale");
+    auto canary=*baseline;
+    for(const auto& text:{std::string(player)+keyed+keyed,
+                         std::string(player)+"idle-joint-translation-scale=0:1|1|0.92300928\n",
+                         std::string(player)+"idle-joint-translation-scale=0:0|0|0.92300928\n",
+                         std::string(player)+"idle-joint-translation-scale=0:0|1|nan\n",
+                         std::string(player)+"idle-joint-translation-scale=0:0|1|2.1\n",
+                         std::string(player)+"body-record=0\nanimated-translation-percent=92\n"+keyed,
+                         std::string(target)+keyed}){
+        check(!borg_read_gameplay_profile(text,&canary,nullptr)&&!canary.idle_joint_translation_scale,
+              "wrong clip, root, range, duplicate, static role or mixed retarget refused transactionally");
+    }
+    HsdBoneMotionSample sample;
+    sample.bones.resize(3);
+    auto& joint=sample.bones[1];
+    joint.present=kCharacterKeyedXyz|(1u<<1)|(1u<<8);
+    joint.value[5]=-2;joint.value[6]=10;joint.value[7]=4;joint.value[1]=.5f;joint.value[8]=1;
+    sample.bones[2]=joint;
+    check(character_pose_scale_joint_translation(sample,1,.5f)&&
+          joint.value==std::array<f32,11>{0,.5f,0,0,0,-1,5,2,1,0,0}&&
+          sample.bones[2].value[6]==10,"joint scale leaves rotation, scale and other joints alone");
+    joint.present&=~(1u<<6);
+    const auto before=joint.value;
+    check(!character_pose_scale_joint_translation(sample,1,.5f)&&joint.value==before,
+          "missing keyed axis cannot scale the bind fallback or leave a partial sample");
     BattleMvpConfig c;c.spawn={BattlePoint{450,300},BattlePoint{150,300}};
     c.packages={wrapped,parse(target)};
     NativeBattleMvp world;

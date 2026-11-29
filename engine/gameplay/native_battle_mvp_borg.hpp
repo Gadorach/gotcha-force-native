@@ -198,6 +198,21 @@ public:
                 if(!std::isfinite(end)||end<1||end!=std::floor(end))
                     return fail("Borg gameplay: end-exclusive idle needs a positive integral end sample");
             }
+            if(const auto& scale=profile->idle_joint_translation_scale;scale){
+                const auto& rig=scene_.rig();
+                const auto& idle=package_locomotion_[0];
+                if(!rig.binding.has_identity(scale->joint)||scale->joint>=idle.bones.size())
+                    return fail("Borg gameplay: idle translation joint outside the exact rig");
+                const auto at=std::find(rig.order.begin(),rig.order.end(),scale->joint)-rig.order.begin();
+                bool active=false;
+                for(unsigned lane=0;lane<4;++lane)
+                    if((rig.lane_mask&(1u<<lane))&&at>=rig.cuts[lane]&&at<rig.cuts[lane+1])active=true;
+                unsigned keyed=0;
+                for(const auto& track:idle.bones[scale->joint].tracks)
+                    if(track.channel>=5&&track.channel<=7)keyed|=1u<<track.channel;
+                if(!active||keyed!=kCharacterKeyedXyz)
+                    return fail("Borg gameplay: idle translation joint needs active keyed XYZ");
+            }
             for(unsigned i=0;i<profile->directional_dash.size();++i)
                 if(const auto& clip=profile->directional_dash[i];clip&&!load_package_clip(*clip,&package_locomotion_[4+i],error))return false;
             if(profile->air_dash_clip&&(!load_package_clip(*profile->air_dash_clip,&package_locomotion_[7],error)||
@@ -760,6 +775,11 @@ private:
         HsdBoneMotionSample sample;
         const unsigned start=role==7?package_profile_->air_dash_start:0;
         if(!sample_package_clip(clip,role<2?clock%length:std::min(clock+start,length-1),&sample,error))return false;
+        if(const auto& scale=package_profile_->idle_joint_translation_scale;role==0&&scale&&
+           !character_pose_scale_joint_translation(sample,scale->joint,scale->factor)){
+            if(error)*error="Borg gameplay: idle joint translation sample refused";
+            return false;
+        }
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
         return character_pose_sample(scene_.rig(),lanes,out,error);
     }

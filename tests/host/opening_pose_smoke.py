@@ -31,7 +31,7 @@ def markers(executable, packages, art):
     report.done()
 
 
-def hosted(executable, packages, ground_pose=False):
+def hosted(executable, packages, ground_pose=False, tau_scale=False):
     with TemporaryDirectory(prefix="gf-opening-pose-",
                             dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         root = Path(scratch)
@@ -44,14 +44,17 @@ def hosted(executable, packages, ground_pose=False):
                 "fighter=1|gg4e08:000a|normal|east\n"
                 "fighter=0|gg4e08:0807|normal|west-outer\n")
         profile = root / "borgs/gg4e08-0107/gameplay.txt"
+        tau_profile = root / "borgs/gg4e08-0807/gameplay.txt"
         original = profile.read_bytes()
+        original_tau = tau_profile.read_bytes()
         assert b"idle-wrap=" not in original
         command = [executable, "--battle-roster", roster, "--headless", "--no-audio",
                    "--demo-package-battle", "--trace-package-battle", "--frames", "18"]
 
-        def play(rows, clip_row=b""):
+        def play(rows, clip_row=b"", tau_row=b""):
             roster.write_text(base + rows)
             profile.write_bytes(original + clip_row)
+            tau_profile.write_bytes(original_tau + tau_row)
             return run(command, cwd=root, capture_output=True, text=True, timeout=45)
 
         legacy = play("")
@@ -75,6 +78,15 @@ def hosted(executable, packages, ground_pose=False):
                               r"frame=1 object=\d+ recipient=\d+ value=1025", valid.stderr) == releases[0], valid.stderr
             failed = play("opening-pose=1|0|9\n", rows.replace(b"17|18|19", b"17|19|18"))
             assert failed.returncode and "ground legs must bind exact terminal rig chains" in failed.stderr, failed.stderr
+        if tau_scale:
+            scale = b"idle-wrap=end-exclusive\nidle-joint-translation-scale=0:0|1|0.92300928\n"
+            accepted = play("opening-pose=3|0|17\n", tau_row=scale)
+            assert accepted.returncode == 0 and "actor=2 heading=0 idle-frame=17" in accepted.stderr, accepted.stderr
+            unchanged = re.findall(r"borg-api: round=0 tick=(\d+) actor=0 move=set-bomb event=placement-pose-launch "
+                                   r"frame=1 object=\d+ recipient=\d+ value=1025", accepted.stderr)
+            assert unchanged == releases[0], unchanged
+            bad_joint = play("", tau_row=scale.replace(b"|1|", b"|31|"))
+            assert bad_joint.returncode and "idle translation joint outside the exact rig" in bad_joint.stderr, bad_joint.stderr
 
 
 if __name__ == "__main__":
@@ -82,9 +94,17 @@ if __name__ == "__main__":
     for arg in ("marker_test", "host", "packages", "art"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--ground-pose", action="store_true", help="also check the authored flat-leg package")
+    parser.add_argument("--tau-scale", action="store_true", help="check the scoped Tau idle scale and live receivers")
     opts = parser.parse_args()
     markers(opts.marker_test.resolve(strict=True), opts.packages.resolve(strict=True), opts.art.resolve(strict=True))
-    hosted(opts.host.resolve(strict=True), opts.packages.resolve(strict=True), opts.ground_pose)
+    if opts.tau_scale:
+        proc = run([opts.marker_test.resolve(strict=True), "--installed-idle-joint-scale", opts.packages, opts.art],
+                   capture_output=True, text=True, timeout=45)
+        assert proc.returncode == 0 and not proc.stderr, proc.stderr
+        assert re.findall(r"native-tau-current: (\d+) (\d+) ", proc.stdout) == [("128", "25"), ("129", "26")], proc.stdout
+    hosted(opts.host.resolve(strict=True), opts.packages.resolve(strict=True), opts.ground_pose, opts.tau_scale)
     print("Opening pose: actual paired markers, idle seam, restart, reentry and roster admission PASS")
     if opts.ground_pose:
         print("Ground pose: authored package and foreign rig refusal PASS")
+    if opts.tau_scale:
+        print("Idle joint scale: authored Tau scope, live receiver timing and foreign joint refusal PASS")
