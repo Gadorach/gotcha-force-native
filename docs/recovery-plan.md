@@ -680,6 +680,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   Cosmic Dragon hits through three successive tokens against a jumping
   Sasuke; matched neutral trials hit once. No native attack or general
   re-hit rule is bound.
+- **Landed:** the [normal type-2 glide cohort](type2-glide-cohort-checkpoint.md)
+  follows all 19 normal Wing and Valkyrie actors through jump, relaunch,
+  glide and glide dash to idle. Type-2 landing preserves the used air
+  count, and bounded forks match the independent refill-inhibit rule.
+  X Fly, steered glide contact and native movement admission remain separate.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

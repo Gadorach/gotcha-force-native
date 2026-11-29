@@ -115,6 +115,27 @@ constexpr std::array<LedgeBody,6> heavy_dragons{{
     {0x0510,568,650,0,0x803255B0,432,339744,179188},
     {0x0512,570,1000,0,0x802FE8D8,432,314624,169956},
 }};
+constexpr std::array<LedgeBody,19> type2_pilots{{
+    {0x0A00,647,150,0,0x802DB0F8,432,398528,214868},
+    {0x0A01,648,160,0,0x80320180,432,363616,221228},
+    {0x0A02,649,210,0,0x8033F9D8,432,332384,290032},
+    {0x0A03,650,200,0,0x8031D4A0,432,422272,196080},
+    {0x0A04,651,400,0,0x8031C7B0,432,413280,239484},
+    {0x0A05,652,50,0,0x80373E50,432,398528,50940},
+    {0x0A06,653,200,0,0x8031D4A0,432,422272,200392},
+    {0x0A07,654,200,0,0x8033FAF0,432,332384,210804},
+    {0x0A08,655,400,0,0x8031C7B0,432,413280,241436},
+    {0x0A09,656,450,0,0x8031C7B0,432,413280,244652},
+    {0x0A0A,657,50,0,0x80373E50,432,398528,59656},
+    {0x0B00,658,120,0,0x803134C0,432,421440,231356},
+    {0x0B01,659,120,0,0x80346A38,432,392512,177056},
+    {0x0B02,660,130,0,0x80348D30,432,391616,184844},
+    {0x0B03,661,130,0,0x80349110,432,422400,240820},
+    {0x0B04,662,180,0,0x803494D8,432,394688,226424},
+    {0x0B05,663,50,0,0x80375128,432,421440,47832},
+    {0x0B06,664,120,0,0x80379448,432,421088,226016},
+    {0x0B07,665,50,0,0x80375128,432,421440,59508},
+}};
 constexpr std::array<u32,3> st01_sizes{38260,108564,28332},st03_sizes{94812,52556,14356};
 constexpr std::array<std::uint64_t,3> st01_signatures{0x460EF83682A9FC8EULL,0x605AFADBFEF403CFULL,0x0A0D20C9695B72F6ULL};
 constexpr std::array<std::uint64_t,3> st03_signatures{0xC2AAF12C811B58C8ULL,0xC24ADEFD2121B3A4ULL,0xF08ED9A903413705ULL};
@@ -129,7 +150,7 @@ enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emper
                 live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air,
                 dragon_air,dragon_air_heavy,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset,
                 dragon_fall_wide_left,dragon_fall_air_right,dragon_fall_air_left,
-                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded};
+                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded,type2_glide};
 constexpr bool dragon_receiver_control(Run mode){
     return mode==Run::dragon_fall_air_right||mode==Run::dragon_fall_air_left||
         mode==Run::dragon_fall_air_right_grounded||mode==Run::dragon_fall_air_left_grounded;
@@ -149,7 +170,7 @@ constexpr bool live_size_ledge_world(Run mode){
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
         mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
-        rifle_team_world(mode)||mode==Run::p125_air||dragon_air_world(mode)||live_size_ledge_world(mode);
+        rifle_team_world(mode)||mode==Run::p125_air||mode==Run::type2_glide||dragon_air_world(mode)||live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
@@ -2267,6 +2288,96 @@ class Replay {
                          f(seat,selector),f(seat,0x5DB),f(seat,cache),f(seat,count),half(a+meter),word(a+0x24),word(a+0x6D0));
         }
     }
+    void observe_type2_glide(const retail_stage_grid_replay::Grids& grids){
+        constexpr u32 a=fighter(1),peer=fighter(0);
+        const auto& pilot=ledge_pair[1];
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        put_float(at(scene+5636),-800.f);put_float(at(scene+5644),-300.f);
+        put_float(at(scene+5648),450.f);put_float(at(scene+5656),300.f);
+        unsigned opening=0;
+        for(unsigned n=1;n<=200;++n){
+            auto cpu=seeded_cpu();
+            const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20);
+            if(cut!=body_pass_end||cpu.lr!=0x80029490){
+                std::fprintf(stderr,"type2-opening: %04X %u %08X %08X\n",pilot.model,n,cut,cpu.lr);
+                fail("type-2 opening left the scheduled actor pass");
+            }
+            if(byte(scene+69)==4){opening=n;break;}
+        }
+        const auto spec=word(a+0x4AC);
+        if(opening!=174||half(a+0x3E8)!=pilot.model||half(a+0x1C6)!=pilot.hp||half(peer+0x1C6)!=180||
+           word(a+0x4B0)!=pilot.config||spec!=word(0x803C4D98)||f(1,0x661)!=2||f(1,0x7CD)!=2||
+           f(1,0x5E4)||f(1,0x87)||word(a+0x24)!=0x41200000||half(a+0x736)!=10000||f(1,0x747))
+            fail("type-2 glide lost the exact normal start");
+        std::printf("type2-open: %04X %u %u %08X %u %u %u\n",pilot.model,opening,pilot.hp,pilot.config,f(1,0x661),f(1,0x7CD),byte(spec+0x9F));
+        const auto refill_controls=[&](unsigned n){
+            const auto cache=f(1,0x87),points=f(1,0x747);
+            for(unsigned inhibit=0;inhibit<2;++inhibit)for(unsigned delay=0;delay<2;++delay){
+                auto fork=ram;
+                const auto flags=(word(a+0x5E0)&~0x80u)|(inhibit?0x80u:0);
+                put32(contact::at(fork,a+0x5E0),flags);
+                put16(contact::at(fork,a+0x736),4000);
+                put16(contact::at(fork,a+0x73A),delay);
+                auto cpu=seeded_cpu();cpu.gpr[3]=a;
+                mod.run(cpu,fork,0x8005568C,4096);
+                const auto read_half=[&](u32 offset){
+                    const auto* p=contact::at(fork,a+offset);
+                    return (u32(p[0])<<8)|p[1];
+                };
+                std::printf("type2-refill: %u %u %08X 4000 %u %u %u %u %u\n",n,cache,flags,delay,points,
+                    read_half(0x736),read_half(0x73A),*contact::at(fork,a+0x747));
+            }
+        };
+        const auto opened=ram;
+        for(unsigned arm=0;arm<3;++arm){
+            ram=opened;
+            unsigned fall=0,glide=0;
+            for(unsigned n=1;n<=300;++n){
+                const bool jump=n<=18||(arm&&fall&&n>=fall+5&&n<=115);
+                const bool right=arm==2&&glide&&glide+4<=n&&n<=glide+6;
+                store(pad,0);store(pad+32,(jump?0x100:0)|(right?0x20000:0));
+                at(pad+32+22)[0]=right?63:0;
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                const auto before=half(a+0x736),delay=half(a+0x73A);
+                const auto points=f(1,0x747),cached=f(1,0x87);
+                CallObservation recover{0x8005568C},inlet{0x80059068},debit{0x800664A0},touch{0x80065E64};
+                recover.next=&inlet;inlet.next=&debit;debit.next=&touch;
+                recover.sample=[](const CPUState& cpu){return be32(cpu.ram+a-GC_RAM_BASE+0x5E0);};
+                inlet.sample=[](const CPUState& cpu){
+                    if(cpu.gpr[3]!=a)return 0xFFFFFFFFu;
+                    const auto* p=cpu.ram+a-GC_RAM_BASE+0x736;
+                    if(p[4])fail("type-2 recovery delay exceeded the report");
+                    return (u32(p[0])<<24)|(u32(p[1])<<16)|(u32(p[5])<<8)|p[0x11];
+                };
+                touch.sample=[](const CPUState& cpu){return be32(cpu.ram+a-GC_RAM_BASE+0x24);};
+                auto cpu=seeded_cpu();
+                const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&recover,1u<<20);
+                unsigned gates=0,flags=0,entries=0,after=0;
+                for(unsigned j=0;j<std::min(recover.count,8u);++j)if(recover.first_arguments[j]==a){++gates;flags=recover.samples[j];}
+                for(unsigned j=0;j<std::min(inlet.count,8u);++j)if(inlet.first_arguments[j]==a){++entries;after=inlet.samples[j];}
+                if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+                   gates!=1||entries!=1||debit.count>1||half(a+0x1C6)!=pilot.hp||half(peer+0x1C6)!=180||
+                   word(a+0x418)||word(a+0x41C)||word(a+0x1E0)||half(attack_count)){
+                    std::fprintf(stderr,"type2-stop: %04X %u %u %08X %08X %u %u %u %u\n",pilot.model,arm,n,cut,cpu.lr,gates,entries,debit.count,half(attack_count));
+                    fail("type-2 glide left the returning movement scope");
+                }
+                if(debit.count){
+                    if(debit.arguments[0]!=a||debit.arguments[1]>3)fail("type-2 charge lost its actor inlet");
+                    std::printf("type2-cost: %u %u %08X\n",n,debit.arguments[1],debit.caller);
+                }
+                for(unsigned j=0;j<std::min(touch.count,8u);++j)if(touch.first_arguments[j]==a)
+                    std::printf("type2-touch: %u %08X %08X\n",n,touch.caller,touch.samples[j]);
+                const auto selected=f(1,0x5E4);
+                if(!fall&&selected==6)fall=n;
+                if(!glide&&selected==18)glide=n;
+                std::printf("type2-visit: %u %u %u %u %u %u %u %08X %08X %u %u %u %u %u %u %08X %08X %08X %08X %08X\n",
+                    arm,n,unsigned(jump),unsigned(right),before,delay,points,flags,after,half(a+0x736),half(a+0x73A),f(1,0x747),
+                    selected,f(1,0x5DB),f(1,0x87),word(a+0x5E0),word(a+0x24),word(a+0x6D0),word(a+0x754),word(a+0x20));
+                if(!arm&&(n==17||(cached&&!f(1,0x87))))refill_controls(n);
+            }
+        }
+    }
     void observe_dragon_air(const retail_stage_grid_replay::Grids& grids,Run run){
         constexpr u32 a=fighter(1),peer=fighter(0);
         constexpr std::array<std::array<float,2>,6> receiver_xz{{{-800.f,-300.f},{640.f,300.f},{260.f,300.f},
@@ -3656,6 +3767,10 @@ public:
             if(!grids||!ledge_pair)fail("missing type-4 Dragon stage or actor inlet");
             observe_dragon_air(*grids,mode);return;
         }
+        if(mode==Run::type2_glide){
+            if(!grids||!ledge_pair)fail("missing type-2 glide stage or actor inlet");
+            observe_type2_glide(*grids);return;
+        }
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
@@ -3767,7 +3882,8 @@ int main(int argc,char** argv){
         option=="--dragon-fall-air-left"?Run::dragon_fall_air_left:
         option=="--dragon-fall-air-right-grounded"?Run::dragon_fall_air_right_grounded:
         option=="--dragon-fall-air-left-grounded"?Run::dragon_fall_air_left_grounded:Run::entry;
-    if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
+    const bool type2=option=="--type2-glide";
+    if(argc==5&&(type2||!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
                  !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||dragon_air_world(dragon_mode))){
         const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
         const bool p076=!std::strcmp(argv[3],"--ledge-p076");
@@ -3779,12 +3895,14 @@ int main(int argc,char** argv){
         if(!heavy_fall&&(dragon_mode==Run::dragon_fall_wide_left||dragon_receiver_control(dragon_mode)))
             fail("expected exact cohort actor for additional Dragon fall layout");
         const auto digit=heavy_fall?selection.substr(1):selection;
-        if(digit.size()!=1||digit.front()<'0'||digit.front()>(dragon?'5':threshold?'2':'3'))
+        if(type2?(digit.size()!=2||digit[0]<'0'||digit[0]>'1'||digit[1]<'0'||digit[1]>'9'||digit=="19"):
+                 (digit.size()!=1||digit.front()<'0'||digit.front()>(dragon?'5':threshold?'2':'3')))
             fail("expected an exact two-body replay index");
-        const auto index=unsigned(digit.front()-'0');
+        const auto index=type2?10u*unsigned(digit[0]-'0')+unsigned(digit[1]-'0'):unsigned(digit.front()-'0');
         const auto& dragon_bodies=dragon_mode==Run::dragon_air_heavy||heavy_fall?heavy_dragons:winged_dragons;
         const std::array dragon_pair{ledge_cohort[0],dragon_bodies[dragon?index:0]};
-        const auto* pair=dragon?dragon_pair.data():p125?ledge_p125.data()+2*(index%2):p076?ledge_p076.data()+2*(index%2):threshold?
+        const std::array glide_pair{ledge_cohort[0],type2_pilots[type2?index:0]};
+        const auto* pair=type2?glide_pair.data():dragon?dragon_pair.data():p125?ledge_p125.data()+2*(index%2):p076?ledge_p076.data()+2*(index%2):threshold?
             (index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
         const LedgeRoute route=p125?(index<2?ledge_thresholds[0]:ledge_p125_flat):
             p076&&index>=2?ledge_p076_high:threshold?ledge_thresholds[index]:
@@ -3806,7 +3924,7 @@ int main(int argc,char** argv){
         const auto grids=stage_input();
         if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
         const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
-        const auto mode=dragon?dragon_mode:Run::natural_ledge;
+        const auto mode=type2?Run::type2_glide:dragon?dragon_mode:Run::natural_ledge;
         Replay(mod,original,assets,nullptr,mode,0,false,nullptr,pair).observe(mode,&grids,nullptr,&route);
         return 0;
     }

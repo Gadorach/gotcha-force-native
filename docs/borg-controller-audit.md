@@ -520,6 +520,12 @@ The native comparison matched **420 bounded source-fragment cases**:
 tails and 12 landing prefixes across the two exact models. Neither
 character gains admission, shared clips or a shared X Fly action.
 
+The [normal type-2 cohort](type2-glide-cohort-checkpoint.md) later
+reproduced scheduled relaunch, unsteered glide and glide dash for
+all 19 exact normals, through the eventual return to idle. Separate
+bounded forks compare the refill gate on all 19 without changing
+the live resource or extending the native controller's admission.
+
 ## Normal Beam Satellite: placement, stance and support
 
 The `GG4E08:0E01/0` follow-up uses AFS member 681. It observes movement

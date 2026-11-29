@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <limits>
+#include <string_view>
 #include "engine/gameplay/borgs/normal_type2_glide.hpp"
 
 namespace {
@@ -9,9 +11,34 @@ void check(bool ok,const char* why){
     ++checks;
     if(!ok){std::fprintf(stderr,"normal type-2 glide: %s\n",why);std::abort();}
 }
+unsigned field(unsigned max){
+    unsigned value=0;
+    check(bool(std::cin>>value)&&value<=max,"bounded original resource observation");
+    return value;
+}
+gf::CharacterAirResourceState state(){
+    return {gf::s16(field(10000)),gf::s16(field(1)),gf::u8(field(127))};
+}
+void compare_source_refill(){
+    using namespace gf;
+    for(unsigned n=0;n<19*8;++n){
+        const auto flags=u32(field(0xffff));
+        const auto cache=u8(field(1));
+        const auto before=state(),source=state();
+        CharacterAirResourceState result;
+        check(character_air_resource_recover(before,2,flags,cache,10000,2000,&result)&&
+              result.value736==source.value736&&result.delay73a==source.delay73a&&result.air_actions747==source.air_actions747,
+              "type-2 recovery matches the original fork, including unchanged air count");
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact original type-2 resource witness extent");
+    std::puts("type-2 resource: 152 bounded refill controls PASS");
+}
 }
 
-int main(){
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--source-refill"){compare_source_refill();return 0;}
+    check(argc==1,"expected default or bounded source refill comparison");
     using namespace gf;
     using S=NormalType2GlideSource;
     using C=Type2GlideContinuation;

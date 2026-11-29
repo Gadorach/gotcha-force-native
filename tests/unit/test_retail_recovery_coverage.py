@@ -63,7 +63,11 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         self.assertFalse(first & second)
         self.assertEqual(first | second, {i for i, row in self.rows.items() if row["static_movement_type_candidates"] == [4]})
         self.assertEqual({i for i, r in cohort if r["meter_costs"] == [150, 50, 200, 25]}, {"gg4e08:050f", "gg4e08:0512"})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 30)
+        glide = linked("type2-scheduled-glide")
+        refill = linked("type2-bounded-refill")
+        self.assertEqual({i for i, _ in glide}, {i for i, row in self.rows.items() if row["static_movement_type_candidates"] == [2]})
+        self.assertEqual({i: r["bounded_refill_controls"] for i, r in refill}, {i: 8 for i, _ in glide})
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 49)
         new_wings = {i: c["attack_group"] for i, c in linked("type4-dragon-cohort-fall-contact") if c.get("role") != "receiver"}
         self.assertEqual(new_wings.keys(), second)
         self.assertEqual({i for i, group in new_wings.items() if group == 4}, {"gg4e08:0504", "gg4e08:0510"})

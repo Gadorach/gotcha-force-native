@@ -32,6 +32,7 @@ RECEIPTS = {
     "live-dragon-fall": "94b91ad06b676cf78ca10838819f9b75e9979099ce047b7ccf72b10eabfd057b",
     "dragon-air-cohort": "dbfb71dc5d82c2a53fb96b16999ff01ebfd3625657c5d50bda676f3e546759bf",
     "dragon-fall-cohort": "8a68575c5e834f923ffe96cfdec9047a708b6b0599c5474dbd4f1fb7c352c253",
+    "type2-glide-cohort": "14935304bf1c54e6e26ae43ba70e1ab7f62d0d82c72a17bb4874bea04cf4c88a",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -52,7 +53,7 @@ RECEIPTS = {
     "native-size-carrier-cohort": "74a8555f25cb095397b01cca8b418b4995199adb9786eaa8ce9710251b854dfc",
 }
 NOTES = {
-    "borg-controller-audit.md": "b35db5d5b39d35e02acf8b6297b74a730d67daa77d39e27d2c85a0b38ea08d6f",
+    "borg-controller-audit.md": "929f8d77c60034e971c8c9005e093ba92c56b37dd17c4509f06f4f04174e642f",
     "borg-movement-families.md": "0aaf8d61941a1e4b26e57a10d986fb5e6873aa5aee8e4e8b2d27d155f080db70",
     "type0-contact-cohort-checkpoint.md": "76c6950a37f5a884758715c973f6f2b31881fb3cece187748f73242f2f0c6bce",
     "live-rifle-team-checkpoint.md": "89c6516d1d24bc142b218f3ae28fa6a92755a3ea9a2bbd7d001b75f84ae73628",
@@ -300,6 +301,19 @@ def build(root=DOCS):
     add("cosmic-fall-token-rehit", "combat", "source-live", "dragon-fall-cohort",
         "Same wing hits on tokens 2, 3 and 4 in two jump controls; neutral receiver takes one hit per layout.",
         [("gg4e08:0504", {"observed_tokens": [2, 3, 4]}), receiver])
+    glide = data["type2-glide-cohort"]
+    wing = keyed(glide["pilots"], "borg")
+    type2_candidates = {i for i, row in rows.items() if row["static_movement_type_candidates"] == [2]}
+    if ((glide["movement_type"], glide["resource_policy"]) != (2, 2) or wing.keys() != type2_candidates
+            or any((rows[i]["static_action"]["selected_profile"], rows[i]["selected_actor_spec_record"]) != (r["profile"], 0)
+                   for i, r in wing.items())):
+        raise ValueError("type-2 glide evidence escaped the exact selected normal cohort")
+    add("type2-scheduled-glide", "movement", "source-live", "type2-glide-cohort",
+        "Jump, relaunch, glide and glide dash to idle; used count survives landing. No X Fly or steered-glide contact.",
+        records(glide["pilots"]))
+    add("type2-bounded-refill", "movement", "native-matched", "type2-glide-cohort",
+        "Bounded refill forks match shared meter arithmetic for bit 0x80 and delay, not live bit producers or native motion.",
+        [(i, {"bounded_refill_controls": len(r["refill_controls"])}) for i, r in wing.items()])
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:
