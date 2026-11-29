@@ -682,7 +682,8 @@ private:
         *out=next;return true;
     }
     bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out,
-                                 const IBattleMvpTerrain* terrain,std::optional<BattleAreaPoseLease> retention)const{
+                                 const IBattleMvpTerrain* terrain,std::optional<BattleAreaPoseLease> retention,
+                                 CharacterWorldPose* sampled_pose=nullptr)const{
         if(!ready_||!package_profile_||!presentation_ready_||source_pose_active_||actor.source_ground_motion||
            actor.model!=model_id_||tick!=last_tick_+1u||out.size()!=package_profile_->area_receivers.size())return false;
         CharacterLocalPose local;CharacterWorldPose world;Mat4 actor_base;
@@ -705,6 +706,7 @@ private:
             if(spec.kind==BorgAreaReceiverKind::Capsule)
                 mat4_transform_point(matrix,spec.last.data(),out[i].last.data());
         }
+        if(sampled_pose)*sampled_pose=std::move(world);
         return true;
     }
     bool load_package_clip(BorgBattleClip choice,HsdBoneMotionClip* out,std::string* error,

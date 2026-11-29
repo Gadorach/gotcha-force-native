@@ -26,10 +26,10 @@ gf::u8 byte(){
     return gf::u8(value);
 }
 std::array<gf::f32,3> point(){return {gf::bits_to_f32(word()),gf::bits_to_f32(word()),gf::bits_to_f32(word())};}
-void source_look(){
+void source_look(unsigned count){
     using namespace gf;using namespace battle_look_tail_fixture;
     const auto r=rig();
-    for(unsigned j=0;j<63;++j){
+    for(unsigned j=0;j<count;++j){
         auto i=input();
         i.phase18=byte();i.control1d98=byte();i.field741=byte();i.behavior5e0=word();
         i.target_present=byte()!=0;i.yaw72=signed_word();i.prior12={signed_word(),signed_word()};
@@ -55,7 +55,14 @@ void source_look(){
 }
 }
 int main(int argc,char** argv){
-    if(argc==2&&std::string_view(argv[1])=="--source-look"){source_look();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--source-look"){source_look(63);return 0;}
+    if(argc==3&&std::string_view(argv[1])=="--look-inputs"){
+        const std::string_view text=argv[2];
+        unsigned count=0;
+        const auto r=std::from_chars(text.data(),text.data()+text.size(),count);
+        check(r.ec==std::errc{}&&r.ptr==text.data()+text.size()&&count&&count<=128,"bounded look cut count");
+        source_look(count);return 0;
+    }
     check(argc==1,"expected no arguments or a qualified source look comparison");
     using namespace gf;using namespace battle_look_tail_fixture;const auto p=profile();auto r=rig();auto fields=setup();auto w=world(r);auto i=input();BattleLookTailPlan result;std::string error;
     check(battle_actor_look_tail_plan(p,fields,r,w,i,&result,&error)&&result.branch==BattleLookTailBranch::Aimed&&result.aim_called&&result.frame_used&&result.next12==std::array<s16,2>{0,819},"row0 bone12/reference3 mode2 aim math");

@@ -104,11 +104,12 @@ def install(packages, dest, source, flight, retain, origin, look):
         profile.write_text(body+"\n"+"\n".join(rows)+"\n", encoding="ascii")
 
 
-def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False, look=False):
+def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False, look=False, look_cuts=False):
     with TemporaryDirectory(prefix="gf-terminal-sequence-", dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         dest = Path(scratch)
         install(packages, dest, source, flight, retain, origin, look)
-        proc = run([binary, "--installed-terminal-sequence", dest, art], capture_output=True, text=True, timeout=45)
+        mode = "--installed-terminal-look-cuts" if look_cuts else "--installed-terminal-sequence"
+        proc = run([binary, mode, dest, art], capture_output=True, text=True, timeout=45)
         assert proc.returncode == 0 and not proc.stderr, proc.stderr or proc.stdout
         assert proc.stdout.isascii() and len(proc.stdout) < 150_000
         return proc.stdout
@@ -116,7 +117,8 @@ def trace(binary, packages, art, source, *, flight=True, retain=True, origin=Fal
 
 def parse(text):
     rows = defaultdict(list)
-    labels = {"native-sequence-"+k+":": k for k in ("paid", "event", "parent", "visit", "area", "receiver", "look")}
+    labels = {"native-sequence-"+k+":": k for k in ("paid", "event", "parent", "visit", "area", "receiver",
+                                                       "look", "look-cut", "look-state")}
     for line in text.splitlines():
         label, *cells = line.split()
         assert label in labels, line

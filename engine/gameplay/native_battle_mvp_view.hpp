@@ -600,6 +600,15 @@ public:
         BattleMvpVec p;
         return look_anchor(world,seat,&p)?std::optional{p}:std::nullopt;
     }
+    // Read only a completed, ordinary package view. This does not prepare
+    // a target, re-evaluate the cache, or expose a mutable model instance.
+    bool package_pose_matrix(const NativeBattleMvp& world,unsigned seat,unsigned logical,Mat4* out)const{
+        if(!out||!pose_current(world)||!world.bound_pose_publishable()||!world.actor_participating(seat))return false;
+        const auto& borg=borgs_[model_slot(world,seat)];
+        if(!borg.package_profile_||borg.package_profile_!=world.config().packages[seat]||
+           !borg.presentation_ready_||borg.source_pose_active_||logical>=borg.world_.matrices.size())return false;
+        *out=borg.world_.matrices[logical];return true;
+    }
     void reset_control_test_pose(){
         for(auto& borg:borgs_)borg.reset_control_test_pose();
         source_practice_frame_.reset();rendered_scope_.reset();
@@ -630,14 +639,15 @@ public:
         if(slot>=borgs_.size()||borgs_[slot].package_profile_!=world.config().packages[owner])return false;
         return borgs_[slot].package_placement_launch(world.actors()[owner],world.tick(),query.move(),query.frame(),query.spec(),out,this);
     }
-    bool package_area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out)const{
+    bool package_area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out,
+                                CharacterWorldPose* sampled_pose=nullptr)const{
         const auto& world=query.world();
         const auto target=query.target();
         if(!ready_||!world.area_receiver_query_current(query)||!world.owns_motion_scope(rendered_scope_)||
            !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(target))return false;
         const auto slot=model_slot(world,target);
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[target]&&
-            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target));
+            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target),sampled_pose);
     }
     bool package_area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const{
         const auto& world=query.world();

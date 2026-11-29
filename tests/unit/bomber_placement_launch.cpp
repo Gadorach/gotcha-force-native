@@ -1046,7 +1046,17 @@ void installed_retained_pose(const char* root,const char* art){
 // Independent observation over an authored installed roster. The input
 // tool supplies a disposable package directory; no actors or phases are
 // injected after start, and the provider delegates to the regular view.
-void installed_terminal_sequence(const char* root,const char* art){
+constexpr std::array look_cut_bones{0u,1u,3u,12u};
+bool terminal_look_cut(unsigned visit){return visit==2||visit==3||visit==8||visit==19;}
+void print_look_cut(const NativeBattleMvp& world,unsigned seat,unsigned late,std::span<const Mat4> matrices){
+    const auto facing=world.actors()[seat].facing;
+    s16 yaw=0;
+    check(source_heading_s16(facing.x,facing.z,&yaw),"terminal look cut has a finite body heading");
+    std::printf("native-sequence-look-cut: %u %u %u %04X",world.tick()-123,seat,late,unsigned(u16(yaw)));
+    for(const auto& matrix:matrices)for(unsigned i=0;i<12;++i)std::printf(" %08X",f32_to_bits(matrix.m[i]));
+    std::putchar('\n');
+}
+void installed_terminal_sequence(const char* root,const char* art,bool trace_look=false){
     const auto catalog=pc::scan_borg_packages(root);
     std::array<pc::BorgBattlePackageFiles,3> packages;
     std::array<BorgBattleVisualAssets,3> visual;
@@ -1111,8 +1121,9 @@ void installed_terminal_sequence(const char* root,const char* art){
         mutable std::array<std::array<BattleMvpAreaReceiverShape,kBorgAreaReceivers>,3> shapes{};
         mutable std::array<unsigned,3> counts{};
         mutable unsigned launches=0;
-        explicit Provider(const NativeBattleMvpView& v,const BattleMvpConfig& c):
-            view(v),profiles{c.packages[0].get(),c.packages[1].get(),c.packages[2].get()}{}
+        bool trace_look=false;
+        explicit Provider(const NativeBattleMvpView& v,const BattleMvpConfig& c,bool trace):
+            view(v),profiles{c.packages[0].get(),c.packages[1].get(),c.packages[2].get()},trace_look(trace){}
         bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
         bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
             if(!view.package_placement_launch(q,out))return false;
@@ -1128,8 +1139,16 @@ void installed_terminal_sequence(const char* root,const char* art){
             return true;
         }
         bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
-            if(!view.package_area_receivers(q,out))return false;
             const auto seat=q.target();
+            const bool observe=trace_look&&terminal_look_cut(q.world().tick()-123);
+            CharacterWorldPose pose;
+            if(!view.package_area_receivers(q,out,observe?&pose:nullptr))return false;
+            if(observe){
+                check(pose.matrices.size()>look_cut_bones.back(),"bound terminal look-cut joints");
+                std::array<Mat4,look_cut_bones.size()> selected;
+                for(unsigned i=0;i<selected.size();++i)selected[i]=pose.matrices[look_cut_bones[i]];
+                print_look_cut(q.world(),seat,0,selected);
+            }
             if(q.world().has_pose_look()){
                 std::array<BattleMvpAreaReceiverPoints,kBorgAreaReceivers> repeat;
                 check(!view.package_look_publication(q.world(),seat)&&
@@ -1154,7 +1173,7 @@ void installed_terminal_sequence(const char* root,const char* art){
             }
             return true;
         }
-    } origin(view,config);
+    } origin(view,config,trace_look);
     const auto event_name=[](Event kind)->const char*{
         switch(kind){
         case Event::StockSpent:return "spend";
@@ -1189,17 +1208,20 @@ void installed_terminal_sequence(const char* root,const char* art){
     for(unsigned tick=1;tick<=179;++tick){
         std::array<BorgPoseLookPublication,3> expected{};
         std::array<unsigned,3> health_before{};
+        std::array<std::array<s16,2>,3> previous_cache{};
+        std::array<bool,3> damped{};
+        for(unsigned i=0;i<3;++i)health_before[i]=world.actors()[i].health;
         if(look)for(unsigned i=0;i<3;++i){
             const auto old=view.package_look_publication(world,i);
             check(bool(old),"all three authored look bodies have a completed cache");
             const auto& actor=world.actors()[i];
             auto& next=expected[i];
-            next.inlet=old->completed;
-            if(actor.grounded&&!actor.hit_flash)for(auto& a:next.inlet)a=s16(f32(f32(a)*.9f));
+            next.inlet=previous_cache[i]=old->completed;
+            damped[i]=actor.grounded&&!actor.hit_flash;
+            if(damped[i])for(auto& a:next.inlet)a=s16(f32(f32(a)*.9f));
             const auto target=world.aim_target_of(i);
             next.target=view.package_look_anchor(world,target);
             next.target_seat=next.target?target:u8(255);
-            health_before[i]=actor.health;
         }
         origin.counts.fill(0);
         moves[1]=(tick==117||tick==122)?BorgBattleInputs{b,b,0}:tick==124?BorgBattleInputs{x,x,0}:BorgBattleInputs{};
@@ -1243,6 +1265,12 @@ void installed_terminal_sequence(const char* root,const char* art){
             check(!world.step_roster(pads,moves,false,&view,{},nullptr,nullptr,&origin)&&world.tick()==tick,
                   "a missing post-hit view cannot advance the simulation");
         if(!view.update(world,&error))check(false,error.c_str());
+        if(trace_look&&terminal_look_cut(tick-123))for(unsigned i=0;i<3;++i)if(world.actors()[i].health<health_before[i]){
+            std::array<Mat4,look_cut_bones.size()> selected;
+            for(unsigned j=0;j<selected.size();++j)
+                check(view.package_pose_matrix(world,i,look_cut_bones[j],&selected[j]),"actual late look-cut matrix");
+            print_look_cut(world,i,1,selected);
+        }
         if(look)for(unsigned i=0;i<3;++i){
             const auto now=view.package_look_publication(world,i);
             const bool hit=world.actors()[i].health<health_before[i];
@@ -1252,6 +1280,14 @@ void installed_terminal_sequence(const char* root,const char* art){
                   "same frozen target, ordinary carried inlet, positive-HP-only late reset");
             check(view.update(world,&error)&&view.package_look_publication(world,i)==now,
                   "same-tick pose publication never consumes another cache or target");
+            if(trace_look&&tick>=124&&tick<=142){
+                std::printf("native-sequence-look-state: %u %u %u %u %u %u",tick-123,i,
+                            now->target_seat,unsigned(damped[i]),unsigned(now->reset),unsigned(now->aimed));
+                for(const auto& pair:{previous_cache[i],now->inlet,now->applied,now->completed})
+                    for(auto a:pair)std::printf(" %04X",unsigned(u16(a)));
+                if(now->target)print_vec(*now->target);
+                std::putchar('\n');
+            }
             late_looks+=hit;
             aimed_looks+=now->aimed;
             saw_candidate_only|=!hit&&now->applied!=now->completed;
@@ -1391,6 +1427,7 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-flat-pose"){installed_flat_pose(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-idle-joint-scale"){installed_flat_pose(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-terminal-sequence"){installed_terminal_sequence(argv[2],argv[3]);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-terminal-look-cuts"){installed_terminal_sequence(argv[2],argv[3],true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-retained-pose"){installed_retained_pose(argv[2],argv[3]);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }

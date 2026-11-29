@@ -60,6 +60,9 @@ points, four sampled narrow masks, HP/credit/return clocks and all
 opting into look moves Remote's joint-12 receiver centre by
 **3.438254 units** relative to no look; the other eight Remote
 receivers are unchanged. This is not an absolute source pose match.
+The [live cut comparison](native-remote-look-cuts-checkpoint.md)
+separates the body-yaw, recurring look-tail reset and remaining
+translation differences without changing this policy.
 
 The installed comparison passed with Clang ASan/UBSan and GCC `-O2`.
 The installed retained-pose and idle-scale regressions passed; the
