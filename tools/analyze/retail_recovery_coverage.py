@@ -29,6 +29,7 @@ RECEIPTS = {
     "sasuke-air-points": "e347cab0866c4cf5ad41fcfd0a71d731ef79d040e14d5160e31920d4614b6e1d",
     "p125-air-points": "2d52f7f55236d7ed9953efbdda1a4415d5add74d6f937b719e5bbfe9d31f86ff",
     "live-dragon-air": "123b53b820b5d527094615f91f3831b72d11214eb1f86b6c4ea90e507125d9d3",
+    "live-dragon-fall": "94b91ad06b676cf78ca10838819f9b75e9979099ce047b7ccf72b10eabfd057b",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -257,6 +258,15 @@ def build(root=DOCS):
     add("type4-dragon-meter", "movement", "native-matched", "live-dragon-air",
         "Portable meter arithmetic against observed cache and charge inlets, not a native type-4 controller.",
         records(dragons["pilots"], meter_capacity=dragons["meter_capacity"]))
+    fall = data["live-dragon-fall"]
+    if ([(r["borg"], r["profile"]) for r in fall["pilots"]] != [(r["borg"], r["profile"]) for r in dragons["pilots"]]
+            or fall["receiver"] != "gg4e08:000a"
+            or any(r["source"]["group"] != 6 for r in fall["pilots"])):
+        raise ValueError("live Dragon fall contact escaped its selected normal actors or wing group")
+    add("type4-dragon-fall-contact", "combat", "source-live", "live-dragon-fall",
+        "Both fall wings in opposite layouts: amount, HP, credit and landing unlink; not a native attack or re-hit binding.",
+        [(r["borg"], {"attack_group": r["source"]["group"]}) for r in fall["pilots"]] +
+        [(fall["receiver"], {"role": "receiver"})])
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:

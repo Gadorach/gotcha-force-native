@@ -665,6 +665,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   profiles. Takeoff and dash charge the meter, and refill follows
   landing cache publication. Root trajectories and the two
   fall-published shapes remain distinct concerns; no binding changes.
+- **Landed:** the [live Dragon fall contact comparison](live-dragon-fall-checkpoint.md)
+  identifies each wing against Sasuke in opposite close layouts for
+  all six normals, with a distant miss control. It separates the raw
+  attack record, requested and removed HP, owner credit, and landing
+  unlink. Token changes are observed; re-hit policy is not bound.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

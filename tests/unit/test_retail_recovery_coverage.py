@@ -32,7 +32,7 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         live = linked("ordinary-b-live-tail")
         self.assertEqual({i for i, claim in live if claim.get("role") != "receiver"}, {"gg4e08:0801", "gg4e08:0802"})
         self.assertEqual({i for i, claim in live if claim.get("role") == "receiver"}, {"gg4e08:000a"})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 13)
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 19)
         p125 = linked("p125-b-live-tail")
         self.assertEqual({(i, row["type0_key"]) for i, row in p125 if row.get("role") != "receiver"},
                          {("gg4e08:0900", 24), ("gg4e08:0908", 99), ("gg4e08:090d", 100)})
@@ -53,6 +53,10 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         dragons = linked("type4-dragon-meter")
         self.assertEqual({i for i, _ in dragons}, {"gg4e08:0500", "gg4e08:0509", "gg4e08:050a", "gg4e08:050c", "gg4e08:0515", "gg4e08:0516"})
         self.assertEqual({r["meter_capacity"] for _, r in dragons}, {10000})
+        fall = linked("type4-dragon-fall-contact")
+        self.assertEqual({i for i, r in fall if r.get("role") == "receiver"}, {"gg4e08:000a"})
+        self.assertEqual({i for i, r in fall if r.get("role") != "receiver"}, {i for i, _ in dragons})
+        self.assertEqual({r["attack_group"] for _, r in fall if r.get("role") != "receiver"}, {6})
         self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 24)
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):

@@ -58,6 +58,9 @@ not complete locomotion.
 The [type-4 Dragon flight comparison](live-dragon-air-checkpoint.md)
 adds meter timing for six normals without treating their static
 five-action field as a verified jump-count policy.
+The [Dragon fall contact comparison](live-dragon-fall-checkpoint.md)
+tracks the two wing shapes separately through HP removal, credit, and
+landing unlink on those same six normals.
 The [p076 follow-up](live-b-p076-checkpoint.md) verifies a
 different split: four models share B arbitration, but their one
 debit can fund either one or two rifle requests.

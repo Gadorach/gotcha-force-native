@@ -33,6 +33,9 @@ layout. Neither actor takes damage, so this is publication evidence,
 not a move hitbox, HP, or reaction binding. Both flight trials still
 report the landing selector at the 260-visit cutoff, with full
 meter and the cache cleared. No later return to idle is claimed.
+The [separate contact checkpoint](live-dragon-fall-checkpoint.md)
+uses two closer layouts to identify which wing hits and how much HP is
+removed.
 
 The shared portable resource helpers match **4,680** returning
 visits and **570** actual charge calls, including refill before
