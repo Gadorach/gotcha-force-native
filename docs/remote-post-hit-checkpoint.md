@@ -45,6 +45,9 @@ and adds it to *current local Y* rather than carrying the whole prior
 adjustment forward. That arithmetic matches **148** mode-3 visits.
 The contact gates count 4, 3, 2, 1, 0 independently of the sampled
 local hold, pose spring and root flight.
+The [authored reacting spring](native-reacting-spring-checkpoint.md)
+reuses that arithmetic while native area flight owns the pose,
+without binding the original pose-mode clock.
 
 | Recipient | HP removed | Contact visit | Exact airborne updates | Following visits with the initial local pose | Landing handoff | Idle lower state |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

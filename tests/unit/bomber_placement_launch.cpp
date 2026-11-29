@@ -854,8 +854,11 @@ void installed_retained_pose(const char* root,const char* art){
         BattlePoint facing{};
         std::array<BattleMvpAreaReceiverPoints,2> points{};
         GroundMatrices published{};
-        std::optional<GroundMatrices> queried_clip;
+        std::optional<GroundMatrices> queried_pose;
         std::optional<BattleLandingProgramSample> sample;
+        std::optional<BorgGroundPosePublication> spring;
+        std::optional<BattleMvpAreaLandingHeights> landing_pose;
+        BattleMvpVec landing_root{};
         bool received=false,grounded=false;
     };
     struct Trace {
@@ -866,8 +869,9 @@ void installed_retained_pose(const char* root,const char* art){
         bool preceding_cache_applied=false;
         u16 handoff_why=0;
         BattleMvpVec attempted{};
+        BattleMvpPlacementLaunch paid{};
     };
-    struct RecoveryTrial {u16 last=30;unsigned deny_sample=0;bool look=true,flat=false;};
+    struct RecoveryTrial {u16 last=30;unsigned deny_sample=0;bool look=true,flat=false,damped=false;};
     const auto run=[&](u8 ticks,bool skip_capture=false,bool landing=false,unsigned skip_view_at=0,
                        bool recovery=false,bool scaled_idle=false,std::optional<RecoveryTrial> trial={}){
         Trace out;
@@ -887,6 +891,7 @@ void installed_retained_pose(const char* root,const char* art){
                 profile->ground_legs={{14,15,16,-2,3,1,2,3},{17,18,19,-2,3,1,2,3}};
                 profile->ground_pose_recovery_clip_exclusive=true;
             }
+            if(trial->damped)profile->ground_pose_reaction_damping=.8f;
         }
         if(look){
             profile->pose_look=BattlePoseLookSpec{12,3,{20480,-20480,-8192,8192,14336,-14336,-8192,2048}};
@@ -917,6 +922,8 @@ void installed_retained_pose(const char* root,const char* art){
         check(view.package_body_bounds(world,0,&out.frames[0].low,&out.frames[0].high),"tick zero hit-visit baseline");
         const auto capture_ground=[&](Frame& row){
             row.sample=world.actors()[0].package_recovery_sample;
+            row.spring=view.package_ground_pose_publication(world,0);
+            check(bool(row.spring)==bool(profile->ground_pose),"only a bound pose publishes spring terms");
             for(unsigned i=0;i<ground_bones.size();++i)
                 check(view.package_pose_matrix(world,0,ground_bones[i],&row.published[i]),"copy current bound ground joints");
         };
@@ -925,24 +932,25 @@ void installed_retained_pose(const char* root,const char* art){
             NativeBattleMvpView& view;
             Trace& trace;
             unsigned deny_sample=0;
-            bool capture_clips=false;
+            bool capture_poses=false;
             Origins(NativeBattleMvpView& v,Trace& t,unsigned deny,bool capture):
-                view(v),trace(t),deny_sample(deny),capture_clips(capture){}
+                view(v),trace(t),deny_sample(deny),capture_poses(capture){}
             bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
             bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
-                return view.package_placement_launch(q,out);
+                if(!view.package_placement_launch(q,out))return false;
+                trace.paid=*out;
+                return true;
             }
             bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
                 if(q.target()==1&&q.world().config().packages[1]->pose_look_anchor)
                     return view.package_area_receivers(q,out);
                 check(q.target()==0&&out.size()==2,"one authored self receiver");
                 auto& row=trace.frames.at(q.world().tick());
-                const bool sample=capture_clips&&q.world().actors()[0].package_recovery_sample.has_value();
                 CharacterWorldPose pose;
-                if(!view.package_area_receivers(q,out,sample?&pose:nullptr))return false;
-                if(sample){
-                    check(pose.matrices.size()>ground_bones.back(),"query has the exact program matrices");
-                    auto& selected=row.queried_clip.emplace();
+                if(!view.package_area_receivers(q,out,capture_poses?&pose:nullptr))return false;
+                if(capture_poses){
+                    check(pose.matrices.size()>ground_bones.back(),"query has the bound pose matrices");
+                    auto& selected=row.queried_pose.emplace();
                     for(unsigned i=0;i<ground_bones.size();++i)selected[i]=pose.matrices[ground_bones[i]];
                 }
                 std::copy(out.begin(),out.end(),row.points.begin());
@@ -958,6 +966,8 @@ void installed_retained_pose(const char* root,const char* art){
                 ++trace.landing_queries;trace.attempted=q.attempted();
                 if(!view.package_area_landing_heights(q,out))return false;
                 ++trace.landing_samples;
+                auto& row=trace.frames.at(q.world().tick());
+                row.landing_pose=*out;row.landing_root=q.attempted();
                 BattleMvpAreaLandingHeights repeat;
                 std::string error;
                 check(q.seat()==0&&view.package_area_landing_heights(q,&repeat)&&
@@ -1015,7 +1025,7 @@ void installed_retained_pose(const char* root,const char* art){
             if(!view.update(world,&error))check(false,error.c_str());
             if(trial){
                 capture_ground(row);
-                if(row.sample)check(row.queried_clip&&*row.queried_clip==row.published,
+                if(row.sample)check(row.queried_pose&&*row.queried_pose==row.published,
                       "ordinary receiver query and completed view use the same exclusive clip geometry");
                 if(out.complete==n)
                     check(row.sample&&row.sample->frame()==trial->last&&out.marked_poses==3,
@@ -1025,6 +1035,8 @@ void installed_retained_pose(const char* root,const char* art){
             BattleMvpVec twice_low{},twice_high{};
             check(view.update(world,&error)&&view.package_body_bounds(world,0,&twice_low,&twice_high)&&
                   twice_low==row.low&&twice_high==row.high,"same-tick publication does not consume retention");
+            if(trial)check(view.package_ground_pose_publication(world,0)==row.spring,
+                           "same-tick repeat does not advance the published spring");
             if(look){
                 const auto cache=view.package_look_publication(world,0);
                 const bool active=out.hit&&!out.complete&&!out.recovery_denied&&
@@ -1167,7 +1179,7 @@ void installed_retained_pose(const char* root,const char* art){
         check(flat.complete&&flat.released_input==flat.complete+1,"terminal clip stays input-exclusive");
         for(unsigned n=flat.handoff;n<=flat.complete;++n){
             const auto& a=flat.frames[n];const auto& b=direct.frames[n];
-            check(a.sample&&a.sample==b.sample&&a.published==b.published&&a.queried_clip==b.queried_clip&&
+            check(a.sample&&a.sample==b.sample&&a.published==b.published&&a.queried_pose==b.queried_pose&&
                   a.position==b.position&&a.facing==b.facing,
                   "spring and leg solve do not alter any accepted clip pose or its receiver sample");
         }
@@ -1179,6 +1191,58 @@ void installed_retained_pose(const char* root,const char* art){
           "live standing, clip and look-tail ownership coexist without taking over movement or input");
     std::printf("Native clip-exclusive ground pose: entry %u, terminal %u, standing %u, refusals and look PASS\n",
                 joined_look.handoff,joined_look.complete,joined_look.released_input);
+    const auto plain=run(4,false,true,0,true,false,RecoveryTrial{30,0,false,true,false});
+    const auto damped=run(4,false,true,0,true,false,RecoveryTrial{30,0,false,true,true});
+    const auto hit=damped.hit,land=damped.handoff;
+    check(plain.hit==hit&&plain.handoff==land&&plain.complete==damped.complete&&
+          plain.paid.point==damped.paid.point&&plain.paid.direction==damped.paid.direction&&
+          damped.frames[hit].queried_pose&&plain.frames[hit].queried_pose==damped.frames[hit].queried_pose&&
+          damped.frames[hit-1].spring->velocity!=0,
+          "nonzero standing velocity is present on the actual hit, without changing the paid or pre-pair pose");
+    const auto y=[](const GroundMatrices& m){return m.front().at(1,3);};
+    check(y(damped.frames[hit].published)!=y(*damped.frames[hit].queried_pose),
+          "accepted hit can publish a distinct damped pose after the ordinary query");
+    for(unsigned n=hit;n<land;++n){
+        const auto& a=damped.frames[n];const auto& b=plain.frames[n];
+        const auto prior=damped.frames[n-1].spring->velocity;
+        check(a.spring&&a.spring->inlet==prior&&f32_to_bits(a.spring->velocity)==f32_to_bits(f32(prior*.8f))&&
+              a.position==b.position&&a.facing==b.facing&&a.grounded==b.grounded,
+              "one binary32 decay per actual publication, independent of body motion");
+        if(n>hit){
+            check(a.queried_pose&&*a.queried_pose==a.published&&
+                  std::abs(y(a.published)-y(b.published)-a.spring->velocity)<.00008f,
+                  "read-only current receiving pose adds the damped velocity to current local Y");
+        }
+    }
+    const auto landing_shift=f32(damped.frames[land-1].spring->velocity*.8f);
+    unsigned observed_landings=0;
+    for(unsigned n=hit+1;n<=land;++n){
+        const auto& a=damped.frames[n];const auto& b=plain.frames[n];
+        check(a.landing_pose.has_value()==b.landing_pose.has_value(),"same candidate clearance query schedule");
+        if(!a.landing_pose)continue;
+        ++observed_landings;
+        const auto shift=f32(damped.frames[n-1].spring->velocity*.8f);
+        check(a.landing_root==b.landing_root&&shift!=0,"same speculative root carries an independent nonzero term");
+        for(unsigned k=0;k<2;++k){
+            const auto y0=k?b.landing_pose->body_probe_y:b.landing_pose->bone_one_y;
+            const auto y1=k?a.landing_pose->body_probe_y:a.landing_pose->bone_one_y;
+            check(std::abs((y1-y0)-shift)<.00008f,"landing heights see the same damped pose");
+            check(std::abs(a.landing_pose->feet_y[k]-b.landing_pose->feet_y[k]-shift)<.00008f,
+                  "landing foot probe uses the candidate pose, not the standing solve");
+        }
+    }
+    check(observed_landings&&observed_landings==plain.landing_queries&&observed_landings==damped.landing_queries,
+          "every attempted landing, not just the accepted one, used the read-only spring");
+    for(unsigned n=land;n<=damped.complete;++n)
+        check(damped.frames[n].spring->velocity==0&&damped.frames[n].published==plain.frames[n].published,
+              "a nonzero incoming damping term does not leak through the exclusive recovery clip");
+    check(damped.frames[damped.complete+1].spring->inlet==0&&damped.released_input==damped.complete+1,
+          "ordinary standing gets the clip's zero velocity, independent of fresh action admission");
+    const auto with_look=run(4,false,true,0,true,false,RecoveryTrial{30,0,true,true,true});
+    check(with_look.handoff==land&&with_look.complete==damped.complete&&with_look.preceding_cache_applied,
+          "reacting spring, exclusive clip and recurring look remain separate");
+    std::printf("Native damped pose: ticks %u–%u, %u landing queries, final shift %.6f Y, clip clears velocity PASS\n",
+                hit,land-1,observed_landings,landing_shift);
 }
 
 // Independent observation over an authored installed roster. The input

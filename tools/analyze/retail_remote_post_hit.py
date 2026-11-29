@@ -107,7 +107,7 @@ def airborne_position(body, sin_yaw, cos_yaw):
     return tuple(map(bits, (x+rounded(speed*sin_yaw), y+vertical, z+rounded(speed*cos_yaw))))
 
 
-def decode(text, prior, descriptors, *, airborne_input=None):
+def decode(text, prior, descriptors, *, airborne_input=None, damped_input=None):
     if not text.isascii() or len(text) > 220_000:
         raise ValueError("post-hit report extent")
     old, motion = [], []
@@ -172,6 +172,8 @@ def decode(text, prior, descriptors, *, airborne_input=None):
                 if body.words[42] != vel or body.words[41] != bits(f32(body.words[47])+f32(vel)):
                     raise ValueError("mode-3 pose spring must damp then add to current local Y")
                 damped += 1
+                if damped_input is not None:
+                    damped_input.append([before.words[42], body.words[47], body.words[42], body.words[41]])
             if i and len(hold) == i-1 and body.local_digest == seed.local_digest:
                 if body.idle_lanes_live:
                     raise ValueError("retained reaction local appeared to advance an idle lane")
@@ -230,7 +232,15 @@ def check_airborne_probe(executable, words):
         raise ValueError("portable airborne probe refused or failed: "+result.stderr.strip())
 
 
-def export(dol, afs, fixture, module, output, *, airborne_probe=None):
+def check_damped_probe(executable, words):
+    packet = "\n".join(" ".join(row) for row in words)+"\n"
+    result = run([Path(executable).resolve(strict=True), "--source-damped"], input=packet,
+                 capture_output=True, text=True, timeout=20)
+    if (result.returncode or result.stderr or result.stdout != "Reacting spring: 148 exact source samples PASS\n"):
+        raise ValueError("portable damping probe refused or failed: "+result.stderr.strip())
+
+
+def export(dol, afs, fixture, module, output, *, airborne_probe=None, damped_probe=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise FileExistsError("Remote post-hit output already exists")
@@ -242,9 +252,12 @@ def export(dol, afs, fixture, module, output, *, airborne_probe=None):
     descriptors = geometry.descriptor_rows(payload, prior[geometry.REGISTRY])
     trace = s.fixture_report(fixture, dol, module, ("--world-remote-post-hit",), payload)
     airborne_input = [] if airborne_probe is not None else None
-    cases = decode(trace, prior, descriptors, airborne_input=airborne_input)
+    damped_input = [] if damped_probe is not None else None
+    cases = decode(trace, prior, descriptors, airborne_input=airborne_input, damped_input=damped_input)
     if airborne_probe is not None:
         check_airborne_probe(airborne_probe, airborne_input)
+    if damped_probe is not None:
+        check_damped_probe(damped_probe, damped_input)
     blob = s.encode({
         "kind": "gf-retail-remote-post-hit", "revision": 1, "source_dol_sha256": s.SOURCE_SHA256,
         "source_afs_sha256": s.AFS_SHA256, "prior_receipts": PRIOR, "returning_visits": LAST,
@@ -264,6 +277,8 @@ def export(dol, afs, fixture, module, output, *, airborne_probe=None):
     if airborne_probe is not None:
         result["portable_above_floor_match"] = {"seeds": 3, "updates": result["matched_airborne_updates"],
                                                  "untouched_handoffs": 3}
+    if damped_probe is not None:
+        result["portable_mode3_matches"] = len(damped_input)
     return result
 
 
@@ -272,6 +287,8 @@ if __name__ == "__main__":
     for name in ("dol", "afs", "fixture", "module", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--airborne-probe", type=Path, help="also replay the exact seed and above-floor rows through the portable test")
+    parser.add_argument("--damped-probe", type=Path, help="also compare mode-3 operands through the portable ground test")
     args = parser.parse_args()
-    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output, airborne_probe=args.airborne_probe),
+    print(json.dumps(export(args.dol, args.afs, args.fixture, args.module, args.output, airborne_probe=args.airborne_probe,
+                            damped_probe=args.damped_probe),
                      sort_keys=True))

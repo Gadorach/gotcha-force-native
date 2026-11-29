@@ -547,6 +547,7 @@ struct BorgGameplayProfile {
     std::optional<BorgTrailingChainSpec> trailing_chain;
     std::optional<BorgGroundPose> ground_pose;
     std::vector<BorgGroundPoseLeg> ground_legs;
+    std::optional<f32> ground_pose_reaction_damping;
     bool ground_pose_recovery_clip_exclusive=false;
     std::optional<BattlePoseLookSpec> pose_look;
     std::optional<u8> pose_look_anchor;
@@ -963,6 +964,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !finite(landing->weight,0,1))return false;
     }
     if(p.ground_pose_recovery_clip_exclusive&&(!p.ground_pose||!p.area_reaction_recovery))return false;
+    if(p.ground_pose_reaction_damping&&(!p.ground_pose||!finite(*p.ground_pose_reaction_damping,0,1)))return false;
     if(p.area_reaction_recovery&&(!p.area_reaction_landing||(p.ground_pose&&!p.ground_pose_recovery_clip_exclusive)||
                                  !borg_area_reaction_recovery_valid(*p.area_reaction_recovery)))return false;
     if(p.ground_pose){
@@ -1753,6 +1755,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(next.pose_look_recovery_tail_reset||value!="area-recovery-v1")
                 return fail("invalid or duplicate pose look tail reset");
             next.pose_look_recovery_tail_reset=true;
+        }else if(key=="ground-pose-reaction"){
+            std::array<std::string_view,2> a;
+            f32 factor=0;
+            if(next.ground_pose_reaction_damping||!split_fields(value,&a)||a[0]!="damped-y-v1"||
+               !scalar(a[1],0,1,&factor))return fail("invalid or duplicate ground pose reaction damping");
+            next.ground_pose_reaction_damping=factor;
         }else if(key=="ground-pose-recovery"){
             if(next.ground_pose_recovery_clip_exclusive||value!="clip-exclusive-v1")
                 return fail("invalid or duplicate ground pose recovery policy");

@@ -309,6 +309,15 @@ round owns the same stage provider for movement and pose sampling and
 must publish tick zero and consecutive poses. Preview queries do not
 write velocity; a same-tick view repeat reuses the original inlet.
 
+`ground-pose-reaction=damped-y-v1|factor` optionally uses
+[damped local Y](native-reacting-spring-checkpoint.md) while an
+accepted terminal-area flight owns this recipient. It requires
+`ground-pose`, accepts a finite factor in `[0,1]`, and uses no leg
+solve. The current pose and any scoped landing query use the
+preceding published velocity; only publication commits the damped
+result. It is not an airborne rule for other movement. An admitted
+exclusive recovery clip takes precedence.
+
 `ground-pose-recovery=clip-exclusive-v1` explicitly
 [combines flat standing pose with clip recovery](native-ground-clip-recovery-checkpoint.md).
 It requires both `ground-pose` and `area-reaction-recovery`. Bound

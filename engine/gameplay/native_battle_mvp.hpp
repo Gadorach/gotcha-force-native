@@ -911,6 +911,9 @@ public:
     bool pose_look_terrain_is(const IBattleMvpTerrain& terrain)const{return pose_look_terrain_==&terrain;}
     bool has_area_reaction()const{return area_reaction_terrain_!=nullptr;}
     bool has_area_pose_retention()const{return area_pose_retention_;}
+    bool area_reaction_pose_active(unsigned seat)const{
+        return actor_participating(seat)&&bool(area_reactions_[seat]);
+    }
     bool area_look_tail_reset_active(unsigned seat)const{
         // The accepted seed and its admitted recovery own this lifecycle.
         // At completion, stored recovery is gone even though the exact

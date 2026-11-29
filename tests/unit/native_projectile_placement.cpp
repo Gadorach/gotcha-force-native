@@ -93,6 +93,19 @@ void parser(){
     const std::string spring="ground-pose=flat-legs-v1|15.86|40|10\n"
                              "ground-leg=14|15|16|-2|3|1|2|3\n";
     const std::string exclusive="ground-pose-recovery=clip-exclusive-v1\n";
+    const std::string damped="ground-pose-reaction=damped-y-v1|0.8\n";
+    const auto reacting=profile(probe+damped+spring);
+    check(!parsed->ground_pose_reaction_damping&&reacting->ground_pose_reaction_damping&&
+          f32_to_bits(*reacting->ground_pose_reaction_damping)==0x3F4CCCCDu,
+          "reaction pose damping is separate and keeps the exact binary32 factor");
+    for(const auto& bad:{probe+damped,probe+spring+damped+damped,
+                         probe+spring+changed(damped,"|0.8","|1.01"),
+                         probe+spring+changed(damped,"|0.8","|nan"),
+                         probe+spring+changed(damped,"damped-y-v1","other")}){
+        auto unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.ground_pose_reaction_damping,
+              "invalid or unbound reaction spring policies are transactional");
+    }
     const auto joined=profile(probe+exclusive+area_landing+spring+area_recovery+look+recovery_look_reset);
     check(!parsed->ground_pose_recovery_clip_exclusive&&joined->ground_pose_recovery_clip_exclusive&&
           joined->ground_pose&&joined->area_reaction_recovery,"clip pose exclusivity explicitly binds both declarations");

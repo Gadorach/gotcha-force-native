@@ -1,5 +1,8 @@
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <iomanip>
+#include <iostream>
 #include "engine/gameplay/battle_ground_contacts.hpp"
 #include "engine/gameplay/character_model_scene.hpp"
 #include "tests/unit/character_model_fixture.hpp"
@@ -41,6 +44,28 @@ void observed_remote_spring(){
     check(!battle_ground_spring_step({},0,0,0,40,.125f,3,.25f,&step)&&step.adjusted_y==3,
           "invalid spring operands cannot publish a different adjustment");
 }
+gf::u32 damp_word(){
+    std::string text;
+    gf::u32 word=0;
+    check(bool(std::cin>>std::setw(9)>>text)&&text.size()==8,"bounded source spring word");
+    const auto result=std::from_chars(text.data(),text.data()+text.size(),word,16);
+    check(result.ec==std::errc{}&&result.ptr==text.data()+text.size(),"source spring hex word");
+    return word;
+}
+void source_damped(){
+    using namespace gf;
+    for(unsigned i=0;i<148;++i){
+        const auto prior=bits_to_f32(damp_word()),current=bits_to_f32(damp_word());
+        const auto velocity=damp_word(),adjusted=damp_word();
+        BattleGroundSpringStep step;
+        check(battle_ground_spring_damped(prior,current,bits_to_f32(0x3F4CCCCDu),&step)&&
+              f32_to_bits(step.velocity)==velocity&&f32_to_bits(step.adjusted_y)==adjusted,
+              "native spring uses the source velocity and current sample independently");
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact end of source spring rows");
+    std::puts("Reacting spring: 148 exact source samples PASS");
+}
 void collider_root(){
     using namespace gf;
     // Tilt the local Y axis away from world Y, then translate the actor.
@@ -57,7 +82,12 @@ void collider_root(){
           "invalid root shift leaves no new matrix");
 }
 }
-int main(){
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--source-damped"){source_damped();return 0;}
+    check(argc==1,"expected no arguments or the qualified source spring comparison");
+    gf::BattleGroundSpringStep refused{2,3,4};
+    check(!gf::battle_ground_spring_damped(1,2,1.1f,&refused)&&refused.lift==2&&
+          refused.velocity==3&&refused.adjusted_y==4,"invalid reaction factor cannot publish or clear previous values");
     observed_remote_spring();
     collider_root();
     using namespace gf;const auto p=profile();auto bytes=character_model_fixture::archive(),prefix=character_model_fixture::prefix(),pose=character_model_fixture::profile();CharacterModelScene model;std::string error;check(model.load(view(bytes),view(prefix),view(pose),&error),"owned same body rig");const auto& rig=model.rig();HsdBoneMotionSample rest;rest.bones.resize(rig.binding.bones.size());for(unsigned i=0;i<rest.bones.size();++i)rest.bones[i].joint_offset=rig.binding.bones[i].joint_offset;std::array<CharacterPoseLane,4> lanes;for(auto& l:lanes)l.current=&rest;CharacterLocalPose local;CharacterPoseFrame mods;check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,{},&mods,&error),"old local/world helpers");

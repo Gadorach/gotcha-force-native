@@ -580,7 +580,7 @@ public:
                 borg.reset_control_test_pose();
             if((!reserve_body_hidden(i)||staged)&&
                !borg.update_bound_pose(world.actors()[i],world.tick(),error,this,world.area_retained_pose(i),
-                                       world.area_look_tail_reset_active(i)))return false;
+                                        world.area_look_tail_reset_active(i),world.area_reaction_pose_active(i)))return false;
         }
         if(world.has_pose_look()&&!prepare_next_look(world,error))return false;
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
@@ -610,6 +610,13 @@ public:
            !borg.presentation_ready_||borg.source_pose_active_||logical>=borg.world_.matrices.size())return false;
         *out=borg.world_.matrices[logical];return true;
     }
+    std::optional<BorgGroundPosePublication> package_ground_pose_publication(const NativeBattleMvp& world,unsigned seat)const{
+        if(!pose_current(world)||!world.bound_pose_publishable()||!world.actor_participating(seat))return {};
+        const auto& borg=borgs_[model_slot(world,seat)];
+        if(!borg.package_profile_||borg.package_profile_!=world.config().packages[seat]||!borg.package_profile_->ground_pose||
+           !borg.presentation_ready_||borg.source_pose_active_)return {};
+        return BorgGroundPosePublication{borg.ground_inlet_,borg.ground_velocity_};
+    }
     void reset_control_test_pose(){
         for(auto& borg:borgs_)borg.reset_control_test_pose();
         source_practice_frame_.reset();rendered_scope_.reset();
@@ -638,7 +645,8 @@ public:
            world.tick()==0||rendered_tick_!=world.tick()-1||reserve_body_hidden(owner))return false;
         const auto slot=model_slot(world,owner);
         if(slot>=borgs_.size()||borgs_[slot].package_profile_!=world.config().packages[owner])return false;
-        return borgs_[slot].package_placement_launch(world.actors()[owner],world.tick(),query.move(),query.frame(),query.spec(),out,this);
+        return borgs_[slot].package_placement_launch(world.actors()[owner],world.tick(),query.move(),query.frame(),query.spec(),
+                                                     out,this,world.area_reaction_pose_active(owner));
     }
     bool package_area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out,
                                 CharacterWorldPose* sampled_pose=nullptr)const{
@@ -648,7 +656,8 @@ public:
            !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(target))return false;
         const auto slot=model_slot(world,target);
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[target]&&
-            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target),sampled_pose);
+            borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target),
+                                                world.area_reaction_pose_active(target),sampled_pose);
     }
     bool package_area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const{
         const auto& world=query.world();
@@ -658,8 +667,8 @@ public:
            reserve_body_hidden(seat))return false;
         const auto slot=model_slot(world,seat);
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[seat]&&
-            borgs_[slot].package_area_landing_heights(world.actors()[seat],world.tick(),query.attempted(),
-                                                     this,world.area_retained_pose(seat),out);
+             borgs_[slot].package_area_landing_heights(world.actors()[seat],world.tick(),query.attempted(),
+                                                       this,world.area_retained_pose(seat),world.area_reaction_pose_active(seat),out);
     }
     bool package_area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& query)const{
         const auto& world=query.world();

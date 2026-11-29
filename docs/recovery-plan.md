@@ -477,10 +477,12 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** [clip-exclusive ground pose recovery](native-ground-clip-recovery-checkpoint.md)
   keeps the admitted clip unmodified by standing leg IK, including at
   the terminal frame. Standing resumes from a zero spring inlet.
-- **Next:** measure an authored reacting pose spring separately from
-  clip recovery and body heading. The source mode-3 damping is
-  qualified on sampled inputs, not matched by zeroing standing
-  velocity. Do not bind keys 19/20 on these cuts alone.
+- **Landed:** the [authored damped reaction spring](native-reacting-spring-checkpoint.md)
+  borrows the previous completed velocity for the late pose and
+  current queries. Clip recovery still owns the accepted landing pose.
+- **Next:** qualify source body-heading updates separately from launch
+  motion and look, then recheck the warmed source receiver cuts. Do
+  not bind keys 19/20 on these cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

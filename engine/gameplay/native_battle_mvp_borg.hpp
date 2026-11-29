@@ -9,6 +9,10 @@
 #include "engine/gameplay/animated_model_scene.hpp"
 #include <map>
 namespace gf {
+struct BorgGroundPosePublication {
+    f32 inlet=0,velocity=0;
+    bool operator==(const BorgGroundPosePublication&)const=default;
+};
 struct BorgPoseLookPublication {
     u32 tick=0;
     std::array<s16,2> inlet{},applied{},completed{};
@@ -431,11 +435,11 @@ public:
     }
 private:
     bool update_bound_pose(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
-                           std::optional<BattleAreaPoseLease> retention={},bool look_tail_reset=false){
+                           std::optional<BattleAreaPoseLease> retention={},bool look_tail_reset=false,bool area_flight=false){
         package_pose_held_=false;
         if(!ready_||actor.model!=model_id_||actor.source_ground_motion){presentation_ready_=false;if(error)*error="native Borg: accepted source pose required for source movement";return false;}
         if(package_profile_&&package_profile_->movement!=BorgBattleMovement::NormalGRed)
-            return update_package(actor,tick,error,terrain,retention,look_tail_reset);
+            return update_package(actor,tick,error,terrain,retention,look_tail_reset,area_flight);
         if(provisional_cruise_&&(actor.grounded||actor.attack_ticks||actor.dash_ticks)){
             presentation_ready_=false;if(error)*error="cruise lab requires an airborne no-combat pose";return false;
         }
@@ -640,7 +644,7 @@ private:
     friend class NativeBattleMvpView;
     bool sample_release_world(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                                const CharacterLocalPose* accepted_movement,CharacterWorldPose* out,
-                               const IBattleMvpTerrain* terrain=nullptr)const{
+                               const IBattleMvpTerrain* terrain=nullptr,bool area_flight=false)const{
         if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
            bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
         auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
@@ -648,25 +652,25 @@ private:
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
         else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr))return false;
-        return compose_package_world(candidate,tick,local,out,terrain);
+        return compose_package_world(candidate,tick,local,out,terrain,nullptr,false,area_flight);
     }
     bool package_placement_launch(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                                   const BorgBattlePlacementLaunch& spec,BattleMvpPlacementLaunch* out,
-                                  const IBattleMvpTerrain* terrain)const{
+                                  const IBattleMvpTerrain* terrain,bool area_flight)const{
         CharacterWorldPose world;
-        return out&&sample_release_world(actor,tick,move,frame,nullptr,&world,terrain)&&
+        return out&&sample_release_world(actor,tick,move,frame,nullptr,&world,terrain,area_flight)&&
             native_borg_placement_launch_from_pose(scene_.rig(),world,spec,out);
     }
     bool package_area_landing_heights(BattleMvpActor actor,u32 tick,const BattleMvpVec& attempted,
                                       const IBattleMvpTerrain* terrain,const std::optional<BattleAreaPoseLease>& retention,
-                                      BattleMvpAreaLandingHeights* out)const{
+                                      bool area_flight,BattleMvpAreaLandingHeights* out)const{
         if(!out||!ready_||!package_profile_||!package_profile_->area_reaction_landing||!presentation_ready_||
            source_pose_active_||actor.source_ground_motion||actor.model!=model_id_||tick!=last_tick_+1u||actor.grounded)
             return false;
         actor.position=attempted;
         CharacterLocalPose local;CharacterWorldPose world;
         if(!sample_body_local(actor,tick,package_clock(actor,tick),retention,&local,nullptr)||
-           !compose_package_world(actor,tick,local,&world,terrain,nullptr,bool(retention)))return false;
+           !compose_package_world(actor,tick,local,&world,terrain,nullptr,bool(retention),area_flight))return false;
         const auto& spec=*package_profile_->area_reaction_landing;
         const auto& binding=scene_.rig().binding;
         const auto height=[&](u8 bone,f32* y){
@@ -683,14 +687,14 @@ private:
     }
     bool package_area_receivers(const BattleMvpActor& actor,u32 tick,std::span<BattleMvpAreaReceiverPoints> out,
                                  const IBattleMvpTerrain* terrain,std::optional<BattleAreaPoseLease> retention,
-                                 CharacterWorldPose* sampled_pose=nullptr)const{
+                                 bool area_flight,CharacterWorldPose* sampled_pose=nullptr)const{
         if(!ready_||!package_profile_||!presentation_ready_||source_pose_active_||actor.source_ground_motion||
            actor.model!=model_id_||tick!=last_tick_+1u||out.size()!=package_profile_->area_receivers.size())return false;
         CharacterLocalPose local;CharacterWorldPose world;Mat4 actor_base;
         // Authoritative current body sampling also serves presentation.
         // A held local source is not the last displayed world geometry.
         if(!sample_body_local(actor,tick,package_clock(actor,tick),retention,&local,nullptr)||
-           !compose_package_world(actor,tick,local,&world,terrain,&actor_base,retention&&retention->born!=tick))
+            !compose_package_world(actor,tick,local,&world,terrain,&actor_base,retention&&retention->born!=tick,area_flight))
             return false;
         for(unsigned i=0;i<out.size();++i){
             const auto& spec=package_profile_->area_receivers[i];
@@ -826,10 +830,11 @@ private:
         return character_pose_sample(scene_.rig(),lanes,out,error);
     }
     bool compose_package_world(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterWorldPose* out,
-                               const IBattleMvpTerrain* terrain,Mat4* actor_base=nullptr,bool retained=false)const{
+                                const IBattleMvpTerrain* terrain,Mat4* actor_base=nullptr,bool retained=false,
+                                bool area_flight=false)const{
         CharacterPoseFrame frame;
         f32 unused=0;
-        if(!build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr,retained))return false;
+        if(!build_package_pose(actor,tick,local,&frame,out,&unused,terrain,nullptr,retained,nullptr,area_flight))return false;
         if(actor_base)*actor_base=frame.actor_base;
         return true;
     }
@@ -841,7 +846,7 @@ private:
     }
     bool build_package_pose(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterPoseFrame* frame,
                              CharacterWorldPose* out,f32* velocity,const IBattleMvpTerrain* terrain,std::string* error,
-                             bool retained=false,const std::array<s16,2>* display_look=nullptr)const{
+                             bool retained=false,const std::array<s16,2>* display_look=nullptr,bool area_flight=false)const{
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(actor.facing.x,actor.facing.z)));
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
            (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,&local,frame,error)))return false;
@@ -867,6 +872,18 @@ private:
                 // This candidate carries no velocity into standing again.
                 if(!character_pose_direct_world(scene_.rig(),local,*frame,out,error))return false;
                 *velocity=0;
+                return true;
+            }
+            if(const auto damping=package_profile_->ground_pose_reaction_damping;area_flight&&damping){
+                BattleGroundSpringStep step;
+                if(local.bones.size()<2||
+                   !battle_ground_spring_damped(*inlet,local.bones[1].translation[1],*damping,&step)){
+                    if(error)*error="Borg gameplay: damped reaction pose domain";
+                    return false;
+                }
+                frame->bone1_translation_adjust[1]=step.velocity;
+                if(!character_pose_direct_world(scene_.rig(),local,*frame,out,error))return false;
+                *velocity=step.velocity;
                 return true;
             }
             return borg_flat_ground_pose(*ground,package_profile_->ground_legs,scene_.rig(),local,*frame,
@@ -977,7 +994,7 @@ private:
         return true;
     }
     bool update_package(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
-                         const std::optional<BattleAreaPoseLease>& retention,bool look_tail_reset){
+                         const std::optional<BattleAreaPoseLease>& retention,bool look_tail_reset,bool area_flight){
         const auto role=package_locomotion_role(actor);
         if(const auto phase=actor.package_opening_idle_frame;phase&&
            (!package_profile_->opening_pose_supported()||*phase>=package_idle_period()||(!tick&&role!=0))){
@@ -1003,7 +1020,8 @@ private:
             look->applied=look->reset?std::array<s16,2>{}:look->inlet;
         }
         if(!sample_body_local(actor,tick,clock,retention,&local,error)||
-           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error,retained,look?&look->applied:nullptr))return false;
+           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error,retained,
+                               look?&look->applied:nullptr,area_flight))return false;
         if(look&&actor.health){
             BattleLookTailInput in;
             in.gates_declared=in.yaw72_declared=in.target_flag_declared=in.position20_declared=

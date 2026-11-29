@@ -27,7 +27,16 @@ inline bool battle_ground_contact_plan(const BattleGroundWorldProfile& p,const S
     if(!character_pose_detail::finite(input.prior_velocity1d60))return fail("velocity domain");
     BattleGroundContactPlan next;next.adjust1d54=first.field1d54;
     const unsigned mode=input.control1d98&15u;
-    if((input.flags5e0&0x20000000u)||mode==1||mode==3){next.damped_only=true;next.velocity1d60=f32(input.prior_velocity1d60*p.value(4));if(!(input.flags5e0&0x20000000u)&&mode==3)next.adjust1d54[1]=f32(next.adjust1d54[1]+next.velocity1d60);if(!character_pose_detail::finite(next.adjust1d54[1]))return fail("damped adjustment domain");*out=std::move(next);if(error)error->clear();return true;}
+    if((input.flags5e0&0x20000000u)||mode==1||mode==3){
+        next.damped_only=true;
+        if(!(input.flags5e0&0x20000000u)&&mode==3){
+            BattleGroundSpringStep step;
+            if(!battle_ground_spring_damped(input.prior_velocity1d60,next.adjust1d54[1],p.value(4),&step)||
+               !character_pose_detail::finite(step.adjusted_y))return fail("damped adjustment domain");
+            next.adjust1d54[1]=step.adjusted_y;next.velocity1d60=step.velocity;
+        }else next.velocity1d60=f32(input.prior_velocity1d60*p.value(4));
+        *out=std::move(next);if(error)error->clear();return true;
+    }
     if(mode!=0)return fail("other ground-control handlers require separate consumer");
     if(!std::isfinite(input.scalar_b4)||input.scalar_b4<=0||input.scalar_b4>1e4f)return fail("positive sourceB4 required");
     StartupActorInitialSetup dimensions;if(!startup_actor_dimensions(setup,input.scalar_b4,&dimensions))return fail("class dimension products");const f32 lift_height=dimensions.field670,down_limit=dimensions.field674;const f32 root_y=first.world.matrices[0].at(1,3);const f32 threshold=f32(f32(p.value(5)*f32(input.control1d99&15u))*input.scalar_b4);const u32 signed_mask=std::bit_cast<u32>(s32(std::bit_cast<s8>(input.control1d99)));

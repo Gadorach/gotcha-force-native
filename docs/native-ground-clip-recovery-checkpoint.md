@@ -16,7 +16,7 @@ Look remains a separate opt-in using
 | Phase | Pose and spring ownership |
 | --- | --- |
 | Ordinary grounded pose | The existing flat spring and leg solver run when their static floor queries admit the pose. |
-| Airborne reaction and prospective landing query | Existing rules are unchanged; an airborne pose does not accumulate spring velocity. |
+| Airborne reaction and prospective landing query | Ordinary airborne pose clears spring velocity unless the separately [authored damped reaction](native-reacting-spring-checkpoint.md) is active. |
 | Accepted recovery entry, drag, settle and recovery | The admitted clip sample supplies the local pose. Shared composition still applies the existing look and reaction modifiers, but the spring and leg solve do not run. |
 | Idle and ground-pose markers, and the terminal sample | Clip ownership is unchanged. The terminal frame still publishes and fresh input is still closed. |
 | Return to ordinary standing | Standing starts with zero spring velocity. A refused entry or later recovery sample falls back to the ordinary motor and uses its ordinary pose; the refused sample never becomes a pose. |
