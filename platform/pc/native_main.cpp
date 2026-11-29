@@ -2045,7 +2045,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-flight-stopped","placement-flight-floor-refused","placement-shape-changed",
         "placement-area-reaction-queued","placement-area-reaction-refused","placement-area-reaction-started",
         "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
-         "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused","size-contact-refused"};
+          "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused","size-contact-refused",
+          "size-recipient-effect-reserved","size-recipient-effect-refused","size-recipient-effect-anchored","size-recipient-effect-returned"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2060,6 +2061,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         }
         bool area_receivers(const BattleMvpAreaReceiverQuery& query,std::span<BattleMvpAreaReceiverPoints> out)const override{
             return view.package_area_receivers(query,out);
+        }
+        bool recipient_effect_anchor(const BattleMvpRecipientEffectQuery& query,BattleMvpVec* out)const override{
+            return view.package_recipient_effect_anchor(query,out);
         }
         bool area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const override{
             return view.package_area_landing_heights(query,out);

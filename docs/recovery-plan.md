@@ -587,10 +587,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins installed socket, powered flight, sphere contact and slot return
   in the shared world. The legacy pose/ledge report and default packages
   are unchanged; no retail move or recipient visual is bound.
-- **Next:** qualify an authored recipient presentation through the shared
-  effect system, or use the sphere-only lane on other suitable authored
-  stock routes. Before any retail binding, keep hardware estimate,
-  cumulative trajectory, and unqualified keys explicit.
+- **Landed:** the [authored recipient presentation](native-size-recipient-effect-checkpoint.md)
+  reserves the existing impact pool, snapshots the next-visit joint, and
+  submits both waves in the shared view. Visual refusal leaves growth and
+  carrier custody alone; no generated package opts in.
+- **Next:** qualify other suitable authored stock routes with the sphere-only
+  lane. Before any retail binding, keep hardware estimate, cumulative
+  trajectory, unqualified keys, and original type-33 art explicit.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

@@ -35,6 +35,8 @@ pause during custody, and the default linear path. This is an
 authored sphere-only binding, not original Patra trajectory
 parity. It does not render a type-33 recipient visual, enable
 capsule receivers, or relax the two-seat refusals.
+The [authored presentation follow-up](native-size-recipient-effect-checkpoint.md)
+uses a separate opt-in row and the shared impact view.
 
 Eight C++ tests passed under Clang ASan/UBSan, including the
 installed control and powered runs. The asset-free scheduler

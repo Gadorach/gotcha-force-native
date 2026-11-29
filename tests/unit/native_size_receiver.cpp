@@ -451,7 +451,7 @@ void installed(const char* root,const char* stage){
 
 // Test-only overlay on the installed definitions. The source's local clip
 // and bone choices are useful inlets, not a recovered native cast trajectory.
-BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files,bool powered){
+BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files,bool powered,bool recipient_effect){
     auto patra=std::make_shared<BorgGameplayProfile>(*files[0].definition);
     auto sasuke=std::make_shared<BorgGameplayProfile>(*files[1].definition);
     const auto stock=u8(patra->stocks.size()),projectile=u8(patra->projectiles.size());
@@ -463,6 +463,10 @@ BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2
         shot.socket=BorgBattleSocket{7,{-10,0,90},false};
         shot.size_carrier=BorgSizeCarrier{45,5,3,50,2,3};
     }else shot.socket=BorgBattleSocket{7,{},true};
+    if(recipient_effect){
+        patra->impact_record_bank="visual/fixture-effects.hsd";
+        shot.size_recipient_effect=BorgSizeRecipientEffect{1,15,15,15,{0,20,0},21,3,100,8};
+    }
     patra->projectiles.push_back(shot);
     BorgBattleMove cast;
     cast.id="posed-growth";cast.button=BorgBattleButton::X;cast.context=BorgBattleContext::Grounded;
@@ -486,8 +490,8 @@ BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2
 struct InstalledPoses final:IBorgBattleOrigins{
     const NativeBattleMvpView& view;
     const NativeBattleMvp& world;
-    mutable unsigned socket_reads=0,receiver_reads=0;
-    mutable BattleMvpVec origin{},receiver_centre{};
+    mutable unsigned socket_reads=0,receiver_reads=0,effect_reads=0;
+    mutable BattleMvpVec origin{},receiver_centre{},effect_anchor{};
     explicit InstalledPoses(const NativeBattleMvpView& v,const NativeBattleMvp& w):view(v),world(w){}
     bool socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                 const BorgBattleSocket& spec,BattleMvpVec* out)const override{
@@ -509,24 +513,34 @@ struct InstalledPoses final:IBorgBattleOrigins{
         receiver_centre=out[0].first;
         return true;
     }
+    bool recipient_effect_anchor(const BattleMvpRecipientEffectQuery& q,BattleMvpVec* out)const override{
+        check(&q.world()==&world&&q.recipient()==1&&world.recipient_effect_query_current(q)&&
+              world.recipient_size(1)->applied==1.05f,"the installed effect uses next-visit recipient pose and scale");
+        ++effect_reads;
+        if(!view.package_recipient_effect_anchor(q,out))return false;
+        effect_anchor=*out;return true;
+    }
 };
 
 struct PosedLedgeResult{
     unsigned release=0,contact=0,crossing=0,lower=0,returned=0,refreshes=0;
-    BattleMvpVec before{},at_cross{},muzzle{},hit_centre{},impact{};
+    unsigned fx_reserved=0,fx_anchored=0,fx_returned=0,first_draws=0,second_draws=0;
+    BattleMvpVec before{},at_cross{},muzzle{},hit_centre{},impact{},fx_anchor{};
     f32 used_limit=0;
     std::vector<BattleMvpVec> approach;
 };
 PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& render,
-                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm,bool powered){
+                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm,bool powered,ByteView effect_bank){
     constexpr unsigned press=12,release=30,walk=55;
     constexpr std::array<f32,3> start{995,50,4100};
     const bool cast=arm!=0,grows=arm==1,stale=arm==2;
     NativeBattleMvpView view;
     NativeBattleMvp world;
     std::string error;
-    const auto config=posed_ledge_config(files,powered);
-    const std::array visuals{files[0].visuals(),files[1].visuals()};
+    const bool with_fx=effect_bank.size!=0;
+    const auto config=posed_ledge_config(files,powered,with_fx);
+    std::array visuals{files[0].visuals(),files[1].visuals()};
+    if(with_fx)visuals[0].impact_record_bank=effect_bank;
     if(!view.load_packages(terrain,stage,render,std::span(config.packages).first(2),visuals,&error)||
        !world.start(config,&view)||!view.update(world,&error))check(false,error.c_str());
     check(world.actors()[1].position==start&&world.actors()[0].position==BattleMvpVec{1245,0,4140},
@@ -576,6 +590,19 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
                 result.returned=n;ordered.push_back(event.kind);break;
             case Event::ProjectileContactClosed:case Event::SizeContactRefused:
                 ordered.push_back(event.kind);break;
+            case Event::SizeRecipientEffectReserved:
+                check(with_fx&&grows&&n==result.contact&&event.object==object&&event.recipient==1&&event.value==3,
+                      "the installed cast reserves all three presentation records");
+                result.fx_reserved=n;break;
+            case Event::SizeRecipientEffectAnchored:
+                check(with_fx&&grows&&n==result.contact+1&&event.value==1,"one installed recipient joint snapshot");
+                result.fx_anchored=n;result.fx_anchor=poses.effect_anchor;break;
+            case Event::SizeRecipientEffectReturned:
+                check(with_fx&&grows&&n==result.contact+32&&after.remaining==868,"separate installed presentation return");
+                result.fx_returned=n;break;
+            case Event::SizeRecipientEffectRefused:
+                check(false,"qualified installed anchor and capacity should not refuse");
+                break;
             default:break;
             }
         }
@@ -623,6 +650,27 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
             check(view.draw(render,world,640,480,&error)>0&&render.end_frame()&&view.package_body_draws(0)&&
                   view.package_body_draws(1),"the authored carrier uses the installed shared view");
         }
+        if(with_fx&&result.contact){
+            const auto age=n-result.contact;
+            unsigned held=0;
+            for(const auto& fx:world.impact_records())if(fx.ticks&&fx.recipient_effect){
+                ++held;
+                if(age){
+                    auto expected=result.fx_anchor;
+                    if(const auto i=fx.recipient_effect->part;i)expected[0]+=i==1?-8.f:8.f;
+                    check(fx.position==expected&&fx.recipient_scale==1.05f,"installed effect does not follow later size or position");
+                }
+            }
+            check(held==(age<32?3u:0u),"presentation slots remain held after carrier return and after drawing stops");
+            if(age==1||age==16||age==31||age==32){
+                render.begin_frame({});render.reset_arena();
+                check(view.draw(render,world,640,480,&error)>0&&render.end_frame(),"shared view submits the authored impact models");
+                const auto draws=view.impact_record_draws();
+                if(age==1){check(draws>0,"first wave has an actual mesh submission");result.first_draws=draws;}
+                else if(age==16){check(draws>=2,"second wave has submissions from both parts");result.second_draws=draws;}
+                else check(!draws,"hidden or returned effect writes no draw");
+            }
+        }
         if(!result.crossing){
             result.approach.push_back(previous);
             f32 floor=0;
@@ -652,21 +700,26 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
           ((grows&&result.lower==result.crossing)||(!grows&&result.lower>result.crossing)),
           "the complete posed route keeps its release, contact and support ownership");
     if(grows&&powered)check(result.refreshes&&result.returned==result.contact+3,"powered lane reaches a refresh and separate return");
+    if(with_fx)check(poses.effect_reads==unsigned(grows)&&bool(result.fx_returned)==grows,
+                     "only the accepted installed cast allocates and returns a recipient effect");
     return result;
 }
 
-void installed_posed_ledge(const char* root,const char* stage,bool powered){
+void installed_posed_ledge(const char* root,const char* stage,bool powered,bool with_fx=false){
     Files terrain;
     terrain.floor.resize(94812);
-    check(std::fread(terrain.floor.data(),1,terrain.floor.size(),stdin)==terrain.floor.size()&&
-          std::getc(stdin)==EOF&&!std::ferror(stdin),"bounded primary st03 grid");
+    check(std::fread(terrain.floor.data(),1,terrain.floor.size(),stdin)==terrain.floor.size(),"bounded primary st03 grid");
+    std::vector<u8> effect_bank(with_fx?417956:0);
+    if(with_fx)check(std::fread(effect_bank.data(),1,effect_bank.size(),stdin)==effect_bank.size(),"bounded normal common model bank");
+    check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact installed pose payload");
+    const ByteView fx{effect_bank.data(),effect_bank.size()};
     const auto files=installed_bodies(root);
     headless::Render backend;RenderEngine render(backend);
     std::string error;
     if(!render.initialize({},nullptr,&error))check(false,error.c_str());
-    const auto control=posed_ledge(terrain,stage,render,files,0,powered);
+    const auto control=posed_ledge(terrain,stage,render,files,0,powered,fx);
     for(unsigned arm=0;arm<3;++arm){
-        const auto row=arm?posed_ledge(terrain,stage,render,files,arm,powered):control;
+        const auto row=arm?posed_ledge(terrain,stage,render,files,arm,powered,fx):control;
         check(row.approach==control.approach&&row.crossing==control.crossing&&
               row.at_cross[0]==control.at_cross[0]&&row.at_cross[2]==control.at_cross[2]&&
               (arm!=2||row.lower==control.lower),"only the accepted size changes support, not the approach");
@@ -679,6 +732,9 @@ void installed_posed_ledge(const char* root,const char* stage,bool powered){
                 for(auto v:p)std::printf(" %08X",f32_to_bits(v));
             std::putchar('\n');
             if(powered)std::printf("installed-powered-cast: %u %u\n",row.refreshes,row.returned);
+            if(with_fx)std::printf("installed-recipient-effect: %u %u %u %u %u %08X %08X %08X\n",
+                                  row.fx_reserved,row.fx_anchored,row.fx_returned,row.first_draws,row.second_draws,
+                                  f32_to_bits(row.fx_anchor[0]),f32_to_bits(row.fx_anchor[1]),f32_to_bits(row.fx_anchor[2]));
         }
     }
     render.shutdown();
@@ -688,11 +744,11 @@ void installed_posed_ledge(const char* root,const char* stage,bool powered){
 int main(int argc,char** argv){
     if(argc==4){
         const std::string_view mode=argv[1];
-        if(mode=="--posed-ledge"||mode=="--carrier-ledge"){
-            installed_posed_ledge(argv[2],argv[3],mode=="--carrier-ledge");return 0;
+        if(mode=="--posed-ledge"||mode=="--carrier-ledge"||mode=="--recipient-effect-ledge"){
+            installed_posed_ledge(argv[2],argv[3],mode!="--posed-ledge",mode=="--recipient-effect-ledge");return 0;
         }
     }
-    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge|--carrier-ledge] [BORG_ROOT STAGE_ART]");
+    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge|--carrier-ledge|--recipient-effect-ledge] [BORG_ROOT STAGE_ART]");
     authored();
     scaled_authored();
     if(argc==3)installed(argv[1],argv[2]);

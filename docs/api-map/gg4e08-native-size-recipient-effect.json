@@ -1,0 +1,11 @@
+{
+  "authored_binding": {"bone":1,"delay":15,"first_life":15,"first_record":21,"local":[0,20,0],"scale_percent":100,"second_life":15,"second_record":3,"shared_records":3,"side":8},
+  "common_model_sha256": "18761bf6cf2d39b9ddf0a9f08f5ba7926f220911e5a30c5485277ad7a0000ff0",
+  "effect_report_sha256": "7beae121d330bf63eaa781747ca494351a1917208379b777fce8789637362678",
+  "installed_effect": {"anchor":["44767015","43116342","457FDA6F"],"anchor_visit":37,"first_wave_draws":2,"first_wave_visit":37,"hidden_visit":67,"reservation":36,"return_visit":68,"second_wave_draws":2,"second_wave_visit":52},
+  "kind": "gf-native-size-recipient-effect",
+  "primary_grid_sha256": "351036774dfd014f493c6165beea2df3a169dcb9a5c7b7bd1a49bff76d2588c1",
+  "prior_receipts": {"gg4e08-live-type33.json":"0d5aec6b0ce8f893bfa19579f58ad253025af82f8580d97c226cd814645ebd92","gg4e08-native-authored-size-carrier.json":"24c4b8ff143e8c7a1573bbf02f158e3774f0c19b707d9de085ec7d54c9f3e932"},
+  "revision": 1,
+  "unchanged_carrier_report_sha256": "5092ea1370f845a3d9d7d9cfb2bb9256f1e43181f4060b53d7997027fc7a6e02"
+}

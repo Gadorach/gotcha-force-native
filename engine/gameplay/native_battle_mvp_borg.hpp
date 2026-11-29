@@ -714,6 +714,19 @@ private:
         if(sampled_pose)*sampled_pose=std::move(world);
         return true;
     }
+    bool package_recipient_effect_anchor(const BattleMvpActor& actor,u32 tick,const BorgSizeRecipientEffect& spec,
+                                         const IBattleMvpTerrain* terrain,BattleMvpVec* out)const{
+        if(!out||!package_profile_)return false;
+        CharacterWorldPose world;
+        std::array<BattleMvpAreaReceiverPoints,kBorgAreaReceivers> points{};
+        if(!package_area_receivers(actor,tick,std::span(points).first(package_profile_->area_receivers.size()),
+                                   terrain,{},false,&world))return false;
+        const auto& binding=scene_.rig().binding;
+        const auto bone=spec.bone;
+        if(!binding.has_identity(bone)||bone>=world.matrices.size()||bone>=world.joint_offsets.size()||
+           world.joint_offsets[bone]!=binding.bones[bone].joint_offset)return false;
+        mat4_transform_point(world.matrices[bone],spec.local.data(),out->data());return true;
+    }
     bool load_package_clip(BorgBattleClip choice,HsdBoneMotionClip* out,std::string* error,
                            HsdBoneMotionLoadMode mode=HsdBoneMotionLoadMode::Strict)const{
         CharacterMotionSelection selected;

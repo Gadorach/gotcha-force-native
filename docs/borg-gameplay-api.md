@@ -2251,6 +2251,35 @@ original move, or change the linear `size-contact` default.
 Normalization is approximate. See the
 [installed carrier checkpoint](native-authored-size-carrier-checkpoint.md).
 
+#### Optional recipient presentation
+
+```text
+impact-record-bank=relative/path.hsd
+size-recipient-effect=projectile|two-wave-v1|bone|x|y|z|first record|second record|scale percent|delay|first life|second life|side offset
+```
+
+This is a visual-only addition to `size-carrier`. A fresh
+accepted size request reserves three entries in the existing
+impact-record pool or none. A size-mask refusal requests no
+visual. Pool pressure or an unavailable anchor does not undo
+the size batch or the carrier's retirement.
+
+The first visual visit reads the struck actor's declared bone
+and local offset after the applied-scale clock. All parts keep
+that point and scale; the two delayed parts use the second
+record at `±side offset` along world X. Bones are `0..31`, each
+local component is `-500..500`, record IDs are `0..255`, scale
+is `1..400` percent and side offset is `1..200`. Delay and
+lifetimes are `1..127` visits, and the first life cannot be
+shorter than the delay. The shared view refuses to load an
+archive that cannot bind both static records. After playback, the entries stop
+drawing before their separate return.
+
+This is an authored static-record presentation, not a binding
+to the original type-33 art, animation or RNG. Default
+packages and the ordinary `impact-record` lane are unchanged.
+See the [installed effect checkpoint](native-size-recipient-effect-checkpoint.md).
+
 `scaled-ground-drop-limit=entering-scale-v1|coefficient` opts the
 same sized recipient into a separate downhill policy. It requires a
 unit base scale, a terrain-bound round, no fixed `ground-drop-limit`

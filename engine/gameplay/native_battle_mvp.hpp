@@ -27,6 +27,7 @@
 #include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/borg_size_lease.hpp"
 #include "engine/gameplay/character_carrier_sweep.hpp"
+#include "engine/gameplay/character_recipient_effect.hpp"
 #include "engine/gameplay/native_placement_flight.hpp"
 #include "engine/gameplay/native_placement_shape.hpp"
 #include "engine/gameplay/projectile_ballistics.hpp"
@@ -220,6 +221,22 @@ public:
     unsigned target()const{return target_;}
     std::span<const BorgAreaReceiver> specs()const{return specs_;}
 };
+// Borrowed once, after the recipient size clock on the effect's first visit.
+// Supplies a point only; the effect never retains pose or actor storage.
+class BattleMvpRecipientEffectQuery {
+    friend class NativeBattleMvp;
+    BattleMvpRecipientEffectQuery(const NativeBattleMvp& world,u8 recipient,const BorgSizeRecipientEffect& spec):
+        world_(world),recipient_(recipient),spec_(spec){}
+    const NativeBattleMvp& world_;
+    u8 recipient_;
+    const BorgSizeRecipientEffect& spec_;
+public:
+    BattleMvpRecipientEffectQuery(const BattleMvpRecipientEffectQuery&)=delete;
+    BattleMvpRecipientEffectQuery& operator=(const BattleMvpRecipientEffectQuery&)=delete;
+    const NativeBattleMvp& world()const{return world_;}
+    u8 recipient()const{return recipient_;}
+    const BorgSizeRecipientEffect& spec()const{return spec_;}
+};
 // One speculative crossing visit. The provider supplies joint heights;
 // the engine owns the attempted root/heading, recipe, stage decision and commit.
 class BattleMvpAreaLandingQuery {
@@ -263,6 +280,7 @@ public:
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
     virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
     virtual bool area_receivers(const BattleMvpAreaReceiverQuery&,std::span<BattleMvpAreaReceiverPoints>)const{return false;}
+    virtual bool recipient_effect_anchor(const BattleMvpRecipientEffectQuery&,BattleMvpVec*)const{return false;}
     virtual bool area_landing_heights(const BattleMvpAreaLandingQuery&,BattleMvpAreaLandingHeights*)const{return false;}
     virtual bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery&)const{return false;}
 };
@@ -362,7 +380,19 @@ inline BorgProjectileVisualSample borg_projectile_visual_sample(const BattleMvpP
     return sample;
 }
 struct BattleMvpImpact {BattleMvpVec position{};unsigned ticks=0;bool explosion=false;f32 radius=0;unsigned total_ticks=18;};
-struct BattleMvpImpactRecord {BattleMvpVec position{};u16 ticks=0;u8 owner=0,binding=0;};
+struct BattleMvpRecipientImpact {
+    u32 source=0,born=0;
+    u8 recipient=255,projectile=255,move=255,part=0;
+};
+struct BattleMvpImpactRecord {
+    BattleMvpVec position{};
+    u16 ticks=0;
+    u8 owner=0;
+    u16 binding=0;
+    std::optional<BattleMvpRecipientImpact> recipient_effect{};
+    f32 recipient_scale=1;
+    bool draw_enabled=true;
+};
 struct BorgImpactRecordAppearance {f32 scale=1,alpha=1;};
 inline BorgImpactRecordAppearance borg_impact_record_appearance(u16 start,u16 end,u16 duration,u16 remaining){
     if(!end||duration<2)return {f32(start)*.01f,1};
@@ -2203,7 +2233,7 @@ private:
             pulled[i]=pulled_now||rewound||recoil||consume_package_field_pull(i,terrain,jump||dash);
         }
         for(auto& effect:impacts_)if(effect.ticks)--effect.ticks;
-        for(auto& effect:impact_records_)if(effect.ticks)--effect.ticks;
+        for(auto& effect:impact_records_)if(effect.ticks&&!effect.recipient_effect)--effect.ticks;
         for(unsigned i=0;i<actor_count();++i){
             auto& actor=actors_[i];
             actor.package_recovery_sample.reset();
@@ -2515,6 +2545,7 @@ private:
         if(size_contact_round_){
             for(unsigned i=0;i<actor_count();++i)
                 if(actor_participating(i)&&size_leases_[i])size_leases_[i]->visit_size_clock();
+            step_package_recipient_effects(origins);
             if(std::any_of(projectiles_.begin(),projectiles_.end(),[&](const auto& shot){
                 return shot.active&&shot.package_direct_release&&(!shot.size_carrier||shot.born_tick!=tick_)&&
                     config_.packages[shot.owner]->projectiles[shot.package_projectile].size_contact_steps;
@@ -2636,7 +2667,8 @@ public:
     unsigned target_count()const{return config_.solo()?1u:std::min(config_.declared_actors,kBattleMvpMaxActors);}
     unsigned actor_count()const{return !ready_?0u:target_count();}
     bool set_paused(bool paused){
-        if(!ready_||active_area_receiver_query_||active_area_landing_query_||active_area_recovery_query_||retired_gameplay_count_)return false;
+        if(!ready_||active_area_receiver_query_||active_recipient_effect_query_||active_area_landing_query_||
+           active_area_recovery_query_||retired_gameplay_count_)return false;
         if(paused!=paused_)for(auto& action:package_actions_)action.discard_input();
         paused_=paused;return true;
     }
@@ -2650,6 +2682,9 @@ public:
     bool area_receiver_query_current(const BattleMvpAreaReceiverQuery& query)const{
         return &query.world()==this&&active_area_receiver_query_==&query&&!paused_&&
             result_==BattleMvpResult::Fighting&&actor_participating(query.target());
+    }
+    bool recipient_effect_query_current(const BattleMvpRecipientEffectQuery& query)const{
+        return &query.world()==this&&active_recipient_effect_query_==&query&&!paused_&&actor_participating(query.recipient());
     }
     bool area_landing_query_current(const BattleMvpAreaLandingQuery& query)const{
         return &query.world()==this&&active_area_landing_query_==&query&&!paused_&&
@@ -5069,13 +5104,78 @@ private:
         const auto damage=field&&power_entry<entry?powered_damage(shot,*field):shot.package_damage;
         accept_package_hit(shot.owner,recipient,shot.package_move,owner.package_frame,shot.id,damage,point);
     }
-    void queue_package_size_contact(const BattleMvpProjectile& shot,u8 recipient,s8 steps){
+    BorgSizeContactResult queue_package_size_contact(const BattleMvpProjectile& shot,u8 recipient,s8 steps){
         record_package(BorgBattleEventKind::ProjectileContact,shot.owner,shot.package_move,0,shot.id,0,recipient);
         const auto change=size_leases_[recipient]->queue_contact(BorgSizeContactAdmission::Fresh,0,steps);
         if(change!=BorgSizeContactResult::Queued)
             record_package(BorgBattleEventKind::SizeContactRefused,shot.owner,shot.package_move,0,shot.id,
                            u16(change==BorgSizeContactResult::Excluded?BorgSizeContactRefusal::Excluded:
                                BorgSizeContactRefusal::QueueRejected),recipient);
+        return change;
+    }
+    void reserve_package_recipient_effect(const BattleMvpProjectile& shot,u8 recipient){
+        constexpr unsigned parts=3;
+        std::array<BattleMvpImpactRecord*,parts> free{};
+        unsigned found=0;
+        for(auto& slot:impact_records_)if(!slot.ticks&&found<parts)free[found++]=&slot;
+        if(found!=parts){
+            record_package(BorgBattleEventKind::SizeRecipientEffectRefused,shot.owner,shot.package_move,0,shot.id,
+                           u16(BorgSizeRecipientEffectRefusal::PoolFull),recipient);
+            return;
+        }
+        for(u8 i=0;i<parts;++i){
+            // A held record uses a nonzero occupancy word through Pending
+            // and Hidden. Only the group clock can return those slots.
+            *free[i]={{},1,shot.owner,borg_size_recipient_effect_binding(shot.package_projectile,i!=0),
+                      BattleMvpRecipientImpact{shot.id,tick_,recipient,shot.package_projectile,shot.package_move,i},1,false};
+        }
+        record_package(BorgBattleEventKind::SizeRecipientEffectReserved,shot.owner,shot.package_move,0,shot.id,parts,recipient);
+    }
+    void step_package_recipient_effects(const IBorgBattleOrigins* origins){
+        for(auto& lead:impact_records_){
+            if(!lead.recipient_effect||lead.recipient_effect->part)continue;
+            const auto group=*lead.recipient_effect;
+            const auto owner=lead.owner;
+            const auto& spec=*config_.packages[owner]->projectiles[group.projectile].size_recipient_effect;
+            const auto elapsed=tick_-group.born;
+            const auto phase=character_recipient_effect_sample({spec.delay,{spec.first_life,spec.second_life,spec.second_life}},
+                                                                u16(std::min<u32>(elapsed,65535)));
+            const auto for_group=[&](auto visit){
+                for(auto& part:impact_records_)if(part.recipient_effect&&part.recipient_effect->source==group.source)
+                    visit(part,part.recipient_effect->part);
+            };
+            if(!phase||phase->phase==RecipientEffectPhase::Returned){
+                for_group([](auto& part,u8){part={};});
+                record_package(BorgBattleEventKind::SizeRecipientEffectReturned,owner,group.move,0,group.source,3,group.recipient);
+                continue;
+            }
+            if(!elapsed)continue;
+            if(elapsed==1){
+                BattleMvpVec anchor{};
+                bool sampled=false;
+                if(origins&&actor_participating(group.recipient)&&size_leases_[group.recipient]){
+                    const BattleMvpRecipientEffectQuery query(*this,group.recipient,spec);
+                    struct Clear {const BattleMvpRecipientEffectQuery*& active;~Clear(){active=nullptr;}} clear{active_recipient_effect_query_};
+                    active_recipient_effect_query_=&query;
+                    sampled=origins->recipient_effect_anchor(query,&anchor)&&recipient_effect_query_current(query)&&
+                            source_intersection_detail::valid(anchor);
+                }
+                if(!sampled){
+                    for_group([](auto& part,u8){part={};});
+                    record_package(BorgBattleEventKind::SizeRecipientEffectRefused,owner,group.move,0,group.source,
+                                   u16(BorgSizeRecipientEffectRefusal::PoseUnavailable),group.recipient);
+                    continue;
+                }
+                const auto applied=size_leases_[group.recipient]->applied_scale();
+                for_group([&](auto& part,u8 i){
+                    part.position=anchor;
+                    if(i)part.position[0]+=i==1?-spec.side:spec.side; // authored world-space separation
+                    part.recipient_scale=applied;
+                });
+                record_package(BorgBattleEventKind::SizeRecipientEffectAnchored,owner,group.move,0,group.source,spec.bone,group.recipient);
+            }
+            for_group([&](auto& part,u8 i){part.draw_enabled=phase->draw_enabled&&bool(phase->playing&(1u<<i));});
+        }
     }
     void step_package_size_carrier(BattleMvpProjectile& shot,const BorgBattleProjectileDefinition& definition,
                                    const PoseAreaReceivers* published){
@@ -5124,7 +5224,8 @@ private:
             shot.size_carrier->root=shot.position;
             shot.size_carrier->shape_lock.reset();
             const auto recipient=pair->hit->shape.recipient;
-            queue_package_size_contact(shot,recipient,definition.size_contact_steps);
+            if(queue_package_size_contact(shot,recipient,definition.size_contact_steps)==BorgSizeContactResult::Queued&&
+               definition.size_recipient_effect)reserve_package_recipient_effect(shot,recipient);
             shot.active=false;
             shot.package_contact_return_left=definition.size_carrier->return_visits;
             record_package(BorgBattleEventKind::ProjectileContactClosed,shot.owner,shot.package_move,0,shot.id,
@@ -5650,6 +5751,7 @@ private:
     std::array<BorgBattleEvent,max_projectiles*9+64> package_events_{};std::size_t package_event_count_=0;
     const BattleMvpPlacementQuery* active_placement_query_=nullptr;
     const BattleMvpAreaReceiverQuery* active_area_receiver_query_=nullptr;
+    const BattleMvpRecipientEffectQuery* active_recipient_effect_query_=nullptr;
     const BattleMvpAreaLandingQuery* active_area_landing_query_=nullptr;
     const BattleMvpAreaRecoveryQuery* active_area_recovery_query_=nullptr;
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced

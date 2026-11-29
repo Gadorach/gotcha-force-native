@@ -426,7 +426,7 @@ private:
                 for(unsigned t=0;t<textures;++t)receipts.push_back(render.shared_texture_receipt(base+t));
             }
             HsdRecordAnimationBank projectile_bank,impact_bank;
-            const auto bind_impact=[&](u8 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
+            const auto bind_impact=[&](u16 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
                 auto& entry=impact_record_scenes_[i][slot];
                 entry.scale_percent=scale;entry.end_scale=end_scale;entry.ticks=ticks;
@@ -435,6 +435,11 @@ private:
             for(u8 j=0;j<definitions[i]->projectiles.size();++j){
                 if(const auto& effect=definitions[i]->projectiles[j].impact_record;effect){
                     if(!bind_impact(j,effect->record,effect->scale_percent,effect->ticks,effect->end_scale))return false;
+                }
+                if(const auto& fx=definitions[i]->projectiles[j].size_recipient_effect;fx){
+                    if(!bind_impact(borg_size_recipient_effect_binding(j,false),fx->first_record,fx->scale_percent,1,0)||
+                       !bind_impact(borg_size_recipient_effect_binding(j,true),fx->second_record,fx->scale_percent,1,0))
+                        return false;
                 }
                 const auto& look=definitions[i]->projectiles[j].record_look;
                 if(!look)continue;
@@ -657,7 +662,16 @@ public:
         const auto slot=model_slot(world,target);
         return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[target]&&
             borgs_[slot].package_area_receivers(world.actors()[target],world.tick(),out,this,world.area_retained_pose(target),
-                                                world.area_reaction_pose_active(target),sampled_pose);
+                                                 world.area_reaction_pose_active(target),sampled_pose);
+    }
+    bool package_recipient_effect_anchor(const BattleMvpRecipientEffectQuery& query,BattleMvpVec* out)const{
+        const auto& world=query.world();
+        const auto seat=query.recipient();
+        if(!out||!ready_||!world.recipient_effect_query_current(query)||!world.owns_motion_scope(rendered_scope_)||
+           !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(seat))return false;
+        const auto slot=model_slot(world,seat);
+        return slot<borgs_.size()&&borgs_[slot].package_profile_==world.config().packages[seat]&&
+               borgs_[slot].package_recipient_effect_anchor(world.actors()[seat],world.tick(),query.spec(),this,out);
     }
     bool package_area_landing_heights(const BattleMvpAreaLandingQuery& query,BattleMvpAreaLandingHeights* out)const{
         const auto& world=query.world();
@@ -1132,7 +1146,7 @@ public:
         for(const auto& impact:world.impacts())if(impact.ticks){std::size_t first=0,count=0;ScreenDraw::ring(camera,impact.position.data(),
             impact.radius?impact.radius:impact.explosion?140:28,impact.radius?std::min(12.f,impact.radius*.25f):impact.explosion?12:5,
              16,{255,210,70,u8(252u*impact.ticks/impact.total_ticks)},geometry_,&first,&count);}
-        for(const auto& effect:world.impact_records())if(effect.ticks){
+        for(const auto& effect:world.impact_records())if(effect.ticks&&effect.draw_enabled){
             auto& records=impact_record_scenes_[effect.owner];
             const auto it=records.find(effect.binding);
             if(it==records.end()){
@@ -1141,7 +1155,8 @@ public:
             }
             auto& visual=it->second;
             const auto sample=borg_impact_record_appearance(visual.scale_percent,visual.end_scale,visual.ticks,effect.ticks);
-            const f32 xyz[]{sample.scale,sample.scale,sample.scale};
+            const f32 scale=sample.scale*effect.recipient_scale;
+            const f32 xyz[]{scale,scale,scale};
             if(!visual.scene.set_root_world(mat4_multiply(mat4_translation(effect.position.data()),mat4_scale(xyz)),error)){
                 render.state()=state;return 0;
             }
@@ -1867,7 +1882,7 @@ private:
                                  u16 scale_percent=100,trail_scale=100;u8 trail_capacity=0;};
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
     struct ImpactRecordDraw {AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;};
-    std::array<std::map<u8,ImpactRecordDraw>,kBattleMvpMaxActors> impact_record_scenes_;
+    std::array<std::map<u16,ImpactRecordDraw>,kBattleMvpMaxActors> impact_record_scenes_;
     unsigned projectile_record_draws_=0;
     unsigned placement_area_draws_=0;
     unsigned projectile_trail_draws_=0;
