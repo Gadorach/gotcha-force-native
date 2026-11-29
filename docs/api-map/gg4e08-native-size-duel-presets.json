@@ -1,0 +1,17 @@
+{
+  "authored_stage_files": {"floor.stih":"a654b6292084bbcf5ab1eb9259fb4bb36806f8a7e97c8b74144b403cfe279973","stage.hsd":"6bbf30131ffd8ae653b3cf8fbaf7653bc36a8f98fdd48691ae52ae2c8cc20876","stage.manifest":"2ee339a064bb0afe70e46c703872477f9271ce6592bddb930bd88a8c8b27accb"},
+  "base_package_bytes_unchanged": true,
+  "cases": [
+    {"caster":"gg4e08:0902","events":[{"event":"debit","frame":18,"object":0,"recipient":255,"tick":30,"value":1},{"event":"socket-launch","frame":18,"object":1,"recipient":255,"tick":30,"value":7},{"event":"emit","frame":18,"object":1,"recipient":255,"tick":30,"value":1},{"event":"projectile-contact","frame":0,"object":1,"recipient":1,"tick":36,"value":0},{"event":"projectile-contact-closed","frame":0,"object":1,"recipient":1,"tick":36,"value":3},{"event":"retire","frame":0,"object":1,"recipient":255,"tick":39,"value":1}],"preset_sha256":"9790621ea90d03b93469f5b0fd5ac0060292925b4b694c2462cdc0bf4623d828","steps":1},
+    {"caster":"gg4e08:0907","events":[{"event":"debit","frame":18,"object":0,"recipient":255,"tick":30,"value":1},{"event":"socket-launch","frame":18,"object":1,"recipient":255,"tick":30,"value":7},{"event":"emit","frame":18,"object":1,"recipient":255,"tick":30,"value":1},{"event":"projectile-contact","frame":0,"object":1,"recipient":1,"tick":36,"value":0},{"event":"projectile-contact-closed","frame":0,"object":1,"recipient":1,"tick":36,"value":3},{"event":"retire","frame":0,"object":1,"recipient":255,"tick":39,"value":1}],"preset_sha256":"a1478ff1ec828fa6270b2367fd540f360a9e06dcbff1e1e34fcb15ece03906c5","steps":-1},
+    {"caster":"gg4e08:0909","events":[{"event":"debit","frame":18,"object":0,"recipient":255,"tick":30,"value":1},{"event":"socket-launch","frame":18,"object":1,"recipient":255,"tick":30,"value":7},{"event":"emit","frame":18,"object":1,"recipient":255,"tick":30,"value":1},{"event":"projectile-contact","frame":0,"object":1,"recipient":1,"tick":36,"value":0},{"event":"projectile-contact-closed","frame":0,"object":1,"recipient":1,"tick":36,"value":3},{"event":"retire","frame":0,"object":1,"recipient":255,"tick":39,"value":1}],"preset_sha256":"3d0d1cc74134462a0efcf59d60fc1ff85f3e02233bc4aa3670186a34e93a6740","steps":2},
+    {"caster":"gg4e08:090c","events":[{"event":"debit","frame":18,"object":0,"recipient":255,"tick":30,"value":1},{"event":"socket-launch","frame":18,"object":1,"recipient":255,"tick":30,"value":7},{"event":"emit","frame":18,"object":1,"recipient":255,"tick":30,"value":1},{"event":"projectile-contact","frame":0,"object":1,"recipient":1,"tick":36,"value":0},{"event":"projectile-contact-closed","frame":0,"object":1,"recipient":1,"tick":36,"value":3},{"event":"retire","frame":0,"object":1,"recipient":255,"tick":39,"value":1}],"preset_sha256":"1f0d55345cd178d0de78a652c1aff8ab04bfbf045eb2c4b1c69ed48f9061bbf1","steps":-2}
+  ],
+  "kind": "gf-native-size-duel-presets",
+  "mismatched_pair_refused_before_host": true,
+  "picker_refused_before_host": true,
+  "plain_receiver_match_started": true,
+  "prior_cohort_sha256": "74a8555f25cb095397b01cca8b418b4995199adb9786eaa8ce9710251b854dfc",
+  "revision": 1,
+  "stage": "lab:size-flat"
+}

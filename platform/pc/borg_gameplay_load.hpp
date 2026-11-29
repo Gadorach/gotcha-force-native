@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/assets/borg_size_duel.hpp"
 #include "engine/gameplay/native_battle_mvp_view.hpp"
 #include "engine/gameplay/borg_movement_audio.hpp"
 #include "platform/pc/borg_practice_load.hpp"
@@ -32,8 +33,15 @@ struct BorgBattlePackageFiles {
         return result;
     }
 };
-inline bool load_borg_battle_package(const std::filesystem::path& root,const BorgPackageCatalog& scanned,
-                                     std::string_view id,std::string_view variant,BorgBattlePackageFiles* out,std::string* error){
+namespace borg_battle_load_detail {
+struct SizeDuelLayer {
+    const BorgSizeDuelSeat& seat;
+    const std::filesystem::path& directory;
+    bool caster;
+};
+inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& scanned,
+                 std::string_view id,std::string_view variant,BorgBattlePackageFiles* out,std::string* error,
+                 const SizeDuelLayer* layer=nullptr){
     auto fail=[&](const char* why){if(error)*error=why;return false;};
     const auto* package=scanned.status==BorgPackageScanStatus::Complete?scanned.find(id):nullptr;
     if(!out||!package)return fail("a uniquely discovered Borg ID is required");
@@ -50,6 +58,15 @@ inline bool load_borg_battle_package(const std::filesystem::path& root,const Bor
     if(!read_local(folder,package->manifest.gameplay,kBorgGameplayBytes,&encoded))return fail("gameplay profile missing, linked or oversized");
     if(!borg_read_gameplay_profile(encoded,&definition,error))return false;
     if(definition.variant!=variant)return fail("gameplay profile does not match the selected variant");
+    if(layer){
+        if(encoded.size()+1+layer->seat.rows.size()>kBorgGameplayBytes)return fail("size duel joined gameplay exceeds its byte budget");
+        encoded+='\n';encoded+=layer->seat.rows;
+        BorgGameplayProfile joined;
+        if(!borg_read_gameplay_profile(encoded,&joined,error))return false;
+        if(!borg_size_duel_addition_valid(definition,joined,layer->caster))
+            return fail("size duel needs one new paid X cast against one normal sphere receiver");
+        definition=std::move(joined);
+    }
     BorgBattlePackageFiles next;next.identity=package->manifest.identity;
     if(definition.movement==BorgBattleMovement::NormalGRed){
         if(!load_borg_practice_files(root,scanned,id,variant,&next.gred,error))return false;
@@ -61,7 +78,8 @@ inline bool load_borg_battle_package(const std::filesystem::path& root,const Bor
         for(unsigned i=0;i<(definition.static_body()?3u:4u);++i)if(!read_local(folder,paths[i],limits[i],&next.body[i]))
             return fail("required battle model, rig or motion bank missing, linked or oversized");
     }
-    if(!definition.impact_record_bank.empty()&&!read_local(folder,definition.impact_record_bank,4u<<20,&next.impact_archive))
+    const auto& impact_folder=layer&&layer->seat.local_impact_bank?layer->directory:folder;
+    if(!definition.impact_record_bank.empty()&&!read_local(impact_folder,definition.impact_record_bank,4u<<20,&next.impact_archive))
         return fail("required impact record archive missing, linked or oversized");
     for(unsigned i=0;i<definition.movement_sound.size();++i)if(!definition.movement_sound[i].empty()){
         std::string bytes;
@@ -111,6 +129,41 @@ inline bool load_borg_battle_package(const std::filesystem::path& root,const Bor
             return fail("missing or invalid field texture: expected local 32x32 RGBA8 pixels");
     }
     next.definition=std::make_shared<const BorgGameplayProfile>(std::move(definition));
+    *out=std::move(next);if(error)error->clear();return true;
+}
+}
+
+inline bool load_borg_battle_package(const std::filesystem::path& root,const BorgPackageCatalog& scanned,
+                                     std::string_view id,std::string_view variant,BorgBattlePackageFiles* out,std::string* error){
+    return borg_battle_load_detail::load(root,scanned,id,variant,out,error);
+}
+
+inline bool load_borg_size_duel(const std::filesystem::path& root,const BorgPackageCatalog& scanned,
+                               const std::filesystem::path& manifest,std::array<std::string_view,2> ids,
+                               std::array<std::string_view,2> variants,std::array<BorgBattlePackageFiles,2>* out,
+                               std::string* error){
+    auto fail=[&](const char* why){if(error)*error=why;return false;};
+    if(!out||variants!=std::array<std::string_view,2>{"normal","normal"})
+        return fail("size duel requires two explicitly selected normal variants");
+    std::error_code ec;
+    auto directory=std::filesystem::absolute(manifest.has_parent_path()?manifest.parent_path():std::filesystem::path("."),ec);
+    if(ec)return fail("size duel directory is unavailable");
+    directory=directory.lexically_normal();
+    if(directory.filename().empty())directory=directory.parent_path();
+    const auto canonical=std::filesystem::canonical(directory,ec);
+    if(ec||canonical!=directory)return fail("size duel directory must not use a symlink");
+    std::string text;
+    if(!borg_package_scan_detail::read_local(directory,manifest.filename().generic_string(),kBorgSizeDuelBytes,&text))
+        return fail("size duel file missing, linked or oversized");
+    BorgSizeDuelPreset preset;
+    if(!borg_read_size_duel(text,&preset,error))return false;
+    if(preset.seats[0].id!=ids[0]||preset.seats[1].id!=ids[1])
+        return fail("size duel does not match the exact ordered caster and receiver");
+    std::array<BorgBattlePackageFiles,2> next;
+    for(unsigned i=0;i<next.size();++i){
+        const borg_battle_load_detail::SizeDuelLayer layer{preset.seats[i],directory,i==0};
+        if(!borg_battle_load_detail::load(root,scanned,ids[i],variants[i],&next[i],error,&layer))return false;
+    }
     *out=std::move(next);if(error)error->clear();return true;
 }
 }

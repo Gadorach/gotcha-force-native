@@ -2251,6 +2251,13 @@ original move, or change the linear `size-contact` default.
 Normalization is approximate. See the
 [installed carrier checkpoint](native-authored-size-carrier-checkpoint.md).
 
+For a temporary two-seat setup, the desktop standalone
+Battle Test accepts an explicit
+[`--size-duel FILE`](native-size-duel-presets-checkpoint.md).
+The file appends one paid X and one posed sphere receiver for
+its exact ordered pair. It is not a variant override and does
+not change the installed Borgs or apply to other matchups.
+
 #### Optional recipient presentation
 
 ```text

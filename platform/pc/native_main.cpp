@@ -106,6 +106,7 @@ struct Options {
          exercise_gred_touchdown=false;
     std::string demo_battle_pick;
     std::string battle_borg,against_borg,against_variant,walk_borg;
+    std::string size_duel;
     struct RosterBorg {gf::u8 team;std::string id,variant{};};
     std::vector<RosterBorg> roster_borgs;
     std::array<gf::u8,2> first_roster_teams{0,1};
@@ -297,7 +298,7 @@ bool parse(int argc, char** argv, Options* options) {
         return value.ec==std::errc{}&&value.ptr==end&&*out!=0;
     };
     bool story_map_flags_only = true,challenge_flags_only=true,roster_file_flags_only=true;
-    bool story_run_flags_only = true;
+    bool story_run_flags_only = true,size_duel_flags_only=true;
     bool roster_browser_flags_only=true;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -321,6 +322,11 @@ bool parse(int argc, char** argv, Options* options) {
         roster_browser_flags_only=roster_browser_flags_only&&
             (arg=="--browse-battle-rosters"||arg=="--demo-roster-select"||arg=="--demo-roster-next"||arg=="--headless"||
              arg=="--demo-roster-pad"||arg=="--no-audio"||arg=="--frames"||arg=="--size"||arg=="--trace-package-battle");
+        size_duel_flags_only=size_duel_flags_only&&
+            (arg=="--size-duel"||arg=="--battle-borg"||arg=="--borg-variant"||arg=="--against-borg"||arg=="--against-variant"||
+             arg=="--battle-stage"||arg=="--stage-spawns"||arg=="--battle-mvp-assets"||arg=="--package-battle-distance"||
+             arg=="--headless"||arg=="--no-audio"||arg=="--frames"||arg=="--seconds"||arg=="--size"||
+             arg=="--screenshot"||arg=="--capture-frame"||arg=="--trace-package-battle"||arg=="--demo-package-battle");
         if (arg == "--headless") options->headless = true;
         else if(arg=="--list-stories"){
             if(argc!=2)return false;
@@ -438,6 +444,10 @@ bool parse(int argc, char** argv, Options* options) {
         else if(arg=="--exercise-gred-touchdown")options->exercise_gred_touchdown=true;
         else if(arg=="--demo-battle-pick"&&i+1<argc)options->demo_battle_pick=argv[++i];
         else if(arg=="--trace-package-battle")options->trace_package_battle=true;
+        else if(arg=="--size-duel"){
+            if(++i>=argc||!options->size_duel.empty()||!*argv[i])return false;
+            options->size_duel=argv[i];
+        }
         else if(arg=="--package-battle-distance"){
             gf::u64 value=0;
             if(++i>=argc||options->package_battle_distance||!id(argv[i],&value)||value<90||value>1200)return false;
@@ -872,6 +882,7 @@ bool parse(int argc, char** argv, Options* options) {
                           "       gf_native --demo-gred-movement [--frames N] [--no-audio]\n"
                           "       gf_native --borg-controls | --demo-borg-controls [--no-audio]\n"
                           "       gf_native --battle-borg ID --against-borg ID --battle-picker [--battle-mvp-assets DIR]\n"
+                          "       [--size-duel FILE] with an explicit ordered normal --battle-borg / --against-borg pair\n"
                           "       gf_native --borg-controls --walk-borg NAMESPACE:ID --borg-variant VARIANT [--lab-jump] [--lab-dash] [--battle-mvp-assets DIR]\n"
                           "                 [--lab-air-dash | --lab-glide] [--lab-landing-audio] (require --lab-jump)\n"
                            "               or --lab-cruise (exact flight profile, no jump or dash flags)\n"
@@ -971,6 +982,8 @@ bool parse(int argc, char** argv, Options* options) {
        (options->lab_glide&&options->lab_air_dash)||
        (options->lab_cruise&&(options->walk_borg.empty()||options->lab_jump||options->lab_dash)))return false;
     if(options->battle_borg.empty()!=options->against_borg.empty())return false;
+    if(!options->size_duel.empty()&&(!size_duel_flags_only||options->battle_borg.empty()||
+       options->borg_variant!="normal"||options->against_variant!="normal"))return false;
     if(!options->roster_borgs.empty()&&(options->battle_borg.empty()||options->demo_roster_battle||
        options->battle_picker||options->exercise_gred_touchdown))return false;
     const unsigned battle_actor_count=options->demo_roster_battle?4u:2u+unsigned(options->roster_borgs.size());
@@ -1682,8 +1695,11 @@ struct PackageBattleFiles {
 bool load_package_battle_files(const Options& options,const gf::BorgPackageCatalog& catalog,
                                PackageBattleFiles& out,std::string& error){
     PackageBattleFiles next;
-    if(!gf::pc::load_borg_battle_package("borgs",catalog,options.battle_borg,options.borg_variant,&next.first[0],&error)||
-       !gf::pc::load_borg_battle_package("borgs",catalog,options.against_borg,options.against_variant,&next.first[1],&error))
+    if(!options.size_duel.empty()){
+        if(!gf::pc::load_borg_size_duel("borgs",catalog,options.size_duel,{options.battle_borg,options.against_borg},
+                                       {options.borg_variant,options.against_variant},&next.first,&error))return false;
+    }else if(!gf::pc::load_borg_battle_package("borgs",catalog,options.battle_borg,options.borg_variant,&next.first[0],&error)||
+             !gf::pc::load_borg_battle_package("borgs",catalog,options.against_borg,options.against_variant,&next.first[1],&error))
         return false;
     next.extra.reserve(options.roster_borgs.size());
     for(const auto& member:options.roster_borgs){
@@ -1728,6 +1744,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     BattleReserveRound reserve_round;
     using ReservePhase=BattleReserveRound::Phase;
     const bool explicit_roster=authored_reserve||!options.roster_borgs.empty();
+    if(!options.size_duel.empty()&&(explicit_roster||hosted||selection||options.demo_roster_battle||
+                                   options.package_ko_force||options.package_force_result)){
+        error="size duel requires a standalone ordered two-seat Battle Test";
+        return fail("size duel handoff refused");
+    }
     if(options.check_battle_roster&&(!options.headless||!options.no_audio||!explicit_roster||!stage||hosted||selection)){
         error="roster check requires a standalone preset and bound stage on the silent headless host";
         return fail("roster check refused");
@@ -2188,7 +2209,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             }
         }
         if(hosted)pads[1]={}; // Campaign slot 1 gets only the engine AI commands.
-        if(options.demo_package_battle&&authored_reserve){
+        if(options.demo_package_battle&&!options.size_duel.empty()){
+            pads={};pads[0].x=world.tick()==11; // one paid X; no unrelated damage or restart
+        }else if(options.demo_package_battle&&authored_reserve){
             // Exercise the declared seat, never a particular package ID.
             pads={};
             const unsigned seat=reserve_round.seat(),other=1-seat,t=world.tick();
@@ -2683,7 +2706,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     if(options.exercise_battle_mobility)
         gf::log_info(context,"battle-mobility","strafed=%u ground-dashes=%u air-dashes=%u jump-points-used=%u boost-frames=%u peak-walk=%.2f",
             unsigned(strafed),ground_dashes,air_dashes,peak_jumps,boost_frames,double(peak_walk));
-    const bool smoke=options.demo_package_battle&&!authored_reserve&&!options.exercise_gred_touchdown&&!series.tick_limit()&&frame>=150;
+    const bool smoke=options.demo_package_battle&&options.size_duel.empty()&&!authored_reserve&&!options.exercise_gred_touchdown&&
+                     !series.tick_limit()&&frame>=150;
     if(options.exercise_gred_touchdown){
         gf::log_info(context,"gred-touchdown","attempt=%u entry=%u fresh-jump=%llu",
                      unsigned(touchdown_attempt),unsigned(touchdown_entry),static_cast<unsigned long long>(source.landing_jumps()));
