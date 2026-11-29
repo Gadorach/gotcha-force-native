@@ -548,10 +548,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   changes Sasuke's 45-unit `st03` verdict using Patra's ordinary
   zero-HP X and the actual receiving size clock. The shared numeric
   comparison matches both decisions without a retail binding.
-- **Next:** qualify the native installed cast release and movement
-  contact against a declared stage inlet before any exact retail
-  cast or dynamic support opt-in. The source join does not match
-  native trajectory or later stage correction.
+- **Landed:** the [native posed cast/ledge comparison](native-posed-size-ledge-checkpoint.md)
+  starts from the installed joint socket instead of a supplied
+  muzzle. The current pose emits and changes support; a stale pose
+  spends stock but refuses emission. The primary stage inlet and
+  motion remain native-authored.
+- **Next:** distinguish the original carrier's launch pose and
+  early flight operands from the authored sweep before promoting
+  any exact retail cast or dynamic support extraction binding.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

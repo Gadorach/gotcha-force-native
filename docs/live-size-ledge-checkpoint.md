@@ -35,6 +35,9 @@ dimension and current sphere core over **200** returning visits,
 and the two strict crossing verdicts. It does not reproduce
 the original trajectory, stage correction, or effect lifetime.
 No generated package or runtime binding changes.
+The [installed posed follow-up](native-posed-size-ledge-checkpoint.md)
+launches from the current native joint socket and checks its
+own stage approach without claiming the same trajectory.
 
 GCC with the O2 source module and Clang ASan/UBSan with the O1
 module produced byte-identical receipts. The previous live cast

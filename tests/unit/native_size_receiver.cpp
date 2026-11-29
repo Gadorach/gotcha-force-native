@@ -406,13 +406,18 @@ auto floor_bytes(f32 height){
     rect(-1000,edge,height);rect(edge,1000,0);
     return stage_ground_fixture::bytes(triangles);
 }
-void installed(const char* root,const char* stage){
+auto installed_bodies(const char* root){
     const auto packages=pc::scan_borg_packages(root);
     std::array<pc::BorgBattlePackageFiles,2> files;
     std::string error;
     if(!pc::load_borg_battle_package(root,packages,"gg4e08:0902","normal",&files[0],&error)||
        !pc::load_borg_battle_package(root,packages,"gg4e08:000a","normal",&files[1],&error))check(false,error.c_str());
     check(!borg_package_casts_size(*files[0].definition)&&!files[1].definition->size_receiver,"default files remain unmodified");
+    return files;
+}
+void installed(const char* root,const char* stage){
+    const auto files=installed_bodies(root);
+    std::string error;
     const std::array assets{files[0].visuals(),files[1].visuals()};
     Files terrain;
     terrain.floor=floor_bytes(upper);
@@ -443,10 +448,215 @@ void installed(const char* root,const char* stage){
     scaled_routes_match(rows);
     render.shutdown();
 }
+
+// Test-only overlay on the installed definitions. The source's local clip
+// and bone choices are useful inlets, not a recovered native cast trajectory.
+BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files){
+    auto patra=std::make_shared<BorgGameplayProfile>(*files[0].definition);
+    auto sasuke=std::make_shared<BorgGameplayProfile>(*files[1].definition);
+    const auto stock=u8(patra->stocks.size()),projectile=u8(patra->projectiles.size());
+    patra->stocks.push_back({"growth-stock",2,600});
+    BorgBattleProjectileDefinition shot;
+    shot.id="growth-orb";shot.visual=BorgAttackVisual::Orb;shot.count=1;shot.speed=36;
+    shot.radius=50;shot.lifetime=30;shot.size_contact_steps=1;
+    shot.socket=BorgBattleSocket{7,{},true};
+    patra->projectiles.push_back(shot);
+    BorgBattleMove cast;
+    cast.id="posed-growth";cast.button=BorgBattleButton::X;cast.context=BorgBattleContext::Grounded;
+    cast.priority=10;cast.duration=24;cast.clip={4,1};
+    cast.releases.push_back({18,stock,1,projectile});
+    patra->moves.push_back(cast);
+    BorgSizeProfile scale;
+    scale.minimum=scale.base=16;scale.maximum=17;scale.scales[16]=1;scale.scales[17]=1.4f;
+    check(!sasuke->ground_drop_limit&&!sasuke->scaled_ground_drop_limit&&sasuke->area_receivers.empty(),
+          "posed-ledges needs the unchanged normal movement package");
+    sasuke->size_receiver=scale;
+    sasuke->area_receivers={{BorgAreaReceiverKind::Sphere,2,{0,-14,0},{},22,0}};
+    sasuke->scaled_ground_drop_limit=40;
+    BattleMvpConfig c;
+    c.packages={patra,sasuke};
+    c.spawn={BattlePoint{1245,4140},BattlePoint{995,4100}};c.spawn_query_y={0,50};
+    c.arena_half=7500;c.team_force={48,62};
+    return c;
+}
+
+struct InstalledPoses final:IBorgBattleOrigins{
+    const NativeBattleMvpView& view;
+    const NativeBattleMvp& world;
+    mutable unsigned socket_reads=0,receiver_reads=0;
+    mutable BattleMvpVec origin{},receiver_centre{};
+    explicit InstalledPoses(const NativeBattleMvpView& v,const NativeBattleMvp& w):view(v),world(w){}
+    bool socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
+                const BorgBattleSocket& spec,BattleMvpVec* out)const override{
+        check(owner==0&&tick==world.tick()&&frame==18&&spec.bone==7&&
+              !world.bound_pose_publishable(),"the release samples its own installed pose visit");
+        ++socket_reads;
+        if(!view.package_socket(owner,actor,tick,move,frame,spec,nullptr,out))return false;
+        BattleMvpVec again;
+        check(view.package_socket(owner,actor,tick,move,frame,spec,nullptr,&again)&&again==*out,
+              "release socket reads cannot advance the pose");
+        origin=*out;
+        return true;
+    }
+    bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
+        check(&q.world()==&world&&q.target()==1&&out.size()==1&&world.area_receiver_query_current(q),
+              "one current installed receiver in the cast route");
+        if(!view.package_area_receivers(q,out))return false;
+        ++receiver_reads;
+        receiver_centre=out[0].first;
+        return true;
+    }
+};
+
+struct PosedLedgeResult{
+    unsigned release=0,contact=0,crossing=0,lower=0;
+    BattleMvpVec before{},at_cross{},muzzle{},hit_centre{},impact{};
+    f32 used_limit=0;
+    std::vector<BattleMvpVec> approach;
+};
+PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& render,
+                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm){
+    constexpr unsigned press=12,release=30,walk=55;
+    constexpr std::array<f32,3> start{995,50,4100};
+    const bool cast=arm!=0,grows=arm==1,stale=arm==2;
+    NativeBattleMvpView view;
+    NativeBattleMvp world;
+    std::string error;
+    const auto config=posed_ledge_config(files);
+    const std::array visuals{files[0].visuals(),files[1].visuals()};
+    if(!view.load_packages(terrain,stage,render,std::span(config.packages).first(2),visuals,&error)||
+       !world.start(config,&view)||!view.update(world,&error))check(false,error.c_str());
+    check(world.actors()[1].position==start&&world.actors()[0].position==BattleMvpVec{1245,0,4140},
+          "the installed world admits both declared st03 roots");
+    InstalledPoses poses(view,world);
+    PosedLedgeResult result;
+    u32 object=0;
+    for(unsigned n=1;n<=130;++n){
+        const auto previous=world.actors()[1].position;
+        const bool grounded=world.actors()[1].grounded;
+        const auto before=*world.recipient_size(1);
+        std::array<GamePadState,2> pads{};
+        std::array<BorgBattleInputs,2> actions{};
+        pads[1].dpad_left=n>=walk&&!result.crossing;
+        if(cast&&n==press)actions[0]=cast_edge;
+        const auto reads=poses.receiver_reads;
+        check(world.step(pads,false,&view,nullptr,nullptr,nullptr,actions,&poses),"the posed cast world returns each visit");
+        const auto& sasuke=world.actors()[1];
+        const auto after=*world.recipient_size(1);
+        check(world.tick()==n&&sasuke.health==180&&world.actors()[0].health==150&&!world.hits()&&!sasuke.damage_taken&&
+              !world.actors()[0].damage_credited&&world.last_attacker()==255&&world.last_receiver()==255&&
+              world.team_force()==config.team_force,
+              "posed growth has no HP, credit or Force write");
+        std::vector<Event> ordered;
+        for(const auto& event:world.package_events()){
+            switch(event.kind){
+            case Event::StockSpent:
+                check(cast&&n==release&&!result.release&&event.actor==0&&event.frame==18&&event.value==1,
+                      "one stock is paid on the authored marker");
+                result.release=n;ordered.push_back(event.kind);break;
+            case Event::SocketLaunch:
+                check(grows&&n==release&&event.value==7&&event.object,"the emitted carrier owns the joint-seven socket");
+                object=event.object;ordered.push_back(event.kind);break;
+            case Event::Emitted:
+                check(event.object==object,"same carrier crosses socket and emission");
+                ordered.push_back(event.kind);break;
+            case Event::SocketRefused:case Event::EmitRefused:
+                check(stale&&n==release,"only stale release refuses its socket");
+                ordered.push_back(event.kind);break;
+            case Event::ProjectileContact:
+                check(grows&&!result.contact&&event.object==object&&event.recipient==1&&!event.value&&n<walk,
+                      "one posed zero-HP collision from the emitted carrier");
+                result.contact=n;ordered.push_back(event.kind);break;
+            case Event::Retired:case Event::SizeContactRefused:
+                ordered.push_back(event.kind);break;
+            default:break;
+            }
+        }
+        const auto carrier=std::find_if(world.projectiles().begin(),world.projectiles().end(),
+                                       [&](const auto& p){return object&&p.id==object;});
+        if(cast&&n==release){
+            check(poses.socket_reads==1&&ordered==(stale?std::vector{Event::StockSpent,Event::SocketRefused,Event::EmitRefused}:
+                    std::vector{Event::StockSpent,Event::SocketLaunch,Event::Emitted}),"debit precedes the exact launch/refusal events");
+            check(stale?world.shots_spawned()==0:
+                  carrier!=world.projectiles().end()&&carrier->previous==poses.origin&&carrier->package_radius==50,
+                  "the carrier starts at the queried socket, or never exists");
+            if(grows)result.muzzle=poses.origin;
+        }else if(result.contact==n){
+            check(ordered==std::vector{Event::ProjectileContact,Event::Retired}&&poses.receiver_reads==reads+1&&
+                  carrier!=world.projectiles().end()&&!carrier->active&&carrier->package_damage==0&&
+                  before.applied==1.f&&after.applied==1.f&&after.target==1.4f&&after.remaining==900,
+                  "contact closes the carrier; only the target changes on that visit");
+            result.hit_centre=poses.receiver_centre;result.impact=carrier->position;
+            const auto& p=result.impact;const auto& q=result.hit_centre;
+            check(std::abs(std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])-72.f)<.002f,
+                  "the moving orb stops on the current posed core, not at the aim proxy");
+        }else check(ordered.empty(),"no fallback or additional debit/contact");
+        if(result.contact&&n==result.contact+1)
+            check(after.remaining==899&&f32_to_bits(after.applied)==0x3F866666,"first applied growth follows the world contact");
+        if(!stale||n!=release-1)if(!view.update(world,&error))check(false,error.c_str());
+        if(!result.crossing){
+            result.approach.push_back(previous);
+            f32 floor=0;
+            check(view.height(sasuke.position[0],sasuke.position[2],previous[1],&floor),"accepted installed floor sample");
+            if(sasuke.position[0]<826.01327f&&floor==5.f){
+                check(grounded&&previous[1]>45&&previous[1]<=50&&sasuke.grounded==grows&&
+                      sasuke.position[1]==(grows?5.f:previous[1])&&after.applied==(grows?1.4f:1.f),
+                      "same native stage step, opposite support verdict");
+                result.crossing=n;result.before=previous;result.at_cross=sasuke.position;
+                result.used_limit=*character_scaled_support_limit(40.f,before.applied);
+                render.begin_frame({});render.reset_arena();
+                check(view.draw(render,world,640,480,&error)>0&&render.end_frame()&&
+                      view.package_body_draws(0)&&view.package_body_draws(1),"both installed bodies submit at the crossing");
+            }else check(sasuke.grounded,"no premature departure before the ledge");
+        }
+        if(result.crossing&&!result.lower&&sasuke.grounded&&sasuke.position[1]==5.f){
+            result.lower=n;
+            if(!grows)break;
+        }
+        if(grows&&result.crossing&&n==result.crossing+1){
+            check(sasuke.grounded&&sasuke.position[1]==5.f,"the native snap stays on the lower plane next visit");
+            break;
+        }
+    }
+    check(bool(result.release)==cast&&bool(result.contact)==grows&&result.crossing&&result.lower&&
+          poses.socket_reads==unsigned(cast)&&world.shots_spawned()==unsigned(grows)&&
+          ((grows&&result.lower==result.crossing)||(!grows&&result.lower>result.crossing)),
+          "the complete posed route keeps its release, contact and support ownership");
+    return result;
+}
+
+void installed_posed_ledge(const char* root,const char* stage){
+    Files terrain;
+    terrain.floor.resize(94812);
+    check(std::fread(terrain.floor.data(),1,terrain.floor.size(),stdin)==terrain.floor.size()&&
+          std::getc(stdin)==EOF&&!std::ferror(stdin),"bounded primary st03 grid");
+    const auto files=installed_bodies(root);
+    headless::Render backend;RenderEngine render(backend);
+    std::string error;
+    if(!render.initialize({},nullptr,&error))check(false,error.c_str());
+    const auto control=posed_ledge(terrain,stage,render,files,0);
+    for(unsigned arm=0;arm<3;++arm){
+        const auto row=arm?posed_ledge(terrain,stage,render,files,arm):control;
+        check(row.approach==control.approach&&row.crossing==control.crossing&&
+              row.at_cross[0]==control.at_cross[0]&&row.at_cross[2]==control.at_cross[2]&&
+              (arm!=2||row.lower==control.lower),"only the accepted size changes support, not the approach");
+        std::printf("installed-posed-ledge: %u %u %u %u %u %08X %08X %08X %08X %08X %08X %08X\n",arm,row.release,row.contact,
+                    row.crossing,row.lower,f32_to_bits(row.before[1]),f32_to_bits(row.at_cross[1]),f32_to_bits(row.used_limit),
+                    f32_to_bits(row.before[0]),f32_to_bits(row.before[2]),f32_to_bits(row.at_cross[0]),f32_to_bits(row.at_cross[2]));
+        if(arm==1){
+            std::printf("installed-posed-cast:");
+            for(const auto& p:{row.muzzle,row.hit_centre,row.impact})
+                for(auto v:p)std::printf(" %08X",f32_to_bits(v));
+            std::putchar('\n');
+        }
+    }
+    render.shutdown();
+}
 }
 
 int main(int argc,char** argv){
-    check(argc==1||argc==3,"usage: native_size_receiver [BORG_ROOT STAGE_ART]");
+    if(argc==4&&std::string_view(argv[1])=="--posed-ledge"){installed_posed_ledge(argv[2],argv[3]);return 0;}
+    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge] [BORG_ROOT STAGE_ART]");
     authored();
     scaled_authored();
     if(argc==3)installed(argv[1],argv[2]);
