@@ -35,12 +35,12 @@ A private read-only diagnostic attached to the existing Wing Soldier and
 Quick Valkyrie idle and Fly replays. In both, the original camera owner
 mask (`scene+15DB`) stayed zero; no `8000C918` call ran, and the twelve
 camera records were inactive. Those movement receipts cannot tell us
-how the camera behaved in an original match. `8000685C` writes the owner
-mask during scene setup, and `8000BDA4` uses it when activating the
-camera records. The next step is to join that original opening sequence
-to continuous updates with real camera owners, then compare the normal
-and locked branches before binding them to the shared renderer.
-No view, target, or camera record was synthesized for the diagnostic.
+how the camera behaved in an original match. The
+[camera-enabled replay](live-battle-camera-height-checkpoint.md)
+now runs `8000685C` and `8000BB70` before the normal actor offers
+and lets `8000BDA4` activate the real camera records. It compares
+continuous height smoothing with a bound opponent and no manual
+lock, not the entire orbit or renderer.
 
 The [native Fly framing fix](native-type2-fly-checkpoint.md) is interim:
 it stops the proved wing-driven zoom without changing collision,

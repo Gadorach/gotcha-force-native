@@ -696,9 +696,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   lift and no Fly attack; the default demo remains unchanged.
 - **Camera:** the [original camera operand census](retail-battle-camera-recovery.md)
   identifies the selected inputs for all 206 normals. The Fly test's
-  stable framing remains an interim native fix. Recover camera-owner
-  startup and continuous normal/locked follows before replacing it
-  with the source policy.
+  stable framing remains an interim native fix. The
+  [camera-enabled replay](live-battle-camera-height-checkpoint.md)
+  matches continuous target-height smoothing with real camera owners
+  in two idle/Fly pairs; recover the remaining orbit and lock behavior
+  before replacing the native camera.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

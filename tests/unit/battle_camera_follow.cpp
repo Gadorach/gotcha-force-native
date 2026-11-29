@@ -1,9 +1,33 @@
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include "engine/gameplay/battle_camera_follow.hpp"
 #include "tests/unit/stage_ground_fixture.hpp"
-namespace {unsigned checks=0;void check(bool b,const char* why){++checks;if(!b){std::fprintf(stderr,"camera follow: %s\n",why);std::abort();}}}
-int main(){
+namespace {
+unsigned checks=0;
+void check(bool b,const char* why){++checks;if(!b){std::fprintf(stderr,"camera follow: %s\n",why);std::abort();}}
+void compare_source_height(){
+    using namespace gf;
+    for(unsigned i=0;i<1440;++i){
+        std::array<unsigned,8> word{};
+        for(auto& v:word)check(std::scanf("%8x",&v)==1,"bounded camera height source input");
+        BattleCameraTargetHeight out;
+        check(battle_camera_target_height(bits_to_f32(word[0]),bits_to_f32(word[1]),bits_to_f32(word[2]),
+              bits_to_f32(word[3]),bits_to_f32(word[4]),bits_to_f32(word[5]),&out),"finite source target height inputs");
+        if(std::bit_cast<u32>(out.height)!=word[6]||std::bit_cast<u32>(out.target_y)!=word[7]){
+            std::fprintf(stderr,"camera height sample %u: %08X/%08X vs %08X/%08X\n",i,
+                         std::bit_cast<u32>(out.height),std::bit_cast<u32>(out.target_y),word[6],word[7]);
+            check(false,"source target height bit match");
+        }
+    }
+    char tail=0;
+    check(std::scanf(" %c",&tail)==EOF&&!std::ferror(stdin),"exact camera height source extent");
+    std::puts("live camera: 1440 original target heights PASS");
+}
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--source-height"){compare_source_height();return 0;}
+    check(argc==1,"expected default or source-camera-height comparison");
     using namespace gf;std::string error;std::array<u8,160> bytes{};
     const std::array<u32,40> words{0x47465646,1,160,0,0x8000bda4,0x8000c918,0x8000cb8c,0x8000cdc0,0x8000fc2c,0x800101c8,0x8001063c,0x80010664,0x8003dd34,0x8000fffc,0x8000c314,0x800452e4,0x800452a0,0x8004526c,0,0x3f800000,0x3f000000,0x3a83126f,0x38c90fdb,0x4622f983,0x40800000,0x40a00000,0x41100000,0x41200000,0x3fa66666,0x3f4ccccd,0x3fc00000,0x3e99999a,0x40400000,0x3e800000,1536,12288,0,1,2,0};
     for(unsigned i=0;i<words.size();++i)store_be32(bytes.data()+4*i,words[i]);
@@ -25,5 +49,10 @@ int main(){
     input.target508_bound=true;check(!battle_camera_first_follow(profile,input,before,&plan,&error),"targeted camera mode remains unsupported");input.target508_bound=false;
     input.lock7c9=1;check(!battle_camera_first_follow(profile,input,before,&plan,&error),"special lock mode remains unsupported");input.lock7c9=0;
     before.extended35e=1;check(!battle_camera_first_follow(profile,input,before,&plan,&error),"later extended-distance state cannot masquerade as first follow");
+    BattleCameraTargetHeight height;
+    check(battle_camera_target_height(200,1.5f,160,260,50,-20,&height)&&height.height==230&&height.target_y==260,
+          "ordinary height lane uses the entering scale and prior target with pose offset");
+    check(!battle_camera_target_height(200,1.f,160,260,50,std::numeric_limits<f32>::infinity(),&height),
+          "invalid pose offset is not a camera height");
     std::printf("battle camera first follow: %u checks PASS\n",checks);
 }

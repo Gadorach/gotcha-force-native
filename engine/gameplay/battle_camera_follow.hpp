@@ -18,6 +18,20 @@ struct BattleCameraFollowPlan {
     f32 minimum=0,maximum=0,pitch_factor=0,pre_clamp_distance=0;
     bool direction_fallback=false,angle_fallback=false,pitch_clamped=false,radius_clamped=false;
 };
+struct BattleCameraTargetHeight {f32 height=0,target_y=0;};
+
+// Ordinary group-0 FC2C height lane, with the actual entering view scale.
+// No orbit angles, target ownership, projection, or floor result is inferred.
+inline bool battle_camera_target_height(f32 configured,f32 scale,f32 old_height,f32 old_target,
+                                        f32 root,f32 offset,BattleCameraTargetHeight* out){
+    if(!out||scale<=0)return false;
+    for(f32 x:{configured,scale,old_height,old_target,root,offset})
+        if(!std::isfinite(x)||std::abs(x)>1e7f)return false;
+    const f32 height=f32(std::fma(configured,scale,old_height)*.5f);
+    const f32 target=f32(f32(offset+f32(height+f32(old_target+root)))*.5f);
+    if(!std::isfinite(height)||!std::isfinite(target))return false;
+    *out={height,target};return true;
+}
 namespace battle_camera_follow_detail {
 using namespace source_intersection_detail;
 inline bool normalize(Vec& v){const auto squared=dot(v,v);if(!std::isfinite(squared)||squared<=0)return false;const auto n=f32(std::sqrt(squared));for(auto& x:v)x=f32(x/n);return valid(v);}
@@ -41,9 +55,10 @@ inline bool battle_camera_first_follow(const BattleCameraFollowProfile& profile,
     if(in.actor.scale_b4<=0||in.width668<=0||in.actor.values88c[2]<=0||in.actor.values88c[3]<in.actor.values88c[2])return fail("source radius/width bounds");
     BattleCameraFollowPlan p;p.state=before;p.previous_eye=before.eye;p.previous_target=before.target;auto& s=p.state;
     s.scale354=std::fma(.5f,f32(in.actor.scale_b4-1),1.f);
-    //FC2C: retain the source target-Y addition order.
-    s.height350=f32(std::fma(in.actor.values88c[0],s.scale354,s.height350)*.5f);
-    s.target=in.actor.actor_position;s.target[1]=f32(f32(in.actor.offset6d0+f32(s.height350+f32(p.previous_target[1]+in.actor.actor_position[1])))*.5f);
+    BattleCameraTargetHeight height;
+    if(!battle_camera_target_height(in.actor.values88c[0],s.scale354,s.height350,p.previous_target[1],
+                                    in.actor.actor_position[1],in.actor.offset6d0,&height))return fail("ordinary camera target height");
+    s.height350=height.height;s.target=in.actor.actor_position;s.target[1]=height.target_y;
     auto delta=sub(s.horizontal318,in.actor.actor_position);delta[1]=0;const auto separation=dot(delta,delta);
     p.minimum=f32(in.actor.values88c[2]*s.scale354);p.maximum=f32(in.actor.values88c[3]*s.scale354);
     if((in.actor.layout29==1&&!in.actor.split3d)||in.actor.layout29==2){p.minimum=f32(p.minimum*bits_to_f32(0x3fa66666));p.maximum=f32(p.maximum*bits_to_f32(0x3fa66666));}
