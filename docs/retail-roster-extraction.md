@@ -1281,6 +1281,14 @@ It can be combined with the two earlier boost flags. Death ICBM
 and Death Bomb keep their current authored movement. See the
 [conditional installer comparison](conditional-cruise-boost-checkpoint.md).
 
+#### Ground drop limit test
+
+Use `--ground-drop-limit-test` with `--basic-shot-test` to install
+only the witnessed downward limits: `40` for normal Gatling Gunner
+and `140` for normal Machine Red. It leaves upward steps, body and
+attack roles, and all other packages alone. See the
+[installed comparison and standalone census](installed-ground-drop-checkpoint.md).
+
 #### Normal Tau KO Force cost
 
 Add `--ko-force-cost-test` to a fresh `--basic-melee-test` extraction.

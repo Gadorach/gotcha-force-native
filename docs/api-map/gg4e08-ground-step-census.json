@@ -1,0 +1,21 @@
+{
+  "floor_and_landing_not_inferred": true,
+  "kind": "gf-retail-ground-step-census",
+  "prior_receipts": {"gg4e08-code-atlas.json":"1bfb0ac7d8885156336b7de2e40e0019daca170b25b4afd762bf172662f36eae","gg4e08-standalone-installers.json":"afc01c017966b0646bba7654f052d8d2fe5fef6989bb217524e71c831608906b"},
+  "revision": 1,
+  "runtime_scale_verified_for_census": false,
+  "selected_movement_types": {"0":138,"1":16,"2":19,"3":10,"4":12,"5":2,"6":2,"8":4,"9":1,"10":1,"11":1},
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836",
+  "standalone_normal_count": 206,
+  "type_0_unit_scale_candidates": [
+    {"count":2,"members":["gg4e08:050d","gg4e08:0517"],"strict_100_unit_drop_at_unit_scale":true,"unit_scale_limit":35},
+    {"count":70,"members":["gg4e08:0000","gg4e08:0001","gg4e08:0002","gg4e08:0003","gg4e08:0005","gg4e08:0006","gg4e08:0007","gg4e08:0008","gg4e08:0009","gg4e08:000a","gg4e08:000b","gg4e08:000c","gg4e08:0100","gg4e08:0101","gg4e08:0102","gg4e08:0103","gg4e08:0104","gg4e08:0105","gg4e08:0106","gg4e08:0107","gg4e08:0108","gg4e08:010a","gg4e08:0200","gg4e08:0203","gg4e08:0204","gg4e08:0205","gg4e08:0206","gg4e08:0207","gg4e08:0208","gg4e08:0209","gg4e08:020a","gg4e08:020c","gg4e08:020d","gg4e08:020e","gg4e08:020f","gg4e08:0300","gg4e08:0301","gg4e08:0302","gg4e08:0303","gg4e08:0304","gg4e08:0305","gg4e08:0306","gg4e08:0307","gg4e08:0308","gg4e08:0309","gg4e08:030a","gg4e08:030b","gg4e08:030c","gg4e08:030d","gg4e08:0406","gg4e08:0700","gg4e08:0705","gg4e08:0706","gg4e08:0709","gg4e08:070b","gg4e08:070c","gg4e08:070d","gg4e08:0900","gg4e08:0901","gg4e08:0902","gg4e08:0903","gg4e08:0904","gg4e08:0906","gg4e08:0907","gg4e08:0908","gg4e08:0909","gg4e08:090a","gg4e08:090b","gg4e08:090c","gg4e08:090d"],"strict_100_unit_drop_at_unit_scale":true,"unit_scale_limit":40},
+    {"count":26,"members":["gg4e08:0004","gg4e08:0109","gg4e08:0201","gg4e08:0202","gg4e08:020b","gg4e08:0701","gg4e08:0702","gg4e08:0703","gg4e08:0704","gg4e08:0707","gg4e08:0708","gg4e08:070a","gg4e08:0800","gg4e08:0801","gg4e08:0802","gg4e08:0804","gg4e08:0805","gg4e08:0806","gg4e08:0807","gg4e08:0808","gg4e08:0809","gg4e08:080a","gg4e08:080c","gg4e08:080d","gg4e08:080e","gg4e08:080f"],"strict_100_unit_drop_at_unit_scale":true,"unit_scale_limit":50},
+    {"count":3,"members":["gg4e08:0615","gg4e08:0629","gg4e08:062a"],"strict_100_unit_drop_at_unit_scale":true,"unit_scale_limit":60},
+    {"count":2,"members":["gg4e08:0501","gg4e08:050b"],"strict_100_unit_drop_at_unit_scale":true,"unit_scale_limit":70},
+    {"count":13,"members":["gg4e08:0400","gg4e08:0401","gg4e08:0402","gg4e08:0403","gg4e08:0404","gg4e08:0405","gg4e08:0407","gg4e08:0408","gg4e08:0409","gg4e08:040a","gg4e08:040b","gg4e08:040c","gg4e08:040d"],"strict_100_unit_drop_at_unit_scale":true,"unit_scale_limit":80},
+    {"count":14,"members":["gg4e08:0600","gg4e08:0601","gg4e08:0604","gg4e08:0606","gg4e08:0608","gg4e08:0609","gg4e08:0613","gg4e08:0616","gg4e08:0617","gg4e08:0618","gg4e08:061a","gg4e08:061c","gg4e08:061d","gg4e08:0627"],"strict_100_unit_drop_at_unit_scale":false,"unit_scale_limit":140},
+    {"count":4,"members":["gg4e08:0610","gg4e08:061e","gg4e08:0621","gg4e08:0623"],"strict_100_unit_drop_at_unit_scale":false,"unit_scale_limit":150},
+    {"count":4,"members":["gg4e08:0602","gg4e08:060a","gg4e08:060c","gg4e08:060e"],"strict_100_unit_drop_at_unit_scale":false,"unit_scale_limit":200}
+  ]
+}

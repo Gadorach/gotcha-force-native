@@ -505,11 +505,16 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins a shared 100-unit stage drop to two ordinary thresholds and
   returning world visits. The portable downward threshold is opt-in
   and does not widen climbing or claim the original world correction.
-- **Next:** qualify installed package use and broader downward-step
-  candidates without copying walk/fall clocks. Keep alternate aircraft
-  contact and cruise refill separate from ordinary grounding. Revisit
-  source pose-rate and later receiver residuals when they decide a
-  shared binding; do not bind keys 19/20 on the warmed cuts alone.
+- **Landed:** the [installed drop-limit opt-in](installed-ground-drop-checkpoint.md)
+  binds the two exact normal ledge witnesses. The standalone census
+  indexes 138 type-0 coefficients but does not use them as runtime
+  limits for the rest of the roster.
+- **Next:** qualify representative additional downward routes with
+  actual source scale and contact evidence before widening the binding.
+  Keep alternate aircraft contact and cruise refill separate from
+  ordinary grounding. Revisit source pose-rate and later receiver
+  residuals when they decide a shared binding; do not bind keys 19/20
+  on the warmed cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

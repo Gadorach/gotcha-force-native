@@ -75,6 +75,7 @@ from tools.analyze import retail_sasuke_air_point_policy as sasuke_air_point_pol
 from tools.analyze import retail_blue_striker_boost as blue_striker_boost
 from tools.analyze import retail_cruise_boost_cohort as cruise_boost_cohort
 from tools.analyze import retail_cruise_boost_conditional as conditional_cruise_boost
+from tools.analyze import retail_ground_drop_binding as ground_drop_binding
 from tools.analyze import retail_ko_force_cost as ko_force_cost
 from tools.analyze import retail_time_bomber_reserve as time_bomber_reserve
 from tools.analyze import retail_projectile_speed_ramp as projectile_speed_ramp
@@ -910,7 +911,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
              contact_audio=None,contact_visuals=None,contact_indices=None,contact_floor=None,contact_pause=False,
                continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,
                    sasuke_air_source=None,blue_striker_boost_source=None,cruise_boost_cohort_source=None,
-                   conditional_cruise_boost_source=None,
+                   conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
@@ -1381,6 +1382,9 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if conditional_cruise_boost_source is not None and row.model in conditional_cruise_boost.BINDINGS:
         files["gameplay.txt"]=conditional_cruise_boost.bind(
             row.model,member_digest,actor,files.get("gameplay.txt",b""),battle_receipt,conditional_cruise_boost_source)
+    if ground_drop_source is not None and row.model in ground_drop_source:
+        files["gameplay.txt"]=ground_drop_binding.bind(
+            row.model,member_digest,actor,files.get("gameplay.txt",b""),battle_receipt,ground_drop_source[row.model])
     # Measured presentation offsets: each rig's posed floor at ticks 1, 10 and
     # 30 sits this far above the actor floor while the actor itself is grounded.
     # These are authored corrections, not recovered source values.
@@ -1611,7 +1615,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
               contact_art_test=False,contact_index_test=False,contact_floor_test=False,contact_pause_test=False,
                projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,
                   projectile_contact_tail_test=False,sasuke_air_points_test=False,blue_striker_boost_test=False,
-                  cruise_boost_cohort_test=False,conditional_cruise_boost_test=False,
+                  cruise_boost_cohort_test=False,conditional_cruise_boost_test=False,ground_drop_limit_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False):
     output = Path(output)
@@ -1641,6 +1645,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--cruise-boost-cohort-test requires --basic-shot-test and --cruise-lab")
     if conditional_cruise_boost_test and not (basic_shot and cruise_lab):
         raise ValueError("--conditional-cruise-boost-test requires --basic-shot-test and --cruise-lab")
+    if ground_drop_limit_test and not basic_shot:
+        raise ValueError("--ground-drop-limit-test requires --basic-shot-test")
     if ninja_bomb_test and not basic_shot:
         raise ValueError("--ninja-bomb-test requires --basic-shot-test")
     if basic_melee and not (source_pace and action_clips):
@@ -1718,6 +1724,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     blue_striker_boost_source=blue_striker_boost.qualify(dol) if blue_striker_boost_test else None
     cruise_boost_cohort_source=cruise_boost_cohort.qualify(dol) if cruise_boost_cohort_test else None
     conditional_cruise_boost_source=conditional_cruise_boost.qualify(dol) if conditional_cruise_boost_test else None
+    ground_drop_source=ground_drop_binding.qualify(dol) if ground_drop_limit_test else None
     ko_force_source=ko_force_cost.qualify(dol) if ko_force_cost_test else None
     time_bomber_reserve_source=time_bomber_reserve.qualify(dol) if time_bomber_reserve_test else None
     bomber_placements={}
@@ -1733,7 +1740,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         if bomber_placements or any(source is not None for source in (
                 continuation_source,speed_ramp_source,contact_tail_source,ninja_bomb_source,
                  sasuke_air_source,blue_striker_boost_source,cruise_boost_cohort_source,
-                 conditional_cruise_boost_source,ko_force_source)):
+                 conditional_cruise_boost_source,ground_drop_source,ko_force_source)):
             from tools.analyze.retail_action_input import verify_archive
             verify_archive(stream)
         archive = RetailArchive(stream)
@@ -1776,6 +1783,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         if conditional_cruise_boost_source is not None:
             shared_index[conditional_cruise_boost.TEST_KEY]={**conditional_cruise_boost_source,
                  "borgs":[route.borg for route in conditional_cruise_boost.BINDINGS.values()]}
+        if ground_drop_source is not None:
+            shared_index[ground_drop_binding.TEST_KEY]={f"gg4e08:{model:04x}":proof for model,proof in ground_drop_source.items()}
         if ko_force_source is not None:
             shared_index["ko_force_cost_test"]={**ko_force_source,"borg":"gg4e08:0807"}
         if time_bomber_reserve_source is not None:
@@ -1960,6 +1969,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                                  blue_striker_boost_source=blue_striker_boost_source,
                                                  cruise_boost_cohort_source=cruise_boost_cohort_source,
                                                  conditional_cruise_boost_source=conditional_cruise_boost_source,
+                                                 ground_drop_source=ground_drop_source,
                                                 ko_force_source=ko_force_source,
                                                  time_bomber_reserve_source=time_bomber_reserve_source,
                                                  bomber_placements=bomber_placements)
@@ -2169,6 +2179,8 @@ def main():
                         help="bind normal Orange Fighter, Violet Attacker and Mu's unit-rate boost meter; requires --basic-shot-test and --cruise-lab")
     parser.add_argument("--conditional-cruise-boost-test", action="store_true",
                         help="bind the two normal Heads and two Jets to their selected unit-rate boost meter; requires --basic-shot-test and --cruise-lab")
+    parser.add_argument("--ground-drop-limit-test", action="store_true",
+                        help="use the witnessed downward limit on normal Gatling Gunner and Machine Red; requires --basic-shot-test")
     parser.add_argument("--ninja-bomb-test", action="store_true",
                          help="append an authored grounded X bomb for normal Normal Ninja and Sasuke; requires --basic-shot-test")
     parser.add_argument("--basic-melee-test", action="store_true",
@@ -2229,6 +2241,7 @@ def main():
                                                 blue_striker_boost_test=args.blue_striker_boost_test,
                                                 cruise_boost_cohort_test=args.cruise_boost_cohort_test,
                                                 conditional_cruise_boost_test=args.conditional_cruise_boost_test,
+                                                ground_drop_limit_test=args.ground_drop_limit_test,
                                                 ko_force_cost_test=args.ko_force_cost_test,
                                                  time_bomber_reserve_test=args.time_bomber_reserve_test,
                                                   time_bomber_placement_test=args.time_bomber_placement_test,
