@@ -523,10 +523,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   target/applied scale and timer match; detached cases cover expiry,
   clamping, stacking, cancellation and retained-token refusal.
   The lease has no HP, damage credit, pose or effect ownership.
-- **Next:** qualify an installed recipient handoff from the lease
-  to current-pose collision without changing fixed drop rows.
-  Keep dynamic support separate until an installed test proves the
-  entering-scale refresh independently from collider publication.
+- **Landed:** the [installed posed size receiver](native-size-receiver-checkpoint.md)
+  checks that an opt-in zero-HP cast uses the grown current-pose sphere
+  without scaling the actor's fixed drop threshold. No retail move or
+  mesh resize is bound.
+- **Next:** qualify additional ordinary ledge crossings independently
+  of dynamic size. Before installing dynamic support, test the
+  entering-scale refresh separately from current collider publication.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

@@ -53,9 +53,10 @@ on all **189** returning visits. It does not supply a native
 caster, mutable rig or dynamic ground-drop binding.
 The [portable size lease](native-size-lease-checkpoint.md) also
 matches the timer and the target/applied scale split on these visits.
-No default package or native gameplay rule changes. Allocated
-type-33 behavior, expiry in a live round, and other receiver
-shape kinds remain separate.
+The [authored sphere binding](native-size-receiver-checkpoint.md)
+does not install Patra's retail cast or change the default
+packages. Allocated type-33 behavior, retail expiry in a live
+round, and other receiver shape kinds remain separate.
 
 GCC `-O2` and Clang ASan/UBSan passed the numeric probes. The
 O2/O1 source runs produced byte-identical receipts, and the earlier

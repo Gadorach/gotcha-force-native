@@ -2,6 +2,7 @@
 #include "engine/assets/battle_ko_force.hpp"
 #include "engine/assets/borg_trailing_chain.hpp"
 #include "engine/assets/borg_ground_pose.hpp"
+#include "engine/assets/borg_size_profile.hpp"
 #include "engine/assets/battle_look_tail.hpp"
 #include "engine/assets/borg_reflection_policy.hpp"
 #include "engine/assets/character_preview_mount.hpp"
@@ -261,6 +262,7 @@ struct BorgBattleProjectileDefinition {
     std::optional<BorgPlacementFlight> placement_flight;
     std::optional<f32> placement_sweep_threshold; // published shape, independent of flight
     std::optional<BorgPlacementTerminalArea> placement_terminal_area;
+    s8 size_contact_steps=0; // zero-HP direct cast, using the opted receiver sphere
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
 inline bool borg_has_scoped_actor_contact(const BorgBattleProjectileDefinition& a){
@@ -276,6 +278,15 @@ inline bool borg_scoped_actor_contact_valid(const BorgBattleProjectileDefinition
            !a.flight_children&&!a.impact_children&&!a.impact_trail&&!a.impact_hazard&&!a.impact_area&&
            (!a.impact_record||a.impact_record->lane!=BorgImpactLane::Actor)&&
            (!a.impact_sound||a.impact_sound->lane!=BorgImpactLane::Actor);
+}
+inline bool borg_size_contact_valid(const BorgBattleProjectileDefinition& a){
+    return a.size_contact_steps>=-2&&a.size_contact_steps<=2&&a.size_contact_steps&&
+           a.count==1&&!a.damage&&!a.ignore_actors&&!a.spread&&a.floor==BorgProjectileFloor::Ignore&&
+           a.stock_return==BorgProjectileReturn::None&&!a.sustained&&!a.guidance&&!a.blast&&
+           !a.ballistic_aim&&!a.accuracy_sensitive&&!a.speed_ramp&&!a.beam_sweep&&!a.proximity&&!a.attraction&&
+           !a.walk_ticks&&!a.pull_units&&!a.rewind_hit&&a.plant_on_stage==255&&!borg_has_scoped_actor_contact(a)&&
+           !a.flight_children&&!a.impact_children&&!a.impact_trail&&!a.impact_hazard&&!a.impact_area&&
+           !a.impact_record&&!a.impact_sound&&!a.placement_hp&&!a.hits_placements;
 }
 inline bool borg_plain_placement_projectile(const BorgBattleProjectileDefinition& a){
     return a.count==1&&a.damage&&!a.ignore_actors&&!a.spread&&a.floor!=BorgProjectileFloor::Land&&
@@ -540,6 +551,7 @@ struct BorgGameplayProfile {
     bool damage_target_mask_declared=false;
     std::vector<u16> damage_immunity; // at most 48 keys
     std::vector<BorgAreaReceiver> area_receivers;
+    std::optional<BorgSizeProfile> size_receiver;
     std::optional<BorgAreaReactionHeading> area_reaction_heading;
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
     std::optional<BorgAreaReactionRecovery> area_reaction_recovery;
@@ -639,6 +651,9 @@ inline bool borg_package_orders_area_amount(const BorgGameplayProfile& p){
     return std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& shot){
         return shot.placement_terminal_area&&shot.placement_terminal_area->ordered_amount;
     });
+}
+inline bool borg_package_casts_size(const BorgGameplayProfile& p){
+    return std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& shot){return shot.size_contact_steps!=0;});
 }
 inline bool borg_battle_has_indirect_contact(const BorgBattleMove& move){
     return move.held_fire||move.detonation||!move.emitters.empty()||move.field||
@@ -927,7 +942,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        (p.variant!="normal"||p.movement==BorgBattleMovement::NormalGRed||
          !std::all_of(p.area_receivers.begin(),p.area_receivers.end(),borg_area_receiver_valid))))return false;
     if(std::count_if(p.area_receivers.begin(),p.area_receivers.end(),
-                     [](const auto& r){return r.collider_root_y.has_value();})>1)return false;
+                      [](const auto& r){return r.collider_root_y.has_value();})>1)return false;
+    if((p.size_receiver||borg_package_casts_size(p))&&
+       (p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||p.static_body()||p.damage_kind||p.cruise||
+        p.ground_pose||p.pose_look||p.area_reaction_landing||p.trailing_chain))return false;
+    if(p.size_receiver&&(!borg_size_profile_valid(*p.size_receiver)||p.area_receivers.size()!=1||
+       p.area_receivers.front().kind!=BorgAreaReceiverKind::Sphere||p.area_receivers.front().collider_root_y))return false;
     if(!p.damage_matchup_group.empty()&&
        (!borg_gameplay_detail::id(p.damage_matchup_group)||(!p.damage_credit.declared&&!p.damage_receive.declared)))return false;
     if(p.damage_matchup_from.size()>kBorgDamageMatchupRows||
@@ -1031,6 +1051,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     });
     for(const auto& a:p.projectiles){
         if(borg_has_scoped_actor_contact(a)&&!borg_scoped_actor_contact_valid(a))return false;
+        if(a.size_contact_steps&&!borg_size_contact_valid(a))return false;
         if((a.placement_hp||a.hits_placements)&&(!borg_plain_placement_projectile(a)||p.variant!="normal"||
            p.movement!=BorgBattleMovement::Grounded||p.cruise||a.placement_hp>kBorgPlacementHpMax||
            (a.placement_hp&&(a.hits_placements||a.floor!=BorgProjectileFloor::Ignore))))return false;
@@ -1131,7 +1152,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                (a.animation->spin&&a.visual!=BorgAttackVisual::Shuriken&&a.visual!=BorgAttackVisual::Orb)))||
            !finite(a.rise,-100,100)||!finite(a.gravity,0,8)||!finite(a.spread,0,.8f)||!finite(a.radius,1,60)||
             !a.lifetime||a.lifetime>600||
-             (!a.damage&&!a.blast&&a.plant_on_stage==255&&!a.rewind_hit&&!a.flight_children&&!a.impact_children&&
+              (!a.damage&&!a.size_contact_steps&&!a.blast&&a.plant_on_stage==255&&!a.rewind_hit&&!a.flight_children&&!a.impact_children&&
                !a.impact_trail&&!a.impact_hazard&&!a.impact_area)||a.damage>10000||
            (a.ignore_actors&&(a.damage||a.walk_ticks||a.pull_units))||!borg_projectile_return_reachable(a,a.stock_return)||
            (a.guidance&&(unsigned(a.guidance->target)>1||!finite(a.guidance->turn,.001f,1.f)||
@@ -1143,7 +1164,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                              p.projectiles[a.rewind_hit->fallback].sustained||p.projectiles[a.rewind_hit->fallback].rewind_hit||
                              p.projectiles[a.rewind_hit->fallback].ballistic_aim||
                             p.projectiles[a.rewind_hit->fallback].plant_on_stage!=255||
-                             borg_has_scoped_actor_contact(p.projectiles[a.rewind_hit->fallback])||
+                              borg_has_scoped_actor_contact(p.projectiles[a.rewind_hit->fallback])||
+                              p.projectiles[a.rewind_hit->fallback].size_contact_steps||
                             p.projectiles[a.rewind_hit->fallback].stock_return!=BorgProjectileReturn::None))))||
            (a.plant_on_stage!=255&&(a.plant_on_stage>=p.anchor_sets.size()||a.floor!=BorgProjectileFloor::StageRetire||
                                    a.rewind_hit||a.count!=1))||
@@ -1176,7 +1198,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            p.projectiles[e.projectile].rewind_hit||p.projectiles[e.projectile].plant_on_stage!=255||p.projectiles[e.projectile].socket||
             p.projectiles[e.projectile].impact_area||p.projectiles[e.projectile].ballistic_aim||
             p.projectiles[e.projectile].placement_hp||p.projectiles[e.projectile].hits_placements||
-           p.projectiles[e.projectile].launch_body_heading||borg_has_scoped_actor_contact(p.projectiles[e.projectile])||
+            p.projectiles[e.projectile].launch_body_heading||borg_has_scoped_actor_contact(p.projectiles[e.projectile])||
+            p.projectiles[e.projectile].size_contact_steps||
            !finite(e.side,-120,120)||!finite(e.height,0,240)||!finite(e.behind,0,180)||!e.lifetime||e.lifetime>600)
             return false;
     }
@@ -1228,6 +1251,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     }
     unsigned release_sound_count=0;
     std::array<bool,kBorgBattleAttacks> scoped_contact_released{};
+    std::array<bool,kBorgBattleAttacks> size_contact_released{};
     std::array<bool,kBorgBattleAttacks> placement_released{};
     for(const auto& m:p.moves){
         if(!borg_battle_reaction_scope_valid(p,m)||!borg_battle_pose_followup_valid(p,m)||
@@ -1307,7 +1331,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                m.activation!=BorgBattleActivation::Press||m.hold_cycles||
                !h.warmup||h.warmup>600||!h.fast_interval||h.fast_interval>h.slow_interval||h.slow_interval>600||
                h.cooldown>600||!borg_battle_emission_valid(p,h.stock,h.cost,h.projectile)||p.projectiles[h.projectile].sustained||
-                 borg_has_scoped_actor_contact(p.projectiles[h.projectile])||
+                  borg_has_scoped_actor_contact(p.projectiles[h.projectile])||p.projectiles[h.projectile].size_contact_steps||
                  p.projectiles[h.projectile].placement_hp||p.projectiles[h.projectile].hits_placements)return false;
         }
         if(multi){
@@ -1423,6 +1447,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                 if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||!borg_battle_direct_releases(p,m))return false;
                 scoped_contact_released[r.projectile]=true;
             }
+            if(primary.size_contact_steps){
+                if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||m.guard||m.release_gate||m.charge||
+                   m.melee||m.aim_lock||m.context!=BorgBattleContext::Grounded||
+                   m.activation!=BorgBattleActivation::Press||borg_battle_has_indirect_contact(m))return false;
+                size_contact_released[r.projectile]=true;
+            }
             if(!r.debit_sound.empty()&&(!r.cost||++release_sound_count>kBorgReleaseSounds||
                                        !borg_package_asset_path_valid(r.debit_sound)))return false;
             if(m.release_gate&&p.projectiles[r.projectile].sustained)return false;
@@ -1431,7 +1461,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             for(unsigned i=0;i<r.count;++i){
                 const auto extra=r.followups[i];
                 if(!borg_battle_emission_valid(p,255,0,extra)||p.projectiles[extra].rewind_hit||p.projectiles[extra].sustained||
-                    borg_has_scoped_actor_contact(p.projectiles[extra])||p.projectiles[extra].placement_hp||
+                     borg_has_scoped_actor_contact(p.projectiles[extra])||p.projectiles[extra].size_contact_steps||
+                     p.projectiles[extra].placement_hp||
                     p.projectiles[extra].hits_placements)
                     return false;
             }
@@ -1443,6 +1474,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     }
     for(unsigned i=0;i<p.projectiles.size();++i){
         if(borg_has_scoped_actor_contact(p.projectiles[i])&&!scoped_contact_released[i])return false;
+        if(p.projectiles[i].size_contact_steps&&!size_contact_released[i])return false;
         if((p.projectiles[i].placement_hp||p.projectiles[i].hits_placements)&&!placement_released[i])return false;
         if(const auto& shot=p.projectiles[i];shot.rewind_hit&&shot.rewind_hit->fallback!=255){
             const auto& fallback=p.projectiles[shot.rewind_hit->fallback];
@@ -1480,6 +1512,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct HeldFireRef {unsigned line;std::string move,stock,projectile;BorgBattleHeldFire spec;};
     struct BlastRef {unsigned line;std::string projectile;BorgBattleBlast spec;};
     struct ActorContactRef {unsigned line;std::string projectile;bool continuing;u8 return_visits;};
+    struct SizeContactRef {unsigned line;std::string projectile;s8 steps;};
     struct DetonationRef {unsigned line;std::string move,projectile;u16 frame=0;bool landed_only=false;};
     struct ReturnRef {unsigned line;std::string projectile;BorgProjectileReturn reason;};
     struct GuardRef {unsigned line;std::string move;BorgBattleGuard spec;};
@@ -1566,6 +1599,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<HeldFireRef> held_fire;
     std::vector<BlastRef> blasts;
     std::vector<ActorContactRef> passes;
+    std::vector<SizeContactRef> size_contacts;
     std::vector<SpeedRampRef> speed_ramps;
     std::vector<BallisticAimRef> ballistic_aims;
     std::vector<GravityRefitRef> gravity_refits;
@@ -1721,6 +1755,24 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             f32 limit=0;
             if(next.ground_drop_limit||!scalar(value,0,300,&limit))return fail("invalid or duplicate ground drop limit");
             next.ground_drop_limit=limit;
+        }else if(key=="size-receiver"){
+            std::array<std::string_view,5> a;std::array<u16,3> indices;
+            if(next.size_receiver||!split_fields(value,&a)||!number(a[0],0,31,&indices[0])||
+               !number(a[1],indices[0],31,&indices[1])||!number(a[2],indices[1],31,&indices[2])||
+               (a[3]!="none"&&a[3]!="grow"&&a[3]!="shrink"&&a[3]!="both"))
+                return fail("invalid or duplicate size receiver");
+            BorgSizeProfile spec;
+            spec.minimum=u8(indices[0]);spec.base=u8(indices[1]);spec.maximum=u8(indices[2]);
+            spec.exclude_growth=a[3]=="grow"||a[3]=="both";
+            spec.exclude_shrink=a[3]=="shrink"||a[3]=="both";
+            auto rest=a[4];
+            for(unsigned i=spec.minimum;i<=spec.maximum;++i){
+                const auto separator=rest.find(',');
+                if((separator==rest.npos)!=(i==spec.maximum)||!scalar(rest.substr(0,separator),.05f,16,&spec.scales[i]))
+                    return fail("size receiver needs exactly one scale per lookup index");
+                if(i<spec.maximum)rest.remove_prefix(separator+1);
+            }
+            next.size_receiver=spec;
         }else if(key=="area-reaction-heading"){
             std::array<std::string_view,3> a;
             BorgAreaReactionHeading spec;
@@ -2515,6 +2567,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !scalar(a[3],spec.minimum,8,&spec.maximum)||!scalar(a[4],.01f,8,&spec.step))
                 return fail("invalid ballistic-gravity-refit binding");
             gravity_refits.push_back({line,std::string(a[0]),spec});
+        }else if(key=="size-contact"){
+            std::array<std::string_view,2> a;s16 steps=0;
+            if(size_contacts.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !signed_half(a[1],&steps)||steps<-2||steps>2||!steps)return fail("invalid size contact");
+            size_contacts.push_back({line,std::string(a[0]),s8(steps)});
         }else if(key=="actor-contact"){
             std::array<std::string_view,2> a;
             if(passes.size()>=kBorgBattleAttacks)return fail("too many actor-contact policies");
@@ -3005,6 +3062,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(a.damage||a.pull_units||a.walk_ticks)return fail("ignoring actor contact cannot also apply direct-hit effects");
             a.ignore_actors=true;
         }
+    }
+    for(const auto& r:size_contacts){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||next.projectiles[pi].size_contact_steps)
+            return fail("unknown projectile or duplicate size contact");
+        next.projectiles[pi].size_contact_steps=r.steps;
     }
     for(const auto& r:speed_ramps){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);

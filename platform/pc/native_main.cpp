@@ -2045,7 +2045,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-flight-stopped","placement-flight-floor-refused","placement-shape-changed",
         "placement-area-reaction-queued","placement-area-reaction-refused","placement-area-reaction-started",
         "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
-        "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused"};
+         "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused","size-contact-refused"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;

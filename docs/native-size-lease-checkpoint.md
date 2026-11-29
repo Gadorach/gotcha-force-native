@@ -38,10 +38,11 @@ wrapping. It does not infer a roster member's table or permissions.
   compare separate and batched contacts, cancellation, stacking
   and the retained-token negative control.
 
-These are portable state and numeric comparisons, not a package
-or battle binding. Live expiry, mutable rigs, visual-effect
-lifetime and dynamic support are not qualified. Existing fixed
-drop limits, default packages and native gameplay are unchanged.
+These comparisons do not qualify live retail expiry, mutable rigs,
+visual-effect lifetime or dynamic support. The
+[installed posed sphere follow-up](native-size-receiver-checkpoint.md)
+binds the lease only to an authored collision lane. It preserves
+the fixed drop limits and default packages.
 
 Both comparisons passed with GCC `-O2` and Clang ASan/UBSan.
 The O1/O2 source runs reproduced the existing live receipt

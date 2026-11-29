@@ -2183,6 +2183,39 @@ Both relative inputs accept `[0,16]`. Explicit banks, complete indexed
 rows and nonzero Force caps are required. The amount uses visit-start
 HP and Force; the existing native HP writer still reports actual removal.
 
+### Zero-HP size contacts and posed sphere receivers
+
+```text
+size-contact=projectile|signed steps
+size-receiver=minimum index|base index|maximum index|excluded polarity|comma-separated scales
+```
+
+`size-contact` binds a single directly released, zero-damage projectile
+to `-2`, `-1`, `1`, or `2` size steps. Use a grounded press and one
+release with no follow-up or sustained attack. The receiver declares
+exactly one bone-bound `area-receiver-sphere`. All indices are `0..31`;
+the list supplies one `0.05..16` scale per index from minimum through
+maximum. `none`, `grow`, `shrink`, or `both` specifies which contact
+polarities to exclude, not which to enable.
+
+Only opposing two-seat rounds with matching opted casters and receivers
+are supported. Both packages must be normal animated grounded packages.
+Source movement, cruise, KO Force pools/reserves, guard/fields,
+special grounded pose, trailing chains, carried look and pose-aware
+terminal areas are not combined with this lane. Unavailable pose reports
+`size-contact-refused` (**1**) and retires the shot without fallback or
+a stock refund. A masked overlap reports refusal (**2**) but still
+closes that contact. A rejected queue reports **3**. No size contact
+requests HP, hit credit, or an effect cell.
+
+The receiver uses its current bone-local point and a core radius of
+`binary32(authored radius × applied scale)`. The sweep ignores broad
+padding. All casts in that visit use the same publication; the batch
+changes the target after queries, and growth first appears on the next
+visit. This does not scale body meshes, other attacks' proxies, peer
+contact, or an authored `ground-drop-limit`. See the
+[installed size receiver](native-size-receiver-checkpoint.md).
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile

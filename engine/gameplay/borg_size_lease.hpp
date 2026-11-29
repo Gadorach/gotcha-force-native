@@ -1,17 +1,9 @@
 #pragma once
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <optional>
-#include "engine/core/types.hpp"
+#include "engine/assets/borg_size_profile.hpp"
 
 namespace gf {
-struct BorgSizeProfile {
-    std::array<f32,32> scales{};
-    u8 minimum=0,maximum=0,base=0;
-    bool exclude_growth=false,exclude_shrink=false;
-};
-
 // Contact lifetime, duplicate detection and recipient selection belong to the
 // caller. This lane is only for an already resolved zero-HP contact.
 enum class BorgSizeContactAdmission:u8 {Rejected,Retained,Fresh};
@@ -23,10 +15,7 @@ enum class BorgSizeContactResult:u8 {NotFresh,Invalid,Excluded,QueueFull,Queued}
 class BorgSizeLease {
 public:
     static std::optional<BorgSizeLease> start(const BorgSizeProfile& profile){
-        if(profile.minimum>profile.base||profile.base>profile.maximum||profile.maximum>=profile.scales.size())
-            return {};
-        for(unsigned i=profile.minimum;i<=profile.maximum;++i)
-            if(!std::isfinite(profile.scales[i])||profile.scales[i]<.05f||profile.scales[i]>16.f)return {};
+        if(!borg_size_profile_valid(profile))return {};
         return BorgSizeLease(profile);
     }
 

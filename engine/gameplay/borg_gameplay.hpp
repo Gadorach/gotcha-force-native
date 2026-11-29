@@ -27,7 +27,8 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     PlacementFlightStopped,PlacementFlightFloorRefused,PlacementShapeChanged,
     PlacementAreaReactionQueued,PlacementAreaReactionRefused,PlacementAreaReactionStarted,PlacementAreaReactionHandoff,
     PlacementAreaRecoveryPhase,PlacementAreaRecoveryPose,PlacementAreaRecoveryHandoff,
-    PlacementAreaAmountRequested,PlacementAreaAmountRefused};
+    PlacementAreaAmountRequested,PlacementAreaAmountRefused,SizeContactRefused};
+enum class BorgSizeContactRefusal:u16 {PoseUnavailable=1,Excluded,QueueRejected};
 enum class BorgPlacementCommandRefusal:u16 {OwnerUnavailable=1,SimultaneousPress,StockFull,NoPublishedParent};
 enum class BorgPlacementAreaRefusal:u16 {NoCarrier=1,NoShape};
 enum class BorgBattlePullRefusal:u16 {AlreadyQueued=1,OwnerBusy,NoTravel,SupportUnavailable,TerrainOrBody,RoundEnded};
