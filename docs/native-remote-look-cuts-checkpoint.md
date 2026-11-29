@@ -57,6 +57,8 @@ the same applied XY and target point. The native tail writes
 that to `01A3/FBE4`, close to the original `01A6/FBD3`. This
 control does not retroactively clear the world matrix. The bit's
 full lifetime and the source body-yaw update are not qualified here.
+The [lifetime follow-up](remote-look-lifetime-checkpoint.md) joins
+the bit's clear to recovery-program completion rather than landing.
 
 The live run retains the earlier paid points, narrow masks, HP,
 credit and 141 above-floor position matches. Runtime policy, default

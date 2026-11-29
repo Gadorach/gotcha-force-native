@@ -467,9 +467,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   match target seats and prefix gates across the sampled visits.
   Detached controls separate the repeated look-tail reset and body
   yaw from actual query matrices and accepted-hit publication.
-- **Next:** trace the lifetime of the recurring source tail reset,
-  separately from the positive-HP pose reset and body heading. Do
-  not bind keys 19/20 on the strength of the warmed look cuts alone.
+- **Landed:** the [source tail lifetime](remote-look-lifetime-checkpoint.md)
+  starts after the ordinary hit pose and clears before the first
+  publisher after recovery-program completion. It survives landing,
+  two-foot pose return, and any discarded fork that delays program end.
+- **Next:** qualify an authored recurring tail reset driven by native
+  recovery completion, not by measured visit counts or grounding.
+  Keep pose spring, body heading and the positive-HP pose reset
+  independent. Do not bind keys 19/20 on these cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

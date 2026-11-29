@@ -3,6 +3,7 @@
 #include "retail_remote_idle_pose.hpp"
 #include "retail_remote_area_pair.hpp"
 #include "retail_remote_landing.hpp"
+#include "retail_remote_look_lifetime.hpp"
 
 namespace retail_remote_post_hit {
 using namespace retail_remote_area_pair;
@@ -25,7 +26,7 @@ inline void after_visit(Memory& ram,unsigned visit){
     for(unsigned seat=0;seat<3;++seat)stamp(ram,visit,seat,2);
 }
 inline void neutral_tail(const Module& mod,Memory& ram,const CPUState& seed,u32 scene,bool inspect_landing=false,
-                         bool inspect_program=false){
+                          bool inspect_program=false,bool inspect_look_lifetime=false){
     // Separate returning continuation after the area resources have retired.
     const auto hp=[&](){
         return std::array{half(ram,actor0+0x1C6),half(ram,actor0+0x1E00+0x1C6),half(ram,actor0+0x3C00+0x1C6)};
@@ -34,7 +35,7 @@ inline void neutral_tail(const Module& mod,Memory& ram,const CPUState& seed,u32 
     for(unsigned visit=57;visit<=100;++visit){
         auto cpu=seed;
         const bool probe=inspect_landing&&retail_remote_landing::watched(visit);
-        const auto previous=probe?ram:Memory{};
+        const auto previous=(probe||inspect_look_lifetime)?ram:Memory{};
         const std::array prior{word(ram,scene+168),word(ram,scene+172),word(ram,scene+176)};
         CallObservation writes{contact::hp_write};
         const auto cut=mod.run_to_or_return(cpu,ram,schedule::dispatch,{0x80264290},&writes,1u<<20);
@@ -47,6 +48,7 @@ inline void neutral_tail(const Module& mod,Memory& ram,const CPUState& seed,u32 
         }
         after_visit(ram,visit);
         if(probe)retail_remote_landing::observe(mod,previous,ram,seed,visit,inspect_program);
+        if(inspect_look_lifetime)retail_remote_look_lifetime::observe(mod,previous,ram,seed,visit);
     }
 }
 inline void launch_joins(const Module& mod,Memory& retained,const CPUState& seed,unsigned visit,unsigned seat){
