@@ -431,10 +431,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins completed cache, prefix damping, current receiver publication
   and the post-hit reset and late look writer. A previous-cache fork
   reproduces the receiver shift without running pair admission.
-- **Next:** isolate the remaining installed Tau local-Y difference.
-  Then compare actual release and receiving publications. Keep
-  publication, pair admission, ordered damage and HP/credit writes
-  separate before binding keys 19/20.
+- **Landed:** the [Tau idle scale join](tau-idle-pose-checkpoint.md)
+  identifies the exact selected joint-one XYZ scale and the 120-visit
+  loop. Unity forks and the unchanged installed clip reproduce the raw
+  locals; a Y-only or rounded-percent correction does not.
+- **Next:** qualify an authored exact joint/clip translation scale and
+  compare actual release and receiving publications on the joined
+  timing. Keep publication, pair admission, ordered damage and HP/credit
+  writes separate before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

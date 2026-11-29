@@ -51,8 +51,9 @@ testing hit admission or writing HP.
 The numeric comparison uses the original four quantized aim-angle
 outputs and the qualified actor-data row. It does not qualify a native
 target producer, inverse transform, arctangent, or live cache owner.
-Tau's installed local-Y difference and actual release/receiver timing
-remain open. No runtime behavior or retail keys **19/20** changed.
+The [Tau idle follow-up](tau-idle-pose-checkpoint.md) isolates the
+remaining local-Y difference separately. Actual release/receiver timing
+remains open. No runtime behavior or retail keys **19/20** changed.
 
 The O1/O2 source modules and ASan/UBSan reproduced the same receipt.
 The prior post-hit receipt reproduced byte-for-byte. Look-tail and

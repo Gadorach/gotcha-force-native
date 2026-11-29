@@ -30,7 +30,9 @@ The installed clips agree with the selected local quaternions within
 **0.000001**; the previous-sample control distinguishes all twelve poses.
 Installed Sasuke and Remote local translations are within **0.000008**
 units. Tau still differs by up to **7.247 units** in bone-one local Y.
-That is an observed input difference, not a proposed Tau offset.
+The [Tau idle follow-up](tau-idle-pose-checkpoint.md) traces it to a
+source-selected scale on all three joint-one translation axes, not
+an added Y offset.
 
 The native diagnostic supplies the original current actor roots and
 heading. It projects the installed local sample, the same sample with
