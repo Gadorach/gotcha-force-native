@@ -1,0 +1,16 @@
+{
+  "all_operand_rows_sha256": "e7c42d0cb36c944bbd8c6797e850641b6b1633aa50075df240d907be11644d33",
+  "controls": {"gg4e08:000a":{"maximum_distance":550.0,"minimum_distance":450.0,"target_height":160.0},"gg4e08:0500":{"maximum_distance":2600.0,"minimum_distance":2200.0,"target_height":900.0},"gg4e08:0615":{"maximum_distance":600.0,"minimum_distance":500.0,"target_height":180.0},"gg4e08:0a00":{"maximum_distance":700.0,"minimum_distance":550.0,"target_height":200.0},"gg4e08:0b00":{"maximum_distance":600.0,"minimum_distance":500.0,"target_height":200.0}},
+  "copy": {"actor_offset":2188,"first_load":"8005677C","spec_offset":184,"word_count":14},
+  "dispatch": {"entries":["8000B780","8000CB8C","8000CDC0","8000CF28","8000D11C","8000D318"],"entry":"8000C918","source_state_field":"actor+3F1","table":"802C3894"},
+  "distinct_operand_rows": 42,
+  "installer_sha256": "afc01c017966b0646bba7654f052d8d2fe5fef6989bb217524e71c831608906b",
+  "kind": "gf-retail-normal-camera-operands",
+  "normal_actors": 206,
+  "ordinary_ranges": {"maximum_distance":[450.0,16000.0],"minimum_distance":[400.0,15000.0],"target_height":[135.0,2000.0]},
+  "revision": 1,
+  "scope": "static normal actor inputs; not a scheduled camera or a native binding",
+  "selected_spec_records": {"0":200,"1":5,"2":1},
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836"
+}
