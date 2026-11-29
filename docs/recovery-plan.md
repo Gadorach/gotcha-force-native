@@ -147,6 +147,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches the same boundaries on four further normal records and verifies Mu's
   partial final debit and refill-funded restart. Three compatible authored
   cruisers can opt in without changing Red Attacker's grounded package.
+- **Landed:** the [conditional cruise follow-up](conditional-cruise-boost-checkpoint.md)
+  resolves all remaining normal type-3 candidates. The two Heads and two
+  Jets may opt in. Death ICBM remains authored grounded; Death Bomb
+  installs type 10. Normal boost prefixes are not original flight trajectories.
 - **Landed:** the [loaded Galactic Emperor comparison](emperor-pin-checkpoint.md)
   separates constructor placement from the first ordinary class pin and
   verifies steering refusal and receiver publication. Leave the authored
@@ -492,10 +496,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   publishes a separate body turn at a declared pose rate. Landing
   queries use the candidate heading without committing it. Flight,
   camera input, active aim and recovery keep separate ownership.
-- **Next:** use the shared-movement family ledger to qualify a wider
-  normal-roster slice. Revisit the source pose-rate producer and later
-  receiver residuals when they decide a shared binding; do not bind
-  keys 19/20 on the warmed cuts alone.
+- **Next:** qualify a shared support-loss → static contact → renewed
+  control route on normal actors, with the alternate type-6 aircraft
+  as a contrast rather than ordinary fall substitutes. Keep the
+  verified cruise refill independent of grounding. Revisit the source
+  pose-rate producer and later receiver residuals when they decide a
+  shared binding; do not bind keys 19/20 on the warmed cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

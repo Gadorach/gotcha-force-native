@@ -45,47 +45,59 @@ void tick(NativeBattleMvp& world,bool down,unsigned visit){
           "resource check stays airborne above the authored native floor");
 }
 
-void matched(unsigned route,unsigned cost){
+struct BoostCase {unsigned cost,refill,delay,seed;};
+void matched(unsigned route,BoostCase spec){
     NativeBattleMvp world;
-    check(world.start(configure("cruise-boost=240|10000|"+std::to_string(cost)+"|50|16|31\n")),
+    const auto minimum=spec.seed+1;
+    check(world.start(configure("cruise-boost=240|10000|"+std::to_string(spec.cost)+"|"+
+          std::to_string(spec.refill)+"|"+std::to_string(spec.delay)+"|"+std::to_string(minimum)+"\n")),
           "qualified scalar profile starts");
-    const unsigned empty=(10000+cost-1)/cost,depleted_exit=empty+1,repress=depleted_exit+17;
+    const unsigned empty=(10000+spec.cost-1)/spec.cost,depleted_exit=empty+1;
+    const unsigned repress=depleted_exit+std::max(spec.delay+1,2u);
+    const unsigned available=std::min(10000u,(repress-depleted_exit-spec.delay)*spec.refill);
+    const unsigned early=spec.seed+2,late=early+5;
+    const unsigned second_exit=repress+std::max(minimum,(available+spec.cost-1)/spec.cost);
     bool prior_down=false;
-    for(unsigned visit=1;visit<=(route==0?49u:route==1?54u:repress+32);++visit){
-        const bool down=route==0?visit==1:route==1?visit<37:visit<=depleted_exit||visit>=repress;
+    for(unsigned visit=1;visit<=(route==0?early+spec.delay+1:route==1?late+spec.delay+1:second_exit+1);++visit){
+        const bool down=route==0?visit==1:route==1?visit<late:visit<=depleted_exit||visit>=repress;
         const bool fresh=down&&!prior_down;
         const auto old=world.actors()[0];
         tick(world,down,visit);
         const auto& now=world.actors()[0];
         const auto before=old.package_boost_meter;
         const auto after=now.package_boost_meter;
-        const bool ready=old.package_boosting&&old.package_boost_age==31;
+        const bool ready=old.package_boosting&&old.package_boost_age==minimum;
         // The authored age is an elapsed handler-visit counter, not the
         // original remaining clock. Project only the qualified unit-rate range.
-        const unsigned clock=now.package_boosting?31u-now.package_boost_age:0;
+        const unsigned clock=now.package_boosting?minimum-now.package_boost_age:0;
         std::printf("blue-boost: %u %u %u %u %u %u %u %u %u %u %u %u %u\n",route,visit,
             unsigned(down),unsigned(fresh),old.package_boosting?28u:27u,unsigned(ready),
             unsigned(before.value736),unsigned(before.delay73a),now.package_boosting?28u:27u,
             unsigned(after.value736),unsigned(after.delay73a),
-            unsigned(now.package_boosting&&now.package_boost_age==31),clock);
-        const unsigned exit=route==0?32:route==1?37:depleted_exit;
-        if(visit==31)check(now.package_boosting&&now.package_boost_age==31&&unsigned(after.value736)==10000-31*cost,
-                           "entry plus 30 continues, no exit merely from opening the clock");
-        if(visit==exit)check(!now.package_boosting&&after.value736==before.value736&&after.delay73a==16,
-                             "exit after readiness, no exit debit or refill");
-        if(visit>exit&&visit<=exit+16)
-            check(!now.package_boosting&&after.value736==before.value736&&after.delay73a==int(exit+16-visit),
-                  "only decrements delay, including the final delay visit");
-        if(route<2&&visit==exit+17)check(!now.package_boosting&&after.value736==before.value736+50,
-                                       "first refill follows the delay-only visits");
-        if(route==2&&visit==empty)check(now.package_boosting&&!after.value736&&after.delay73a==16,
+            unsigned(now.package_boosting&&now.package_boost_age==minimum),clock);
+        const unsigned exit=route==0?early:route==1?late:depleted_exit;
+        if(visit==minimum)check(now.package_boosting&&now.package_boost_age==minimum&&
+                                unsigned(after.value736)==10000-minimum*spec.cost,
+                                "opening the clock does not itself exit boost");
+        if(visit==exit)check(!now.package_boosting&&after.value736==before.value736&&after.delay73a==int(spec.delay),
+                              "exit after readiness, no exit debit or refill");
+        if(visit>exit&&visit<=exit+spec.delay)
+             check(!now.package_boosting&&after.value736==before.value736&&after.delay73a==int(exit+spec.delay-visit),
+                   "only decrements delay, including the final delay visit");
+        if(route<2&&visit==exit+spec.delay+1)
+            check(!now.package_boosting&&after.value736==std::min(10000,int(before.value736)+int(spec.refill)),
+                  "first refill follows the delay-only visits and obeys capacity");
+        if(route==2&&visit==empty)check(now.package_boosting&&!after.value736&&after.delay73a==int(spec.delay),
                                         "held debit clamps the partial final stock to zero before exit");
-        if(route==2&&visit==repress)check(now.package_boosting&&!after.value736&&after.delay73a==16&&clock==30,
-                                     "fresh edge can spend first refill, leaving no meter for the pre-latch interval");
-        if(route==2&&visit>repress&&visit<=repress+30)check(now.package_boosting&&!after.value736&&after.delay73a==16,
-                                               "empty pre-latch continuations keep boost and pause replenishment");
-        if(route==2&&visit==repress+31)check(!now.package_boosting&&!after.value736&&after.delay73a==16,
-                                             "held empty exits on the following visit");
+        if(route==2&&visit>=repress&&visit<second_exit){
+            const int left=std::max(0,int(available)-int((visit-repress+1)*spec.cost));
+            check(now.package_boosting&&after.value736==left&&after.delay73a==int(spec.delay),
+                  "refill-funded boost continues through the latch or the last debit");
+            if(visit==repress)check(clock==spec.seed,"re-entry seeds its own clock");
+        }
+        if(route==2&&visit==second_exit)
+            check(!now.package_boosting&&!after.value736&&after.delay73a==int(spec.delay),
+                  "held depletion exits without refilling on the exit visit");
         prior_down=down;
     }
     check(world.actors()[1].position[2]>400,"authored opposing actor moved independently of the boost comparison");
@@ -117,9 +129,11 @@ void early_release_control(std::string_view row,unsigned exit,unsigned first_ref
 
 int main(int argc,char** argv){
     const bool more_cost=argc==2&&std::string_view(argv[1])=="--cost-60";
-    check(argc==1||more_cost,"unknown comparison");
-    for(unsigned route=0;route<3;++route)matched(route,more_cost?60:50);
-    if(more_cost)return 0;
+    const bool fast_refill=argc==2&&std::string_view(argv[1])=="--zero-delay-2000";
+    check(argc==1||more_cost||fast_refill,"unknown comparison");
+    const BoostCase spec=fast_refill?BoostCase{50,2000,0,60}:BoostCase{more_cost?60u:50u,50,16,30};
+    for(unsigned route=0;route<3;++route)matched(route,spec);
+    if(more_cost||fast_refill)return 0;
     early_release_control("cruise-boost=240|240|12|12|8|4\n",5,14);
     early_release_control("cruise-boost=240|10000|50|50|16|30\n",31,48);
 }

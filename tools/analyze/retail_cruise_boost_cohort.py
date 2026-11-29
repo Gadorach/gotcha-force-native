@@ -27,6 +27,14 @@ class Route:
     config_prefix: str
     cost: int
     bind: bool
+    ordinal: int = 0
+    records: int = 1
+    refill: int = 50
+    delay: int = 16
+    clock_seed: int = 30
+    installer_bytes: int = 224
+    movement_type: int = 3
+    entry_clip: str | None = None
 
     @property
     def borg(self):
@@ -34,7 +42,11 @@ class Route:
 
     @property
     def native_fields(self):
-        return (240, 10000, self.cost, 50, 16, 31)
+        return (240, 10000, self.cost, self.refill, self.delay, self.clock_seed+1)
+
+    @property
+    def timing(self):
+        return dict(cost=self.cost, refill=self.refill, delay=self.delay, clock_seed=self.clock_seed)
 
 
 ROUTES = (
@@ -60,13 +72,11 @@ ROUTES = (
 BINDINGS = {route.model: route for route in ROUTES if route.bind}
 
 
-def verify_source(image):
+def verify_installers(image, routes):
     from tools.analyze.retail_type32_roster import verify_text
     from tools.extract.retail_borg_roster import source_table
-
-    blue.verify_source(image)
-    verify_text(image, [(r.installer, 224, r.installer_sha256) for r in ROUTES[1:]])
-    for route in ROUTES:
+    verify_text(image, sorted({(r.installer, r.installer_bytes, r.installer_sha256) for r in routes}))
+    for route in routes:
         member, installer = (struct.unpack(">I", image.read(source_table(image, t, route.model), 4))[0]
                              for t in (0x802D0584, 0x802D3224))
         if (member, installer, image.read(route.config, 18).hex()) != (
@@ -74,19 +84,30 @@ def verify_source(image):
             raise ValueError(f"unqualified type-3 installer mapping: {route.borg}")
 
 
+def verify_source(image):
+    blue.verify_source(image)
+    verify_installers(image, ROUTES)
+
+
 def verify_record(route, digest, data):
-    if (digest != route.member_sha256 or len(data) != 432 or sha256(data).hexdigest() != route.record_sha256
-            or struct.unpack_from(">7h", data, 4) != (10000, 16, 50, 0, 0, 0, route.cost)
-            or struct.unpack_from(">f", data, 0x64) != (30.0,)):
+    if digest != route.member_sha256 or len(data) != 432*route.records or not 0 <= route.ordinal < route.records:
+        raise ValueError(f"unqualified type-3 normal record bank: {route.borg}")
+    row = data[432*route.ordinal:432*(route.ordinal+1)]
+    if (sha256(row).hexdigest() != route.record_sha256
+            or struct.unpack_from(">3h", row, 4) != (10000, route.delay, route.refill)
+            or struct.unpack_from(">h", row, 0x10) != (route.cost,)
+            or struct.unpack_from(">f", row, 0x64) != (route.clock_seed,)):
         raise ValueError(f"unqualified type-3 normal record: {route.borg}")
 
 
-def native_trace(binary, cost):
-    proc = run([Path(binary).resolve(strict=True), *(("--cost-60",) if cost == 60 else ())],
+def native_trace(binary, *, cost=50, refill=50, delay=16, clock_seed=30):
+    blue.route_schedule(cost, refill=refill, delay=delay, clock_seed=clock_seed)
+    option = ("--cost-60",) if cost == 60 else ("--zero-delay-2000",) if delay == 0 else ()
+    proc = run([Path(binary).resolve(strict=True), *option],
                capture_output=True, text=True, timeout=20)
     if proc.returncode or proc.stderr or not proc.stdout.isascii() or len(proc.stdout) > 24000:
         raise ValueError("native type-3 boost witness failed")
-    if cost == 50:
+    if not option:
         if not proc.stdout.endswith(NATIVE_CONTROLS):
             raise ValueError("missing native authored or literal-clock controls")
         return proc.stdout.removesuffix(NATIVE_CONTROLS)
@@ -94,14 +115,15 @@ def native_trace(binary, cost):
 
 
 def case(route, original):
-    rows = blue.decode(original, cost=route.cost)
-    blue.summarize(rows, cost=route.cost)
-    _, empty, repress = blue.route_schedule(route.cost)
+    rows = blue.decode(original, **route.timing)
+    blue.summarize(rows, **route.timing)
+    schedule = blue.route_schedule(**route.timing)
+    empty, repress = schedule.depleted, schedule.repress
     depleted = rows[2][empty-1]
     return {"borg": route.borg, "member": route.member, "member_sha256": route.member_sha256,
-            "record": 0, "record_sha256": route.record_sha256, "installer": f"{route.installer:08X}",
-            "config": f"{route.config:08X}", "debit": route.cost, "refill": 50, "delay": 16,
-            "native_minimum_handler_visits": 31,
+            "record": route.ordinal, "record_sha256": route.record_sha256, "installer": f"{route.installer:08X}",
+            "config": f"{route.config:08X}", "debit": route.cost, "refill": route.refill, "delay": route.delay,
+            "native_minimum_handler_visits": route.clock_seed+1,
             "matched_visits": sum(map(len, rows)),
             "normalized_trace_sha256": sha256(original.encode("ascii")).hexdigest(),
             "depleted": {"visit": empty, "meter_before": depleted["meter_before"], "meter_after": depleted["meter_after"]},
@@ -110,30 +132,37 @@ def case(route, original):
             "native_cruise_binding": route.bind}
 
 
-def export(dol, afs, fixture, module, native, output):
-    if output.exists() or output.is_symlink():
-        raise FileExistsError("type-3 boost receipt output already exists")
-    from tools.analyze.retail_action_input import AFS_SHA256, archive_stamp, verify_archive
-    from tools.analyze.retail_contact_pose_clock import fixture_report
-    from tools.analyze.retail_projectile_census import encode
+def read_records(afs, routes):
+    from tools.analyze.retail_action_input import archive_stamp, verify_archive
     from tools.extract.retail_borg_placeholders import open_regular
     from tools.extract.retail_borg_roster import RetailArchive
 
-    dol, module = (Path(p).resolve(strict=True) for p in (dol, module))
-    verify_source(blue.DolImage(blue.read_bounded(dol, 8 << 20), blue.SOURCE_SHA256))
-    traces = {cost: native_trace(native, cost) for cost in (50, 60)}
+    payloads = []
     with open_regular(afs) as stream:
         stamp = archive_stamp(stream)
         verify_archive(stream)
         archive = RetailArchive(stream)
-        payloads = []
-        for route in ROUTES:
+        for route in routes:
             member, digest = archive.member(route.member, route.model)
-            record = member.read(0, 432)[0]
+            record = member.read(0, 432*route.records)[0]
             verify_record(route, digest, record)
             payloads.append(record)
         if archive_stamp(stream) != stamp:
             raise ValueError("type-3 boost AFS changed during extraction")
+    return payloads
+
+
+def export(dol, afs, fixture, module, native, output):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("type-3 boost receipt output already exists")
+    from tools.analyze.retail_action_input import AFS_SHA256
+    from tools.analyze.retail_contact_pose_clock import fixture_report
+    from tools.analyze.retail_projectile_census import encode
+
+    dol, module = (Path(p).resolve(strict=True) for p in (dol, module))
+    verify_source(blue.DolImage(blue.read_bounded(dol, 8 << 20), blue.SOURCE_SHA256))
+    traces = {cost: native_trace(native, cost=cost) for cost in (50, 60)}
+    payloads = read_records(afs, ROUTES)
     baseline = Path(__file__).resolve().parents[2] / blue.EVIDENCE
     raw = blue.read_bounded(baseline, 32 << 10)
     if sha256(raw).hexdigest() != blue.EVIDENCE_SHA256:
@@ -171,22 +200,25 @@ def qualify(image, path=None):
             "native_minimum_handler_visits": 31, "declared_rate": 1, "retail_behavior_verified": False}
 
 
-def bind(model, digest, record, gameplay, receipt, proof):
-    route = BINDINGS.get(model)
-    if route is None:
-        return gameplay
+def bind_route(route, digest, record, gameplay, receipt, proof, test_key):
     verify_record(route, digest, record)
     if (not receipt or receipt.get("source_level") != 1 or receipt.get("retail_behavior_verified") is not False
-            or receipt.get("native_cruise") != blue.OLD or "cruise_boost_cohort_test" in receipt):
-        raise ValueError("type-3 boost opt-in needs an exact authored static-cruise profile")
+            or receipt.get("native_cruise") != blue.OLD or test_key in receipt):
+        raise ValueError("type-3 boost opt-in needs an exact authored cruise profile")
+    body = f"cruise-entry={route.entry_clip}\n".encode("ascii") if route.entry_clip else b"body-motion=static-cruise\n"
     lines = gameplay.splitlines(keepends=True)
-    if (any(lines.count(line) != 1 for line in (b"variant=normal\n", b"body-record=0\n",
-                                                b"body-motion=static-cruise\n", blue.row(blue.OLD)))
+    body_rows = [line for line in lines if line.startswith((b"body-motion=", b"cruise-entry="))]
+    if (body_rows != [body] or any(lines.count(line) != 1 for line in (b"variant=normal\n", b"body-record=0\n", blue.row(blue.OLD)))
             or sum(line.startswith(b"cruise-boost=") for line in lines) != 1):
         raise ValueError("type-3 boost opt-in cannot replace grounded, edited or alternate bodies")
     receipt["native_cruise"] = route.native_fields
-    receipt["cruise_boost_cohort_test"] = {**proof, "source_boost_debit": route.cost}
+    receipt[test_key] = {**proof, "source_boost_debit": route.cost}
     return b"".join(blue.row(route.native_fields) if line == blue.row(blue.OLD) else line for line in lines)
+
+
+def bind(model, digest, record, gameplay, receipt, proof):
+    route = BINDINGS.get(model)
+    return gameplay if route is None else bind_route(route, digest, record, gameplay, receipt, proof, "cruise_boost_cohort_test")
 
 
 if __name__ == "__main__":

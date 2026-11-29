@@ -32,6 +32,9 @@ Eagle Jet, Victory Jet, Death ICBM and Death Bomb) are not covered by
 this receipt. No look, form, hover-grounding, motion, combat or HUD
 binding follows from it.
 
+The [conditional follow-up](conditional-cruise-boost-checkpoint.md)
+now resolves those six additional normal installer branches.
+
 Both the GCC `-O2`/O2-source and Clang ASan/UBSan/O1-source pairs
 produced identical receipts. The original Blue Striker receipt also
 reproduced byte-for-byte. Fresh extractions each produced **206**

@@ -207,7 +207,10 @@ joins the unit-rate meter and clock to the same native policy.
 Mu spends 60 but refills 50; his underfunded restart still enters
 boost and clamps the meter. This is not evidence that the five
 share a trajectory or that Red Attacker's authored package should
-switch to cruise. The [normal
+switch to cruise. The [conditional follow-up](conditional-cruise-boost-checkpoint.md)
+resolves the rest of the static type-3 candidates, including the
+Heads' zero-delay refill, distinct Jet spec records, and Death
+Bomb's type-10 exclusion. The [normal
 Sasuke follow-up](borg-controller-audit.md#normal-sasuke-air-points-and-hud) verified
 his three-point limit, the conditional zero-to-one wind-up write, the later
 grounded reset, and the HUD's hidden-at-zero-used rule. A scheduled

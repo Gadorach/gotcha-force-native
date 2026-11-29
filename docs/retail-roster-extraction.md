@@ -1270,6 +1270,17 @@ minimum of `31` handler visits. Mu pays `60`; the other two pay
 and Blue Striker's separate opt-in alone. See the
 [scoped comparison](cruise-boost-cohort-checkpoint.md).
 
+#### Conditional cruise boost test
+
+Use `--conditional-cruise-boost-test` on the same
+`--basic-shot-test --cruise-lab` extraction. It accepts the exact
+normal **Death Head, Machine Head, Eagle Jet, and Victory Jet**.
+The Heads use `240|10000|50|2000|0|61`; the Jets use
+`240|10000|50|50|16|31` and keep their authored entry clips.
+It can be combined with the two earlier boost flags. Death ICBM
+and Death Bomb keep their current authored movement. See the
+[conditional installer comparison](conditional-cruise-boost-checkpoint.md).
+
 #### Normal Tau KO Force cost
 
 Add `--ko-force-cost-test` to a fresh `--basic-melee-test` extraction.

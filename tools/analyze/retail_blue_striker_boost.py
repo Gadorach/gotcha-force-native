@@ -1,5 +1,6 @@
 """Compare exact normal Blue Striker's unit-rate boost prefixes with native cruise."""
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -79,17 +80,34 @@ def payload(path):
     return record
 
 
-def route_schedule(cost):
-    if cost not in (50, 60):
-        raise ValueError("unqualified cruise boost debit")
+@dataclass(frozen=True)
+class BoostSchedule:
+    extents: tuple[int, int, int]
+    early_exit: int
+    late_exit: int
+    depleted: int
+    repress: int
+    repress_meter: int
+    second_exit: int
+
+
+def route_schedule(cost, *, refill=50, delay=16, clock_seed=30):
+    if (cost, refill, delay, clock_seed) not in ((50, 50, 16, 30), (60, 50, 16, 30), (50, 2000, 0, 60)):
+        raise ValueError("unqualified cruise boost operands")
     depleted = (10000+cost-1)//cost
-    repress = depleted+18
-    return (49, 54, repress+32), depleted, repress
+    early = clock_seed+2
+    late = early+5
+    repress = depleted+1+max(delay+1, 2)
+    repress_meter = min(10000, (repress-depleted-1-delay)*refill)
+    second_exit = repress+max(clock_seed+1, (repress_meter+cost-1)//cost)
+    return BoostSchedule((early+delay+1, late+delay+1, second_exit+1),
+                         early, late, depleted, repress, repress_meter, second_exit)
 
 
-def decode(text, *, cost=50):
+def decode(text, *, cost=50, refill=50, delay=16, clock_seed=30):
     lines = text.splitlines()
-    extents, depleted, repress = route_schedule(cost)
+    schedule = route_schedule(cost, refill=refill, delay=delay, clock_seed=clock_seed)
+    extents = schedule.extents
     if len(text) > 24000 or len(lines) != sum(extents):
         raise ValueError("Blue Striker source trace extent")
     rows = []
@@ -99,46 +117,49 @@ def decode(text, *, cost=50):
             line = lines[sum(extents[:route])+visit-1]
             if re.fullmatch(r"blue-boost:(?: [0-9]{1,5}){13}", line) is None:
                 raise ValueError("malformed Blue Striker boost sample")
-            r, v, held, pulse, old, ready, before, old_delay, next_, after, delay, next_ready, clock = map(int, line.split()[1:])
-            down = int(visit == 1 if route == 0 else visit < 37 if route == 1 else visit <= depleted+1 or visit >= repress)
-            if ((r, v, held, pulse) != (route, visit, down, int(visit == 1 or route == 2 and visit == repress))
+            r, v, held, pulse, old, ready, before, old_delay, next_, after, next_delay, next_ready, clock = map(int, line.split()[1:])
+            down = int(visit == 1 if route == 0 else visit < schedule.late_exit if route == 1
+                       else visit <= schedule.depleted+1 or visit >= schedule.repress)
+            if ((r, v, held, pulse) != (route, visit, down, int(visit == 1 or route == 2 and visit == schedule.repress))
                     or (old, ready, before, old_delay) != prior or next_ not in (27, 28)
-                    or after > 10000 or delay > 16 or next_ready > 1 or clock > 30):
+                    or after > 10000 or next_delay > delay or next_ready > 1 or clock > clock_seed):
                 raise ValueError("Blue Striker input/resource timeline changed")
-            prior = next_, next_ready, after, delay
-            samples.append(dict(zip(FIELDS, (v, held, pulse, old, ready, before, old_delay, next_, after, delay,
-                                             next_ready, clock), strict=True)))
+            prior = next_, next_ready, after, next_delay
+            samples.append(dict(zip(FIELDS, (v, held, pulse, old, ready, before, old_delay, next_, after, next_delay,
+                                              next_ready, clock), strict=True)))
         rows.append(samples)
     return rows
 
 
-def summarize(rows, *, cost=50):
-    _, depleted, repress = route_schedule(cost)
+def summarize(rows, *, cost=50, refill=50, delay=16, clock_seed=30):
+    schedule = route_schedule(cost, refill=refill, delay=delay, clock_seed=clock_seed)
+    depleted, repress = schedule.depleted, schedule.repress
     sample = lambda route, visit: rows[route][visit-1]
     edges = []
-    for route, (name, exit_) in enumerate((("early-release", 32), ("late-release", 37),
+    for route, (name, exit_) in enumerate((("early-release", schedule.early_exit), ("late-release", schedule.late_exit),
                                            ("held-depletion-and-repress", depleted+1))):
-        opening, latch, exit_row = (sample(route, v) for v in (1, 31, exit_))
+        opening, latch, exit_row = (sample(route, v) for v in (1, clock_seed+1, exit_))
         if (opening["meter_after"], opening["remaining_clock"], latch["meter_after"], latch["latch_after"],
                 latch["remaining_clock"], exit_row["selector_after"], exit_row["delay_after"]) != (
-                10000-cost, 30, 10000-31*cost, 1, 0, 27, 16):
+                10000-cost, clock_seed, 10000-(clock_seed+1)*cost, 1, 0, 27, delay):
             raise ValueError("Blue Striker seed, latch or ordinary exit changed")
-        for wait in range(1, 17):
+        for wait in range(1, delay+1):
             row = sample(route, exit_+wait)
-            if row["meter_after"] != exit_row["meter_after"] or row["delay_after"] != 16-wait:
+            if row["meter_after"] != exit_row["meter_after"] or row["delay_after"] != delay-wait:
                 raise ValueError("Blue Striker delay-only pass changed")
-        key = (1, 2, 30, 31, exit_, exit_+1, exit_+16, exit_+17)
+        key = (1, 2, clock_seed, clock_seed+1, exit_, exit_+1, exit_+delay, exit_+delay+1)
         if route == 2:
-            key += (repress+1, repress+30, repress+31)
+            key += (repress+1, repress+clock_seed, schedule.second_exit)
             refire = sample(route, repress)
             empty = sample(route, depleted)
             if ((refire["meter_before"], refire["meter_after"], refire["selector_after"],
-                    refire["remaining_clock"], refire["delay_after"]) != (0, 0, 28, 30, 16)
-                    or sample(route, repress+31)["selector_after"] != 27 or
+                    refire["remaining_clock"], refire["delay_after"]) != (
+                    schedule.repress_meter-refill, max(0, schedule.repress_meter-cost), 28, clock_seed, delay)
+                    or sample(route, schedule.second_exit)["selector_after"] != 27 or
                     (empty["meter_before"], empty["meter_after"], empty["selector_after"]) != (
                     10000-(depleted-1)*cost, 0, 28)):
                 raise ValueError("Blue Striker refill-funded re-entry or empty early hold changed")
-        elif sample(route, exit_+17)["meter_after"] != exit_row["meter_after"]+50:
+        elif sample(route, exit_+delay+1)["meter_after"] != min(10000, exit_row["meter_after"]+refill):
             raise ValueError("Blue Striker first delayed refill changed")
         edges.append({"case": name, "samples": [sample(route, v) for v in key]})
     return edges
