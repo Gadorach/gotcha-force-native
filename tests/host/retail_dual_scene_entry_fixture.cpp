@@ -48,6 +48,8 @@ constexpr std::array<u16,2> hover_models{0x0900,0x0A00},hover_members{634,647};
 constexpr std::array<size_t,2> hover_motion_sizes{204096,398528},hover_view_sizes{214208,214868};
 constexpr std::array<u16,2> drop_models{0x0102,0x0600},drop_members{500,575};
 constexpr std::array<size_t,2> drop_motion_sizes{407232,350016},drop_view_sizes{215948,180648};
+constexpr std::array<u16,2> scaled_drop_models{0x0400,0x0600},scaled_drop_members{539,575};
+constexpr std::array<size_t,2> scaled_drop_motion_sizes{167104,350016},scaled_drop_view_sizes{183480,180648};
 constexpr std::array<u16,2> alt_drop_models{0x0D02,0x0D03},alt_drop_members{674,675};
 constexpr std::array<size_t,2> alt_drop_motion_sizes{0,0},alt_drop_view_sizes{141940,130044};
 struct Assets {
@@ -56,9 +58,9 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge};
 constexpr bool departure_world(Run mode){
-    return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge;
+    return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
 }
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
@@ -119,7 +121,7 @@ class Replay {
     bool melee=false;
     bool emperor=false;
     bool hover=false;
-    bool departure=false,alternate_departure=false;
+    bool departure=false,alternate_departure=false,scaled_departure=false;
     bool remote=false;
     bool area_team=false;
     unsigned ally=0;
@@ -179,7 +181,7 @@ class Replay {
         const auto view=basis+0x270000+0x58000*seat-0x4400;
         auto request=seeded_cpu();request.gpr[3]=seat;
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
-        const auto& expected=departure?(alternate_departure?alt_drop_members:drop_members):
+        const auto& expected=departure?(alternate_departure?alt_drop_members:scaled_departure?scaled_drop_members:drop_members):
             hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
         if(request.lr!=0x8004124C||request.gpr[3]!=(seat==2?melee_members[0]:expected[seat])||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
@@ -226,7 +228,7 @@ class Replay {
         at(mode+2)[0]=count==3?7:3;at(mode+12)[0]=1;
         at(0x803D3AE8+852)[0]=1;
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
-        const auto& pair=departure?(alternate_departure?alt_drop_models:drop_models):
+        const auto& pair=departure?(alternate_departure?alt_drop_models:scaled_departure?scaled_drop_models:drop_models):
             hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
         for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?pair[i]:i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
@@ -2622,12 +2624,119 @@ class Replay {
             }
         }
     }
+    void observe_scaled_ledge(const retail_stage_grid_replay::Grids& grids){
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        const auto stage_ready=ram;
+        const auto visit=[&](auto& memory,bool full,CallObservation* marker=nullptr){
+            auto cpu=seeded_cpu();
+            const auto cut=full?mod.run_to_or_return(cpu,memory,scheduler::dispatch,{0x80264290},marker,1u<<20):
+                mod.run_to_or_return(cpu,memory,scheduler::dispatch,{body_pass_end,0x80264290},marker,1u<<20);
+            if((full&&cut)||(!full&&(cut!=body_pass_end||cpu.lr!=0x80029490))){
+                std::fprintf(stderr,"scaled ledge cut=%08X lr=%08X info=%08X\n",cut,cpu.lr,cpu.gpr[4]);
+                fail("scaled ledge did not return through the scoped actor/world visit");
+            }
+        };
+        const auto height=[&](auto copy,u32 actor){
+            auto cpu=seeded_cpu();cpu.gpr[3]=actor;cpu.gpr[4]=actor+0x20;
+            cpu.fpr[1]=std::bit_cast<float>(be32(contact::at(copy,actor+0x668)));
+            mod.run(cpu,copy,0x8003D6E4,4096);
+            return std::bit_cast<u32>(float(cpu.fpr[1]));
+        };
+        for(unsigned seat=0;seat<2;++seat){
+            ram=stage_ready;
+            const auto slot=scene+5636+12*seat,a=fighter(seat);
+            put_float(at(slot),3920.f);put_float(at(slot+4),110.f);put_float(at(slot+8),-950.f);
+            unsigned opens=0;
+            for(unsigned n=1;n<=200;++n){visit(ram,false);if(byte(scene+69)==4){opens=n;break;}}
+            const auto hp=half(a+0x1C6);
+            if(opens!=174||half(a+0x3E8)!=scaled_drop_models[seat]||hp!=(seat?500u:300u)||
+               word(a+0xB4)!=one||word(a+0xB8)!=one||f(seat,0x74A)!=16||f(seat,0x661)!=0||
+               word(a+0x674)!=std::bit_cast<u32>(seat?140.f:80.f)||word(a+0x1E0)||f(seat,0x5E4))
+                fail("scaled ledge needs a normally opened, unit-scale walking actor");
+            const auto opened=ram;
+            unsigned baseline=0;
+            for(unsigned arm=0;arm<4;++arm){
+                ram=opened;
+                const auto apply=[&](unsigned when){
+                    if(half(a+0x59C)&(seat?8u:4u))fail("the declared size request is masked on this actor");
+                    const auto before=word(a+0xB4);
+                    auto cpu=seeded_cpu();cpu.gpr[3]=a;cpu.gpr[4]=u32(seat?-2:1);
+                    mod.run(cpu,ram,0x800681E4,4096);
+                    if(word(a+0xB4)!=before||f(seat,0x74A)!=(seat?14u:17u)||half(a+0x750)!=900)
+                        fail("size consumer did not arm a target while leaving the applied scale untouched");
+                    std::printf("scaled-ledge-request: %u %u %u %08X %08X %u\n",
+                                seat,arm,when,before,word(a+0xB8),half(a+0x750));
+                };
+                if(arm==1)apply(0);
+                for(unsigned n=1;n<=12;++n){
+                    visit(ram,true);
+                    std::printf("scaled-ledge-warm: %u %u %u %08X %08X %08X %04X\n",seat,arm,n,
+                                word(a+0xB4),word(a+0x674),word(a+0x24),half(a+0x750));
+                }
+                unsigned cross=0;
+                for(unsigned n=1;n<=100;++n){
+                    if((arm==2&&n==baseline)||(arm==3&&n==baseline-(seat?3u:6u)))apply(n);
+                    at(pad+32*seat+22)[0]=cross?0:u8(-32);
+                    store(pad+32*seat,cross?0:0x10000);
+                    auto actor_pass=ram;
+                    CallObservation travel{0x800670DC};
+                    travel.sample=[](const CPUState& cpu){
+                        return be32(cpu.ram+cpu.gpr[3]-GC_RAM_BASE+0x674);
+                    };
+                    visit(actor_pass,false,&travel);
+                    const auto rd=[&](u32 off){return be32(contact::at(actor_pass,a+off));};
+                    if(!cross&&std::bit_cast<float>(rd(0x20))<3802.6435546875f){
+                        cross=n;
+                        if(arm==0)baseline=n;
+                        u32 at_travel=0;unsigned owned=0;
+                        for(unsigned j=0;j<std::min(travel.count,8u);++j)if(travel.first_arguments[j]==a){
+                            at_travel=travel.samples[j];++owned;
+                        }
+                        if(owned!=1||height(ram,a)!=std::bit_cast<u32>(110.f)||height(actor_pass,a)!=std::bit_cast<u32>(10.f))
+                            fail("scaled ledge left the same actual walking step or two static planes");
+                        auto dimensions_pass=ram;
+                        CallObservation dimensions{0x80055DCC};
+                        dimensions.sample=[](const CPUState& cpu){
+                            return be32(cpu.ram+cpu.gpr[3]-GC_RAM_BASE+0xB4);
+                        };
+                        visit(dimensions_pass,false,&dimensions);
+                        owned=0;
+                        u32 refresh_scale=0;
+                        for(unsigned j=0;j<std::min(dimensions.count,8u);++j)if(dimensions.first_arguments[j]==a){
+                            refresh_scale=dimensions.samples[j];++owned;
+                        }
+                        if(dimensions.caller!=0x80055588||owned!=1||refresh_scale!=word(a+0xB4)||
+                           be32(contact::at(dimensions_pass,a+0x674))!=at_travel||
+                           be32(contact::at(dimensions_pass,a+0x24))!=rd(0x24)){
+                            std::fprintf(stderr,"scaled dimensions seat=%u arm=%u pc=%08X calls=%u own=%u B4=%08X/%08X 674=%08X/%08X\n",
+                                         seat,arm,dimensions.caller,dimensions.count,owned,refresh_scale,word(a+0xB4),
+                                         be32(contact::at(dimensions_pass,a+0x674)),at_travel);
+                            fail("crossing did not use the actual pre-input dimension refresh");
+                        }
+                        std::printf("scaled-ledge-cross: %u %u %u %08X %08X %08X %08X %08X %08X %08X %08X %u\n",
+                                    seat,arm,n,refresh_scale,rd(0xB4),rd(0xB8),at_travel,rd(0x674),rd(0x20),rd(0x24),rd(0x30),
+                                    unsigned(*contact::at(actor_pass,a+0x87)));
+                    }
+                    visit(ram,true);
+                    if(half(a+0x1C6)!=hp||word(a+0x1E0))fail("scaled ledge acquired a different health or saved support owner");
+                    if(cross){
+                        std::printf("scaled-ledge-settled: %u %u %u %08X %08X %08X %08X %u %u %u\n",
+                                    seat,arm,n,word(a+0x20),word(a+0x24),word(a+0xB4),word(a+0x674),
+                                    f(seat,0x5E4),f(seat,0x5DB),f(seat,0x87));
+                        if(n==cross+1)break;
+                    }
+                }
+                if(!cross)fail("scaled ledge never crossed via original directional input");
+            }
+        }
+    }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),departure(departure_world(mode)),
-        alternate_departure(mode==Run::aircraft_departure),remote(remote_world(mode)),
+        alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
         area_team(remote_team_world(mode)),ally(team_ally),near_context(near){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||area_team||departure;
         if(explicit_layout){
@@ -2654,6 +2763,7 @@ public:
         if(departure){
             if(!grids)fail("missing departure stage inlet");
             if(mode==Run::natural_ledge)observe_natural_ledge(*grids);
+            else if(mode==Run::scaled_ledge)observe_scaled_ledge(*grids);
             else observe_departure(*grids);
             return;
         }
@@ -2740,6 +2850,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--ground-departure"))mode=Run::ground_departure;
     if(argc==4&&!std::strcmp(argv[3],"--aircraft-departure"))mode=Run::aircraft_departure;
     if(argc==4&&!std::strcmp(argv[3],"--natural-ledge"))mode=Run::natural_ledge;
+    if(argc==4&&!std::strcmp(argv[3],"--scaled-ledge"))mode=Run::scaled_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--world-moving-receiver"))mode=Run::moving_receiver;
     if(argc==4&&!std::strcmp(argv[3],"--world-ko"))mode=Run::world_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;
@@ -2786,7 +2897,7 @@ int main(int argc,char** argv){
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
-    const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure;
+    const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure,scaled=mode==Run::scaled_ledge;
     const bool remote=remote_world(mode);
     const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&!placement_world(mode);
     std::array<Assets,2> assets{};
@@ -2795,10 +2906,10 @@ int main(int argc,char** argv){
     };
     for(unsigned i=0;i<2;++i){
         auto& a=assets[i];
-        a.motion.resize(departure?(alternate?alt_drop_motion_sizes:drop_motion_sizes)[i]:
+        a.motion.resize(departure?(alternate?alt_drop_motion_sizes:scaled?scaled_drop_motion_sizes:drop_motion_sizes)[i]:
                         hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
                         (remote?remote_motion_sizes:motion_sizes)[i]);
-        a.view.resize(departure?(alternate?alt_drop_view_sizes:drop_view_sizes)[i]:
+        a.view.resize(departure?(alternate?alt_drop_view_sizes:scaled?scaled_drop_view_sizes:drop_view_sizes)[i]:
                        hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
                        (remote?remote_view_sizes:view_sizes)[i]);
         read(a.spec);read(a.hit);read(a.motion);read(a.view);

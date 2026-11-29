@@ -509,8 +509,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   binds the two exact normal ledge witnesses. The standalone census
   indexes 138 type-0 coefficients but does not use them as runtime
   limits for the rest of the roster.
-- **Next:** qualify representative additional downward routes with
-  actual source scale and contact evidence before widening the binding.
+- **Landed:** the [scaled ledge comparison](scaled-ledge-checkpoint.md)
+  follows normal Claw Robot and Machine Red through the same crossing
+  with a declared original size-consumer request. The refreshed limit
+  can lag the later applied scale and change the actual decision.
+- **Next:** keep runtime size effects and fixed drop rows separate.
+  Join the live caster/receiver and collider-size owners before
+  binding a dynamic limit; qualify additional unscaled crossings
+  independently of that effect path.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

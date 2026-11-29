@@ -51,6 +51,10 @@ does not verify live scale, floor selection, contact, alternate
 routes, or gameplay admission. Only the two loaded normal ledge
 witnesses above feed package extraction.
 
+The [scaled-ledge follow-up](scaled-ledge-checkpoint.md) shows why
+the live scale and its refresh boundary cannot be inferred from the
+coefficient alone. It does not change these installed constant rows.
+
 ## Reproduce
 
 Make two fresh extractions, adding `--ground-drop-limit-test` to
