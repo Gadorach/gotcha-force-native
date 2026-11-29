@@ -435,7 +435,10 @@ release=arc-twin|6|arc-stock|1|arc
   refuses, a lower-priority eligible move can still start. It does
   not reserve units or change the timer. The selected move's later
   release still checks and pays its own cost; it does not select a
-  new move when that payment fails.
+  new move when that payment fails. Omitting the entry check on an
+  authored press action permits starting while empty, not paying an
+  empty cue or retrying it after refill. See the
+  [native stock cue comparison](native-stock-cue-checkpoint.md).
 - `release-aim-gate=move|release frame|half angle radians|timeout ticks`
   holds one release marker until the current visible target is within
   the declared angle of the accepted body heading, or until the wait

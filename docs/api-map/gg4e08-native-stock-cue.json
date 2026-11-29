@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {"action_start":0,"cap_refill_visit":384,"case":"tao-authored","clock_after_second_debit":320,"cue_debit_refused":0,"ending_stock":5,"entry_refused":0,"first_paid_visit":24,"first_refill_visit":205,"last_early_paid_visit":64,"total_paid":2,"trial_marker":0,"trial_paid":0,"trial_press":0},
+    {"action_start":0,"cap_refill_visit":720,"case":"gold-authored-entry","clock_after_second_debit":0,"cue_debit_refused":0,"ending_stock":10,"entry_refused":718,"first_paid_visit":20,"first_refill_visit":720,"last_early_paid_visit":540,"total_paid":10,"trial_marker":0,"trial_paid":0,"trial_press":718},
+    {"action_start":0,"cap_refill_visit":841,"case":"gold-matched-operands-entry","clock_after_second_debit":0,"cue_debit_refused":0,"ending_stock":10,"entry_refused":839,"first_paid_visit":21,"first_refill_visit":841,"last_early_paid_visit":541,"total_paid":10,"trial_marker":0,"trial_paid":0,"trial_press":839},
+    {"action_start":839,"cap_refill_visit":841,"case":"gold-cue-after-refill","clock_after_second_debit":0,"cue_debit_refused":0,"ending_stock":9,"entry_refused":0,"first_paid_visit":21,"first_refill_visit":841,"last_early_paid_visit":541,"total_paid":11,"trial_marker":848,"trial_paid":848,"trial_press":839},
+    {"action_start":0,"cap_refill_visit":841,"case":"gold-no-press","clock_after_second_debit":0,"cue_debit_refused":0,"ending_stock":10,"entry_refused":0,"first_paid_visit":21,"first_refill_visit":841,"last_early_paid_visit":541,"total_paid":10,"trial_marker":0,"trial_paid":0,"trial_press":0},
+    {"action_start":829,"cap_refill_visit":841,"case":"gold-cue-before-refill","clock_after_second_debit":0,"cue_debit_refused":838,"ending_stock":10,"entry_refused":0,"first_paid_visit":21,"first_refill_visit":841,"last_early_paid_visit":541,"total_paid":10,"trial_marker":838,"trial_paid":0,"trial_press":829},
+    {"action_start":832,"cap_refill_visit":841,"case":"gold-cue-on-refill","clock_after_second_debit":0,"cue_debit_refused":0,"ending_stock":9,"entry_refused":0,"first_paid_visit":21,"first_refill_visit":841,"last_early_paid_visit":541,"total_paid":11,"trial_marker":841,"trial_paid":841,"trial_press":832}
+  ],
+  "installed_gameplay_sha256": {"gg4e08:0801":"d485b1f3ca6fee93178c2bdfd0916689e38ff3c0d1f37b5c320666c0221956d1","gg4e08:0802":"57a854f66326d0f0fa39d6b4b1efcf7e838e3266a12fa200f40b68dad0ad2770"},
+  "kind": "gf-native-stock-cue",
+  "live_b_stock_sha256": "fb4ba1713a53d29cb23d8c762faa26e359a60be7edd0555198ef8331c0b8876c",
+  "matched_clock_and_marker_operands": {"refill":300,"release_frame":9},
+  "native_report_sha256": "7be2c631ce28781461a0e7766affe41493816da2406f0e3a491b46528e2b8211",
+  "refusal_boundary": "native-missing-socket-not-source-carrier-pool",
+  "revision": 1
+}

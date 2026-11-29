@@ -34,6 +34,9 @@ the same refill on 833 but removes the debit on 840. This
 distinguishes the empty check from later cue admission; the
 portable comparison receives the original call order and
 does not implement or verify Gold Hero's input buffering.
+The [native cue comparison](native-stock-cue-checkpoint.md)
+tests the existing authored entry check and later debit
+separately.
 
 Kung-Fu Master `0800` was not replayed through B in this
 fixture. His opening requests a class-2 visual, then reaches

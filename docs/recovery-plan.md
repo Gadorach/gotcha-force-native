@@ -605,8 +605,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   checks the original mode-0 and mode-1 clock under actual paid B cues,
   and distinguishes an empty check from later payment after refill.
   No native B buffering or stock defaults change.
-- **Next:** compare authored input and cue timing separately from stock
-  arithmetic before considering a B binding. Hardware estimate,
+- **Landed:** the [native cue comparison](native-stock-cue-checkpoint.md)
+  separates entry-stock refusal from a later paid cue, with before/on/after
+  refill controls. Existing authored rows suffice for that behavior; no
+  original input-buffer or B binding is implied.
+- **Next:** qualify another shared stock consumer or carrier-return route
+  without changing unrelated entry or debit defaults. Hardware estimate,
   cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
