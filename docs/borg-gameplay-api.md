@@ -309,6 +309,14 @@ round owns the same stage provider for movement and pose sampling and
 must publish tick zero and consecutive poses. Preview queries do not
 write velocity; a same-tick view repeat reuses the original inlet.
 
+`ground-pose-recovery=clip-exclusive-v1` explicitly
+[combines flat standing pose with clip recovery](native-ground-clip-recovery-checkpoint.md).
+It requires both `ground-pose` and `area-reaction-recovery`. Bound
+recovery samples, including the terminal frame, bypass the spring
+and leg solve and publish zero spring velocity. Ordinary standing
+resumes from zero. Pose markers do not grant input or end clip
+ownership.
+
 This scope does not combine with source movement, reserve handoffs,
 rigid ground offsets, trailing chains, pose holds, decorative bone
 motions/spins, or unscoped socket releases. It does not affect a profile
@@ -2131,7 +2139,8 @@ to that recipient. The exact nonlooping windows bind against the rig;
 their endpoints and the two recovery markers produce program events.
 The native engine checks contact before publishing a slide, and keeps
 input closed through the final sample. The row requires
-`area-reaction-landing` and cannot be combined with `ground-pose`.
+`area-reaction-landing`. Combining it with `ground-pose` requires
+`ground-pose-recovery=clip-exclusive-v1`.
 
 `placement-terminal-area-amount=parent|ordered-v1|carrier-relative|tier|quarter`
 opts only this terminal area into [ordered damage](native-area-ordered-amount-checkpoint.md).

@@ -861,6 +861,14 @@ private:
                 if(error)*error="Borg gameplay: grounded pose needs the current static floor and consecutive poses";
                 return false;
             }
+            if(actor.package_recovery_sample&&package_profile_->ground_pose_recovery_clip_exclusive){
+                // The accepted clip owns this pose, including its terminal
+                // sample. Neither recovery marker permits spring/leg IK.
+                // This candidate carries no velocity into standing again.
+                if(!character_pose_direct_world(scene_.rig(),local,*frame,out,error))return false;
+                *velocity=0;
+                return true;
+            }
             return borg_flat_ground_pose(*ground,package_profile_->ground_legs,scene_.rig(),local,*frame,
                                          actor.grounded&&actor.health,*terrain,*inlet,out,velocity,error);
         }

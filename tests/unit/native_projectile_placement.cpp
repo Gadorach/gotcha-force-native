@@ -90,6 +90,21 @@ void parser(){
         check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.pose_look_recovery_tail_reset,
               "unbound, undeclared or duplicate recurring reset is refused");
     }
+    const std::string spring="ground-pose=flat-legs-v1|15.86|40|10\n"
+                             "ground-leg=14|15|16|-2|3|1|2|3\n";
+    const std::string exclusive="ground-pose-recovery=clip-exclusive-v1\n";
+    const auto joined=profile(probe+exclusive+area_landing+spring+area_recovery+look+recovery_look_reset);
+    check(!parsed->ground_pose_recovery_clip_exclusive&&joined->ground_pose_recovery_clip_exclusive&&
+          joined->ground_pose&&joined->area_reaction_recovery,"clip pose exclusivity explicitly binds both declarations");
+    for(const auto& bad:{probe+exclusive,probe+spring+exclusive,probe+area_landing+area_recovery+exclusive,
+                         probe+spring+area_landing+area_recovery,
+                         probe+spring+area_recovery+exclusive,
+                         probe+spring+area_landing+area_recovery+exclusive+exclusive,
+                         probe+spring+area_landing+area_recovery+changed(exclusive,"clip-exclusive-v1","blend-v1")}){
+        auto unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.ground_pose_recovery_clip_exclusive,
+              "missing, ambiguous or undeclared spring/program ownership is refused");
+    }
     check(!parsed->area_reaction_landing&&profile(probe+area_landing)->area_reaction_landing->feet[1]==19,
           "landing is receiver-owned and opt-in");
     for(const auto& bad:{probe+area_landing+area_landing,probe+changed(area_landing,"flat-pose-v1","other"),

@@ -13,7 +13,8 @@ Each clip is `group:choice`; each window is `0 ≤ first < last ≤ 600` and
 must fit the bound clip for that rig. The recovery markers satisfy
 `first < idle-frame ≤ ground-frame ≤ last − 2`. This keeps both markers
 separate from the end even at the fastest playback rate. Missing and
-fallback clips are refused. The row does not combine with `ground-pose`.
+fallback clips are refused. Combining with `ground-pose` requires
+the [clip-exclusive opt-in](native-ground-clip-recovery-checkpoint.md).
 
 ## Ownership
 

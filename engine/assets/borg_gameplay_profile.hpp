@@ -547,6 +547,7 @@ struct BorgGameplayProfile {
     std::optional<BorgTrailingChainSpec> trailing_chain;
     std::optional<BorgGroundPose> ground_pose;
     std::vector<BorgGroundPoseLeg> ground_legs;
+    bool ground_pose_recovery_clip_exclusive=false;
     std::optional<BattlePoseLookSpec> pose_look;
     std::optional<u8> pose_look_anchor;
     bool pose_look_recovery_tail_reset=false;
@@ -961,7 +962,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !finite(landing->centre_allowance,0,300)||!finite(landing->foot_clearance,0,300)||
            !finite(landing->weight,0,1))return false;
     }
-    if(p.area_reaction_recovery&&(!p.area_reaction_landing||p.ground_pose||
+    if(p.ground_pose_recovery_clip_exclusive&&(!p.ground_pose||!p.area_reaction_recovery))return false;
+    if(p.area_reaction_recovery&&(!p.area_reaction_landing||(p.ground_pose&&!p.ground_pose_recovery_clip_exclusive)||
                                  !borg_area_reaction_recovery_valid(*p.area_reaction_recovery)))return false;
     if(p.ground_pose){
         if(!p.opening_pose_supported()||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
@@ -1751,6 +1753,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(next.pose_look_recovery_tail_reset||value!="area-recovery-v1")
                 return fail("invalid or duplicate pose look tail reset");
             next.pose_look_recovery_tail_reset=true;
+        }else if(key=="ground-pose-recovery"){
+            if(next.ground_pose_recovery_clip_exclusive||value!="clip-exclusive-v1")
+                return fail("invalid or duplicate ground pose recovery policy");
+            next.ground_pose_recovery_clip_exclusive=true;
         }else if(key=="ground-pose"){
             std::array<std::string_view,4> a;
             BorgGroundPose spec;

@@ -10,8 +10,9 @@ pose-look-tail-reset=area-recovery-v1
 This row is required for the combination. It adds no timer and does
 not change either default. A look tail and a recovery program must
 both be declared on the same recipient. Existing refusals still
-apply, including combining recovery with `ground-pose`, borrowed
-poses, or reserve handoffs.
+apply, including borrowed poses and reserve handoffs. A flat
+standing spring also needs the separate
+[clip-exclusive opt-in](native-ground-clip-recovery-checkpoint.md).
 
 ## Ownership
 
