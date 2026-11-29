@@ -701,8 +701,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches continuous target-height smoothing with real camera owners
   in two idle/Fly pairs. The [pre-angle orbit comparison](live-battle-camera-orbit-checkpoint.md)
   matches the low-radius blend from the actual projected opponent inlet.
-  Recover opponent projection, later clamps and lock transitions before
-  replacing the native camera.
+  The [joined pivot comparison](live-battle-camera-pivot-checkpoint.md)
+  verifies ordinary opponent projection from the previous view through
+  to that intermediate orbit. Recover later clamps and lock transitions
+  before replacing the native camera.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

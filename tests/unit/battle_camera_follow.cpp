@@ -57,10 +57,53 @@ void compare_source_orbit(){
     check(std::scanf(" %c",&tail)==EOF&&!std::ferror(stdin),"exact camera orbit source extent");
     std::printf("live camera: 1440 original pre-angle orbits PASS max-error=%08X\n",std::bit_cast<u32>(maximum));
 }
+void compare_source_pivot(){
+    using namespace gf;
+    std::array<f32,3> maximum{};
+    for(unsigned i=0;i<1440;++i){
+        std::array<unsigned,39> words{};
+        for(auto& word:words)check(std::scanf("%8x",&word)==1,"bounded camera pivot source input");
+        const auto value=[&](unsigned k){return bits_to_f32(words[k]);};
+        BattleCameraMode4PivotInput in;
+        in.previous_view=mat4_identity();in.target_bound=true;
+        for(unsigned r=0;r<3;++r)for(unsigned c=0;c<4;++c)in.previous_view.at(r,c)=value(4*r+c);
+        for(unsigned k=0;k<3;++k)in.opponent_point[k]=value(12+k);
+        in.upper=value(15);in.lower=value(16);in.radius=value(23);
+        BattleCameraMode4Pivot result;
+        check(words[18]==0xBE4CCCCD&&battle_camera_mode4_pivot(in,&result)&&std::bit_cast<u32>(result.depth)==words[17],
+              "source projection plane, depth, and ordinary FE60 domain");
+        BattleCameraMode4OrbitInput chain;
+        chain.radius=in.radius;chain.target_bound=true;chain.actor_flags=words[22];chain.projected_target=result.world_point;
+        for(unsigned k=0;k<3;++k){
+            chain.anchor[k]=value(24+k);
+            chain.previous_orbit[k]=value(27+k);
+        }
+        BattleCameraMode4Orbit orbit;
+        check(battle_camera_mode4_orbit(chain,&orbit),"verified pivot feeds the low-radius pre-angle orbit");
+        for(unsigned k=0;k<3;++k){
+            const std::array errors{
+                std::abs(result.correction[k]-value(19+k)),std::abs(result.world_point[k]-value(30+k)),
+                std::max(std::abs(orbit.orbit[k]-value(33+k)),std::abs(orbit.eye[k]-value(36+k)))};
+            constexpr std::array limits{.00002f,.008f,.006f};
+            for(unsigned lane=0;lane<limits.size();++lane){
+                if(!std::isfinite(errors[lane])||errors[lane]>limits[lane]){
+                    std::fprintf(stderr,"camera pivot sample %u axis %u lane %u error=%f\n",i,k,lane,double(errors[lane]));
+                    check(false,"source correction, pivot or joined orbit disagreed");
+                }
+                maximum[lane]=std::max(maximum[lane],errors[lane]);
+            }
+        }
+    }
+    char tail=0;
+    check(std::scanf(" %c",&tail)==EOF&&!std::ferror(stdin),"exact camera pivot source extent");
+    std::printf("live camera: 1440 original pivots and joined orbits PASS max-errors=%08X/%08X/%08X\n",
+                std::bit_cast<u32>(maximum[0]),std::bit_cast<u32>(maximum[1]),std::bit_cast<u32>(maximum[2]));
+}
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source-height"){compare_source_height();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--source-orbit"){compare_source_orbit();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--source-pivot"){compare_source_pivot();return 0;}
     check(argc==1,"expected default or source-camera-height comparison");
     using namespace gf;std::string error;std::array<u8,160> bytes{};
     const std::array<u32,40> words{0x47465646,1,160,0,0x8000bda4,0x8000c918,0x8000cb8c,0x8000cdc0,0x8000fc2c,0x800101c8,0x8001063c,0x80010664,0x8003dd34,0x8000fffc,0x8000c314,0x800452e4,0x800452a0,0x8004526c,0,0x3f800000,0x3f000000,0x3a83126f,0x38c90fdb,0x4622f983,0x40800000,0x40a00000,0x41100000,0x41200000,0x3fa66666,0x3f4ccccd,0x3fc00000,0x3e99999a,0x40400000,0x3e800000,1536,12288,0,1,2,0};
@@ -95,5 +138,13 @@ int main(int argc,char** argv){
     orbit.actor_flags=0x20;check(!battle_camera_mode4_orbit(orbit,&mode4),"special actor steering flag remains outside the orbit comparison");
     orbit.actor_flags=0;orbit.radius=1001;check(!battle_camera_mode4_orbit(orbit,&mode4),"high-radius branch remains outside the orbit comparison");
     orbit.radius=450;orbit.target_bound=false;check(!battle_camera_mode4_orbit(orbit,&mode4),"no synthetic projected target for an unbound actor");
+    BattleCameraMode4PivotInput pivot{mat4_identity(),{4,6,-2},.1f,-.1f,10,0,true};
+    BattleCameraMode4Pivot projected;
+    check(battle_camera_mode4_pivot(pivot,&projected)&&std::abs(projected.correction[0]-.4f)<.0001f&&
+          std::abs(projected.correction[1]-.5f)<.0001f&&std::abs(projected.world_point[0]-40.4f)<.0001f&&
+          std::abs(projected.world_point[1]-50.5f)<.0001f&&projected.world_point[2]==-20,
+          "source plane, vertical-band correction and affine inverse");
+    pivot.roll=1;check(!battle_camera_mode4_pivot(pivot,&projected),"unproved rolled camera band refuses");
+    pivot.roll=0;pivot.opponent_point[2]=2;check(!battle_camera_mode4_pivot(pivot,&projected),"behind-camera projection refuses");
     std::printf("battle camera first follow: %u checks PASS\n",checks);
 }

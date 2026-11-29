@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/assets/battle_camera_follow.hpp"
 #include "engine/gameplay/battle_camera_pose.hpp"
+#include "engine/graphics/affine.hpp"
 #include "engine/core/source_heading.hpp"
 namespace gf {
 struct BattleCameraFollowInput {
@@ -75,6 +76,44 @@ inline bool battle_camera_mode4_orbit(const BattleCameraMode4OrbitInput& in,Batt
     ray=scale(ray,in.radius);
     for(unsigned k=0;k<3;++k)next.eye[k]=f32(in.anchor[k]+ray[k]);
     if(!valid(next.orbit)||!valid(next.eye))return false;
+    *out=next;return true;
+}
+
+struct BattleCameraMode4PivotInput {
+    Mat4 previous_view;
+    std::array<f32,3> opponent_point{};
+    f32 upper=0,lower=0,radius=0;
+    u8 roll=0;
+    bool target_bound=false;
+};
+struct BattleCameraMode4Pivot {
+    std::array<f32,3> correction{},world_point{};
+    f32 depth=0;
+};
+
+// Ordinary, unrolled FE60 branch. The caller supplies the actual previous
+// view, bound target point and selected vertical band. Nothing here chooses a
+// viewport projection, reconstructs target ownership, or runs an angle clamp.
+inline bool battle_camera_mode4_pivot(const BattleCameraMode4PivotInput& in,BattleCameraMode4Pivot* out){
+    using namespace source_intersection_detail;
+    if(!out||!in.target_bound||in.roll||!valid(in.opponent_point)||!std::isfinite(in.upper)||!std::isfinite(in.lower)||
+       in.lower>in.upper||!std::isfinite(in.radius)||in.radius<=0||in.radius>1000.f)return false;
+    Mat4 inverse;
+    if(!mat4_inverse_affine(in.previous_view,&inverse))return false;
+    Vec point;
+    mat4_transform_point(in.previous_view,in.opponent_point.data(),point.data());
+    constexpr f32 plane=bits_to_f32(0xBE4CCCCD);
+    if(!valid(point)||point[2]>=0)return false;
+    const f32 x=f32(f32(point[0]*plane)/point[2]);
+    const f32 y=f32(f32(point[1]*plane)/point[2]);
+    BattleCameraMode4Pivot next;
+    next.correction={x,f32(y-std::clamp(y,in.lower,in.upper)),0.f};
+    next.depth=f32(-f32(2.f*in.radius));
+    const f32 span=f32(next.depth+plane);
+    const Vec local{f32(f32(next.correction[0]*span)/plane),f32(f32(next.correction[1]*span)/plane),next.depth};
+    if(!valid(next.correction)||!valid(local))return false;
+    mat4_transform_point(inverse,local.data(),next.world_point.data());
+    if(!valid(next.world_point))return false;
     *out=next;return true;
 }
 

@@ -43,7 +43,10 @@ continuous height smoothing with a bound opponent and no manual
 lock, not the entire orbit or renderer.
 The [low-radius orbit comparison](live-battle-camera-orbit-checkpoint.md)
 then matches the intermediate eye from the observed projected opponent
-point. Projection of that point and the later clamps remain separate.
+point. The [joined pivot comparison](live-battle-camera-pivot-checkpoint.md)
+now matches the ordinary opponent projection from the previous view
+and feeds that result through the same orbit. The later clamps remain
+separate.
 
 The [native Fly framing fix](native-type2-fly-checkpoint.md) is interim:
 it stops the proved wing-driven zoom without changing collision,

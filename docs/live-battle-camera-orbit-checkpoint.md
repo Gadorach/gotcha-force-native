@@ -32,6 +32,10 @@ observed input, not a recovered `FE60` implementation. Higher-radius
 blend weights, special steering, angle and floor corrections, and
 manual lock-on remain separate. No live native camera changed.
 
+The [later pivot comparison](live-battle-camera-pivot-checkpoint.md)
+matches how the original derives that opponent point and feeds the
+portable result into the orbit, up to the same pre-angle boundary.
+
 GCC with the O2 source module and Clang ASan/UBSan with the O1
 source module produced byte-identical receipts. Removing only the
 new orbit observations reproduces both earlier live height reports
