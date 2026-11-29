@@ -460,10 +460,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   pins the target to the prior completed shape centre and isolates
   the class-list reset leaf. The existing detached native look helper
   derives the same 63 cache pairs from supplied matrices and targets.
-- **Next:** qualify a round-bound native look cache: reuse a prepared
-  target across ordinary and accepted-hit publications, and keep query
-  sampling read-only. Do not bind keys 19/20 on the strength of the
-  flat launch or supplied-input look cuts alone.
+- **Landed:** the [authored native look cache](native-pose-look-cache-checkpoint.md)
+  carries a prepared target across ordinary and positive-HP late
+  publications. Paid and receiving queries remain read-only.
+- **Next:** measure live look inlet and matrix residuals on the warmed
+  cuts, separating native target selection, damping and late pose
+  composition. Do not bind keys 19/20 from flat launch or supplied-input
+  look matches alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

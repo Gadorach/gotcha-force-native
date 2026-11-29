@@ -600,6 +600,18 @@ release=arc-twin|6|arc-stock|1|arc
   `animated-translation-percent`. It affects only fresh idle samples,
   not other playback roles, retained locals, or the actor/collider
   roots. See the [live idle-scale comparison](native-idle-joint-scale-checkpoint.md).
+- `pose-look-tail=carry-v1|joint|reference|yaw+ limit|yaw- limit|pitch- limit|pitch+ limit|yaw+ weight|yaw- weight|pitch- weight|pitch+ weight`
+  opts one normal animated grounded body into a [round-bound look cache](native-pose-look-cache-checkpoint.md).
+  Joints `2..31` must be distinct and bind the rig; the driven joint
+  cannot also be the upper-body action root. Limits and weights are
+  signed 16-bit turn units and limits must have the indicated signs.
+  `pose-look-anchor=receiver-index` makes one authored logical-bone
+  `area-receiver-sphere` the target anchor (zero-based declaration order).
+  Targets without an anchor are not replaced by an actor root.
+  The previous completed view supplies the next visit's target and
+  inlet; a surviving HP debit can reset the late pose without changing
+  ordinary queries. Recovery-program, trailing-chain and legacy
+  contact-pose-hold combinations are refused on opted bodies.
 - `body-mount=record|bone|x|y|z` explicitly assembles a record-zero body
   from static same-bank rigid subtrees. At most 16 mounts are allowed;
   each record/bone pair must be unique. The root uses the named logical

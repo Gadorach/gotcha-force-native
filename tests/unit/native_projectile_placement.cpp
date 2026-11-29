@@ -64,6 +64,19 @@ std::string changed(std::string text,std::string_view before,std::string_view af
 
 void parser(){
     auto parsed=profile(paid+carrier);
+    const std::string look="pose-look-tail=carry-v1|12|3|20480|-20480|-8192|8192|14336|-14336|-8192|2048\n";
+    const std::string anchor="pose-look-anchor=0\n";
+    const auto opted=profile(probe+look+anchor+receiver_sphere);
+    check(!parsed->pose_look&&!parsed->pose_look_anchor&&opted->pose_look->joint==12&&opted->pose_look->reference==3&&
+          opted->pose_look->row[1]==-20480&&opted->pose_look_anchor==0,"explicit look and anchor rows bind independently of order");
+    for(const auto& bad:{probe+look+look,probe+anchor,probe+anchor+receiver_capsule,probe+anchor+receiver_root,
+                         probe+anchor+receiver_sphere+anchor,probe+look+changed(anchor,"=0","=1")+receiver_sphere,
+                         probe+changed(look,"|12|3|","|12|12|"),probe+changed(look,"|-20480|","|0|"),
+                         probe+changed(look,"|2048\n","|32768\n"),changed(probe,"variant=normal","variant=edited")+look}){
+        auto unchanged=*parsed;
+        check(!borg_read_gameplay_profile(bad,&unchanged,nullptr)&&!unchanged.pose_look&&!unchanged.pose_look_anchor,
+              "foreign or malformed look profiles refuse transactionally");
+    }
     check(!parsed->area_reaction_landing&&profile(probe+area_landing)->area_reaction_landing->feet[1]==19,
           "landing is receiver-owned and opt-in");
     for(const auto& bad:{probe+area_landing+area_landing,probe+changed(area_landing,"flat-pose-v1","other"),

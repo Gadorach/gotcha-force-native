@@ -54,8 +54,9 @@ missing-target, and skip controls. The largest local target-vector
 error is **0.000126 units**. These are supplied-input comparisons,
 not a continuous native target or cache replay.
 
-This checkpoint does not add a live target producer or cache owner,
-change any default package, or bind retail keys **19/20**.
+This checkpoint adds no live target producer or cache owner. The later
+[authored native look cache](native-pose-look-cache-checkpoint.md) reuses
+the helper without binding default packages or retail keys **19/20**.
 
 The O1/O2 source modules and the Clang ASan/UBSan and GCC `-O2`
 probes produced the same receipt. The prior carry receipt reproduced

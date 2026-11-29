@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/gameplay/borg_trailing_chain.hpp"
 #include "engine/gameplay/borg_ground_pose.hpp"
+#include "engine/gameplay/battle_actor_look_tail.hpp"
 #include "engine/gameplay/native_battle_mvp.hpp"
 #include "engine/gameplay/native_borg_motion_map.hpp"
 #include "engine/gameplay/character_model_scene.hpp"
@@ -8,6 +9,14 @@
 #include "engine/gameplay/animated_model_scene.hpp"
 #include <map>
 namespace gf {
+struct BorgPoseLookPublication {
+    u32 tick=0;
+    std::array<s16,2> inlet{},applied{},completed{};
+    std::optional<BattleMvpVec> target;
+    u8 target_seat=255;
+    bool reset=false,aimed=false;
+    bool operator==(const BorgPoseLookPublication&)const=default;
+};
 struct ProvisionalBorgJumpClips {BattleMvpMotionChoice takeoff,air,land;};
 struct ProvisionalBorgDashClips {BattleMvpMotionChoice forward,left,backward,right;};
 struct ProvisionalBorgAirDashClips {BattleMvpMotionChoice windup,burst,recovery;std::array<u16,3> starts{};};
@@ -116,7 +125,8 @@ public:
     static bool reserve_body_profile(const BorgGameplayProfile& p){
         // Whole-seat effect and sound owners are not reserved here.
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
-                !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.area_reaction_landing&&p.area_receivers.empty()&&
+                !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.pose_look&&!p.pose_look_anchor&&
+                !p.area_reaction_landing&&p.area_receivers.empty()&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
                std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
@@ -241,6 +251,12 @@ public:
         ready_=false; // only the complete package can publish, even after the legacy body bind
         if(profile->ground_pose&&!borg_ground_legs_bind(profile->ground_legs,scene_.rig()))
             return fail("Borg gameplay: ground legs must bind exact terminal rig chains under bone one");
+        if(const auto& look=profile->pose_look;look){
+            const auto& rig=scene_.rig();
+            if(!rig.binding.has_identity(look->joint)||!rig.binding.has_identity(look->reference)||
+               look->joint==torso_)
+                return fail("Borg gameplay: look joints need an exact rig and a separate driven joint");
+        }
         if(const auto& landing=profile->area_reaction_landing;landing){
             const auto& binding=scene_.rig().binding;
             for(const auto bone:{u8(1),landing->body_probe,landing->feet[0],landing->feet[1]})
@@ -407,8 +423,8 @@ public:
         *this=std::move(next);return true;
     }
     bool update(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain=nullptr){
-        if(package_profile_&&package_profile_->ground_pose){
-            if(error)*error="Borg gameplay: grounded pose requires a round-bound view";
+        if(package_profile_&&(package_profile_->ground_pose||package_profile_->pose_look)){
+            if(error)*error="Borg gameplay: grounded/look pose requires a round-bound view";
             return false;
         }
         return update_bound_pose(actor,tick,error,terrain);
@@ -507,6 +523,7 @@ public:
         presentation_ready_=false;source_pose_active_=false;package_pose_held_=false;source_frame_scope_.reset();
         active_parts_={};mount_turns_={};trailing_chain_={};
         retained_area_={};retained_local_={};
+        prepared_look_={};published_look_={};
         ground_inlet_=ground_velocity_=0;
         last_tick_=std::numeric_limits<u32>::max();
     }
@@ -822,11 +839,20 @@ private:
     }
     bool build_package_pose(const BattleMvpActor& actor,u32 tick,CharacterLocalPose& local,CharacterPoseFrame* frame,
                              CharacterWorldPose* out,f32* velocity,const IBattleMvpTerrain* terrain,std::string* error,
-                             bool retained=false)const{
+                             bool retained=false,const std::array<s16,2>* display_look=nullptr)const{
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(actor.facing.x,actor.facing.z)));
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
            (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,&local,frame,error)))return false;
         apply_reaction_angles(actor,*frame);
+        if(const auto& look=package_profile_->pose_look;look){
+            if(!display_look&&(!prepared_look_||prepared_look_->tick!=tick)){
+                if(error)*error="Borg gameplay: missing prepared look pose";
+                return false;
+            }
+            const auto& xy=display_look?*display_look:prepared_look_->inlet;
+            frame->extra_angles[look->joint][0]=xy[0];
+            frame->extra_angles[look->joint][1]=xy[1];
+        }
         if(const auto& ground=package_profile_->ground_pose;ground){
             const auto inlet=ground_pose_inlet(tick);
             if(!terrain||!inlet){
@@ -941,7 +967,7 @@ private:
         return true;
     }
     bool update_package(const BattleMvpActor& actor,u32 tick,std::string* error,const IBattleMvpTerrain* terrain,
-                        const std::optional<BattleAreaPoseLease>& retention){
+                         const std::optional<BattleAreaPoseLease>& retention){
         const auto role=package_locomotion_role(actor);
         if(const auto phase=actor.package_opening_idle_frame;phase&&
            (!package_profile_->opening_pose_supported()||*phase>=package_idle_period()||(!tick&&role!=0))){
@@ -956,8 +982,32 @@ private:
         CharacterLocalPose local;
         CharacterPoseFrame frame;
         f32 velocity=0;
+        std::optional<BorgPoseLookPublication> look;
+        if(package_profile_->pose_look){
+            if(tick&&(!prepared_look_||prepared_look_->tick!=tick)){
+                if(error)*error="Borg gameplay: look pose needs a prepared consecutive visit";
+                return false;
+            }
+            look=tick?*prepared_look_:BorgPoseLookPublication{};
+            look->reset=tick&&actor.package_look_reset_tick==tick;
+            look->applied=look->reset?std::array<s16,2>{}:look->inlet;
+        }
         if(!sample_body_local(actor,tick,clock,retention,&local,error)||
-           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error,retained))return false;
+           !build_package_pose(actor,tick,local,&frame,&world_,&velocity,terrain,error,retained,look?&look->applied:nullptr))return false;
+        if(look&&actor.health){
+            BattleLookTailInput in;
+            in.gates_declared=in.yaw72_declared=in.target_flag_declared=in.position20_declared=
+                in.destination50c_declared=in.prior12_declared=true;
+            in.phase18=1;in.position20=actor.position;in.prior12=look->applied;
+            in.target_present=look->target.has_value();
+            if(look->target)in.destination50c=*look->target;
+            BattleLookTailPlan next;
+            constexpr BattleLookTailProfile policy{{0x3f75c28fu,0x3dcccccdu,0x5000u},true};
+            if(!source_heading_s16(actor.facing.x,actor.facing.z,&in.yaw72)||
+               !battle_pose_look_tail_plan(policy,scene_.rig(),world_,in,[&]{return package_profile_->pose_look;},&next,error))
+                return false;
+            look->completed=next.next12;look->aimed=next.frame_used;
+        }
         if(hold){
             // Only presentation borrows the last sample. The current root,
             // reaction angles and independent part clocks stay live; world_
@@ -974,6 +1024,7 @@ private:
         }
         if(!hold)displayed_=std::move(local);
         package_pose_held_=hold;
+        published_look_=look;
         if(package_profile_->ground_pose){
             // Same-tick republication uses the old inlet, not the new output.
             ground_inlet_=*ground_pose_inlet(tick);
@@ -1012,6 +1063,7 @@ private:
     bool package_pose_held_=false;
     std::optional<BattleAreaPoseLease> retained_area_;
     CharacterLocalPose retained_local_;
+    std::optional<BorgPoseLookPublication> prepared_look_,published_look_;
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
     std::array<HsdBoneMotionClip,10> package_locomotion_;

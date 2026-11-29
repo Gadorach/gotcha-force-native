@@ -2,6 +2,7 @@
 #include "engine/assets/battle_ko_force.hpp"
 #include "engine/assets/borg_trailing_chain.hpp"
 #include "engine/assets/borg_ground_pose.hpp"
+#include "engine/assets/battle_look_tail.hpp"
 #include "engine/assets/borg_reflection_policy.hpp"
 #include "engine/assets/character_preview_mount.hpp"
 #include "engine/assets/borg_cruise_boost.hpp"
@@ -546,6 +547,8 @@ struct BorgGameplayProfile {
     std::optional<BorgTrailingChainSpec> trailing_chain;
     std::optional<BorgGroundPose> ground_pose;
     std::vector<BorgGroundPoseLeg> ground_legs;
+    std::optional<BattlePoseLookSpec> pose_look;
+    std::optional<u8> pose_look_anchor;
     bool idle_authored_loop=false;
     bool idle_wrap_end_exclusive=false;
     bool walk_authored_loop=false;
@@ -883,6 +886,12 @@ inline bool signed_byte(std::string_view s,s8* out){
     if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||n<-128||n>127)return false;
     *out=s8(n);return true;
 }
+inline bool signed_half(std::string_view s,s16* out){
+    if(s.empty()||s.size()>6)return false;
+    int n=0;const auto r=std::from_chars(s.data(),s.data()+s.size(),n);
+    if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||n<-32768||n>32767)return false;
+    *out=s16(n);return true;
+}
 inline bool scalar(std::string_view s,f32 min,f32 max,f32* out){
     if(s.empty()||s.size()>16)return false;
     f32 n=0;const auto r=std::from_chars(s.data(),s.data()+s.size(),n);
@@ -936,6 +945,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.movement==BorgBattleMovement::Grounded&&(!finite(p.walk,.4f,16)||!finite(p.jump,2,24)||!finite(p.dash,p.walk,32)))return false;
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
+    if((p.pose_look||p.pose_look_anchor)&&(!p.opening_pose_supported()||p.damage_kind||p.contact_pose_hold_receive||
+       p.trailing_chain||p.area_reaction_recovery))return false;
+    if(p.pose_look&&!battle_pose_look_valid(*p.pose_look))return false;
+    if(p.pose_look_anchor&&(*p.pose_look_anchor>=p.area_receivers.size()||
+       p.area_receivers[*p.pose_look_anchor].kind!=BorgAreaReceiverKind::Sphere||
+       p.area_receivers[*p.pose_look_anchor].collider_root_y))return false;
     if(const auto& landing=p.area_reaction_landing;landing){
         const auto bone=[](u8 index){return index>=2&&index<=31;};
         if(!p.opening_pose_supported()||p.damage_kind||p.pose_ground_offset||p.trailing_chain||p.contact_pose_hold_receive||
@@ -1716,6 +1731,20 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid or duplicate idle joint translation scale");
             scale.joint=u8(joint);
             next.idle_joint_translation_scale=scale;
+        }else if(key=="pose-look-tail"){
+            std::array<std::string_view,11> a;
+            BattlePoseLookSpec spec;u16 joint=0,reference=0;
+            if(next.pose_look||!split_fields(value,&a)||a[0]!="carry-v1"||
+               !number(a[1],2,31,&joint)||!number(a[2],2,31,&reference))return fail("invalid or duplicate pose look tail");
+            spec.joint=u8(joint);spec.reference=u8(reference);
+            for(unsigned i=0;i<spec.row.size();++i)
+                if(!signed_half(a[3+i],&spec.row[i]))return fail("invalid pose look angle row");
+            if(!battle_pose_look_valid(spec))return fail("invalid pose look limits or joints");
+            next.pose_look=spec;
+        }else if(key=="pose-look-anchor"){
+            u16 index=0;
+            if(next.pose_look_anchor||!number(value,0,kBorgAreaReceivers-1,&index))return fail("invalid or duplicate pose look anchor");
+            next.pose_look_anchor=u8(index);
         }else if(key=="ground-pose"){
             std::array<std::string_view,4> a;
             BorgGroundPose spec;

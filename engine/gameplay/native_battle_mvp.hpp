@@ -141,6 +141,7 @@ struct BattleMvpActor {
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
     u32 package_damage_serial=0;
     u32 package_last_hit_tick=0;
+    u32 package_look_reset_tick=0; // only an actual HP debit on an opted body
     u8 package_hit_chain=0;       // successive-hit index used by damage-chain
     u8 package_hit_chain_owner=255;
     BattleMvpDamageTier damage_tier{}; // receiver-owned, independent of the legacy per-owner chain
@@ -760,12 +761,15 @@ public:
         const bool has_ground_pose=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&p->ground_pose.has_value();
         });
+        const bool has_pose_look=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&p->pose_look.has_value();
+        });
         const bool has_area_reaction=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&std::any_of(p->projectiles.begin(),p->projectiles.end(),[](const auto& shot){
                 return shot.placement_terminal_area&&shot.placement_terminal_area->reaction_flight;
             });
         });
-        if((has_ground_pose||has_area_reaction)&&(!terrain||config.allow_multi_source||config.provisional_walk||
+        if((has_ground_pose||has_area_reaction||has_pose_look)&&(!terrain||config.allow_multi_source||config.provisional_walk||
            std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
                return p&&p->movement==BorgBattleMovement::NormalGRed;
            })))return false;
@@ -806,6 +810,7 @@ public:
         NativeBattleMvp next;next.config_=config;next.team_force_=config.team_force;
         next.ordered_area_amount_=battle_mvp_has_ordered_area_amount(config);
         next.ground_pose_terrain_=has_ground_pose?terrain:nullptr;
+        next.pose_look_terrain_=has_pose_look?terrain:nullptr;
         next.area_reaction_terrain_=has_area_reaction?terrain:nullptr;
         next.area_pose_retention_=has_area_reaction&&std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&borg_package_retains_area_pose(*p);
@@ -902,6 +907,8 @@ public:
                                 origins,source_offers,local_input);
     }
     bool has_ground_pose()const{return ground_pose_terrain_!=nullptr;}
+    bool has_pose_look()const{return pose_look_terrain_!=nullptr;}
+    bool pose_look_terrain_is(const IBattleMvpTerrain& terrain)const{return pose_look_terrain_==&terrain;}
     bool has_area_reaction()const{return area_reaction_terrain_!=nullptr;}
     bool has_area_pose_retention()const{return area_pose_retention_;}
     bool has_ordered_area_amount()const{return ordered_area_amount_;}
@@ -929,7 +936,8 @@ private:
         if(!ready_||active_placement_query_||active_area_receiver_query_||!bound_pose_publishable()||
            tick_==std::numeric_limits<u32>::max())return false;
         if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
-        bound_pose_visiting_=has_ground_pose()||has_area_pose_retention();
+        if(pose_look_terrain_&&(terrain!=pose_look_terrain_||!terrain->look_publication_current(*this)))return false;
+        bound_pose_visiting_=has_ground_pose()||has_area_pose_retention()||has_pose_look();
         struct PoseVisit {bool& active;~PoseVisit(){active=false;}} pose_visit{bound_pose_visiting_};
         const bool solo=config_.solo();
         const bool package=bool(config_.packages[0]);
@@ -5271,6 +5279,7 @@ private:
         const auto before=actor.health;
         actor.health-=std::min(actor.health,amount);actor.hit_flash=8;
         if(actor.health<before){
+            if(config_.packages[target]&&config_.packages[target]->pose_look)actor.package_look_reset_tick=tick_;
             finish_package_area_reaction(target,BattleAreaReactionHandoff::Superseded);
             finish_package_area_recovery(target,BattleAreaRecoveryHandoff::Superseded);
         }
@@ -5391,6 +5400,7 @@ private:
     const BattleMvpAreaLandingQuery* active_area_landing_query_=nullptr;
     const BattleMvpAreaRecoveryQuery* active_area_recovery_query_=nullptr;
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
+    const IBattleMvpTerrain* pose_look_terrain_=nullptr;
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;
     std::array<std::optional<LiveAreaReaction>,kBattleMvpMaxActors> area_reactions_{};
     std::array<std::optional<LiveAreaRecovery>,kBattleMvpMaxActors> area_recoveries_{};

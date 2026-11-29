@@ -6,6 +6,7 @@
 #include "engine/assets/stage_body_partition.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
 namespace gf {
+class NativeBattleMvp;
 struct NativeBorgStaticSurface {
     f32 height=0;std::array<f32,3> normal{0,1,0};u32 triangle=0;
     bool operator==(const NativeBorgStaticSurface&)const=default;
@@ -23,6 +24,8 @@ public:
     //Height-only providers deliberately cannot authorize selected-plane pushes.
     virtual bool static_surface(f32,f32,f32,NativeBorgStaticSurface*)const{return false;}
     virtual bool supports_projectile_stage()const{return false;}
+    // A stateful authored look round advances only with its own completed view.
+    virtual bool look_publication_current(const NativeBattleMvp&)const{return false;}
     virtual bool projectile_stage(const std::array<f32,3>&,const std::array<f32,3>&,NativeBorgStageProjectileHit*)const{return false;}
     // Portion of the requested planar step clear of explicitly authored
     // body partitions. Ground-only and legacy terrains are unobstructed.

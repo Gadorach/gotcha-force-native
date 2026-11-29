@@ -1088,7 +1088,21 @@ void installed_terminal_sequence(const char* root,const char* art){
     NativeBattleMvp world;
     if(!render.initialize({},nullptr,&error)||
        !view.load_packages(terrain,art,render,std::span(config.packages).first(3),visual,&error)||
-       !world.start(config,&view)||!view.update(world,&error))check(false,error.c_str());
+       !world.start(config,&view))check(false,error.c_str());
+    const bool look=world.has_pose_look();
+    const auto empty_step=[&](NativeBattleMvp& w){
+        return w.step_roster(std::array<GamePadState,3>{},std::array<BorgBattleInputs,3>{},false,&view);
+    };
+    if(look)check(!empty_step(world)&&world.tick()==0,"look round refuses steps before its first view");
+    if(!view.update(world,&error))check(false,error.c_str());
+    if(look){
+        NativeBattleMvp foreign;
+        check(foreign.start(config,&view)&&!empty_step(foreign)&&
+              !view.package_look_publication(foreign,1),"foreign round cannot borrow a completed look view");
+        const auto zero=view.package_look_publication(world,1);
+        check(zero&&!zero->target&&!zero->reset&&!zero->aimed&&zero->completed==std::array<s16,2>{},
+              "tick zero starts without a preceding target or cache");
+    }
 
     auto print_vec=[](const BattleMvpVec& p){for(auto v:p)std::printf(" %08X",f32_to_bits(v));};
     struct Provider final:IBorgBattleOrigins {
@@ -1102,6 +1116,11 @@ void installed_terminal_sequence(const char* root,const char* art){
         bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
         bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
             if(!view.package_placement_launch(q,out))return false;
+            if(q.world().has_pose_look()){
+                BattleMvpPlacementLaunch repeat;
+                check(!q.world().bound_pose_publishable()&&view.package_placement_launch(q,&repeat)&&
+                      repeat.point==out->point&&repeat.direction==out->direction,"paid pose borrows a read-only look inlet");
+            }
             check(q.owner()==1&&++launches<=2,"two exact paid marker calls only");
             std::printf("native-sequence-paid: %u %u",q.world().tick(),q.spec().point_bone);
             for(const auto& a:{out->point,out->direction})for(const auto v:a)std::printf(" %08X",f32_to_bits(v));
@@ -1111,6 +1130,15 @@ void installed_terminal_sequence(const char* root,const char* art){
         bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
             if(!view.package_area_receivers(q,out))return false;
             const auto seat=q.target();
+            if(q.world().has_pose_look()){
+                std::array<BattleMvpAreaReceiverPoints,kBorgAreaReceivers> repeat;
+                check(!view.package_look_publication(q.world(),seat)&&
+                      view.package_area_receivers(q,std::span(repeat).first(out.size())),
+                      "receiving uses the ordinary prepared inlet, not a published late cache");
+                for(unsigned i=0;i<out.size();++i)check(out[i].first==repeat[i].first&&
+                    (profiles[seat]->area_receivers[i].kind!=BorgAreaReceiverKind::Capsule||out[i].last==repeat[i].last),
+                    "repeated queries do not write the look cache");
+            }
             check(seat<counts.size()&&!counts[seat]&&profiles[seat]->area_receivers.size()==out.size(),
                   "one prospectively frozen receiver set per active visit");
             counts[seat]=unsigned(out.size());
@@ -1156,7 +1184,23 @@ void installed_terminal_sequence(const char* root,const char* art){
     constexpr u8 b=BorgBattleInputs::b,x=BorgBattleInputs::x;
     std::array<GamePadState,3> pads{};
     std::array<BorgBattleInputs,3> moves{};
+    unsigned late_looks=0,aimed_looks=0;
+    bool driven_changed_at_hit=false,saw_candidate_only=false;
     for(unsigned tick=1;tick<=179;++tick){
+        std::array<BorgPoseLookPublication,3> expected{};
+        std::array<unsigned,3> health_before{};
+        if(look)for(unsigned i=0;i<3;++i){
+            const auto old=view.package_look_publication(world,i);
+            check(bool(old),"all three authored look bodies have a completed cache");
+            const auto& actor=world.actors()[i];
+            auto& next=expected[i];
+            next.inlet=old->completed;
+            if(actor.grounded&&!actor.hit_flash)for(auto& a:next.inlet)a=s16(f32(f32(a)*.9f));
+            const auto target=world.aim_target_of(i);
+            next.target=view.package_look_anchor(world,target);
+            next.target_seat=next.target?target:u8(255);
+            health_before[i]=actor.health;
+        }
         origin.counts.fill(0);
         moves[1]=(tick==117||tick==122)?BorgBattleInputs{b,b,0}:tick==124?BorgBattleInputs{x,x,0}:BorgBattleInputs{};
         if(!world.step_roster(pads,moves,false,&view,{},nullptr,nullptr,&origin)||world.tick()!=tick){
@@ -1195,9 +1239,40 @@ void installed_terminal_sequence(const char* root,const char* art){
                 std::printf(" %05X %05X\n",broad,narrow);
             }
         }
+        if(look&&tick==125)
+            check(!world.step_roster(pads,moves,false,&view,{},nullptr,nullptr,&origin)&&world.tick()==tick,
+                  "a missing post-hit view cannot advance the simulation");
         if(!view.update(world,&error))check(false,error.c_str());
+        if(look)for(unsigned i=0;i<3;++i){
+            const auto now=view.package_look_publication(world,i);
+            const bool hit=world.actors()[i].health<health_before[i];
+            check(now&&now->tick==tick&&now->inlet==expected[i].inlet&&now->target==expected[i].target&&
+                  now->target_seat==expected[i].target_seat&&now->reset==hit&&
+                  now->applied==(hit?std::array<s16,2>{}:now->inlet),
+                  "same frozen target, ordinary carried inlet, positive-HP-only late reset");
+            check(view.update(world,&error)&&view.package_look_publication(world,i)==now,
+                  "same-tick pose publication never consumes another cache or target");
+            late_looks+=hit;
+            aimed_looks+=now->aimed;
+            saw_candidate_only|=!hit&&now->applied!=now->completed;
+            if(hit&&i==1&&origin.counts[i]){
+                const auto point=view.package_look_anchor(world,i);
+                const auto& before=origin.shapes[i][6].first; // Remote's authored joint-12 sphere
+                driven_changed_at_hit=point&&
+                    (*point!=BattleMvpVec{f32(before[0]),f32(before[1]),f32(before[2])})&&
+                    now->inlet!=now->applied&&now->completed!=now->applied;
+            }
+        }
     }
     check(origin.launches==2,"both paid placements crossed the actual installed view");
+    if(look){
+        check(late_looks==3&&aimed_looks&&saw_candidate_only&&driven_changed_at_hit,
+              "positive hit republishes with cleared angles, while ordinary writes stay in the completed cache");
+        check(world.start(config,&view)&&view.update(world,&error),"restart authored look round");
+        const auto reset=view.package_look_publication(world,1);
+        check(reset&&reset->tick==0&&!reset->target&&reset->completed==std::array<s16,2>{},"restart discards the prior cache and anchors");
+        std::printf("native-sequence-look: %u %u\n",late_looks,aimed_looks);
+    }
     render.shutdown();
 }
 

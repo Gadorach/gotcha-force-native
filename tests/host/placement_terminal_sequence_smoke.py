@@ -62,7 +62,7 @@ def damage_rows(cls, author):
     return rows
 
 
-def install(packages, dest, source, flight, retain, origin):
+def install(packages, dest, source, flight, retain, origin, look):
     for seat, model in enumerate(BORGS):
         folder = dest / f"gg4e08-{model}"
         copytree(packages / folder.name, folder)
@@ -78,6 +78,9 @@ def install(packages, dest, source, flight, retain, origin):
                 "ground-leg=14|15|16|-2|3|1|2|3", "ground-leg=17|18|19|-2|3|1|2|3"]
         rows += [receiver_row(d) for d in source["area-geometry"]["receiver_descriptors_in_registry_order"]
                  if d["seat"] == seat]
+        if look:
+            rows += ["pose-look-tail=carry-v1|12|3|20480|-20480|-8192|8192|14336|-14336|-8192|2048",
+                     f"pose-look-anchor={(5, 6, 0)[seat]}"]
         rows += damage_rows("0.88" if seat == 2 else "0.9", seat == 1)
         if seat == 1:
             assert "placement-command=x|placement-stock|parent|first-placed-v1" in body.splitlines()
@@ -101,10 +104,10 @@ def install(packages, dest, source, flight, retain, origin):
         profile.write_text(body+"\n"+"\n".join(rows)+"\n", encoding="ascii")
 
 
-def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False):
+def trace(binary, packages, art, source, *, flight=True, retain=True, origin=False, look=False):
     with TemporaryDirectory(prefix="gf-terminal-sequence-", dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None) as scratch:
         dest = Path(scratch)
-        install(packages, dest, source, flight, retain, origin)
+        install(packages, dest, source, flight, retain, origin, look)
         proc = run([binary, "--installed-terminal-sequence", dest, art], capture_output=True, text=True, timeout=45)
         assert proc.returncode == 0 and not proc.stderr, proc.stderr or proc.stdout
         assert proc.stdout.isascii() and len(proc.stdout) < 150_000
@@ -113,7 +116,7 @@ def trace(binary, packages, art, source, *, flight=True, retain=True, origin=Fal
 
 def parse(text):
     rows = defaultdict(list)
-    labels = {"native-sequence-"+k+":": k for k in ("paid", "event", "parent", "visit", "area", "receiver")}
+    labels = {"native-sequence-"+k+":": k for k in ("paid", "event", "parent", "visit", "area", "receiver", "look")}
     for line in text.splitlines():
         label, *cells = line.split()
         assert label in labels, line
@@ -299,6 +302,17 @@ def main():
     controlled = [(c["visit_from_x"], c["area_token"], c["broad_masks"][current]) for c in history["cases"]]
     for samples in (masks, origin_masks):
         assert [(visit, token, broad) for visit, token, _, broad, _ in samples] == controlled
+    live_look = parse(trace(binary, packages, art, source, origin=True, look=True))
+    assert len(live_look["look"]) == 1 and live_look["look"][0][0] == "3" and int(live_look["look"][0][1]) > 0
+    assert live_look["paid"] == origin["paid"] and live_look["parent"] == origin["parent"]
+    compare(live_look, source)
+    assert live_look["visit"] == origin["visit"]
+    ordinary = {int(row[2]): row[3:] for row in origin["receiver"] if row[:2] == ["2", "1"]}
+    carried = {int(row[2]): row[3:] for row in live_look["receiver"] if row[:2] == ["2", "1"]}
+    assert set(ordinary) == set(carried) == set(range(9))
+    assert [i for i in ordinary if ordinary[i] != carried[i]] == [6]
+    receiver_shift = dist(values(ordinary[6]), values(carried[6]))
+    assert receiver_shift > .1
     print(f"Terminal sequence: paid max error {launch:.9f}, hit receiver max error {receiver:.9f}")
     for visit, token, original, native, narrow in masks:
         print(f"Area {token} visit {visit:2}: broad source/native={original}/{native}, "
@@ -308,6 +322,8 @@ def main():
     for seat, steps, error, exact in deltas:
         print(f"Contact-origin seat {seat}: {exact}/{steps} exact airborne roots, max error {error:.9f}")
     print("Native broad matches settled linearized source controls:", ", ".join(mask for _, _, mask in controlled))
+    print(f"Live look: ordinary Remote joint-12 receiver shifts {receiver_shift:.6f} units; "
+          "prior target, read-only queries, 3 late resets and restart PASS")
     print("Terminal sequence: ordered HP, credit, cascade and returns matched; no-flight control admitted 3 token-4 hits")
 
 
