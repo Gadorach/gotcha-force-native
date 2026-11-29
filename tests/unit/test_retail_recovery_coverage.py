@@ -32,10 +32,13 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         live = linked("ordinary-b-live-tail")
         self.assertEqual({i for i, claim in live if claim.get("role") != "receiver"}, {"gg4e08:0801", "gg4e08:0802"})
         self.assertEqual({i for i, claim in live if claim.get("role") == "receiver"}, {"gg4e08:000a"})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 9)
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 13)
         p125 = linked("p125-b-live-tail")
         self.assertEqual({(i, row["type0_key"]) for i, row in p125 if row.get("role") != "receiver"},
                          {("gg4e08:0900", 24), ("gg4e08:0908", 99), ("gg4e08:090d", 100)})
+        p076 = linked("p076-rifle-live-tail")
+        self.assertEqual({i: row["ordered_type2_keys"] for i, row in p076 if row.get("role") != "receiver"},
+                         {"gg4e08:0600": [21], "gg4e08:0608": [51, 52], "gg4e08:0616": [62], "gg4e08:061c": [63, 64]})
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
         row = self.rows["gg4e08:0620"]

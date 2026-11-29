@@ -91,14 +91,15 @@ struct Assets {
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge,type60_flight,type60_ledge_flight,type60_turn_contact,type60_ledge_turn_contact,type60_selection,type60_ledge_selection,
-                live_b_carrier};
+                live_b_carrier,live_b_rifle,live_b_rifle_close};
 constexpr bool live_size_ledge_world(Run mode){
     return mode==Run::live_size_ledge||mode==Run::type60_ledge_flight||mode==Run::type60_ledge_turn_contact||
         mode==Run::type60_ledge_selection;
 }
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
-        mode==Run::type60_selection||mode==Run::live_b_carrier||live_size_ledge_world(mode);
+        mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
+        live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
@@ -3007,13 +3008,92 @@ class Replay {
             }
         }
     }
-    void observe_live_b_stock(const retail_stage_grid_replay::Grids& grids,bool offered){
+    void live_rifle(bool close){
+        namespace live=retail_live_b_stock;
+        constexpr auto caster=live::caster,target=live::victim;
+        const std::array cells{bomb,child};
+        const auto first_shape=word(contact::free_head+16);
+        const auto second_shape=first_shape?word(first_shape+4):0;
+        const std::array shapes{first_shape,second_shape};
+        if(!second_shape||half(pools+18)<2||byte(bomb)||byte(child)||half(target+0x3E8)!=0x000A||
+           !word(archive::source_globals))
+            fail("ordinary rifle needs two spare shape cells and the original common archive");
+        const auto ready=ram;
+        for(unsigned arm=0;arm<(close?1u:3u);++arm){
+            ram=ready;
+            if(arm){
+                for(unsigned i=0;i<arm;++i){
+                    at(cells[i]+2)[0]=3;
+                    store(cells[i]+4,i+1<arm?cells[i+1]:0);
+                }
+                store(contact::free_head+12,cells[0]);store(contact::free_tail+12,cells[arm-1]);
+                store(shapes[arm-1]+4,0);
+            }
+            store(contact::free_head+16,arm?shapes[0]:0);
+            store(contact::free_tail+16,arm?shapes[arm-1]:0);
+            store16(contact::free_count+6,u16(arm));store16(contact::free_count+8,u16(arm));
+            std::printf("rifle-arm: %u %u\n",arm,half(pools+18));
+            for(unsigned n=1;n<=(close?live::rifle_close_visits:live::rifle_visits);++n){
+                const bool held=n==12;
+                store(pad,0);store(pad+32,held?0x200:0);
+                const auto before=live::stock(ram);
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                live::Calls calls{*stock_pilot};
+                CallObservation refill{live::refill},pay{live::debit},request{live::rifle_factory},hp{contact::hp_write};
+                refill.next=&pay;pay.next=&request;request.next=&hp;
+                refill.visit=live::Calls::read_refill;pay.visit=live::Calls::read_debit;request.visit=live::Calls::read_factory;
+                refill.context=pay.context=request.context=&calls;
+                hp.visit=[](const CPUState& guest,void*){
+                    if(guest.lr!=0x8002F1DC||guest.gpr[3]!=target||guest.gpr[4]!=8)
+                        fail("ordinary rifle HP call escaped the exact receiver lane");
+                };
+                hp.sample=[](const CPUState& guest){return be32(guest.ram+target-GC_RAM_BASE+0x290);};
+                auto cpu=seeded_cpu();
+                const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&refill,1u<<20);
+                const auto attacks=half(attack_count),carrier_free=half(contact::free_count+6),shape_free=half(contact::free_count+8);
+                if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+                   half(caster+0x1C6)!=stock_pilot->hp||calls.refills!=1||calls.commits!=unsigned(!close&&n==stock_pilot->cue)||
+                   calls.requests!=calls.commits*(stock_pilot->second_factory_site?2u:1u)||
+                   hp.count>2||attacks>arm||carrier_free>arm||shape_free>arm){
+                    std::fprintf(stderr,"rifle world model=%04X arm=%u visit=%u cut=%08X lr=%08X\n",stock_pilot->model,arm,n,cut,cpu.lr);
+                    fail("ordinary rifle left its bounded world, stock or resource lane");
+                }
+                unsigned mask=0;
+                for(unsigned i=0;i<attacks;++i){
+                    const auto entry=word(attack_list+4*i);
+                    if(entry!=shapes[0]&&entry!=shapes[1])fail("ordinary rifle attack registry contains a foreign shape");
+                    const auto owner=word(entry+0x20);
+                    const auto bit=owner==bomb?1u:owner==child?2u:0u;
+                    if(!bit||(mask&bit))fail("ordinary rifle shape lost distinct carrier custody");
+                    mask|=bit;
+                }
+                std::printf("stock-visit: %u %u %u %u",n,unsigned(held),calls.size,attacks);
+                live::print(before);live::print(live::stock(ram));std::putchar('\n');
+                calls.print();
+                for(unsigned i=0;i<hp.count;++i)
+                    std::printf("rifle-hp: %u %08X %08X %u %08X\n",i,hp.caller,hp.first_arguments[i],
+                                hp.second_arguments[i],hp.samples[i]);
+                std::printf("rifle-visit: %u %u %u %u %u %u %u %u %u",mask,carrier_free,shape_free,half(pools+18),
+                            half(target+0x1C6),half(target+0x20C),byte(target+0x26E),word(caster+0x418),word(target+0x41C));
+                for(const auto c:cells){
+                    std::printf(" %u %u %u %u %u %u %u",byte(c),byte(c+0x18),byte(c+0x19),half(c+0x1C),
+                                byte(c+0x1D9),half(c+0x26C),byte(c+0x11));
+                    for(const auto off:{0x20u,0x24u,0x28u,0x44u})std::printf(" %08X",word(c+off));
+                }
+                std::putchar('\n');
+                if(n<=40)std::printf("rifle-action: %u %u %u %u %u %u %08X %08X %08X %08X\n",
+                    n,f(1,0x584),f(1,0x580),f(1,0x540),f(1,0x5DA),f(1,0x1CEF),word(caster+0x5B4),word(caster+0x5BC),
+                    word(caster+0x5D4),word(caster+0x1CD4));
+            }
+        }
+    }
+    void observe_live_b_stock(const retail_stage_grid_replay::Grids& grids,Run run){
         namespace live=retail_live_b_stock;
         const auto pilot=*stock_pilot;
         constexpr auto caster=live::caster,target=live::victim;
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
         at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
-        put_float(at(scene+5636),900.f);put_float(at(scene+5644),1100.f);
+        put_float(at(scene+5636),900.f);put_float(at(scene+5644),run==Run::live_b_rifle?2800.f:1100.f);
         put_float(at(scene+5648),280.f);put_float(at(scene+5656),300.f);
         unsigned opened=0;
         for(unsigned n=1;n<=200;++n){
@@ -3031,7 +3111,8 @@ class Replay {
             if(half(contact::free_count+2*i)||word(contact::free_head+4*i))fail("live B stock needs no admitted carrier/effect cells");
         std::printf("stock-open: %04X %u %u %u %u %08X %u\n",pilot.model,opened,pilot.mode,pilot.capacity,half(caster+0x792),
                     word(caster+0x4B0),unsigned(suppress_stock_retry));
-        if(offered){live_b_carrier();return;}
+        if(run==Run::live_b_carrier){live_b_carrier();return;}
+        if(run==Run::live_b_rifle||run==Run::live_b_rifle_close){live_rifle(run==Run::live_b_rifle_close);return;}
         for(unsigned n=1;n<=live::visits;++n){
             const bool pressed=live::pressed(pilot,n)&&!(suppress_stock_retry&&n==831);
             store(pad,0);store(pad+32,pressed?0x200:0);
@@ -3321,7 +3402,7 @@ public:
         if(live_size){
             if(!grids)fail("missing live size stage inlet");
             if(live_wire){observe_live_wire(*grids);return;}
-            if(stock_pilot){observe_live_b_stock(*grids,mode==Run::live_b_carrier);return;}
+            if(stock_pilot){observe_live_b_stock(*grids,mode);return;}
             const bool select=mode==Run::type60_selection||mode==Run::type60_ledge_selection;
             const bool more=select||mode==Run::type60_turn_contact||mode==Run::type60_ledge_turn_contact;
             if(live_size_ledge_world(mode))observe_live_size_ledge(*grids,more||mode==Run::type60_ledge_flight,more,select,geometry,trace_norm);
@@ -3475,6 +3556,14 @@ int main(int argc,char** argv){
         if(option.starts_with(witch_prefix)&&option.size()==witch_prefix.size()+1&&option.back()>='0'&&option.back()<='2'){
             stock=&retail_live_b_stock::witches[unsigned(option.back()-'0')];mode=Run::live_b_carrier;
         }
+        constexpr std::string_view rifle_prefix="--live-b-p076-";
+        if(option.starts_with(rifle_prefix)&&option.size()==rifle_prefix.size()+1&&option.back()>='0'&&option.back()<='3'){
+            stock=&retail_live_b_stock::rifles[unsigned(option.back()-'0')];mode=Run::live_b_rifle;
+        }
+        constexpr std::string_view rifle_close_prefix="--live-b-p076-close-";
+        if(option.starts_with(rifle_close_prefix)&&option.size()==rifle_close_prefix.size()+1&&option.back()>='0'&&option.back()<='3'){
+            stock=&retail_live_b_stock::rifles[unsigned(option.back()-'0')];mode=Run::live_b_rifle_close;
+        }
     }
     if(no_retry){stock=&retail_live_b_stock::pilots[2];mode=Run::live_size;}
     if(wire)mode=Run::live_size;
@@ -3535,7 +3624,7 @@ int main(int argc,char** argv){
     const bool live_size=live_size_world(mode);
     const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure,scaled=mode==Run::scaled_ledge;
     const bool remote=remote_world(mode);
-    const bool area=fx!=Fx::Off||mode==Run::live_b_carrier||
+    const bool area=fx!=Fx::Off||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
         (mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
                             !live_size&&!placement_world(mode));
     std::array<Assets,2> assets{};

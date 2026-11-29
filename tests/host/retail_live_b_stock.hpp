@@ -12,6 +12,8 @@ struct Pilot {
     u32 motion_bytes,view_bytes,debit_site,factory_site;
     unsigned key,mode,capacity;
     unsigned cue=0;
+    u32 second_factory_site=0;
+    unsigned second_key=0;
 };
 inline constexpr std::array pilots{
     Pilot{0x0800,620,180,432,189280,205456,0x80076BFC,0x80076C10,12,1,5},
@@ -22,6 +24,14 @@ inline constexpr std::array witches{
     Pilot{0x0900,634,150,432,204096,214208,0x80079C8C,0x80079CC8,24,0,10,19},
     Pilot{0x0908,641,180,432,204096,215596,0x80079C8C,0x80079CD8,99,0,10,19},
     Pilot{0x090D,646,180,432,204096,215912,0x80079C8C,0x80079CE8,100,0,10,19},
+};
+inline constexpr u32 rifle_factory=0x800C3BE0;
+inline constexpr unsigned rifle_visits=220,rifle_close_visits=40;
+inline constexpr std::array rifles{
+    Pilot{0x0600,575,500,432,350016,180648,0x800C9F78,0x800C9F98,21,0,5,28},
+    Pilot{0x0608,580,500,432,351456,189016,0x800C9F78,0x800C9FB0,51,0,5,28,0x800C9FBC,52},
+    Pilot{0x0616,588,500,432,350016,172436,0x800C9F78,0x800C9FD4,62,0,5,28},
+    Pilot{0x061C,594,500,432,351456,179480,0x800C9F78,0x800C9FEC,63,0,5,28,0x800C9FF8,64},
 };
 
 struct State {unsigned count=0,previous=0;u32 clock=0;};
@@ -68,8 +78,11 @@ struct Calls {
     static void read_factory(const CPUState& cpu,void* context){
         if(cpu.gpr[3]!=caster)return;
         auto& r=*static_cast<Calls*>(context);
-        if(cpu.lr-4!=r.pilot.factory_site||cpu.gpr[4]!=r.pilot.key||r.requests++)
+        const auto site=r.requests?r.pilot.second_factory_site:r.pilot.factory_site;
+        const auto key=r.requests?r.pilot.second_key:r.pilot.key;
+        if(!site||cpu.lr-4!=site||cpu.gpr[4]!=key||r.requests>=2)
             fail("live B stock selected another carrier factory lane");
+        ++r.requests;
         r.add(cpu,3);
     }
     void print()const{

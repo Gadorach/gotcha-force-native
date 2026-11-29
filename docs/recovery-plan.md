@@ -637,8 +637,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   does not count a partial route as complete.
 - **Landed:** the [p125 live B comparison](live-b-p125-checkpoint.md)
   joins three exact keys to a shared cue, hit and retirement timeline.
-  The tracker now links five full ordinary B source slices, not five
+  The tracker links five full type-0 B source slices, not five
   complete movesets.
+- **Landed:** the [p076 live rifle comparison](live-b-p076-checkpoint.md)
+  keeps close selection, paid ranged fanout, admission and retirement
+  separate for four normal Borgs. The two Mars variants each pay once
+  for two ordered requests. No new continuations or defaults are bound.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

@@ -478,7 +478,9 @@ with positive raw power, and withholds the queue join for 18
 combined-form calls and four alternate-spec calls. It does not
 admit a move, infer a single hit amount, or assign Machine Red's
 lifetime to another key. The carrier lifetime receipt above is a
-separate bounded original execution.
+separate bounded original execution. The [p076 live follow-up](live-b-p076-checkpoint.md)
+joins four exact normal B routes to contact and later retirement, including
+the two ordered requests made by each Mars model.
 
 The [speed-order replay](api-map/gg4e08-rifle-speed.json) checked
 162 active key-21 updates on a declared empty stage. The first

@@ -35,6 +35,7 @@ RECEIPTS = {
     "live-b-stock": "fb4ba1713a53d29cb23d8c762faa26e359a60be7edd0555198ef8331c0b8876c",
     "live-b-carrier": "67848772a5e9f76792db0737395b9dc08448e0a25f514f7f23c8927a5411dd64",
     "live-b-p125": "f523e91bc05b135c5d87c144c3b4b9b2fef1e4d36e8d9c384d9076ae825362a9",
+    "live-b-p076": "3e0e6789913f22efef6b25d704d34f26bd7e2c1ed7d7c4d9b82983cfd0455d47",
     "live-wire-stock": "e2228cdad6903910ce623667991aebbbddd353aa606ffe90f4952fccb31d9feb",
     "live-type60-siblings": "466e198c7b2e7bc1fc35de519fda41c093563d23fbdf86924f84b56b0fc83494",
     "type0-contact-cohort": "64a93a1058988c4e3d20162354f9752c94d98edd9f1d00beb7f54931d09df83e",
@@ -256,6 +257,21 @@ def build(root=DOCS):
         "Stock debit survives both carrier and shape refusals; one nondepleting mode-0 press.", p125_links)
     add("p125-b-stock-fields", "resources", "native-matched", "live-b-p125",
         "Portable mode-0 stock states and call order; not native authored B timing.", p125_links)
+    p076 = data["live-b-p076"]
+    profile = p076["controller_profile"]
+    if profile != "p076" or any((rows[r["borg"]]["static_action"]["selected_profile"],
+                                 rows[r["borg"]]["selected_actor_spec_record"]) != (profile, 0) for r in p076["pilots"]):
+        raise ValueError("live p076 evidence escaped its exact selected normal profiles")
+    p076_links = [(r["borg"], {"ordered_type2_keys": [x["key"] for x in r["ordered_requests"]]}) for r in p076["pilots"]]
+    add("p076-b-range-cues", "action", "source-live", "live-b-p076",
+        "Same B press selects close or ranged at the two layouts; one paid ranged cue.", p076_links)
+    add("p076-rifle-live-tail", "combat", "source-live", "live-b-p076",
+        "Ordered single or paired carriers hit one receiver, then continue and retire later.",
+        [*p076_links, (p076["receiver"], {"role": "receiver"})])
+    add("p076-rifle-stock-visits", "resources", "source-live", "live-b-p076",
+        "Single debit persists under zero-, one- and two-cell controls; requests are not admissions.", p076_links)
+    add("p076-rifle-stock-fields", "resources", "native-matched", "live-b-p076",
+        "Portable mode-0 stock math against the reported fanout, not a native carrier pool replay.", p076_links)
     wire = data["live-wire-stock"]
     add("wire-x-cue", "action", "source-live", "live-wire-stock",
         "One normal X press reaches the type-43 paid cue; linked contact is unqualified.", ((wire["pilot"], {}),))

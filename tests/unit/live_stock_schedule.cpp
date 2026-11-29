@@ -36,13 +36,14 @@ bool same(WeaponStockState a,WeaponStockState b){
 }
 }
 
-unsigned compare_clock(Pilot pilot,unsigned visits){
+unsigned compare_clock(Pilot pilot,unsigned visits,unsigned fanout=1){
     unsigned commits=0;
     WeaponStockState carry{pilot.limit,pilot.limit,300,0};
     for(unsigned n=0;n<visits;++n){
         const auto cuts=decimal(6);
         check(same(carry,state()),"visit starts on the previous published stock");
-        bool paid=false,paid_seen=false,refilled=false,requested=false;
+        bool paid=false,paid_seen=false,refilled=false;
+        unsigned requests=0;
         for(unsigned i=0;i<cuts;++i){
             const auto kind=decimal(3);
             check(same(carry,state()),"live operation inlet carries the predicted count and float clock");
@@ -57,8 +58,8 @@ unsigned compare_clock(Pilot pilot,unsigned visits){
                     weapon_stock_mode_zero_refill(carry,pilot.limit,step,inhibit,&carry);
                 check(ok,"live clock in the supported refill domain");
             }else if(kind==3){
-                check(paid&&!requested,"factory request must follow one accepted channel debit");
-                requested=true;
+                check(paid&&requests<fanout,"ordered factory requests must follow one accepted channel debit");
+                ++requests;
             }else{
                 WeaponStockPlan plan;
                 check(weapon_stock_plan(carry,pilot.mode,kind==1?WeaponStockOperation::CheckOnly:WeaponStockOperation::Debit,1,&plan),
@@ -70,7 +71,7 @@ unsigned compare_clock(Pilot pilot,unsigned visits){
                 carry=plan.state;
             }
         }
-        check(same(carry,state())&&refilled&&paid==requested,"world tail preserves both callback order and paid-only emission request");
+        check(same(carry,state())&&refilled&&requests==(paid?fanout:0),"world tail preserves stock and paid-only request fanout");
     }
     return commits;
 }
@@ -91,6 +92,18 @@ void carrier(bool p125){
     check(std::cin.eof()&&!std::cin.bad(),"exact live B carrier extent");
     std::puts(p125?"Live p125 B: 3060 visits and nine paid requests PASS":
                    "Live B carrier: 2040 visits and six paid requests PASS");
+}
+
+void rifle(){
+    constexpr Pilot stock{5,WeaponStockRefillMode::SeedOnDepletion};
+    for(const auto fanout:{1u,2u,1u,2u}){
+        check(compare_clock(stock,40,fanout)==0,"the close cue does not commit rifle stock");
+        for(unsigned arm=0;arm<3;++arm)
+            check(compare_clock(stock,220,fanout)==1,"a single paid cue funds all selected rifle requests");
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact live p076 extent");
+    std::puts("Live p076 B: 2800 visits, 12 debits and 18 requests PASS");
 }
 
 void wire(){
@@ -127,6 +140,7 @@ int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--wire"){wire();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--carrier"){carrier(false);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--carrier-p125"){carrier(true);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--rifle"){rifle();return 0;}
     check(argc==1,"expected no arguments or a bounded source comparison");
     WeaponStockPlan plan;
     check(weapon_stock_plan({1,1,300,0},WeaponStockRefillMode::SeedOnDepletion,WeaponStockOperation::Debit,1,&plan)&&
