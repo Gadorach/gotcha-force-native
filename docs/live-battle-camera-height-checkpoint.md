@@ -43,6 +43,10 @@ claim a portable orbit, pitch/yaw continuation, floor occlusion,
 manual lock-on, or projection match. No live native camera changed;
 the interim Fly framing fix still applies.
 
+The [next orbit comparison](live-battle-camera-orbit-checkpoint.md)
+follows those same records from the projected opponent point to
+the intermediate eye, before the original angle handling.
+
 GCC with the O2 source module and Clang ASan/UBSan with the O1
 source module produced byte-identical receipts. The earlier
 camera-disabled Wing Soldier Fly report regenerated unchanged.

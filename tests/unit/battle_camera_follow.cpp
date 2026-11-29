@@ -24,9 +24,43 @@ void compare_source_height(){
     check(std::scanf(" %c",&tail)==EOF&&!std::ferror(stdin),"exact camera height source extent");
     std::puts("live camera: 1440 original target heights PASS");
 }
+void compare_source_orbit(){
+    using namespace gf;
+    f32 maximum=0;
+    for(unsigned i=0;i<1440;++i){
+        std::array<unsigned,17> words{};
+        for(auto& word:words)check(std::scanf("%8x",&word)==1,"bounded camera orbit source input");
+        BattleCameraMode4OrbitInput in;
+        in.actor_flags=words[0];in.target_bound=true;
+        for(unsigned k=0;k<3;++k){
+            in.anchor[k]=bits_to_f32(words[1+k]);
+            in.projected_target[k]=bits_to_f32(words[4+k]);
+            in.previous_orbit[k]=bits_to_f32(words[7+k]);
+        }
+        in.radius=bits_to_f32(words[10]);
+        BattleCameraMode4Orbit out;
+        if(!battle_camera_mode4_orbit(in,&out)){
+            std::fprintf(stderr,"orbit sample %u flags=%08X radius=%f\n",i,in.actor_flags,double(in.radius));
+            check(false,"declared low-radius source orbit refused");
+        }
+        for(unsigned k=0;k<3;++k){
+            const f32 delta=std::max(std::abs(out.orbit[k]-bits_to_f32(words[11+k])),
+                                     std::abs(out.eye[k]-bits_to_f32(words[14+k])));
+            if(!std::isfinite(delta)||delta>.003f){
+                std::fprintf(stderr,"orbit sample %u axis %u error=%f\n",i,k,double(delta));
+                check(false,"original pre-angle orbit component disagreed");
+            }
+            maximum=std::max(maximum,delta);
+        }
+    }
+    char tail=0;
+    check(std::scanf(" %c",&tail)==EOF&&!std::ferror(stdin),"exact camera orbit source extent");
+    std::printf("live camera: 1440 original pre-angle orbits PASS max-error=%08X\n",std::bit_cast<u32>(maximum));
+}
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source-height"){compare_source_height();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--source-orbit"){compare_source_orbit();return 0;}
     check(argc==1,"expected default or source-camera-height comparison");
     using namespace gf;std::string error;std::array<u8,160> bytes{};
     const std::array<u32,40> words{0x47465646,1,160,0,0x8000bda4,0x8000c918,0x8000cb8c,0x8000cdc0,0x8000fc2c,0x800101c8,0x8001063c,0x80010664,0x8003dd34,0x8000fffc,0x8000c314,0x800452e4,0x800452a0,0x8004526c,0,0x3f800000,0x3f000000,0x3a83126f,0x38c90fdb,0x4622f983,0x40800000,0x40a00000,0x41100000,0x41200000,0x3fa66666,0x3f4ccccd,0x3fc00000,0x3e99999a,0x40400000,0x3e800000,1536,12288,0,1,2,0};
@@ -54,5 +88,12 @@ int main(int argc,char** argv){
           "ordinary height lane uses the entering scale and prior target with pose offset");
     check(!battle_camera_target_height(200,1.f,160,260,50,std::numeric_limits<f32>::infinity(),&height),
           "invalid pose offset is not a camera height");
+    BattleCameraMode4OrbitInput orbit{{0,100,0},{0,100,300},{0,100,-100},400,0,true};
+    BattleCameraMode4Orbit mode4;
+    check(battle_camera_mode4_orbit(orbit,&mode4)&&mode4.orbit==std::array<f32,3>{0,100,-175}&&
+          mode4.eye==std::array<f32,3>{0,100,-400},"opponent ray shapes the orbit before angle handling");
+    orbit.actor_flags=0x20;check(!battle_camera_mode4_orbit(orbit,&mode4),"special actor steering flag remains outside the orbit comparison");
+    orbit.actor_flags=0;orbit.radius=1001;check(!battle_camera_mode4_orbit(orbit,&mode4),"high-radius branch remains outside the orbit comparison");
+    orbit.radius=450;orbit.target_bound=false;check(!battle_camera_mode4_orbit(orbit,&mode4),"no synthetic projected target for an unbound actor");
     std::printf("battle camera first follow: %u checks PASS\n",checks);
 }

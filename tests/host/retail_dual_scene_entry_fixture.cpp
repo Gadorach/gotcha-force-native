@@ -150,7 +150,9 @@ enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emper
                 live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air,
                 dragon_air,dragon_air_heavy,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset,
                 dragon_fall_wide_left,dragon_fall_air_right,dragon_fall_air_left,
-                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded,type2_glide,type2_fly,type2_fly_camera};
+                dragon_fall_air_right_grounded,dragon_fall_air_left_grounded,type2_glide,type2_fly,
+                type2_fly_camera,type2_fly_camera_orbit};
+constexpr bool camera_world(Run mode){return mode==Run::type2_fly_camera||mode==Run::type2_fly_camera_orbit;}
 constexpr bool dragon_receiver_control(Run mode){
     return mode==Run::dragon_fall_air_right||mode==Run::dragon_fall_air_left||
         mode==Run::dragon_fall_air_right_grounded||mode==Run::dragon_fall_air_left_grounded;
@@ -170,7 +172,7 @@ constexpr bool live_size_ledge_world(Run mode){
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
         mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
-        rifle_team_world(mode)||mode==Run::p125_air||mode==Run::type2_glide||mode==Run::type2_fly||mode==Run::type2_fly_camera||
+        rifle_team_world(mode)||mode==Run::p125_air||mode==Run::type2_glide||mode==Run::type2_fly||camera_world(mode)||
         dragon_air_world(mode)||live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
@@ -2304,7 +2306,7 @@ class Replay {
                          f(seat,selector),f(seat,0x5DB),f(seat,cache),f(seat,count),half(a+meter),word(a+0x24),word(a+0x6D0));
         }
     }
-    void observe_type2_camera(const retail_stage_grid_replay::Grids& grids){
+    void observe_type2_camera(const retail_stage_grid_replay::Grids& grids,bool orbit){
         constexpr u32 pilot_body=fighter(1);
         const auto& pilot=ledge_pair[1];
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
@@ -2344,6 +2346,12 @@ class Replay {
             u32 site=0,target=0;
             std::array<u32,6> inputs{};
         };
+        struct OrbitRead {
+            unsigned inlet=0,outlet=0;
+            u32 flags=0;
+            std::array<u32,10> inputs{};
+            std::array<u32,6> outputs{};
+        };
         const auto opened=ram;
         for(unsigned arm=0;arm<2;++arm){
             ram=opened;
@@ -2366,6 +2374,43 @@ class Replay {
                     sample.site=cpu.lr-4;sample.target=be32(a+0x508);
                     sample.inputs={be32(a+0x88C),be32(v+0x354),be32(v+0x350),be32(v+0x310),be32(a+0x24),be32(a+0x6D0)};
                 };
+                std::array<OrbitRead,2> sampled_orbit{};
+                CallObservation projected{0x8020BA78},angles{0x800101C8};
+                if(orbit){
+                    height.next=&projected;projected.next=&angles;
+                    projected.context=angles.context=&sampled_orbit;
+                }
+                projected.visit=[](const CPUState& cpu,void* context){
+                    if(cpu.lr!=0x8000D178)return;
+                    const auto seat=cpu.gpr[3]==battle_camera(1)+0x300?1u:0u;
+                    const auto camera=battle_camera(seat);
+                    if(cpu.gpr[3]!=camera+0x300||cpu.gpr[4]!=camera+0x324||cpu.gpr[5]!=camera+0x33C)
+                        fail("mode-4 orbit lost the projected opponent inlet");
+                    auto& sample=(*static_cast<std::array<OrbitRead,2>*>(context))[seat];
+                    const auto* a=cpu.ram+fighter(seat)-GC_RAM_BASE;
+                    const auto* c=cpu.ram+camera-GC_RAM_BASE;
+                    if(++sample.inlet!=1||be32(a+0x508)!=fighter(1-seat))fail("mode-4 orbit target ownership changed");
+                    sample.flags=be32(a+0x5E0);
+                    for(unsigned k=0;k<3;++k){
+                        sample.inputs[k]=be32(c+0x300+4*k);
+                        sample.inputs[k+3]=be32(c+0x324+4*k);
+                        sample.inputs[k+6]=be32(c+0x318+4*k);
+                    }
+                    sample.inputs[9]=be32(c+0x348);
+                };
+                angles.visit=[](const CPUState& cpu,void* context){
+                    const auto seat=cpu.gpr[3]==battle_camera(1)?1u:0u;
+                    const auto camera=battle_camera(seat);
+                    if(cpu.lr!=0x8000D2E8||cpu.gpr[3]!=camera||cpu.gpr[4]!=fighter(seat))
+                        fail("mode-4 orbit did not reach the original angle inlet");
+                    auto& sample=(*static_cast<std::array<OrbitRead,2>*>(context))[seat];
+                    if(sample.inlet!=1||++sample.outlet!=1)fail("mode-4 orbit publication is out of order");
+                    const auto* c=cpu.ram+camera-GC_RAM_BASE;
+                    for(unsigned k=0;k<3;++k){
+                        sample.outputs[k]=be32(c+0x318+4*k);
+                        sample.outputs[k+3]=be32(c+0x2E8+4*k);
+                    }
+                };
                 visit(&follow);
                 if(follow.count!=2||height.count!=2||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||
                    word(scene+176)!=clocks[2]+1||half(pilot_body+0x1C6)!=pilot.hp||half(fighter(0)+0x1C6)!=180||
@@ -2383,6 +2428,14 @@ class Replay {
                     for(const auto off:{0x350u,0x304u,0x2E8u,0x2ECu,0x2F0u,0x300u,0x308u,0x348u})
                         std::printf(" %08X",word(c+off));
                     std::putchar('\n');
+                    if(orbit){
+                        const auto& o=sampled_orbit[seat];
+                        if(o.inlet!=1||o.outlet!=1)fail("missing original mode-4 orbit visit");
+                        std::printf("camera-orbit: %u %08X",seat,o.flags);
+                        for(const auto value:o.inputs)std::printf(" %08X",value);
+                        for(const auto value:o.outputs)std::printf(" %08X",value);
+                        std::putchar('\n');
+                    }
                 }
             }
         }
@@ -3859,7 +3912,7 @@ public:
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
           area_team(remote_team_world(mode)),rifle_team(rifle_team_world(mode)),ally(team_ally),near_context(near),
           ledge_pair(cohort),size_sibling(sibling),
-           stock_pilot(stock),suppress_stock_retry(no_retry),live_wire(wire),live_camera(mode==Run::type2_fly_camera){
+           stock_pilot(stock),suppress_stock_retry(no_retry),live_wire(wire),live_camera(camera_world(mode)){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
                                    area_team||departure||live_size;
         if(explicit_layout){
@@ -3885,9 +3938,9 @@ public:
             if(!grids||!ledge_pair)fail("missing type-2 glide stage or actor inlet");
             observe_type2_glide(*grids,mode==Run::type2_fly);return;
         }
-        if(mode==Run::type2_fly_camera){
+        if(camera_world(mode)){
             if(!grids||!ledge_pair)fail("missing original camera stage or actor inlet");
-            observe_type2_camera(*grids);return;
+            observe_type2_camera(*grids,mode==Run::type2_fly_camera_orbit);return;
         }
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
@@ -4000,7 +4053,8 @@ int main(int argc,char** argv){
         option=="--dragon-fall-air-left"?Run::dragon_fall_air_left:
         option=="--dragon-fall-air-right-grounded"?Run::dragon_fall_air_right_grounded:
         option=="--dragon-fall-air-left-grounded"?Run::dragon_fall_air_left_grounded:Run::entry;
-    const bool camera=option=="--type2-fly-camera";
+    const bool orbit=option=="--type2-fly-camera-orbit";
+    const bool camera=option=="--type2-fly-camera"||orbit;
     const bool type2=option=="--type2-glide"||option=="--type2-fly"||camera;
     if(argc==5&&(type2||!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
                  !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||dragon_air_world(dragon_mode))){
@@ -4046,7 +4100,7 @@ int main(int argc,char** argv){
         const auto grids=stage_input();
         if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
         const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
-        const auto mode=camera?Run::type2_fly_camera:type2?(option=="--type2-fly"?Run::type2_fly:Run::type2_glide):
+        const auto mode=orbit?Run::type2_fly_camera_orbit:camera?Run::type2_fly_camera:type2?(option=="--type2-fly"?Run::type2_fly:Run::type2_glide):
             dragon?dragon_mode:Run::natural_ledge;
         Replay(mod,original,assets,camera?&camera_common:nullptr,mode,0,false,nullptr,pair).observe(mode,&grids,nullptr,&route);
         return 0;

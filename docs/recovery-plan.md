@@ -699,8 +699,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   stable framing remains an interim native fix. The
   [camera-enabled replay](live-battle-camera-height-checkpoint.md)
   matches continuous target-height smoothing with real camera owners
-  in two idle/Fly pairs; recover the remaining orbit and lock behavior
-  before replacing the native camera.
+  in two idle/Fly pairs. The [pre-angle orbit comparison](live-battle-camera-orbit-checkpoint.md)
+  matches the low-radius blend from the actual projected opponent inlet.
+  Recover opponent projection, later clamps and lock transitions before
+  replacing the native camera.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

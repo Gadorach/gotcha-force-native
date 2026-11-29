@@ -44,6 +44,40 @@ inline bool contract_orbit(BattleCameraFollowState& s){
     return valid(s.horizontal318)&&eye_from_orbit(s);
 }
 }
+
+struct BattleCameraMode4OrbitInput {
+    std::array<f32,3> anchor{},projected_target{},previous_orbit{};
+    f32 radius=0;
+    u32 actor_flags=0;
+    bool target_bound=false;
+};
+struct BattleCameraMode4Orbit {
+    std::array<f32,3> orbit{},eye{};
+};
+
+// Bound-target low-radius D11C branch after FE60 projects the real opponent.
+// Return the orbit and eye before 101C8 changes angles or clamps pitch.
+inline bool battle_camera_mode4_orbit(const BattleCameraMode4OrbitInput& in,BattleCameraMode4Orbit* out){
+    using namespace battle_camera_follow_detail;
+    if(!out||!in.target_bound||(in.actor_flags&0x00100020u)||!std::isfinite(in.radius)||
+       in.radius<=0||in.radius>1000.f||!valid(in.anchor)||!valid(in.projected_target)||!valid(in.previous_orbit))
+        return false;
+    auto ray=sub(in.anchor,in.projected_target);
+    if(!normalize(ray))return false;
+    ray=scale(ray,in.radius);
+    BattleCameraMode4Orbit next;
+    for(unsigned k=0;k<3;++k){
+        const f32 desired=f32(in.anchor[k]+ray[k]);
+        next.orbit[k]=std::fma(.75f,in.previous_orbit[k],f32(.25f*desired));
+    }
+    ray=sub(next.orbit,in.anchor);
+    if(!normalize(ray))return false;
+    ray=scale(ray,in.radius);
+    for(unsigned k=0;k<3;++k)next.eye[k]=f32(in.anchor[k]+ray[k]);
+    if(!valid(next.orbit)||!valid(next.eye))return false;
+    *out=next;return true;
+}
+
 //Numeric0C918→CB8C(0→2)→CDC0 first-follow slice. The native owner performs
 //10664's actual source-floor query at height_probe_eye before committing.
 inline bool battle_camera_first_follow(const BattleCameraFollowProfile& profile,const BattleCameraFollowInput& in,const BattleCameraFollowState& before,BattleCameraFollowPlan* out,std::string* error){

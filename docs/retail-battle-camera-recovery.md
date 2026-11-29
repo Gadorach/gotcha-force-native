@@ -41,6 +41,9 @@ now runs `8000685C` and `8000BB70` before the normal actor offers
 and lets `8000BDA4` activate the real camera records. It compares
 continuous height smoothing with a bound opponent and no manual
 lock, not the entire orbit or renderer.
+The [low-radius orbit comparison](live-battle-camera-orbit-checkpoint.md)
+then matches the intermediate eye from the observed projected opponent
+point. Projection of that point and the later clamps remain separate.
 
 The [native Fly framing fix](native-type2-fly-checkpoint.md) is interim:
 it stops the proved wing-driven zoom without changing collision,
