@@ -99,6 +99,14 @@ constexpr auto ledge_p125=[]{
     return bodies;
 }();
 constexpr LedgeRoute ledge_p125_flat{993.f,50.f,4100.f,826.01327f,false,100};
+constexpr std::array<LedgeBody,6> winged_dragons{{
+    {0x0500,553,1000,0,0x802D5828,432,247392,213120},
+    {0x0509,561,1000,0,0x802D5828,432,247392,198112},
+    {0x050A,562,1000,0,0x802D5828,432,247392,199116},
+    {0x050C,564,500,0,0x802D5940,432,247392,213120},
+    {0x0515,572,500,0,0x802D5940,432,247392,198112},
+    {0x0516,573,500,0,0x802D5940,432,247392,199116},
+}};
 constexpr std::array<u32,3> st01_sizes{38260,108564,28332},st03_sizes{94812,52556,14356};
 constexpr std::array<std::uint64_t,3> st01_signatures{0x460EF83682A9FC8EULL,0x605AFADBFEF403CFULL,0x0A0D20C9695B72F6ULL};
 constexpr std::array<std::uint64_t,3> st03_signatures{0xC2AAF12C811B58C8ULL,0xC24ADEFD2121B3A4ULL,0xF08ED9A903413705ULL};
@@ -110,7 +118,7 @@ struct Assets {
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge,type60_flight,type60_ledge_flight,type60_turn_contact,type60_ledge_turn_contact,type60_selection,type60_ledge_selection,
-                live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air};
+                live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air,dragon_air};
 constexpr bool rifle_team_world(Run mode){return mode==Run::live_rifle_team||mode==Run::live_rifle_team_offset;}
 constexpr bool live_size_ledge_world(Run mode){
     return mode==Run::live_size_ledge||mode==Run::type60_ledge_flight||mode==Run::type60_ledge_turn_contact||
@@ -119,7 +127,7 @@ constexpr bool live_size_ledge_world(Run mode){
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
         mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
-        rifle_team_world(mode)||mode==Run::p125_air||live_size_ledge_world(mode);
+        rifle_team_world(mode)||mode==Run::p125_air||mode==Run::dragon_air||live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
@@ -2237,6 +2245,92 @@ class Replay {
                          f(seat,selector),f(seat,0x5DB),f(seat,cache),f(seat,count),half(a+meter),word(a+0x24),word(a+0x6D0));
         }
     }
+    void observe_dragon_air(const retail_stage_grid_replay::Grids& grids){
+        constexpr u32 a=fighter(1);
+        const auto& dragon=ledge_pair[1];
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        put_float(at(scene+5636),-800.f);put_float(at(scene+5644),-300.f);
+        put_float(at(scene+5648),450.f);put_float(at(scene+5656),300.f);
+        unsigned opening=0;
+        for(unsigned n=1;n<=200;++n){
+            auto cpu=seeded_cpu();
+            if(mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20)!=body_pass_end||
+               cpu.lr!=0x80029490)fail("type-4 Dragon opening left its supported actor pass");
+            if(byte(scene+69)==4){opening=n;break;}
+        }
+        const auto spec=word(a+0x4AC);
+        if(opening!=174||half(a+0x3E8)!=dragon.model||half(a+0x1C6)!=dragon.hp||half(fighter(0)+0x1C6)!=180||
+           word(a+0x4B0)!=dragon.config||spec!=word(0x803C4D98)||f(1,0x661)!=4||f(1,0x7CD)!=1)
+            fail("type-4 Dragon opening changed the exact normal actor or resource policy");
+        std::printf("dragon-air-open: %04X %u %u %08X %u %u %u %08X %u %u\n",dragon.model,opening,dragon.hp,dragon.config,
+                    f(1,0x661),f(1,0x7CD),byte(spec+0x9F),word(a+0x24),f(1,0x87),half(a+0x736));
+        for(unsigned n=1;n<=64;++n){
+            auto cpu=seeded_cpu();
+            if(mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},nullptr,1u<<20))
+                fail("type-4 Dragon opening landing did not return");
+        }
+        if(f(1,0x5E4)||f(1,0x87)||word(a+0x24)!=0x41200000||half(a+0x736)!=10000||f(1,0x747))
+            fail("type-4 Dragon did not finish its opening landing at full meter");
+        std::puts("dragon-air-warm: 64");
+        const auto opened=ram;
+        for(unsigned arm=0;arm<3;++arm){
+            ram=opened;
+            unsigned ascent=0;
+            for(unsigned n=1;n<=260;++n){
+                const bool jump=arm&&n<=110;
+                const bool right=arm==0?(8<=n&&n<=20):arm==2&&ascent&&(ascent+4<=n&&n<=ascent+21);
+                store(pad,0);store(pad+32,(jump?0x100:0)|(right?0x20000:0));
+                at(pad+32+22)[0]=right?63:0;
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                const auto before=half(a+0x736);
+                const auto delay=half(a+0x73A);
+                const auto cached=f(1,0x87);
+                const auto points=f(1,0x747);
+                CallObservation recover{0x8005568C},inlet{0x80059068},debit{0x800664A0};
+                recover.next=&inlet;
+                inlet.next=&debit;
+                recover.sample=[](const CPUState& cpu){return cpu.gpr[3]==a?cpu.ram[a-GC_RAM_BASE+0x87]:255u;};
+                inlet.sample=[](const CPUState& cpu){
+                    if(cpu.gpr[3]!=a)return 0xFFFFFFFFu;
+                    const auto* p=cpu.ram+a-GC_RAM_BASE+0x736;
+                    if(p[4])fail("Dragon recovery delay exceeded its bounded report");
+                    return (u32(p[0])<<24)|(u32(p[1])<<16)|(u32(p[5])<<8)|p[0x11];
+                };
+                debit.sample=[](const CPUState& cpu){return cpu.gpr[3]==a?be32(cpu.ram+a-GC_RAM_BASE+0x5F4):0xFFFFFFFFu;};
+                auto cpu=seeded_cpu();
+                const auto stop=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&recover,1u<<20);
+                unsigned gates=0,resource_cache=255,owns=0,after_resource=0;
+                for(unsigned j=0;j<std::min(recover.count,8u);++j)if(recover.first_arguments[j]==a){
+                    ++gates;resource_cache=recover.samples[j];
+                }
+                for(unsigned j=0;j<std::min(inlet.count,8u);++j)if(inlet.first_arguments[j]==a){
+                    ++owns;after_resource=inlet.samples[j];
+                }
+                const auto attacks=half(attack_count);
+                if(stop||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+                   gates!=1||resource_cache>1||owns!=1||debit.count>1||half(a+0x1C6)!=dragon.hp||half(fighter(0)+0x1C6)!=180||attacks>4||
+                   word(a+0x1E0)||word(a+0x418)||word(a+0x41C)){
+                    std::fprintf(stderr,"Dragon %04X arm=%u visit=%u cut=%08X lr=%08X resource=%u/%u debit=%u clocks=%u/%u/%u hp=%u/%u attacks=%u support=%08X\n",
+                                 dragon.model,arm,n,stop,cpu.lr,gates,owns,debit.count,word(scene+168)-clocks[0],
+                                 word(scene+172)-clocks[1],word(scene+176)-clocks[2],half(a+0x1C6),half(fighter(0)+0x1C6),attacks,word(a+0x1E0));
+                    fail("type-4 Dragon movement left its returning world or original resource boundary");
+                }
+                for(unsigned j=0;j<attacks;++j)
+                    if(word(word(attack_list+4*j)+0x20)!=a)
+                        fail("type-4 probe cannot publish an unowned attack");
+                if(debit.count){
+                    if(debit.arguments[0]!=a||debit.arguments[1]>3)fail("Dragon cost did not identify its exact actor and index");
+                    std::printf("dragon-air-cost: %u %u %08X %08X\n",n,debit.arguments[1],debit.caller,debit.samples[0]);
+                }
+                const auto selected=f(1,0x5E4),airborne=f(1,0x87);
+                if(!ascent&&selected==5&&airborne)ascent=n;
+                std::printf("dragon-air-visit: %u %u %u %u %u %u %u %u %u %08X %u %u %u %u %u %u %u %04X %08X %08X %08X %08X\n",
+                    arm,n,unsigned(jump),unsigned(right),cached,resource_cache,before,delay,points,after_resource,half(a+0x736),half(a+0x73A),
+                    f(1,0x747),selected,f(1,0x5DB),airborne,attacks,half(a+0x5D8),word(a+0x5F4),word(a+0x20),word(a+0x24),word(a+0x6D0));
+            }
+        }
+    }
     void observe_emperor(const retail_stage_grid_replay::Grids& grids){
         constexpr auto a=fighter(0);
         const auto initial=ram;
@@ -3470,6 +3564,10 @@ public:
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next,
                  const LedgeRoute* route=nullptr,bool geometry=false,bool trace_lock_loss=false,bool trace_norm=false,
                  retail_live_type33::Run fx=retail_live_type33::Run::Off){
+        if(mode==Run::dragon_air){
+            if(!grids||!ledge_pair)fail("missing type-4 Dragon stage or actor inlet");
+            observe_dragon_air(*grids);return;
+        }
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
@@ -3571,13 +3669,16 @@ int main(int argc,char** argv){
         if(std::fread(field.data(),1,field.size(),stdin)!=field.size())fail("dual scene asset extent");
     };
     if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
-                 !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125"))){
+                 !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||!std::strcmp(argv[3],"--dragon-air"))){
         const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
         const bool p076=!std::strcmp(argv[3],"--ledge-p076");
         const bool p125=!std::strcmp(argv[3],"--ledge-p125");
-        if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>(threshold?'2':'3'))fail("expected a fixed ledge replay index");
+        const bool dragon=!std::strcmp(argv[3],"--dragon-air");
+        if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>(dragon?'5':threshold?'2':'3'))
+            fail("expected an exact two-body replay index");
         const auto index=unsigned(argv[4][0]-'0');
-        const auto* pair=p125?ledge_p125.data()+2*(index%2):p076?ledge_p076.data()+2*(index%2):threshold?
+        const std::array dragon_pair{ledge_cohort[0],winged_dragons[dragon?index:0]};
+        const auto* pair=dragon?dragon_pair.data():p125?ledge_p125.data()+2*(index%2):p076?ledge_p076.data()+2*(index%2):threshold?
             (index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
         const LedgeRoute route=p125?(index<2?ledge_thresholds[0]:ledge_p125_flat):
             p076&&index>=2?ledge_p076_high:threshold?ledge_thresholds[index]:
@@ -3599,7 +3700,8 @@ int main(int argc,char** argv){
         const auto grids=stage_input();
         if(std::getc(stdin)!=EOF||std::ferror(stdin))fail("extra ledge cohort assets");
         const auto original=load_ram(argv[1]);const Module mod(argv[2],original);
-        Replay(mod,original,assets,nullptr,Run::natural_ledge,0,false,nullptr,pair).observe(Run::natural_ledge,&grids,nullptr,&route);
+        const auto mode=dragon?Run::dragon_air:Run::natural_ledge;
+        Replay(mod,original,assets,nullptr,mode,0,false,nullptr,pair).observe(mode,&grids,nullptr,&route);
         return 0;
     }
     Run mode=Run::entry;

@@ -50,7 +50,10 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         accounting = linked("p125-native-air-accounting")
         self.assertEqual({i for i, _ in accounting}, {i for i, _ in p125_movement})
         self.assertEqual({r["jump_points"] for _, r in accounting}, {3})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 18)
+        dragons = linked("type4-dragon-meter")
+        self.assertEqual({i for i, _ in dragons}, {"gg4e08:0500", "gg4e08:0509", "gg4e08:050a", "gg4e08:050c", "gg4e08:0515", "gg4e08:0516"})
+        self.assertEqual({r["meter_capacity"] for _, r in dragons}, {10000})
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 24)
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
         row = self.rows["gg4e08:0620"]

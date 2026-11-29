@@ -660,6 +660,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   verifies the separate three-point count and delayed landing reset
   on the same exact normal actors. The native opt-in changes only
   accounting, not takeoff or landing timing.
+- **Landed:** the [live type-4 Dragon comparison](live-dragon-air-checkpoint.md)
+  matches the resource schedule for six normal Dragons across two
+  profiles. Takeoff and dash charge the meter, and refill follows
+  landing cache publication. Root trajectories and the two
+  fall-published shapes remain distinct concerns; no binding changes.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

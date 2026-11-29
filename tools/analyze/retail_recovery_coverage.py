@@ -28,6 +28,7 @@ RECEIPTS = {
     "ground-step-census": "c92820c91012e60c6d35ab802cc95c87fddb45d6eb5c198431f0023d1e87dbe0",
     "sasuke-air-points": "e347cab0866c4cf5ad41fcfd0a71d731ef79d040e14d5160e31920d4614b6e1d",
     "p125-air-points": "2d52f7f55236d7ed9953efbdda1a4415d5add74d6f937b719e5bbfe9d31f86ff",
+    "live-dragon-air": "123b53b820b5d527094615f91f3831b72d11214eb1f86b6c4ea90e507125d9d3",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -244,6 +245,18 @@ def build(root=DOCS):
     add("p125-native-air-accounting", "movement", "native-matched", "p125-air-points",
         "Separate points, dash seed and delayed reset only; not source jump height, gating or motion timing.",
         records(p125_air["pilots"], jump_points=p125_air["air_point_limit"]))
+    dragons = data["live-dragon-air"]
+    if (dragons["movement_type"], dragons["resource_policy"]) != (4, 1) or any(
+            a["profile"] not in ("p060", "p061") or
+            (rows[a["borg"]]["static_action"]["selected_profile"], rows[a["borg"]]["selected_actor_spec_record"]) != (a["profile"], 0)
+            for a in dragons["pilots"]):
+        raise ValueError("live Dragon air evidence escaped its selected normal profiles")
+    add("type4-dragon-scheduled-flight", "movement", "source-live", "live-dragon-air",
+        "Ground flick, held jump or air dash through landing and refill; no full return from the landing selector.",
+        records(dragons["pilots"]))
+    add("type4-dragon-meter", "movement", "native-matched", "live-dragon-air",
+        "Portable meter arithmetic against observed cache and charge inlets, not a native type-4 controller.",
+        records(dragons["pilots"], meter_capacity=dragons["meter_capacity"]))
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:

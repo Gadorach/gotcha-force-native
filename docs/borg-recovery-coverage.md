@@ -12,7 +12,7 @@ index, not an inventory of every historical replay.
 
 | Area | What the linked evidence covers |
 | --- | --- |
-| Movement | A declared wall pass for all 206, plus scoped movement or resource comparisons. Eighteen have a native-matched movement slice in this index, not complete locomotion. |
+| Movement | A declared wall pass for all 206, plus scoped movement or resource comparisons. Twenty-four have a native-matched movement slice in this index, not complete locomotion. |
 | Action selection | All 206 are mapped to 158 installer-selected profiles. The atlas's 4,142 static selector candidates are not a move count. Sixteen Borgs have at least one scheduled source action route linked here. |
 | Combat | The bounded receiver-factor pass covers all 206. The type-0 contact study covers 31 model/key pairs on 25 Borgs, and the slot-return interval is matched in 15 authored packages. There are five live type-0 B routes and four live type-2 rifle B routes joined from input through retirement. |
 | Resources | All 206 have source stock startup observations at levels 1–10. Ten have matched stock accounting for exact live routes. |
@@ -55,6 +55,9 @@ merely the geometric edge.
 [Air-point verification](p125-air-points-checkpoint.md) adds
 separate jump/dash accounting and the observed landing reset,
 not complete locomotion.
+The [type-4 Dragon flight comparison](live-dragon-air-checkpoint.md)
+adds meter timing for six normals without treating their static
+five-action field as a verified jump-count policy.
 The [p076 follow-up](live-b-p076-checkpoint.md) verifies a
 different split: four models share B arbitration, but their one
 debit can fund either one or two rifle requests.
