@@ -60,8 +60,8 @@ def installed_inputs(root):
     return actors
 
 
-def decode(text):
-    trace = d.Report(text, 4)
+def decode(text, powered=False):
+    trace = d.Report(text, 5 if powered else 4)
     rows, geometry = [], {}
     for arm, name in enumerate(("no-x", "current-release", "stale-release")):
         release, contact, cross, lower, entering, actor_y, limit, x0, z0, x1, z1 = trace.take(
@@ -83,9 +83,15 @@ def decode(text):
         if grows:
             points = trace.take("installed-posed-cast", (), "h"*9)
             vectors = [tuple(map(d.scalar, points[i:i+3])) for i in (0, 3, 6)]
-            if not all(isfinite(v) and abs(v) < 7500 for p in vectors for v in p) or abs(dist(*vectors[1:])-72) >= .002:
+            if (not all(isfinite(v) and abs(v) < 7500 for p in vectors for v in p)
+                    or abs(dist(*vectors[1:])-(22 if powered else 72)) >= .002):
                 raise ValueError("installed posed cast lost its moving-sphere contact geometry")
             geometry = {"origin": points[:3], "current_receiver_centre": points[3:6], "carrier_terminal_position": points[6:]}
+            if powered:
+                refresh, returned = trace.take("installed-powered-cast", (), "dd")
+                if not 0<refresh<=contact-release or returned!=contact+3:
+                    raise ValueError("installed powered cast lost its refresh or separate slot return")
+                geometry.update({"scheduled_refreshes": refresh, "closed_slot_return_visit": returned})
     if rows[0]["first_lower_ground_visit"] != rows[2]["first_lower_ground_visit"]:
         raise ValueError("stale release changed neutral support")
     return rows, geometry

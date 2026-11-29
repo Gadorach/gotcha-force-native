@@ -583,8 +583,13 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [asset-free authored join](authored-carrier-join-checkpoint.md)
   composes launch, powered flight, lock loss, nearest swept contact,
   and the selected recipient's lease and effect. No runtime binding.
-- **Next:** qualify the composed path in the shared native world with opt-in
-  authored content. Before any retail binding, keep hardware estimate,
+- **Landed:** the [opt-in native size carrier](native-authored-size-carrier-checkpoint.md)
+  joins installed socket, powered flight, sphere contact and slot return
+  in the shared world. The legacy pose/ledge report and default packages
+  are unchanged; no retail move or recipient visual is bound.
+- **Next:** qualify an authored recipient presentation through the shared
+  effect system, or use the sphere-only lane on other suitable authored
+  stock routes. Before any retail binding, keep hardware estimate,
   cumulative trajectory, and unqualified keys explicit.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver

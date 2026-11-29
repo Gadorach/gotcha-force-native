@@ -2216,6 +2216,41 @@ visit. This does not scale body meshes, other attacks' proxies, peer
 contact, or an authored `ground-drop-limit`. See the
 [installed size receiver](native-size-receiver-checkpoint.md).
 
+#### Opt-in powered size carrier
+
+```text
+size-carrier=projectile|sphere-sweep-v1|max speed|gain|turn degrees|refresh visits|stop clearance|closed visits
+```
+
+This adds an **authored** flight policy to a paid `size-contact`
+release. Use a fixed `origin` socket, a positive launch speed
+and radius greater than `0.1`, and no rise, gravity, generic
+speed ramp, body-heading override, or record trail. Maximum
+speed is the launch speed through `140`; gain is `0.01..20`;
+turn cap is `0..45` degrees; refresh is `1..60` visits; inner
+clearance is `0..1000`; closed custody is `1..8` visits.
+It inherits the normal, grounded, opposing two-seat size scope
+with one posed sphere, and refuses two-way size rounds when
+this new row is present. Legacy linear size casts still admit
+both directions.
+
+An admitted birth uses the resolved socket and the current
+visible target sphere before the size clock. With no eligible
+visible target it uses the native body heading without a lock.
+Unavailable required pose refuses the paid launch; it does not
+fall back to a proxy. Birth does not spend a flight visit. Later
+visits ramp before motion and read a frozen sphere publication
+after the size clock. Inner clearance at or below the threshold
+clears the held shape without reacquiring it. Contact separately
+tests relation and swept geometry using linear broad bounds,
+stops at the selected sphere contact point, and closes the
+projectile slot for the declared custody period.
+
+This row does not request HP, spawn a type-33 effect, bind an
+original move, or change the linear `size-contact` default.
+Normalization is approximate. See the
+[installed carrier checkpoint](native-authored-size-carrier-checkpoint.md).
+
 `scaled-ground-drop-limit=entering-scale-v1|coefficient` opts the
 same sized recipient into a separate downhill policy. It requires a
 unit base scale, a terrain-bound round, no fixed `ground-drop-limit`

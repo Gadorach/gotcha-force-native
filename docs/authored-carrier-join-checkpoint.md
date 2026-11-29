@@ -39,6 +39,8 @@ Missing eligible geometry, duplicate handles and a parallel
 narrow pair refuse rather than become misses. Neither helper
 owns stock, stage arbitration, contact history, HP, or resource
 allocation. No runtime or generated package behavior changes.
+The [installed follow-up](native-authored-size-carrier-checkpoint.md)
+opts one paid sphere-only lane into the shared native scheduler.
 
 The new test and ten related C++ regressions passed with GCC
 `-O2` and Clang ASan/UBSan. The authored test produced identical

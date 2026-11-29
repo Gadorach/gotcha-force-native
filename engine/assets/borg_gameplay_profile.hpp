@@ -190,6 +190,10 @@ struct BorgPlacementTerminalArea {
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
+struct BorgSizeCarrier {
+    f32 max_speed=0,gain=0,turn_degrees=0,stop_clearance=0;
+    u8 refresh_period=0,return_visits=0;
+};
 struct BorgProjectileGravityRefit {u16 interval=0;f32 minimum=0,maximum=0,step=0;};
 struct BorgProjectileBallisticAim {
     f32 pitch_cap=0;
@@ -263,6 +267,7 @@ struct BorgBattleProjectileDefinition {
     std::optional<f32> placement_sweep_threshold; // published shape, independent of flight
     std::optional<BorgPlacementTerminalArea> placement_terminal_area;
     s8 size_contact_steps=0; // zero-HP direct cast, using the opted receiver sphere
+    std::optional<BorgSizeCarrier> size_carrier; // authored swept-sphere receiver lane
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
 inline bool borg_has_scoped_actor_contact(const BorgBattleProjectileDefinition& a){
@@ -287,6 +292,16 @@ inline bool borg_size_contact_valid(const BorgBattleProjectileDefinition& a){
            !a.walk_ticks&&!a.pull_units&&!a.rewind_hit&&a.plant_on_stage==255&&!borg_has_scoped_actor_contact(a)&&
            !a.flight_children&&!a.impact_children&&!a.impact_trail&&!a.impact_hazard&&!a.impact_area&&
            !a.impact_record&&!a.impact_sound&&!a.placement_hp&&!a.hits_placements;
+}
+inline bool borg_size_carrier_valid(const BorgBattleProjectileDefinition& a){
+    if(!a.size_carrier)return true;
+    const auto& c=*a.size_carrier;
+    const auto within=[](f32 v,f32 low,f32 high){return std::isfinite(v)&&v>=low&&v<=high;};
+    return borg_size_contact_valid(a)&&a.socket&&!a.socket->aim_height&&!a.launch_body_heading&&
+           !a.rise&&!a.gravity&&!a.record_trail&&a.radius>.1f&&
+           within(a.speed,.01f,140.f)&&within(c.max_speed,a.speed,140.f)&&within(c.gain,.01f,20.f)&&
+           within(c.turn_degrees,0,45)&&within(c.stop_clearance,0,1000)&&
+           c.refresh_period>=1&&c.refresh_period<=60&&c.return_visits>=1&&c.return_visits<=kBorgActorContactReturnLimit;
 }
 inline bool borg_plain_placement_projectile(const BorgBattleProjectileDefinition& a){
     return a.count==1&&a.damage&&!a.ignore_actors&&!a.spread&&a.floor!=BorgProjectileFloor::Land&&
@@ -1060,6 +1075,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(const auto& a:p.projectiles){
         if(borg_has_scoped_actor_contact(a)&&!borg_scoped_actor_contact_valid(a))return false;
         if(a.size_contact_steps&&!borg_size_contact_valid(a))return false;
+        if(!borg_size_carrier_valid(a))return false;
         if((a.placement_hp||a.hits_placements)&&(!borg_plain_placement_projectile(a)||p.variant!="normal"||
            p.movement!=BorgBattleMovement::Grounded||p.cruise||a.placement_hp>kBorgPlacementHpMax||
            (a.placement_hp&&(a.hits_placements||a.floor!=BorgProjectileFloor::Ignore))))return false;
@@ -1458,7 +1474,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             if(primary.size_contact_steps){
                 if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||m.guard||m.release_gate||m.charge||
                    m.melee||m.aim_lock||m.context!=BorgBattleContext::Grounded||
-                   m.activation!=BorgBattleActivation::Press||borg_battle_has_indirect_contact(m))return false;
+                    m.activation!=BorgBattleActivation::Press||borg_battle_has_indirect_contact(m))return false;
+                if(primary.size_carrier&&(!r.cost||r.stock==255))return false;
                 size_contact_released[r.projectile]=true;
             }
             if(!r.debit_sound.empty()&&(!r.cost||++release_sound_count>kBorgReleaseSounds||
@@ -1521,6 +1538,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct BlastRef {unsigned line;std::string projectile;BorgBattleBlast spec;};
     struct ActorContactRef {unsigned line;std::string projectile;bool continuing;u8 return_visits;};
     struct SizeContactRef {unsigned line;std::string projectile;s8 steps;};
+    struct SizeCarrierRef {unsigned line;std::string projectile;BorgSizeCarrier spec;};
     struct DetonationRef {unsigned line;std::string move,projectile;u16 frame=0;bool landed_only=false;};
     struct ReturnRef {unsigned line;std::string projectile;BorgProjectileReturn reason;};
     struct GuardRef {unsigned line;std::string move;BorgBattleGuard spec;};
@@ -1608,6 +1626,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<BlastRef> blasts;
     std::vector<ActorContactRef> passes;
     std::vector<SizeContactRef> size_contacts;
+    std::vector<SizeCarrierRef> size_carriers;
     std::vector<SpeedRampRef> speed_ramps;
     std::vector<BallisticAimRef> ballistic_aims;
     std::vector<GravityRefitRef> gravity_refits;
@@ -2585,6 +2604,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(size_contacts.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
                !signed_half(a[1],&steps)||steps<-2||steps>2||!steps)return fail("invalid size contact");
             size_contacts.push_back({line,std::string(a[0]),s8(steps)});
+        }else if(key=="size-carrier"){
+            std::array<std::string_view,8> a;BorgSizeCarrier spec;
+            u16 refresh=0,hold=0;
+            if(size_carriers.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="sphere-sweep-v1"||
+               !scalar(a[2],.01f,140.f,&spec.max_speed)||!scalar(a[3],.01f,20.f,&spec.gain)||
+               !scalar(a[4],0,45,&spec.turn_degrees)||!number(a[5],1,60,&refresh)||
+               !scalar(a[6],0,1000,&spec.stop_clearance)||!number(a[7],1,kBorgActorContactReturnLimit,&hold))
+                return fail("invalid size-carrier binding");
+            spec.refresh_period=u8(refresh);spec.return_visits=u8(hold);
+            size_carriers.push_back({line,std::string(a[0]),spec});
         }else if(key=="actor-contact"){
             std::array<std::string_view,2> a;
             if(passes.size()>=kBorgBattleAttacks)return fail("too many actor-contact policies");
@@ -3081,6 +3110,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(pi==next.projectiles.size()||next.projectiles[pi].size_contact_steps)
             return fail("unknown projectile or duplicate size contact");
         next.projectiles[pi].size_contact_steps=r.steps;
+    }
+    for(const auto& r:size_carriers){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||next.projectiles[pi].size_carrier)
+            return fail("unknown projectile or duplicate size carrier");
+        next.projectiles[pi].size_carrier=r.spec;
     }
     for(const auto& r:speed_ramps){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);

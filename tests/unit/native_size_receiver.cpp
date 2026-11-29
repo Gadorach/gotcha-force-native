@@ -451,15 +451,18 @@ void installed(const char* root,const char* stage){
 
 // Test-only overlay on the installed definitions. The source's local clip
 // and bone choices are useful inlets, not a recovered native cast trajectory.
-BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files){
+BattleMvpConfig posed_ledge_config(const std::array<pc::BorgBattlePackageFiles,2>& files,bool powered){
     auto patra=std::make_shared<BorgGameplayProfile>(*files[0].definition);
     auto sasuke=std::make_shared<BorgGameplayProfile>(*files[1].definition);
     const auto stock=u8(patra->stocks.size()),projectile=u8(patra->projectiles.size());
     patra->stocks.push_back({"growth-stock",2,600});
     BorgBattleProjectileDefinition shot;
-    shot.id="growth-orb";shot.visual=BorgAttackVisual::Orb;shot.count=1;shot.speed=36;
+    shot.id="growth-orb";shot.visual=BorgAttackVisual::Orb;shot.count=1;shot.speed=powered?15.f:36.f;
     shot.radius=50;shot.lifetime=30;shot.size_contact_steps=1;
-    shot.socket=BorgBattleSocket{7,{},true};
+    if(powered){
+        shot.socket=BorgBattleSocket{7,{-10,0,90},false};
+        shot.size_carrier=BorgSizeCarrier{45,5,3,50,2,3};
+    }else shot.socket=BorgBattleSocket{7,{},true};
     patra->projectiles.push_back(shot);
     BorgBattleMove cast;
     cast.id="posed-growth";cast.button=BorgBattleButton::X;cast.context=BorgBattleContext::Grounded;
@@ -509,20 +512,20 @@ struct InstalledPoses final:IBorgBattleOrigins{
 };
 
 struct PosedLedgeResult{
-    unsigned release=0,contact=0,crossing=0,lower=0;
+    unsigned release=0,contact=0,crossing=0,lower=0,returned=0,refreshes=0;
     BattleMvpVec before{},at_cross{},muzzle{},hit_centre{},impact{};
     f32 used_limit=0;
     std::vector<BattleMvpVec> approach;
 };
 PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& render,
-                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm){
+                            const std::array<pc::BorgBattlePackageFiles,2>& files,unsigned arm,bool powered){
     constexpr unsigned press=12,release=30,walk=55;
     constexpr std::array<f32,3> start{995,50,4100};
     const bool cast=arm!=0,grows=arm==1,stale=arm==2;
     NativeBattleMvpView view;
     NativeBattleMvp world;
     std::string error;
-    const auto config=posed_ledge_config(files);
+    const auto config=posed_ledge_config(files,powered);
     const std::array visuals{files[0].visuals(),files[1].visuals()};
     if(!view.load_packages(terrain,stage,render,std::span(config.packages).first(2),visuals,&error)||
        !world.start(config,&view)||!view.update(world,&error))check(false,error.c_str());
@@ -531,6 +534,7 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
     InstalledPoses poses(view,world);
     PosedLedgeResult result;
     u32 object=0;
+    u8 countdown=0;
     for(unsigned n=1;n<=130;++n){
         const auto previous=world.actors()[1].position;
         const bool grounded=world.actors()[1].grounded;
@@ -567,7 +571,10 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
                 check(grows&&!result.contact&&event.object==object&&event.recipient==1&&!event.value&&n<walk,
                       "one posed zero-HP collision from the emitted carrier");
                 result.contact=n;ordered.push_back(event.kind);break;
-            case Event::Retired:case Event::SizeContactRefused:
+            case Event::Retired:
+                check(event.object==object&&!result.returned,"the sole carrier returns once");
+                result.returned=n;ordered.push_back(event.kind);break;
+            case Event::ProjectileContactClosed:case Event::SizeContactRefused:
                 ordered.push_back(event.kind);break;
             default:break;
             }
@@ -581,19 +588,41 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
                   carrier!=world.projectiles().end()&&carrier->previous==poses.origin&&carrier->package_radius==50,
                   "the carrier starts at the queried socket, or never exists");
             if(grows)result.muzzle=poses.origin;
+            if(grows&&powered){
+                check(carrier->size_carrier&&carrier->position==poses.origin&&carrier->life==30&&
+                      carrier->size_carrier->shape_lock==CarrierShapeHandle{1,0}&&poses.receiver_reads==reads+1,
+                      "installed powered birth uses the resolved socket and one current aim sample without motion");
+                countdown=carrier->size_carrier->countdown;
+            }
         }else if(result.contact==n){
-            check(ordered==std::vector{Event::ProjectileContact,Event::Retired}&&poses.receiver_reads==reads+1&&
-                  carrier!=world.projectiles().end()&&!carrier->active&&carrier->package_damage==0&&
+            check(ordered==(powered?std::vector{Event::ProjectileContact,Event::ProjectileContactClosed}:
+                                    std::vector{Event::ProjectileContact,Event::Retired})&&poses.receiver_reads==reads+1&&
+                   carrier!=world.projectiles().end()&&!carrier->active&&carrier->package_damage==0&&
                   before.applied==1.f&&after.applied==1.f&&after.target==1.4f&&after.remaining==900,
                   "contact closes the carrier; only the target changes on that visit");
             result.hit_centre=poses.receiver_centre;result.impact=carrier->position;
             const auto& p=result.impact;const auto& q=result.hit_centre;
-            check(std::abs(std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])-72.f)<.002f,
-                  "the moving orb stops on the current posed core, not at the aim proxy");
+            check(std::abs(std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])-(powered?22.f:72.f))<.002f,
+                  "the moving orb stops at its authored point on the current posed core");
+        }else if(powered&&result.returned==n){
+            check(ordered==std::vector{Event::Retired}&&result.contact&&n==result.contact+3&&
+                  carrier!=world.projectiles().end()&&carrier->slot_free(),"closed carrier returns through existing slot custody");
         }else check(ordered.empty(),"no fallback or additional debit/contact");
+        if(grows&&powered&&n>release&&carrier!=world.projectiles().end()&&carrier->active){
+            check(carrier->size_carrier&&poses.receiver_reads==reads+1&&carrier->life==30-(n-release),
+                  "posed size carrier spends one powered visit on the frozen receiver publication");
+            const auto& flight=*carrier->size_carrier;
+            if(flight.shape_lock&&countdown==1&&flight.countdown==2)++result.refreshes;
+            countdown=flight.countdown;
+        }
         if(result.contact&&n==result.contact+1)
             check(after.remaining==899&&f32_to_bits(after.applied)==0x3F866666,"first applied growth follows the world contact");
         if(!stale||n!=release-1)if(!view.update(world,&error))check(false,error.c_str());
+        if(grows&&powered&&n==release){
+            render.begin_frame({});render.reset_arena();
+            check(view.draw(render,world,640,480,&error)>0&&render.end_frame()&&view.package_body_draws(0)&&
+                  view.package_body_draws(1),"the authored carrier uses the installed shared view");
+        }
         if(!result.crossing){
             result.approach.push_back(previous);
             f32 floor=0;
@@ -622,10 +651,11 @@ PosedLedgeResult posed_ledge(Files& terrain,const char* stage,RenderEngine& rend
           poses.socket_reads==unsigned(cast)&&world.shots_spawned()==unsigned(grows)&&
           ((grows&&result.lower==result.crossing)||(!grows&&result.lower>result.crossing)),
           "the complete posed route keeps its release, contact and support ownership");
+    if(grows&&powered)check(result.refreshes&&result.returned==result.contact+3,"powered lane reaches a refresh and separate return");
     return result;
 }
 
-void installed_posed_ledge(const char* root,const char* stage){
+void installed_posed_ledge(const char* root,const char* stage,bool powered){
     Files terrain;
     terrain.floor.resize(94812);
     check(std::fread(terrain.floor.data(),1,terrain.floor.size(),stdin)==terrain.floor.size()&&
@@ -634,9 +664,9 @@ void installed_posed_ledge(const char* root,const char* stage){
     headless::Render backend;RenderEngine render(backend);
     std::string error;
     if(!render.initialize({},nullptr,&error))check(false,error.c_str());
-    const auto control=posed_ledge(terrain,stage,render,files,0);
+    const auto control=posed_ledge(terrain,stage,render,files,0,powered);
     for(unsigned arm=0;arm<3;++arm){
-        const auto row=arm?posed_ledge(terrain,stage,render,files,arm):control;
+        const auto row=arm?posed_ledge(terrain,stage,render,files,arm,powered):control;
         check(row.approach==control.approach&&row.crossing==control.crossing&&
               row.at_cross[0]==control.at_cross[0]&&row.at_cross[2]==control.at_cross[2]&&
               (arm!=2||row.lower==control.lower),"only the accepted size changes support, not the approach");
@@ -648,6 +678,7 @@ void installed_posed_ledge(const char* root,const char* stage){
             for(const auto& p:{row.muzzle,row.hit_centre,row.impact})
                 for(auto v:p)std::printf(" %08X",f32_to_bits(v));
             std::putchar('\n');
+            if(powered)std::printf("installed-powered-cast: %u %u\n",row.refreshes,row.returned);
         }
     }
     render.shutdown();
@@ -655,8 +686,13 @@ void installed_posed_ledge(const char* root,const char* stage){
 }
 
 int main(int argc,char** argv){
-    if(argc==4&&std::string_view(argv[1])=="--posed-ledge"){installed_posed_ledge(argv[2],argv[3]);return 0;}
-    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge] [BORG_ROOT STAGE_ART]");
+    if(argc==4){
+        const std::string_view mode=argv[1];
+        if(mode=="--posed-ledge"||mode=="--carrier-ledge"){
+            installed_posed_ledge(argv[2],argv[3],mode=="--carrier-ledge");return 0;
+        }
+    }
+    check(argc==1||argc==3,"usage: native_size_receiver [--posed-ledge|--carrier-ledge] [BORG_ROOT STAGE_ART]");
     authored();
     scaled_authored();
     if(argc==3)installed(argv[1],argv[2]);

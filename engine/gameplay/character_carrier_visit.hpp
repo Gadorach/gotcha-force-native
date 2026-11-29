@@ -44,14 +44,11 @@ inline bool character_authored_carrier_valid(const AuthoredCarrierFlight& p){
 // This is a composed authored path, using approximate normalization. Lookup,
 // socket freshness, stock, world/object admission and publication are owned
 // by the caller. A successful birth does not run a powered visit.
-inline std::optional<CarrierFlightState> character_authored_carrier_birth(
-    const AuthoredCarrierFlight& p,const CarrierJointMatrix& socket,const CarrierVec& local,
+inline std::optional<CarrierFlightState> character_authored_carrier_birth_at(
+    const AuthoredCarrierFlight& p,const CarrierVec& root,
     const CarrierVec& fallback_axis,const std::optional<CarrierLaunchLock>& lock){
     using namespace source_intersection_detail;
-    if(!character_authored_carrier_valid(p)||!valid(local)||
-       std::ranges::any_of(socket,[](f32 x){return !std::isfinite(x)||std::abs(x)>1e7f;}))return {};
-    const auto root=character_carrier_socket_point(socket,local);
-    if(!valid(root))return {};
+    if(!character_authored_carrier_valid(p)||!valid(root))return {};
     auto direction=fallback_axis;
     if(lock){
         if(!lock->shape.valid()||!valid(lock->cached_centre))return {};
@@ -63,6 +60,14 @@ inline std::optional<CarrierFlightState> character_authored_carrier_birth(
     if(!normalized)return {};
     return CarrierFlightState{root,character_carrier_velocity(normalized->direction,p.launch_speed),
                               p.launch_speed,p.life,p.refresh_period,lock?std::optional{lock->shape}:std::nullopt};
+}
+
+inline std::optional<CarrierFlightState> character_authored_carrier_birth(
+    const AuthoredCarrierFlight& p,const CarrierJointMatrix& socket,const CarrierVec& local,
+    const CarrierVec& fallback_axis,const std::optional<CarrierLaunchLock>& lock){
+    if(!source_intersection_detail::valid(local)||
+       std::ranges::any_of(socket,[](f32 x){return !std::isfinite(x)||std::abs(x)>1e7f;}))return {};
+    return character_authored_carrier_birth_at(p,character_carrier_socket_point(socket,local),fallback_axis,lock);
 }
 
 // The held shape must have an explicit publication for this visit. An absent

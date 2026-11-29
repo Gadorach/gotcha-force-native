@@ -1,0 +1,20 @@
+{
+  "actors": [
+    {"borg":"gg4e08:0902","installed_role_sha256":{"gameplay.txt":"b8ea039634d5271ec6be160819c95080de19db5f54aac75fe1a50ff9b22d1a0c","visual/body.hsd":"168a322a15b12c9db239f45059a4c5d76aa2eed970a66aee7b9b726ad8cc2f15","visual/body.motions":"4f2c93a87a4791f321b283a12608770eec3a1ba96c63e8ffe8ee3c292b4b82af","visual/body.pose":"e99807b09172869e2ba9c6f9378d6fbd9af868a4e12f8de800e4acd2786264a0","visual/body.prefix":"62d0516ea2005a9c5d5067b86cf9222c0dd56e41eb7737093c0f794be95d3157"},"level_one_hp":150,"member":636,"member_sha256":"d04b4df7ea1be145b31d2c2fa5ea84dd49742646293c4c7ee49a5ac4283780b3"},
+    {"borg":"gg4e08:000a","installed_role_sha256":{"gameplay.txt":"33ab95862c074962dc7d99f83f710e574571a69ad26d343fec12a9e0e06d0214","visual/body.hsd":"f279a2e99c6a3a81f0b96a1bdd500b93d964355a8c381ab4c3ec7ea0187f2543","visual/body.motions":"965b57fb4994a6274c3c5e0d7f77fc67eabb9326617db84f5a08f6f4de9ae284","visual/body.pose":"8724f70c37c033fd4373f95e9b32662b10eb45c1e9e81e9e8c5716e9c0eef484","visual/body.prefix":"968831a19a0dd1cb6bab022f4c4e5a349d4876c877e4818117220dfa992b3646"},"level_one_hp":180,"member":495,"member_sha256":"d58b8ca4bf80cb58543d32392af48d8f25fd797fa96065df0904ddbe5200d084"}
+  ],
+  "carrier": {"closed_slot_visits":3,"gain":5,"geometry":{"carrier_terminal_position":["447A7F12","42F012F0","45801A85"],"closed_slot_return_visit":39,"current_receiver_centre":["4475D671","42DF232F","457FB404"],"origin":["4493E2C7","434B4D14","45828E66"],"scheduled_refreshes":2},"initial_speed":15,"lane":"sphere-sweep-v1","lifetime":30,"local_clip":[4,1],"max_speed":45,"offset":[-10,0,90],"radius":50,"refresh_period":2,"release_frame":18,"socket":7,"stop_clearance":50,"turn_degrees":3},
+  "cases": [
+    {"accepted_xz":["444C1FFA","45802000"],"case":"no-x","contact_visit":null,"crossing_root_y":"42397799","crossing_visit":92,"entering_root_y":"42397799","entering_xz":["444D5FFA","45802000"],"first_lower_ground_visit":105,"paid_release_visit":null,"used_limit":"42200000"},
+    {"accepted_xz":["444C1FFA","45802000"],"case":"current-release","contact_visit":36,"crossing_root_y":"40A00000","crossing_visit":92,"entering_root_y":"42397799","entering_xz":["444D5FFA","45802000"],"first_lower_ground_visit":92,"paid_release_visit":30,"used_limit":"42600000"},
+    {"accepted_xz":["444C1FFA","45802000"],"case":"stale-release","contact_visit":null,"crossing_root_y":"42397799","crossing_visit":92,"entering_root_y":"42397799","entering_xz":["444D5FFA","45802000"],"first_lower_ground_visit":105,"paid_release_visit":30,"used_limit":"42200000"}
+  ],
+  "kind": "gf-native-authored-size-carrier",
+  "legacy_report_sha256": "d5f419b5e6b479ef554b24da493eb6b6539340973c4aa197c37c761ed99de213",
+  "powered_report_sha256": "5092ea1370f845a3d9d7d9cfb2bb9256f1e43181f4060b53d7997027fc7a6e02",
+  "primary_grid_sha256": "351036774dfd014f493c6165beea2df3a169dcb9a5c7b7bd1a49bff76d2588c1",
+  "primary_stage_member": 446,
+  "prior_posed_size_ledge_sha256": "83a3bcd81074c42a027724bf7d47704d520203e6ef963758df5e6c6b0b4e23d6",
+  "revision": 1,
+  "secondary_grids_used": false
+}
