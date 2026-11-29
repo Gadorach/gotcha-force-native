@@ -8,6 +8,7 @@ import shlex
 
 from tools.extract.demo_borgs import prepare as generate_sticks
 from tools.extract.portable_borg_preview import CUSTOM_NAMES, prepare as generate_example
+from tools.extract import battle_recovery_presets
 
 
 def source_movement_rules(source, id, data, *, generated=False):
@@ -57,7 +58,7 @@ def source_movement_rules(source, id, data, *, generated=False):
     return data+("".join(row+"\n" for row in additions)).encode("ascii")
 
 
-def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=None):
+def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=None, recovery_presets=False):
     roster, executable, stage = (Path(p).resolve(strict=True) for p in (roster,executable,stage))
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
@@ -95,6 +96,7 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
         if not {"gg4e08:0615","gg4e08:000a"}<=set(ids):
             raise ValueError("mechanics demo needs the G-Red and Sasuke slots")
     overrides={"gg4e08:0615","gg4e08:000a"} if practice is not None else set()
+    presets = battle_recovery_presets.plan(bank, set(ids)-overrides) if recovery_presets else {}
     for id in sorted(ids):
         if id in overrides:
             continue
@@ -150,6 +152,17 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
                 +'esac\n'+command+' --demo-package-battle --trace-package-battle "$@"\n')
     for file in ("play.sh","show-attacks.sh"):
         (output/file).chmod(0o755)
+    if presets:
+        battle_recovery_presets.install(output, presets)
+        script = output/"play-recovery.sh"
+        native = shlex.quote(str(executable))
+        with script.open("x") as f:
+            f.write(starter+'case "${1:-}" in\n'
+                    '  --list) shift; exec '+native+' --list-battle-rosters recovery-presets "$@" ;;\n'
+                    '  */*) echo "Choose a .roster filename, not a path" >&2; exit 2 ;;\n'
+                    '  *.roster) preset=$1; shift; exec '+native+' --battle-roster "recovery-presets/$preset" "$@" ;;\n'
+                    'esac\nexec '+native+' --browse-battle-rosters recovery-presets "$@"\n')
+        script.chmod(0o755)
     return len(ids)+2+(len(CUSTOM_NAMES)-1 if practice is not None else 0)
 
 
@@ -159,11 +172,16 @@ if __name__=="__main__":
         parser.add_argument(name,type=Path)
     parser.add_argument("--practice",type=Path,help="add checked G-Red/Sasuke mobility profiles and authored mechanics examples")
     parser.add_argument("--movement-sfx",type=Path,help="optional qualified flight/jump/landing PCM for G-Red and Sasuke")
+    parser.add_argument("--recovery-presets",action="store_true",
+                        help="add labelled authored rifle, jump-point, and drop trials for the installed rules")
     args = parser.parse_args()
     try:
         if args.movement_sfx is not None and args.practice is None:
             raise ValueError("--movement-sfx requires --practice")
-        count = prepare(args.roster,args.executable,args.stage,args.output,practice=args.practice,movement_sfx=args.movement_sfx)
+        count = prepare(args.roster,args.executable,args.stage,args.output,practice=args.practice,
+                        movement_sfx=args.movement_sfx,recovery_presets=args.recovery_presets)
     except (OSError,ValueError) as error:
         parser.exit(2,f"interactive Battle Test: {error}\n")
     print(f"{count} selectable combatants. Start with {args.output/'play.sh'}")
+    if args.recovery_presets:
+        print(f"Experimental presets: {args.output/'play-recovery.sh'}")

@@ -304,6 +304,12 @@ or launch a [competitive, co-op, or one-local roster preset](docs/portable-conte
 `--check-battle-roster FILE` checks headless startup without playing.
 `--browse-battle-rosters DIRECTORY` opens the desktop preset picker.
 
+For the [experimental recovery presets](docs/battle-test-recovery-presets.md),
+build the install with `--recovery-presets` and open `play-recovery.sh`.
+The preset browser can show two-receiver rifle continuation, separate jump
+points, and fixed drop thresholds when the corresponding package opt-ins
+are installed. `play.sh` still opens the ordinary Borg picker.
+
 For a scripted attack showcase, run
 `local/interactive-battle/show-attacks.sh gg4e08:0500` (Flame Dragon).
 Add `--exercise-battle-mobility` to watch an elemental Dragon jump, land,

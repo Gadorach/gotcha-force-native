@@ -14,13 +14,13 @@ public:
     std::vector<u8> floor;
     bool file_size(const std::string& path,u64* bytes)override{
         if(!bytes)return false;
-        if(path.ends_with("/floor.stih")){*bytes=floor.size();return true;}
+        if(!floor.empty()&&path.ends_with("/floor.stih")){*bytes=floor.size();return true;}
         std::error_code e;
         if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(path,e))||e)return false;
         *bytes=std::filesystem::file_size(path,e);return !e;
     }
     bool read(const std::string& path,std::vector<u8>& out)override{
-        if(path.ends_with("/floor.stih")){out=floor;return true;}
+        if(!floor.empty()&&path.ends_with("/floor.stih")){out=floor;return true;}
         u64 bytes=0;if(!file_size(path,&bytes)||!bytes||bytes>(32u<<20))return false;
         std::ifstream src(path,std::ios::binary);out.resize(std::size_t(bytes));
         return bool(src.read(reinterpret_cast<char*>(out.data()),std::streamsize(bytes)));
@@ -43,6 +43,7 @@ struct Route{
     BattleMvpVec start,peer_start;
     f32 edge,lower;
     bool right,short_ledge;
+    bool authored=false;
 };
 Result exercise(Files& files,const char* assets,const char* root,const Route& route,
                 bool opted,bool will_drop){
@@ -58,7 +59,7 @@ Result exercise(Files& files,const char* assets,const char* root,const Route& ro
     headless::Render backend;RenderEngine render(backend);
     NativeBattleMvpView view;NativeBattleMvp world;
     BattleMvpConfig config;
-    config.packages={package[0].definition,package[1].definition};config.arena_half=7500;
+    config.packages={package[0].definition,package[1].definition};config.arena_half=route.authored?1800.f:7500.f;
     config.spawn={BattlePoint{route.start[0],route.start[2]},BattlePoint{route.peer_start[0],route.peer_start[2]}};
     config.spawn_query_y={route.start[1],route.peer_start[1]};
     if(!render.initialize({},nullptr,&error)||
@@ -73,19 +74,24 @@ Result exercise(Files& files,const char* assets,const char* root,const Route& ro
     draw();
     const auto peer_start=world.actors()[1].position;
     std::array<GamePadState,2> pad{};
-    pad[0].dpad_left=!route.right;pad[0].dpad_right=route.right;pad[1].dpad_down=true;
+    if(route.authored)pad[0].dpad_up=true;
+    else{pad[0].dpad_left=!route.right;pad[0].dpad_right=route.right;pad[1].dpad_down=true;}
+    const auto movement_frame=NativeBattleMvpView::roster_movement_frame(world);
     Result out;
-    for(unsigned n=1;n<=(route.short_ledge?160u:100u);++n){
+    const auto search_ticks=route.authored?360u:route.short_ledge?160u:100u;
+    for(unsigned n=1;n<=search_ticks;++n){
         if(out.crossing)pad[0]={};
         const auto before=world.actors()[0].position;
         const auto grounded=world.actors()[0].grounded;
-        if(!world.step(pad,false,&view)||!view.update(world,&error))check(false,error.c_str());
+        if(!world.step(pad,false,&view,nullptr,route.authored?&movement_frame:nullptr)||
+           !view.update(world,&error))check(false,error.c_str());
         const auto& subject=world.actors()[0];
         if(!out.crossing){
             out.approach.push_back(before);
             f32 selected=0;
             check(view.height(subject.position[0],subject.position[2],before[1],&selected),"accepted native endpoint has a floor");
-            if((route.right?subject.position[0]>route.edge:subject.position[0]<route.edge)&&selected==route.lower){
+            const auto lane=subject.position[route.authored?2:0];
+            if((route.right?lane>route.edge:lane<route.edge)&&selected==route.lower){
                 const auto drop=f32(before[1]-selected);
                 if(!grounded||drop<=0||will_drop!=(drop>limit.value_or(config.step_height)))
                     std::fprintf(stderr,"%.*s tick %u: entering %.6f, sampled %.6f, limit %.6f, grounded %u\n",
@@ -105,8 +111,8 @@ Result exercise(Files& files,const char* assets,const char* root,const Route& ro
             break;
         }
     }
-    check(out.crossing&&out.lower&&out.peer_at_cross!=peer_start&&
-          !world.hits()&&!world.shots_spawned(),"independently moving peer and an uninterrupted ground route");
+    check(out.crossing&&out.lower&&(out.peer_at_cross==peer_start)==route.authored&&
+          !world.hits()&&!world.shots_spawned(),"expected peer behavior and an uninterrupted ground route");
     render.shutdown();
     return out;
 }
@@ -174,9 +180,25 @@ void p125_ledge(const char* base_root,const char* opted_root,const char* art){
                     f32_to_bits(base.crossed_root[1]),f32_to_bits(opted.crossed_root[1]));
     }
 }
+
+void authored_ledges(const char* base_root,const char* opted_root,const char* stages){
+    Files files;
+    struct Case{std::string_view id;unsigned height,limit;};
+    for(const auto& test:std::array{Case{"gg4e08:0600",100,140},Case{"gg4e08:0600",185,140},
+             Case{"gg4e08:0900",45,40},Case{"gg4e08:0004",50,50},Case{"gg4e08:0501",70,70},
+             Case{"gg4e08:0102",100,40}}){
+        const auto assets=std::string(stages)+"/drop-"+std::to_string(test.height);
+        const Route route{test.id,"test:target",f32(test.limit),{0,f32(test.height),-115},
+                          {0,0,820},0,0,true,true,true};
+        const auto [base,opted]=compare(files,assets.c_str(),base_root,opted_root,route,test.height>45,test.height>test.limit);
+        std::printf("authored-ledge: %.*s height=%u crossing=%u lower=%u/%u\n",int(test.id.size()),test.id.data(),
+                    test.height,base.crossing,base.lower,opted.lower);
+    }
+}
 }
 
 int main(int argc,char** argv){
+    if(argc==5&&std::string_view(argv[1])=="--authored-ledges"){authored_ledges(argv[2],argv[3],argv[4]);return 0;}
     if(argc==5&&std::string_view(argv[1])=="--p125-ledge"){p125_ledge(argv[2],argv[3],argv[4]);return 0;}
     if(argc==5&&std::string_view(argv[1])=="--p076-ledges"){p076_ledges(argv[2],argv[3],argv[4]);return 0;}
     if(argc==5&&std::string_view(argv[1])=="--short-ledges"){short_ledges(argv[2],argv[3],argv[4]);return 0;}
