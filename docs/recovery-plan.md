@@ -573,8 +573,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   distinguish owner eligibility, inclusive inner clearance, shape-only
   clearing, and countdown/refresh. An owner that becomes available again
   does not restore a cleared shape pointer.
-- **Next:** compare normalization and the remaining steering inputs, then
-  qualify type-33 effect lifetime before an exact retail carrier binding.
+- **Landed:** the [normalization and steering comparison](type60-normalization-checkpoint.md)
+  matches the sampled post-estimate arithmetic, derives the live cosine
+  and axis, and tests the original cap, parallel fallback and coincident
+  bypass in detached controls. Host square root is not word-exact.
+- **Next:** qualify type-33 effect lifetime. Keep the hardware estimate and
+  cumulative trajectory limits explicit before any retail carrier binding.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

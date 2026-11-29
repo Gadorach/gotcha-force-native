@@ -24,6 +24,9 @@ within **0.000002 per component**. This is not an exact
 implementation of the original normalization, matrix estimator
 or target solver. The parallel-axis fallback is not admitted
 by the comparison.
+The [normalization follow-up](type60-normalization-checkpoint.md)
+derives the cosine and cross axis from the source heading and
+target length and exercises the cap and fallback in detached controls.
 
 ## Selected pair changes the root before the HP writer
 

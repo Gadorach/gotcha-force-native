@@ -16,6 +16,9 @@ taking a powered movement step or decrementing its 480-visit
 life. A locked launch aims from that new root toward the
 caster's cached aim point. The unlocked launch instead uses
 the **joint-1 Z basis**; joint 7 still supplies its position.
+The [normalization follow-up](type60-normalization-checkpoint.md)
+distinguishes the locked aim normalization from the factory's
+final normalization on both launch paths.
 
 On `st03` the original birth root is approximately
 `(1181.980, 264.120, 4175.923)`. The

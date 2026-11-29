@@ -11,13 +11,15 @@ inline Vec scale(const Vec& a,f32 b){return {f32(a[0]*b),f32(a[1]*b),f32(a[2]*b)
 inline f32 dot(const Vec& a,const Vec& b){return f32(f32(f32(a[0]*b[0])+f32(a[1]*b[1]))+f32(a[2]*b[2]));}
 inline Vec cross(const Vec& a,const Vec& b){return {f32(f32(a[1]*b[2])-f32(a[2]*b[1])),f32(f32(a[2]*b[0])-f32(a[0]*b[2])),f32(f32(a[0]*b[1])-f32(a[1]*b[0]))};}
 }
-// Paired squared-distance order used by source rank and aim-range checks.
-// Keep separate from the scalar dot product and authored broad-phase bounds.
+// Paired X/Y-first sum, distinct from the scalar dot and the normalization
+// leaf's X/Z-first sum. Keep it out of authored broad-phase bounds.
+inline f32 source_paired_dot(const std::array<f32,3>& a,const std::array<f32,3>& b){
+    const f32 y=f32(f64(a[1])*b[1]),z=f32(f64(a[2])*b[2]);
+    return f32(f64(std::fma(a[0],b[0],y))+z);
+}
 inline f32 source_paired_squared_distance(const std::array<f32,3>& a,const std::array<f32,3>& b){
     const auto delta=source_intersection_detail::sub(a,b);
-    const f32 x=delta[0],y=delta[1],z=delta[2];
-    const f32 yy=f32(f64(y)*y),zz=f32(f64(z)*z);
-    return f32(f64(std::fma(x,x,yy))+zz);
+    return source_paired_dot(delta,delta);
 }
 struct SourceSegmentPlaneHit {std::array<f32,3> point{};u8 side=0;bool operator==(const SourceSegmentPlaneHit&)const=default;};
 //39DA4: side masks1/2 cross;0/3 do NOT. Zero-distance endpoint signs are

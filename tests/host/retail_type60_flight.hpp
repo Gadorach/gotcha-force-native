@@ -20,7 +20,8 @@ inline unsigned receiver_slot(Memory& m,u32 lock){
         fail("live type-60 lock left the normal target's descriptor bank");
     return (descriptor-base)/80+1;
 }
-inline void launch(const Module& mod,const Memory& before,Memory& joined,const CPUState& seed,unsigned arm,unsigned visit){
+inline void launch(const Module& mod,const Memory& before,Memory& joined,const CPUState& seed,unsigned arm,unsigned visit,
+                   bool trace_norm=false){
     const auto transform=observe_call(mod,before,seed,joint,matrix_point,0x80144750);
     auto aim=observe_call(mod,before,seed,carrier,initial_aim,0x80144760);
     auto scale=observe_call(mod,before,seed,carrier+0x38,scale_vec,0x80144784);
@@ -41,6 +42,14 @@ inline void launch(const Module& mod,const Memory& before,Memory& joined,const C
     vec(scale.ram,carrier+0x38);
     vec(joined,carrier+0x38);vec(joined,carrier+0x20);
     std::putchar('\n');
+    if(trace_norm){
+        auto outer=observe_call(mod,before,seed,carrier+0x38,0x8020BAB8,0x80144774);
+        if(outer.seed.gpr[4]!=carrier+0x38||word(outer.ram,carrier+0xC8)!=lock)
+            fail("birth normalization escaped the original launch aim");
+        std::printf("type60-birth-aim: %u %u",arm,visit);
+        vec(outer.ram,carrier+0x38);
+        std::putchar('\n');
+    }
 }
 struct AimUse {
     unsigned count=0;
