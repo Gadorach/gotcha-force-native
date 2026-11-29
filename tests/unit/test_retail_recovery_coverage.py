@@ -1,0 +1,69 @@
+"""A scoped witness must not promote a whole Borg or another form."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.analyze import retail_recovery_coverage as tracker
+
+
+class RetailRecoveryCoverageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = tracker.build()
+        cls.rows = {row["id"]: row for row in cls.report["borgs"]}
+
+    def test_generated_roster_and_separate_totals(self):
+        report = self.report
+        self.assertEqual(tracker.OUTPUT.read_bytes(), tracker.encode(report, expanded=("borgs",)))
+        total = report["summary"]
+        self.assertEqual((total["normal_borgs"], total["authored_playable"], total["retail_complete"],
+                          total["retail_remaining"], total["selected_controller_profiles"]), (206, 206, 0, 206, 158))
+        self.assertTrue(all(row["variant"] == "normal" and row["native_authored_capability"] and not row["retail_complete"]
+                            for row in self.rows.values()))
+
+    def test_cohort_counts_keys_separately_and_receivers_are_not_shooters(self):
+        def linked(ref):
+            return [(row["id"], claim) for row in self.rows.values() for claim in row["evidence"] if claim["ref"] == ref]
+
+        cohort = linked("type0-detached-tail")
+        self.assertEqual(len({(ident, row["type0_key"]) for ident, row in cohort}), 31)
+        self.assertEqual(len({ident for ident, _ in cohort}), 25)
+        self.assertEqual(len(linked("type0-native-slot-interval")), 15)
+        live = linked("ordinary-b-live-tail")
+        self.assertEqual({i for i, claim in live if claim.get("role") != "receiver"}, {"gg4e08:0801", "gg4e08:0802"})
+        self.assertEqual({i for i, claim in live if claim.get("role") == "receiver"}, {"gg4e08:000a"})
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["source-live"], 6)
+
+    def test_nonzero_normal_record_and_forms_do_not_leak(self):
+        row = self.rows["gg4e08:0620"]
+        self.assertEqual(row["selected_actor_spec_record"], 2)
+        self.assertIn("cruise-boost-conditional", {r["ref"] for r in row["evidence"]})
+        self.assertEqual({(r["type0_key"], r["excluded_spec_record"]) for r in row["evidence"]
+                          if r["ref"] == "type0-alternate-spec-refusal"}, {(93, 2), (94, 2)})
+        self.assertNotIn("type0-detached-tail", {r["ref"] for r in row["evidence"]})
+
+        gold = tracker.query(self.report, "Gold Hero")
+        self.assertEqual(gold, tracker.query(self.report, "GG4E08:0802"))
+        self.assertEqual(gold, tracker.query(self.report, "0802"))
+        self.assertIn("ordinary-b-live-cue", gold["claims"])
+        self.assertIn({"ref": "gold-form-prefix", "participant_models": ["0802"], "destination_models": ["0803"]},
+                      gold["borg"]["evidence"])
+        for model in ("050f", "0602", "0619"):
+            claims = tracker.query(self.report, model)["claims"]
+            self.assertFalse(any(row["axis"] == "forms" for row in claims.values()))
+        with self.assertRaisesRegex(ValueError, "exact normal Borg"):
+            tracker.query(self.report, "0803")
+
+    def test_pinned_metadata_and_output_no_overwrite(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            maps = root/"api-map"
+            maps.mkdir()
+            (maps/"gg4e08-borg-api-map.json").write_text("{}", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "receipt identity mismatch"):
+                tracker.build(root)
+            target = root/"existing"
+            target.write_text("keep", encoding="ascii")
+            with self.assertRaises(FileExistsError):
+                tracker.main(["--output", str(target)])
+            self.assertEqual(target.read_text(encoding="ascii"), "keep")

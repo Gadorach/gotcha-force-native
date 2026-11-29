@@ -73,6 +73,8 @@ number, while a `capability` label such as `flying-field` names the native
 mechanism that carries it. Whether that mechanism reproduces the retail
 behaviour is stated per family in `retail-roster-extraction.md`, and every
 authored geometry, damage or timing value is listed there as authored.
+The [per-Borg recovery tracker](borg-recovery-coverage.md) links this
+package inventory to separate static, original-replay and native evidence.
 
 ## Model render inventory
 

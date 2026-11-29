@@ -28,8 +28,8 @@ playable milestone.
 **Normal roster counter:** **206/206** have authored-playable packages;
 **0/206** are verified as complete retail behavior, so **206** remain
 under that definition. Partial recovery is tracked by mechanism and exact
-route, not as a percentage per Borg. Counts in different receipts can
-overlap and should not be added together.
+route in the [per-Borg tracker](borg-recovery-coverage.md), not as a
+percentage per Borg. Counts can overlap and should not be added together.
 
 | Area | Working or verified at this baseline | What is not established |
 | --- | --- | --- |
@@ -631,8 +631,12 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the single-release contact-tail opt-in now covers 15
   exact authored normal B packages. Headless comparisons kept the
   hit and debit and changed only the carrier slot return interval.
-- **Next:** track per-Borg evidence by movement, action selection, and
-  contact/resource route before treating any Borg as complete. Keep
+- **Landed:** the [per-Borg tracker](borg-recovery-coverage.md)
+  joins normal identity and authored playability to scoped movement,
+  action, combat, resource and form evidence. It preserves refusals and
+  does not count a partial route as complete.
+- **Next:** use the tracker to find shared profiles that have static
+  action evidence but no scheduled cue or contact witness. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,
   cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from

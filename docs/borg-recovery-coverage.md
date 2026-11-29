@@ -1,0 +1,64 @@
+# Normal Borg recovery tracker
+
+**206/206 normal Borgs have authored-playable packages. 0/206 are
+verified as complete retail recoveries; 206 remain at that bar.**
+
+The [generated tracker](api-map/gg4e08-recovery-coverage.json) joins the
+[Borg API map](borg-api-map.md), the bounded normal installers and
+selected published replays. Each normal Borg has a row for its authored
+capability, selected actor-data record, static action profile, and linked
+movement, action, combat, resource and form evidence. It is a starting
+index, not an inventory of every historical replay.
+
+| Area | What the linked evidence covers |
+| --- | --- |
+| Movement | A declared wall pass for all 206, plus scoped movement or resource comparisons. Eleven have a native-matched movement slice in this index, not complete locomotion. |
+| Action selection | All 206 are mapped to 158 installer-selected profiles. The atlas's 4,142 static selector candidates are not a move count. Nine Borgs have at least one scheduled source action route linked here. |
+| Combat | The bounded receiver-factor pass covers all 206. The type-0 contact study covers 31 model/key pairs on 25 Borgs, and the slot-return interval is matched in 15 authored packages. Two of those have the ordinary B route joined from live input through retirement. |
+| Resources | All 206 have source stock startup observations at levels 1–10. Tao Master, Gold Hero and Thunder Robot also have matched stock accounting for exact live routes. |
+| Forms | Six normal participants have detached source/native comparisons across two temporary forms and two fusion pairs. None establishes live form publication, a full split, or separate roster admission. |
+
+## Read a row
+
+- **Static** names a code or data candidate. **Source-bounded** means
+  original code ran with declared test inputs or at isolated call cuts.
+  **Source-live** means the specific route ran in a scheduled original
+  replay. Neither means hardware or whole-match equivalence.
+- **Native-authored** means native behavior ran but was not matched to
+  retail. **Native-matched** applies only to the named comparison
+  (for example, slot return at hit +3, not the rest of the shot).
+- **Blocked** preserves a refusal or unsupported boundary; it is never
+  counted as a pass. Receiver-only roles appear in the row without
+  adding another attacking subject. Counts overlap; don't sum them
+  or turn them into a percentage.
+- An actor-data record can be nonzero on the normal roster. For example,
+  `0620` selects record 2 and has a matched boost slice, but the
+  type-0 contact study explicitly declines its two record-2 keys.
+  Likewise, Gold Hero's `0803` destination is evidence under `0802`,
+  not a standalone normal roster entry.
+
+Absence of a link means this tracker hasn't indexed a qualified witness,
+not that the move is absent or has never been studied. Marking a Borg
+complete will require an explicit per-Borg review of reachable
+movement, moves, contact/resources and any applicable forms; no number
+of partial links flips that flag automatically.
+
+One next candidate is profile `p125`: Angel Nurse (`0900`), Angel
+Rescue (`0908`), and Nao (`090d`) have linked type-0 contact tails
+and authored slot opt-ins, but no scheduled original B cue indexed
+here. A comparison can test the shared profile while checking each
+model's own key.
+
+## Query or verify
+
+The tool reads only published metadata and audit notes. No disc,
+executable, or extracted assets are needed. It refuses to overwrite
+an output file.
+
+```sh
+python3 -B -m tools.analyze.retail_recovery_coverage
+python3 -B -m tools.analyze.retail_recovery_coverage --borg "Gold Hero"
+python3 -B -m tools.analyze.retail_recovery_coverage --borg gg4e08:0620
+python3 -B -m tools.analyze.retail_recovery_coverage --check
+python3 -B -m tools.analyze.retail_recovery_coverage --output /tmp/opencode/coverage.json
+```
