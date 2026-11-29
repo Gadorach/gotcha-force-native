@@ -518,10 +518,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   target scale, live core radius, and earlier step refresh. One
   declared layout misses; the grounded and jumping layouts each
   grow Sasuke without an available effect cell.
-- **Next:** qualify a portable size lease and zero-HP contact entry
-  without turning it into damage credit. Keep dynamic size and fixed
-  drop rows separate until the size owner, collider and support
-  refresh handoffs have an installed test.
+- **Landed:** the [portable size lease](native-size-lease-checkpoint.md)
+  accepts fresh zero-HP contacts into a per-recipient batch. Live
+  target/applied scale and timer match; detached cases cover expiry,
+  clamping, stacking, cancellation and retained-token refusal.
+  The lease has no HP, damage credit, pose or effect ownership.
+- **Next:** qualify an installed recipient handoff from the lease
+  to current-pose collision without changing fixed drop rows.
+  Keep dynamic support separate until an installed test proves the
+  entering-scale refresh independently from collider publication.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

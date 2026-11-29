@@ -8,6 +8,7 @@ from subprocess import run
 from tools.analyze import retail_dual_scene_entry as dual
 from tools.analyze import retail_natural_ledge as ledge
 from tools.analyze import retail_scaled_ledge as size
+from tools.analyze import retail_size_lease as lease
 from tools.analyze import retail_type60_contact as cast
 from tools.analyze import retail_type60_scale as scale
 from tools.extract.retail_borg_roster import levels, source_table
@@ -122,7 +123,7 @@ def decode(text, packet=None):
             if n==hit and ((arm==1 and root_y!=ledge.DOWN) or (arm==2 and d.scalar(root_y)<200)):
                 raise ValueError("the grounded and moving receiver cases no longer discriminate the pose")
             if packet is not None:
-                packet.append((last_scale, collider_scale, limit, radius))
+                packet.append((queued, timer, target, applied, collider_scale, limit, radius))
             last_scale = applied
             named = {press, release, VISITS}
             if hit is not None:
@@ -148,17 +149,19 @@ def export(dol, afs, fixture, module, native, output):
     if output.exists() or output.is_symlink():
         raise FileExistsError("live type-60 output already exists")
     dol, module = (p.resolve(strict=True) for p in (dol, module))
-    verify_source(s.DolImage(s.read_bounded(dol, 8 << 20), s.SOURCE_SHA256))
+    image = s.DolImage(s.read_bounded(dol, 8 << 20), s.SOURCE_SHA256)
+    verify_source(image)
     for name, digest in PRIOR.items():
         s.read_metadata(s.MAPS/name, digest)
     text = s.fixture_report(fixture, dol, module, ("--live-size",), payload(afs))
     packet = []
     cases = decode(text, packet)
     result = run([Path(native).resolve(strict=True), "--live-size"],
-                 input="".join(" ".join(row)+"\n" for row in packet), capture_output=True, text=True, timeout=20)
+                 input="".join(" ".join(map(str, row))+"\n" for row in [lease.profile_words(image), *packet]),
+                 capture_output=True, text=True, timeout=20)
     if (result.returncode or result.stderr or
             result.stdout != "Live size consumers: 189 step limits and 189 sphere core radii PASS\n"):
-        raise ValueError("portable live-size dimension comparisons did not match")
+        raise ValueError(f"portable live size lease or dimensions did not match: {result.stderr.strip()}")
     with output.open("xb") as stream:
         stream.write(s.encode({
             "kind": "gf-retail-live-type60", "revision": 1, "prior_receipts": PRIOR,

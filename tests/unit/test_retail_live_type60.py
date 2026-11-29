@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from tools.analyze import retail_live_type60 as live
+from tools.analyze import retail_size_lease as lease
 
 
 class LiveType60Test(unittest.TestCase):
@@ -51,3 +52,15 @@ class LiveType60Test(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 live.export(None, None, None, None, None, dest)
             self.assertEqual(dest.read_bytes(), b"keep")
+
+    def test_detached_lease_packet_preserves_zero_batch_vs_retained_contact(self):
+        scale = lease.vm.read_metadata(lease.vm.MAPS/lease.SCALE_RECEIPT, lease.refresh.SCALE_SHA256)
+        refresh = lease.vm.read_metadata(lease.vm.MAPS/lease.REFRESH_RECEIPT, lease.REFRESH_SHA256)
+        packet = list(lease.detached_packet(scale["cases"], refresh["cases"]))
+        self.assertEqual(len(packet), 30)
+        repeat = dict(zip((row["case"] for row in refresh["cases"]), packet[20:], strict=True))
+        self.assertEqual(repeat["batch-grow-and-cancel"][:7], (1, -1, 0, 0, 1, 0, 0))
+        self.assertEqual(repeat["retained-token"][:7], (1, 0, 3, 897, 0, 0, 1))
+        self.assertEqual(repeat["grow-then-cancel"][6:9], (0, 16, 897))
+        with self.assertRaises(ValueError):
+            list(lease.detached_packet(scale["cases"][:-1], refresh["cases"]))

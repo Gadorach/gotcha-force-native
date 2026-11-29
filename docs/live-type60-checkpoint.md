@@ -50,7 +50,9 @@ On the first growth visit, the refreshed limit is still **40**
 while the sphere is already larger; on the next visit the step
 limit is **42**. The portable numeric test matches both fields
 on all **189** returning visits. It does not supply a native
-caster, mutable rig, size clock or dynamic ground-drop binding.
+caster, mutable rig or dynamic ground-drop binding.
+The [portable size lease](native-size-lease-checkpoint.md) also
+matches the timer and the target/applied scale split on these visits.
 No default package or native gameplay rule changes. Allocated
 type-33 behavior, expiry in a live round, and other receiver
 shape kinds remain separate.
