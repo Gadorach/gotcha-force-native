@@ -83,11 +83,15 @@ def verify_source(image, prior):
         s.link(image, pc, 0x800664A0)
     s.link(image, 0x80055590, 0x8005568C)
     s.link(image, 0x80055598, 0x80059068)
+    verify_pilots(image, prior, PILOTS, MOVEMENT)
+
+
+def verify_pilots(image, prior, pilots, movement):
     profiles = prior["gg4e08-code-atlas.json"]["profiles"]
     actors = {r["id"]: r for r in prior["gg4e08-standalone-installers.json"]["borgs"]}
-    for p in PILOTS:
+    for p in pilots:
         row = actors[p.borg]
-        hp, config, _ = MOVEMENT[p.profile]
+        hp, config, _ = movement[p.profile]
         at = source_table(image, 0x802D0584, p.model)
         if ((row["profile"], row["spec_record"]) != (p.profile, 0) or profiles[p.profile]["config"] != config
                 or image.read(int(config, 16)+1, 1, "data") != b"\x04"
@@ -95,7 +99,7 @@ def verify_source(image, prior):
             raise ValueError("normal Dragon member, profile or movement type changed")
 
 
-def payloads(afs):
+def checked_payloads(afs, pilots, archive_roles, costs):
     grids = ledge.stage_payload(ledge.st42.source_inputs(afs))
     model, member, _, digest, roles = scene.PAIR[0]
     out = []
@@ -117,15 +121,19 @@ def payloads(afs):
             return result
 
         receiver = b"".join(read(model, member, digest, roles))
-        for p in PILOTS:
-            _, _, hit = MOVEMENT[p.profile]
-            body = read(p.model, p.member, p.member_sha256, ((0, 432, p.spec_sha256), (2, 7840, hit), (3, *MOTION), (4, *p.view)))
-            if struct.unpack_from(">7h", body[0], 4) != (CAP, 0, REFILL, *COSTS) or body[0][0x9F] != 5:
+        for p in pilots:
+            body = read(p.model, p.member, p.member_sha256, archive_roles(p))
+            if struct.unpack_from(">7h", body[0], 4) != (CAP, 0, REFILL, *costs(p)) or body[0][0x9F] != 5:
                 raise ValueError("live Dragon archived resource inputs changed")
             out.append(receiver+b"".join(body)+grids)
         if s.archive_stamp(f) != stamp:
             raise ValueError("live Dragon archive changed during reading")
     return out
+
+
+def payloads(afs):
+    return checked_payloads(afs, PILOTS, lambda p: ((0, 432, p.spec_sha256), (2, 7840, MOVEMENT[p.profile][2]),
+                                                   (3, *MOTION), (4, *p.view)), lambda p: COSTS)
 
 
 def fields(line, tag, shape):

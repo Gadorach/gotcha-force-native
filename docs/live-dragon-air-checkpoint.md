@@ -49,6 +49,10 @@ real scheduled input for six exact normal actors. It does not
 implement native type-4 locomotion, floor damage, or a new
 meter binding. No runtime or package defaults changed.
 
+The [second cohort](dragon-air-cohort-checkpoint.md) covers the other
+six normal type-4 actors, with different dash handoff timing and
+two different archived cost vectors.
+
 GCC with the O2 source module and Clang ASan/UBSan with the
 O1 module produced byte-identical receipts. The previous p125
 air-point receipt regenerated unchanged.

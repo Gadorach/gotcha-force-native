@@ -107,6 +107,14 @@ constexpr std::array<LedgeBody,6> winged_dragons{{
     {0x0515,572,500,0,0x802D5940,432,247392,198112},
     {0x0516,573,500,0,0x802D5940,432,247392,199116},
 }};
+constexpr std::array<LedgeBody,6> heavy_dragons{{
+    {0x0503,556,2500,0,0x802FE360,432,314624,218504},
+    {0x0504,557,1300,0,0x80325498,432,339744,179188},
+    {0x0506,559,2000,0,0x802FE478,432,314624,169956},
+    {0x050F,567,1250,0,0x802FE7C0,432,314624,218504},
+    {0x0510,568,650,0,0x803255B0,432,339744,179188},
+    {0x0512,570,1000,0,0x802FE8D8,432,314624,169956},
+}};
 constexpr std::array<u32,3> st01_sizes{38260,108564,28332},st03_sizes{94812,52556,14356};
 constexpr std::array<std::uint64_t,3> st01_signatures{0x460EF83682A9FC8EULL,0x605AFADBFEF403CFULL,0x0A0D20C9695B72F6ULL};
 constexpr std::array<std::uint64_t,3> st03_signatures{0xC2AAF12C811B58C8ULL,0xC24ADEFD2121B3A4ULL,0xF08ED9A903413705ULL};
@@ -119,9 +127,10 @@ struct Assets {
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge,type60_flight,type60_ledge_flight,type60_turn_contact,type60_ledge_turn_contact,type60_selection,type60_ledge_selection,
                 live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air,
-                dragon_air,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset};
+                dragon_air,dragon_air_heavy,dragon_fall_near,dragon_fall_mirror,dragon_fall_offset};
 constexpr bool dragon_air_world(Run mode){
-    return mode==Run::dragon_air||mode==Run::dragon_fall_near||mode==Run::dragon_fall_mirror||mode==Run::dragon_fall_offset;
+    return mode==Run::dragon_air||mode==Run::dragon_air_heavy||mode==Run::dragon_fall_near||
+        mode==Run::dragon_fall_mirror||mode==Run::dragon_fall_offset;
 }
 constexpr bool rifle_team_world(Run mode){return mode==Run::live_rifle_team||mode==Run::live_rifle_team_offset;}
 constexpr bool live_size_ledge_world(Run mode){
@@ -2251,7 +2260,8 @@ class Replay {
     }
     void observe_dragon_air(const retail_stage_grid_replay::Grids& grids,Run run){
         constexpr u32 a=fighter(1),peer=fighter(0);
-        const bool fall_probe=run!=Run::dragon_air;
+        const bool heavy=run==Run::dragon_air_heavy;
+        const bool fall_probe=run!=Run::dragon_air&&!heavy;
         const unsigned layout=run==Run::dragon_fall_near?1:run==Run::dragon_fall_mirror?2:0;
         const auto& dragon=ledge_pair[1];
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
@@ -3729,12 +3739,13 @@ int main(int argc,char** argv){
     };
     if(argc==5&&(!std::strcmp(argv[3],"--ledge-cohort")||!std::strcmp(argv[3],"--ledge-threshold")||
                  !std::strcmp(argv[3],"--ledge-p076")||!std::strcmp(argv[3],"--ledge-p125")||
-                 !std::strcmp(argv[3],"--dragon-air")||!std::strcmp(argv[3],"--dragon-fall-near")||
+                 !std::strcmp(argv[3],"--dragon-air")||!std::strcmp(argv[3],"--dragon-air-heavy")||!std::strcmp(argv[3],"--dragon-fall-near")||
                  !std::strcmp(argv[3],"--dragon-fall-offset")||!std::strcmp(argv[3],"--dragon-fall-mirror"))){
         const bool threshold=!std::strcmp(argv[3],"--ledge-threshold");
         const bool p076=!std::strcmp(argv[3],"--ledge-p076");
         const bool p125=!std::strcmp(argv[3],"--ledge-p125");
         const auto dragon_mode=!std::strcmp(argv[3],"--dragon-air")?Run::dragon_air:
+            !std::strcmp(argv[3],"--dragon-air-heavy")?Run::dragon_air_heavy:
             !std::strcmp(argv[3],"--dragon-fall-near")?Run::dragon_fall_near:
             !std::strcmp(argv[3],"--dragon-fall-mirror")?Run::dragon_fall_mirror:
             !std::strcmp(argv[3],"--dragon-fall-offset")?Run::dragon_fall_offset:Run::entry;
@@ -3742,7 +3753,7 @@ int main(int argc,char** argv){
         if(std::strlen(argv[4])!=1||argv[4][0]<'0'||argv[4][0]>(dragon?'5':threshold?'2':'3'))
             fail("expected an exact two-body replay index");
         const auto index=unsigned(argv[4][0]-'0');
-        const std::array dragon_pair{ledge_cohort[0],winged_dragons[dragon?index:0]};
+        const std::array dragon_pair{ledge_cohort[0],(dragon_mode==Run::dragon_air_heavy?heavy_dragons:winged_dragons)[dragon?index:0]};
         const auto* pair=dragon?dragon_pair.data():p125?ledge_p125.data()+2*(index%2):p076?ledge_p076.data()+2*(index%2):threshold?
             (index==2?ledge_seventy.data():ledge_cohort.data()):ledge_cohort.data()+2*index;
         const LedgeRoute route=p125?(index<2?ledge_thresholds[0]:ledge_p125_flat):

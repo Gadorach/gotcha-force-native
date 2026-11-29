@@ -30,6 +30,7 @@ RECEIPTS = {
     "p125-air-points": "2d52f7f55236d7ed9953efbdda1a4415d5add74d6f937b719e5bbfe9d31f86ff",
     "live-dragon-air": "123b53b820b5d527094615f91f3831b72d11214eb1f86b6c4ea90e507125d9d3",
     "live-dragon-fall": "94b91ad06b676cf78ca10838819f9b75e9979099ce047b7ccf72b10eabfd057b",
+    "dragon-air-cohort": "dbfb71dc5d82c2a53fb96b16999ff01ebfd3625657c5d50bda676f3e546759bf",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -267,6 +268,21 @@ def build(root=DOCS):
         "Both fall wings in opposite layouts: amount, HP, credit and landing unlink; not a native attack or re-hit binding.",
         [(r["borg"], {"attack_group": r["source"]["group"]}) for r in fall["pilots"]] +
         [(fall["receiver"], {"role": "receiver"})])
+    cohort = data["dragon-air-cohort"]
+    more = keyed(cohort["pilots"], "borg")
+    first = {r["borg"] for r in dragons["pilots"]}
+    candidates = {i for i, row in rows.items() if row["static_movement_type_candidates"] == [4]}
+    if ((cohort["movement_type"], cohort["resource_policy"]) != (4, 1)
+            or more.keys() & first or more.keys() | first != candidates
+            or any((rows[i]["static_action"]["selected_profile"], rows[i]["selected_actor_spec_record"]) != (r["profile"], 0)
+                   for i, r in more.items())):
+        raise ValueError("second type-4 cohort does not complete the exact selected normal candidates")
+    add("type4-dragon-cohort-flight", "movement", "source-live", "dragon-air-cohort",
+        "Walk, jump and dash through contact and refill; dash returns to idle. Fall shapes are publication only.",
+        records(cohort["pilots"]))
+    add("type4-dragon-cohort-meter", "movement", "native-matched", "dragon-air-cohort",
+        "Portable meter arithmetic using exact per-profile costs; does not bind type-4 motion or attacks.",
+        [(i, {"meter_costs": r["meter_costs"], "meter_capacity": cohort["meter_capacity"]}) for i, r in more.items()])
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:

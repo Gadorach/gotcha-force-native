@@ -670,6 +670,11 @@ not a dependency of an ordinary combat/movement checkpoint.
   all six normals, with a distant miss control. It separates the raw
   attack record, requested and removed HP, owner credit, and landing
   unlink. Token changes are observed; re-hit policy is not bound.
+- **Landed:** the [second type-4 Dragon cohort](dragon-air-cohort-checkpoint.md)
+  completes the scheduled meter comparison for all 12 normal type-4
+  actors. The second six use an earlier dash handoff; two spend more per
+  visit and Space Dragon spends on fewer visits. Meter arithmetic is
+  matched, not native type-4 locomotion or additional wing hits.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

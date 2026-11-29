@@ -57,7 +57,13 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         self.assertEqual({i for i, r in fall if r.get("role") == "receiver"}, {"gg4e08:000a"})
         self.assertEqual({i for i, r in fall if r.get("role") != "receiver"}, {i for i, _ in dragons})
         self.assertEqual({r["attack_group"] for _, r in fall if r.get("role") != "receiver"}, {6})
-        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 24)
+        cohort = linked("type4-dragon-cohort-meter")
+        first = {i for i, _ in dragons}
+        second = {i for i, _ in cohort}
+        self.assertFalse(first & second)
+        self.assertEqual(first | second, {i for i, row in self.rows.items() if row["static_movement_type_candidates"] == [4]})
+        self.assertEqual({i for i, r in cohort if r["meter_costs"] == [150, 50, 200, 25]}, {"gg4e08:050f", "gg4e08:0512"})
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 30)
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
         row = self.rows["gg4e08:0620"]
