@@ -44,6 +44,10 @@ samples still differ from retail. Native floor handoff is not retail
 landing: Tau hands off at its first below-floor proposal on visit
 **51**; the original pose-aware landing commits on **52**.
 
+The [broad-history follow-up](remote-broad-history-checkpoint.md)
+matches those native broad masks against discarded source controls
+without centre travel or the squared capsule bound.
+
 This does not bind key **19** or **20**, change default packages,
 reproduce source look-cache or broad-phase history, or make the
 native landing and recovery match the original.

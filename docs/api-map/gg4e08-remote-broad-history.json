@@ -1,0 +1,20 @@
+{
+  "arm_order": ["published","settled","linearized-capsule","settled-linearized-capsule"],
+  "axis_boundaries": [["40400000","40800000","40E00000",1],["40400000","40800000","40E00001",0],["3DCCCCCD","40800000","00000000",0],["3DCCCCCE","40800000","00000000",1],["40400000","3DCCCCCD","00000000",0],["40400000","3DCCCCCE","00000000",1]],
+  "broad_consumer": "80039F6C",
+  "broad_radius_threshold_bits": "3DCCCCCD",
+  "cases": [
+    {"area_token":3,"broad_masks":["31B85","31B85","01800","01800"],"broad_observations_sha256":"5527b5861df93db6e817b0ef506f15087788b19ee4b73856076339cd0598ba36","downstream_capsule_masks":[],"hp_after_each_pair_replay":[180,216,60],"hp_writes_in_each_pair_replay":1,"radius_bits":"42086666","receiver_tokens_after_each_pair_replay":[0,3,0],"relation_eligible_mask":"FFFFF","settled_reference_max_ulp_error":0,"travel_changed_field_mask":"7FFFF","visit_from_x":2},
+    {"area_token":3,"broad_masks":["7FB85","71B85","6F800","41800"],"broad_observations_sha256":"17bd0f30113bfbd2dd8eea83b6753caecf65197a71a121efcfb2456e76c1d0f3","downstream_capsule_masks":[],"hp_after_each_pair_replay":[180,216,56],"hp_writes_in_each_pair_replay":1,"radius_bits":"42823334","receiver_tokens_after_each_pair_replay":[0,3,3],"relation_eligible_mask":"C01FF","settled_reference_max_ulp_error":0,"travel_changed_field_mask":"7FFFF","visit_from_x":3},
+    {"area_token":3,"broad_masks":["F7BC7","F0BC7","F78C3","E08C3"],"broad_observations_sha256":"46ffbab34349e55769bf4cac4c1309ea0b064c5ba41b2c95cb32aaf1e88028d9","downstream_capsule_masks":[],"hp_after_each_pair_replay":[163,216,56],"hp_writes_in_each_pair_replay":1,"radius_bits":"435C199A","receiver_tokens_after_each_pair_replay":[3,3,3],"relation_eligible_mask":"001FF","settled_reference_max_ulp_error":0,"travel_changed_field_mask":"FFFFF","visit_from_x":8},
+    {"area_token":4,"broad_masks":["30B85","30B85","20000","00000"],"broad_observations_sha256":"47d7910520a101481ca51d8430ece6cc7a0ef2ff7a9484b9aa0f7bc14a3e0aa6","downstream_capsule_masks":["30B85","30B85","20000","00000"],"hp_after_each_pair_replay":[163,216,56],"hp_writes_in_each_pair_replay":0,"radius_bits":"43C1C000","receiver_tokens_after_each_pair_replay":[3,3,3],"relation_eligible_mask":"FFFFF","settled_reference_max_ulp_error":0,"travel_changed_field_mask":"FFFFF","visit_from_x":19}
+  ],
+  "field": "7C",
+  "kind": "gf-retail-remote-broad-history",
+  "previous_centre": "70",
+  "prior_receipts": {"gg4e08-body-registry.json":"63682c1f85334bcdb5565a69191676fba916c7071f95230d340f77e220efac92","gg4e08-remote-area-cascade.json":"af460b0f739a63496f5a91a0ebbb4d78d840dd70eb14d35ad6065cf9c84c07f5","gg4e08-remote-area-geometry.json":"d9cf3ce1f4c374ed962aa6143d4ad4b9b22fcb5c49dd6590aa0c12f9722470f5","gg4e08-remote-area-narrow.json":"a53a2dabc63a5a17f359a1d41e6bcf422afd8d8e48cd6c95649c6a22df66148c","gg4e08-remote-area-policy.json":"306aec75b93b86738fb13d84988e172999cb38743e7964c5b76bdd03b05dc4af"},
+  "published_centre": "64",
+  "revision": 1,
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836"
+}

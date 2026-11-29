@@ -21,6 +21,7 @@ PINS = {
     "post-hit": "506d3ee1b7d562675bc177dc61e3ec7e4b7b1e468edf98865b42a1f9c2aa7cd8",
     "area-policy": "306aec75b93b86738fb13d84988e172999cb38743e7964c5b76bdd03b05dc4af",
     "area-reaction": "0103367a253f01307f75f043e87a44ab302a6f266ef6d39c7da88a1e72bf9f37",
+    "broad-history": "1f7b18d9fe2934ca0443e78bca60eab77c18ddb8fab2dd669938f56fb43af5b3",
 }
 
 
@@ -293,6 +294,11 @@ def main():
     handoffs = [(case["first_nonpositive_ballistic_y_visit"], 3, case["seat"], 0, 0)
                 for case in source["post-hit"]["cases"] if case["first_nonpositive_ballistic_y_visit"] <= last]
     assert event_rows(origin, "flight-end") == handoffs, event_rows(origin, "flight-end")
+    history = source["broad-history"]
+    current = history["arm_order"].index("settled-linearized-capsule")
+    controlled = [(c["visit_from_x"], c["area_token"], c["broad_masks"][current]) for c in history["cases"]]
+    for samples in (masks, origin_masks):
+        assert [(visit, token, broad) for visit, token, _, broad, _ in samples] == controlled
     print(f"Terminal sequence: paid max error {launch:.9f}, hit receiver max error {receiver:.9f}")
     for visit, token, original, native, narrow in masks:
         print(f"Area {token} visit {visit:2}: broad source/native={original}/{native}, "
@@ -301,7 +307,7 @@ def main():
     print("Contact-origin first airborne roots: 3 exact")
     for seat, steps, error, exact in deltas:
         print(f"Contact-origin seat {seat}: {exact}/{steps} exact airborne roots, max error {error:.9f}")
-    print("Contact-origin broad at sampled visits:", ", ".join(mask[3] for mask in origin_masks))
+    print("Native broad matches settled linearized source controls:", ", ".join(mask for _, _, mask in controlled))
     print("Terminal sequence: ordered HP, credit, cascade and returns matched; no-flight control admitted 3 token-4 hits")
 
 

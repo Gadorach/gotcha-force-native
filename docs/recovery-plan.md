@@ -451,9 +451,14 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [authored contact-origin reaction](native-area-origin-reaction-checkpoint.md)
   opts a terminal area into the matched seed calculation without
   changing the admission or HP rules, or bypassing native movement approval.
-- **Next:** qualify receiver broad history and look-cache ownership as
-  separate behaviors. Do not bind keys 19/20 on the strength of the
-  flat launch cuts alone.
+- **Landed:** [receiver broad history](remote-broad-history-checkpoint.md)
+  separates centre travel from the squared capsule field which the
+  original broad helper consumes as a radius. Removing both effects
+  matches the four native broad masks without changing HP or tokens in
+  the tested source cuts. Do not emulate the field convention globally.
+- **Next:** qualify live look-cache ownership, separate from broad history,
+  pose sampling and accepted-contact publication. Do not bind keys 19/20
+  on the strength of the flat launch cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

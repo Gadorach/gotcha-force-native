@@ -2,6 +2,7 @@
 #pragma once
 #include "retail_world_moving_receiver.hpp"
 #include "retail_remote_area_receivers.hpp"
+#include "retail_remote_broad_history.hpp"
 #include "retail_remote_launch_basis.hpp"
 #include "retail_remote_idle_pose.hpp"
 #include "retail_remote_terminal_pose.hpp"
@@ -46,7 +47,7 @@ inline void parent(Memory& ram,u32 cell,unsigned visit,unsigned token){
 }
 
 inline void probe(const Module& mod,Memory& pair,const CPUState& inlet,unsigned visit,u32 area,u32 sibling_shape=0,
-                   bool inspect_receivers=false,bool inspect_terminal_pose=false){
+                   bool inspect_receivers=false,bool inspect_terminal_pose=false,bool inspect_broad=false){
     const auto token=visit==19?4u:3u;
     const auto source=word(pair,area+0x20);
     if(inlet.lr!=0x8002C4D0||half(pair,contact::receiver_count)!=20u+bool(sibling_shape)||
@@ -107,6 +108,7 @@ inline void probe(const Module& mod,Memory& pair,const CPUState& inlet,unsigned 
         std::printf("remote-geometry-writer: %u %u %u\n",visit,seat,unsigned(accepted-body_cells.begin()));
     }
     if(inspect_receivers)retail_remote_area_receivers::observe(mod,pair,inlet,visit,area,body_cells);
+    if(inspect_broad)retail_remote_broad_history::observe(mod,pair,inlet,visit,area,body_cells);
     if(inspect_terminal_pose){
         retail_remote_terminal_pose::stamp(pair,visit);
         retail_remote_terminal_pose::tau_root(mod,pair,inlet,visit,body_cells);

@@ -32,6 +32,9 @@ actor scale of 1. The separately stored broad fields agree within
 **4 binary32 ULPs**, including the squared capsule update. Visit 3
 keeps visit 2's centres and endpoints as history. Pair displacement
 is zero at these inlets, so this does not qualify nonzero correction.
+The [broad-history follow-up](remote-broad-history-checkpoint.md)
+verifies that the actual consumer adds the squared capsule field as a
+radius, and compares the effects of centre travel and field units separately.
 
 ## The areas are not at the launch points
 
