@@ -1259,6 +1259,17 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   --basic-shot-test --cruise-lab --blue-striker-boost-test
 ```
 
+#### Cruise boost cohort test
+
+Use the same command with `--cruise-boost-cohort-test` to opt in
+normal Orange Fighter, Violet Attacker and Death Borg Mu. Their
+existing authored static-cruise rows keep height `240`; the new
+meter has capacity `10000`, refill `50`, delay `16`, and a
+minimum of `31` handler visits. Mu pays `60`; the other two pay
+`50`. The flag leaves Red Attacker's authored grounded body
+and Blue Striker's separate opt-in alone. See the
+[scoped comparison](cruise-boost-cohort-checkpoint.md).
+
 #### Normal Tau KO Force cost
 
 Add `--ko-force-cost-test` to a fresh `--basic-melee-test` extraction.

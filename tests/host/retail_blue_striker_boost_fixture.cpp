@@ -1,4 +1,4 @@
-// Normal Blue Striker's installed meter, request leaves and lower prefixes.
+// Installed normal type-3 meters, request leaves and lower prefixes.
 #include "retail_stationary_contact.hpp"
 
 namespace {
@@ -7,9 +7,23 @@ constexpr u32 record=0x81014000,scene=0x81018000;
 constexpr u32 selector=0x5E4,local_phase=0x544,lower=0x5DB,flags=0x5E0,latch=0x588;
 constexpr u32 value=0x736,delay=0x73A,clock568=0x568,held=0x5B4,pulse=0x5D4;
 constexpr unsigned cruise=27,boost=28;
+struct Route {
+    const char* name;
+    u16 model;
+    u32 installer,config;
+    unsigned cost;
+};
+constexpr Route routes[]{
+    {"0d00",0x0D00,0x800F7580,0x8031CD78,50},
+    {"0d01",0x0D01,0x8018882C,0x803626A0,50},
+    {"0d04",0x0D04,0x800F7660,0x8031CD78,50},
+    {"0d05",0x0D05,0x8018890C,0x803626A0,50},
+    {"0f00",0x0F00,0x801B289C,0x80380AA0,60},
+};
 
 class Replay {
     const Module& mod;
+    const Route& spec;
     std::vector<u8> ram;
     u8* at(u32 addr){return retail_stationary_contact::at(ram,addr);}
     u8* obj(){return at(actor);}
@@ -43,14 +57,14 @@ class Replay {
     void install(){
         put32(at(0x803C4D94),record);
         put32(at(0x8043B5A0-31852),scene);
-        put16(obj()+0x3E8,0x0D00);
-        call(0x800F7580);
-        if(be32(obj()+0x4AC)!=record||be32(obj()+0x4B0)!=0x8031CD78)fail("Blue Striker installer chose a different record/config");
+        put16(obj()+0x3E8,spec.model);
+        call(spec.installer);
+        if(be32(obj()+0x4AC)!=record||be32(obj()+0x4B0)!=spec.config)fail("cruise installer chose a different record/config");
         CPUState cpu{};cpu.gpr[3]=actor;
         const auto cut=mod.run_to(cpu,ram,0x8005614C,{0x8013BD80,0x80006238});
         if(cpu.lr!=(cut==0x8013BD80?0x80056604:0x80056824)||obj()[0x661]!=3||obj()[0x7CD]!=1||
            half(value)!=10000||half(delay)||be32(obj()+0x4AC)!=record)
-            fail("Blue Striker normal resource initialization changed");
+             fail("normal cruise resource initialization changed");
         put_float(obj()+0x5F4,1.f); // the branch witness declares its unit rate
         // Cue 19 occupies slot 6. Supply an already-held original request
         // (as in the stock replay) so the cue refreshes without playback.
@@ -60,9 +74,10 @@ class Replay {
         lower_prefix();
     }
     void run(unsigned route){
+        const unsigned empty=(10000+spec.cost-1)/spec.cost,exit=empty+1,repress=exit+17;
         bool prior_down=false;
-        for(unsigned visit=1;visit<=(route==0?49u:route==1?54u:250u);++visit){
-            const bool down=route==0?visit==1:route==1?visit<37:visit<=201||visit>=218;
+        for(unsigned visit=1;visit<=(route==0?49u:route==1?54u:repress+32);++visit){
+            const bool down=route==0?visit==1:route==1?visit<37:visit<=exit||visit>=repress;
             const bool fresh=down&&!prior_down;
             const auto before=half(value),delay_before=half(delay);
             const unsigned old=obj()[selector],ready=obj()[latch],phase=obj()[local_phase];
@@ -91,7 +106,7 @@ class Replay {
         }
     }
 public:
-    Replay(const Module& maker,const std::vector<u8>& initial):mod(maker),ram(initial){}
+    Replay(const Module& maker,const Route& route,const std::vector<u8>& initial):mod(maker),spec(route),ram(initial){}
     void observe(){
         install();
         const auto initial=ram;
@@ -101,12 +116,18 @@ public:
 }
 
 int main(int argc,char** argv){
-    if(argc!=3)fail("usage: blue-striker-boost-fixture qualified.dol unmodified-recomp.so < qualified-role0");
+    const Route* route=argc==3?&routes[0]:nullptr;
+    if(argc==4)for(const auto& candidate:routes)if(std::strcmp(argv[3],candidate.name)==0)route=&candidate;
+    if(!route)fail("usage: blue-striker-boost-fixture qualified.dol unmodified-recomp.so [normal-model] < qualified-role0");
     auto original=load_ram(argv[1]);
     const Module mod(argv[2],original);
     std::array<u8,432> spec{};
     if(std::fread(spec.data(),1,spec.size(),stdin)!=spec.size()||std::getc(stdin)!=EOF||std::ferror(stdin))
-        fail("Blue Striker boost spec extent");
+        fail("cruise boost spec extent");
+    const auto halfword=[&](unsigned off){return unsigned(spec[off])<<8|spec[off+1];};
+    if(halfword(4)!=10000||halfword(6)!=16||halfword(8)!=50||
+       halfword(0x10)!=route->cost||be32(spec.data()+0x64)!=0x41F00000)
+        fail("cruise boost operands do not match the selected route");
     std::memcpy(retail_stationary_contact::at(original,record),spec.data(),spec.size());
-    Replay(mod,original).observe();
+    Replay(mod,*route,original).observe();
 }

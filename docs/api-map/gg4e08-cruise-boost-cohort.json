@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {"borg":"gg4e08:0d00","config":"8031CD78","debit":50,"delay":16,"depleted":{"meter_after":0,"meter_before":50,"visit":200},"exit_visit":201,"first_refill_funded_repress":218,"first_release_exit":32,"installer":"800F7580","matched_visits":353,"member":672,"member_sha256":"eba3a267ada2a759640e0c47a94687ed721703c18bdb9d78b669014865e2b4f4","native_cruise_binding":false,"native_minimum_handler_visits":31,"normalized_trace_sha256":"c2c69ff591f7b9050a9667d1d38613d29d4222c25262c8da8726c9325815a53c","record":0,"record_sha256":"fa220945c0852ba65835ebd497636417f26c1c03bf476e2dc51b72beb6c57ca6","refill":50},
+    {"borg":"gg4e08:0d01","config":"803626A0","debit":50,"delay":16,"depleted":{"meter_after":0,"meter_before":50,"visit":200},"exit_visit":201,"first_refill_funded_repress":218,"first_release_exit":32,"installer":"8018882C","matched_visits":353,"member":673,"member_sha256":"f9498867cab7b517ba78fc48df1372d8d733e10b4615a7476d2729fe10121efe","native_cruise_binding":false,"native_minimum_handler_visits":31,"normalized_trace_sha256":"c2c69ff591f7b9050a9667d1d38613d29d4222c25262c8da8726c9325815a53c","record":0,"record_sha256":"f3a4ff1a78b3bbc60f92d0ac7d29efff275e1d85c056bb341263700ab23fe843","refill":50},
+    {"borg":"gg4e08:0d04","config":"8031CD78","debit":50,"delay":16,"depleted":{"meter_after":0,"meter_before":50,"visit":200},"exit_visit":201,"first_refill_funded_repress":218,"first_release_exit":32,"installer":"800F7660","matched_visits":353,"member":676,"member_sha256":"e6ec6beb2865e9cbb56f76fb64b1041d98eb85f36ee6ed2866decfaf5ecf72a7","native_cruise_binding":true,"native_minimum_handler_visits":31,"normalized_trace_sha256":"c2c69ff591f7b9050a9667d1d38613d29d4222c25262c8da8726c9325815a53c","record":0,"record_sha256":"ae63371a27ff2925e26d85c09f5c9a10c1bc45ffb1ed36dc35673b420b8018a5","refill":50},
+    {"borg":"gg4e08:0d05","config":"803626A0","debit":50,"delay":16,"depleted":{"meter_after":0,"meter_before":50,"visit":200},"exit_visit":201,"first_refill_funded_repress":218,"first_release_exit":32,"installer":"8018890C","matched_visits":353,"member":677,"member_sha256":"19d408b32b1400a3a5b497bd8f256eb0e2520cd2e4075780464b41727347a969","native_cruise_binding":true,"native_minimum_handler_visits":31,"normalized_trace_sha256":"c2c69ff591f7b9050a9667d1d38613d29d4222c25262c8da8726c9325815a53c","record":0,"record_sha256":"ac4170fd453bf06f235f121ba397d3d5f1469de879c261b20c9d42d6ace2e953","refill":50},
+    {"borg":"gg4e08:0f00","config":"80380AA0","debit":60,"delay":16,"depleted":{"meter_after":0,"meter_before":40,"visit":167},"exit_visit":168,"first_refill_funded_repress":185,"first_release_exit":32,"installer":"801B289C","matched_visits":320,"member":686,"member_sha256":"1e86c6cc97ff447957e15866a4b2382fc057fd68047c7915c10fcd845173290b","native_cruise_binding":true,"native_minimum_handler_visits":31,"normalized_trace_sha256":"b2bd8532bcaff33bc170e7eb51024d624a347562f89a4ff73d3d4e9808f66607","record":0,"record_sha256":"eb33c25d97c2bff8af265fcf89f803e59a1448ec277e5e0ef50fb50b4b8ec134","refill":50}
+  ],
+  "declared_rate": 1,
+  "kind": "gf-retail-cruise-boost-cohort",
+  "prior_blue_striker_sha256": "157fed34030b613b4e755f105759123712821d8567472efedfb29c6951c6adcf",
+  "revision": 1,
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_clock_seed": 30,
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836",
+  "source_native_matched_visits": 1732
+}

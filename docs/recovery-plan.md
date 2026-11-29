@@ -143,6 +143,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches scoped unit-rate boost entry, latch-gated release, held depletion
   and delayed refill. The exact package can opt into these meter operands
   using the existing cruise row; its terrain and flight trajectory stay authored.
+- **Landed:** the [five-Borg cruise boost comparison](cruise-boost-cohort-checkpoint.md)
+  matches the same boundaries on four further normal records and verifies Mu's
+  partial final debit and refill-funded restart. Three compatible authored
+  cruisers can opt in without changing Red Attacker's grounded package.
 - **Landed:** the [loaded Galactic Emperor comparison](emperor-pin-checkpoint.md)
   separates constructor placement from the first ordinary class pin and
   verifies steering refusal and receiver publication. Leave the authored

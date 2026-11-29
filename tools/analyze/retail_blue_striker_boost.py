@@ -79,20 +79,29 @@ def payload(path):
     return record
 
 
-def decode(text):
+def route_schedule(cost):
+    if cost not in (50, 60):
+        raise ValueError("unqualified cruise boost debit")
+    depleted = (10000+cost-1)//cost
+    repress = depleted+18
+    return (49, 54, repress+32), depleted, repress
+
+
+def decode(text, *, cost=50):
     lines = text.splitlines()
-    if len(text) > 24000 or len(lines) != sum(EXTENTS):
+    extents, depleted, repress = route_schedule(cost)
+    if len(text) > 24000 or len(lines) != sum(extents):
         raise ValueError("Blue Striker source trace extent")
     rows = []
-    for route, extent in enumerate(EXTENTS):
+    for route, extent in enumerate(extents):
         samples, prior = [], (27, 0, 10000, 0)
         for visit in range(1, extent+1):
-            line = lines[sum(EXTENTS[:route])+visit-1]
+            line = lines[sum(extents[:route])+visit-1]
             if re.fullmatch(r"blue-boost:(?: [0-9]{1,5}){13}", line) is None:
                 raise ValueError("malformed Blue Striker boost sample")
             r, v, held, pulse, old, ready, before, old_delay, next_, after, delay, next_ready, clock = map(int, line.split()[1:])
-            down = int(visit == 1 if route == 0 else visit < 37 if route == 1 else visit <= 201 or visit >= 218)
-            if ((r, v, held, pulse) != (route, visit, down, int(visit == 1 or route == 2 and visit == 218))
+            down = int(visit == 1 if route == 0 else visit < 37 if route == 1 else visit <= depleted+1 or visit >= repress)
+            if ((r, v, held, pulse) != (route, visit, down, int(visit == 1 or route == 2 and visit == repress))
                     or (old, ready, before, old_delay) != prior or next_ not in (27, 28)
                     or after > 10000 or delay > 16 or next_ready > 1 or clock > 30):
                 raise ValueError("Blue Striker input/resource timeline changed")
@@ -103,13 +112,16 @@ def decode(text):
     return rows
 
 
-def summarize(rows):
+def summarize(rows, *, cost=50):
+    _, depleted, repress = route_schedule(cost)
     sample = lambda route, visit: rows[route][visit-1]
     edges = []
-    for route, (name, exit_) in enumerate((("early-release", 32), ("late-release", 37), ("held-depletion-and-repress", 201))):
+    for route, (name, exit_) in enumerate((("early-release", 32), ("late-release", 37),
+                                           ("held-depletion-and-repress", depleted+1))):
         opening, latch, exit_row = (sample(route, v) for v in (1, 31, exit_))
         if (opening["meter_after"], opening["remaining_clock"], latch["meter_after"], latch["latch_after"],
-                latch["remaining_clock"], exit_row["selector_after"], exit_row["delay_after"]) != (9950, 30, 8450, 1, 0, 27, 16):
+                latch["remaining_clock"], exit_row["selector_after"], exit_row["delay_after"]) != (
+                10000-cost, 30, 10000-31*cost, 1, 0, 27, 16):
             raise ValueError("Blue Striker seed, latch or ordinary exit changed")
         for wait in range(1, 17):
             row = sample(route, exit_+wait)
@@ -117,11 +129,14 @@ def summarize(rows):
                 raise ValueError("Blue Striker delay-only pass changed")
         key = (1, 2, 30, 31, exit_, exit_+1, exit_+16, exit_+17)
         if route == 2:
-            key += (219, 248, 249)
-            refire = sample(route, 218)
+            key += (repress+1, repress+30, repress+31)
+            refire = sample(route, repress)
+            empty = sample(route, depleted)
             if ((refire["meter_before"], refire["meter_after"], refire["selector_after"],
                     refire["remaining_clock"], refire["delay_after"]) != (0, 0, 28, 30, 16)
-                    or sample(route, 249)["selector_after"] != 27):
+                    or sample(route, repress+31)["selector_after"] != 27 or
+                    (empty["meter_before"], empty["meter_after"], empty["selector_after"]) != (
+                    10000-(depleted-1)*cost, 0, 28)):
                 raise ValueError("Blue Striker refill-funded re-entry or empty early hold changed")
         elif sample(route, exit_+17)["meter_after"] != exit_row["meter_after"]+50:
             raise ValueError("Blue Striker first delayed refill changed")

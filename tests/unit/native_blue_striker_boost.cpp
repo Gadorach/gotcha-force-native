@@ -45,12 +45,14 @@ void tick(NativeBattleMvp& world,bool down,unsigned visit){
           "resource check stays airborne above the authored native floor");
 }
 
-void matched(unsigned route){
+void matched(unsigned route,unsigned cost){
     NativeBattleMvp world;
-    check(world.start(configure("cruise-boost=240|10000|50|50|16|31\n")),"qualified scalar profile starts");
+    check(world.start(configure("cruise-boost=240|10000|"+std::to_string(cost)+"|50|16|31\n")),
+          "qualified scalar profile starts");
+    const unsigned empty=(10000+cost-1)/cost,depleted_exit=empty+1,repress=depleted_exit+17;
     bool prior_down=false;
-    for(unsigned visit=1;visit<=(route==0?49u:route==1?54u:250u);++visit){
-        const bool down=route==0?visit==1:route==1?visit<37:visit<=201||visit>=218;
+    for(unsigned visit=1;visit<=(route==0?49u:route==1?54u:repress+32);++visit){
+        const bool down=route==0?visit==1:route==1?visit<37:visit<=depleted_exit||visit>=repress;
         const bool fresh=down&&!prior_down;
         const auto old=world.actors()[0];
         tick(world,down,visit);
@@ -66,8 +68,8 @@ void matched(unsigned route){
             unsigned(before.value736),unsigned(before.delay73a),now.package_boosting?28u:27u,
             unsigned(after.value736),unsigned(after.delay73a),
             unsigned(now.package_boosting&&now.package_boost_age==31),clock);
-        const unsigned exit=route==0?32:route==1?37:201;
-        if(visit==31)check(now.package_boosting&&now.package_boost_age==31&&after.value736==8450,
+        const unsigned exit=route==0?32:route==1?37:depleted_exit;
+        if(visit==31)check(now.package_boosting&&now.package_boost_age==31&&unsigned(after.value736)==10000-31*cost,
                            "entry plus 30 continues, no exit merely from opening the clock");
         if(visit==exit)check(!now.package_boosting&&after.value736==before.value736&&after.delay73a==16,
                              "exit after readiness, no exit debit or refill");
@@ -76,12 +78,14 @@ void matched(unsigned route){
                   "only decrements delay, including the final delay visit");
         if(route<2&&visit==exit+17)check(!now.package_boosting&&after.value736==before.value736+50,
                                        "first refill follows the delay-only visits");
-        if(route==2&&visit==200)check(now.package_boosting&&!after.value736&&after.delay73a==16,"held debit reaches zero before exit");
-        if(route==2&&visit==218)check(now.package_boosting&&!after.value736&&after.delay73a==16&&clock==30,
+        if(route==2&&visit==empty)check(now.package_boosting&&!after.value736&&after.delay73a==16,
+                                        "held debit clamps the partial final stock to zero before exit");
+        if(route==2&&visit==repress)check(now.package_boosting&&!after.value736&&after.delay73a==16&&clock==30,
                                      "fresh edge can spend first refill, leaving no meter for the pre-latch interval");
-        if(route==2&&visit>218&&visit<=248)check(now.package_boosting&&!after.value736&&after.delay73a==16,
+        if(route==2&&visit>repress&&visit<=repress+30)check(now.package_boosting&&!after.value736&&after.delay73a==16,
                                                "empty pre-latch continuations keep boost and pause replenishment");
-        if(route==2&&visit==249)check(!now.package_boosting&&!after.value736&&after.delay73a==16,"held empty exits on the following visit");
+        if(route==2&&visit==repress+31)check(!now.package_boosting&&!after.value736&&after.delay73a==16,
+                                             "held empty exits on the following visit");
         prior_down=down;
     }
     check(world.actors()[1].position[2]>400,"authored opposing actor moved independently of the boost comparison");
@@ -111,8 +115,11 @@ void early_release_control(std::string_view row,unsigned exit,unsigned first_ref
 }
 }
 
-int main(){
-    for(unsigned route=0;route<3;++route)matched(route);
+int main(int argc,char** argv){
+    const bool more_cost=argc==2&&std::string_view(argv[1])=="--cost-60";
+    check(argc==1||more_cost,"unknown comparison");
+    for(unsigned route=0;route<3;++route)matched(route,more_cost?60:50);
+    if(more_cost)return 0;
     early_release_control("cruise-boost=240|240|12|12|8|4\n",5,14);
     early_release_control("cruise-boost=240|10000|50|50|16|30\n",31,48);
 }

@@ -201,7 +201,13 @@ after the boost bit cleared and the refill delay expired. This does not
 make Mu's boost cost or refill timing universal. The
 [authored `cruise-boost` option](borg-gameplay-api.md) shares the meter
 arithmetic but uses a fixed terrain-relative height and native
-simulation ticks; it does not bind a retail aircraft controller. The [normal
+simulation ticks; it does not bind a retail aircraft controller. The
+[five-Borg boost comparison](cruise-boost-cohort-checkpoint.md)
+joins the unit-rate meter and clock to the same native policy.
+Mu spends 60 but refills 50; his underfunded restart still enters
+boost and clamps the meter. This is not evidence that the five
+share a trajectory or that Red Attacker's authored package should
+switch to cruise. The [normal
 Sasuke follow-up](borg-controller-audit.md#normal-sasuke-air-points-and-hud) verified
 his three-point limit, the conditional zero-to-one wind-up write, the later
 grounded reset, and the HUD's hidden-at-zero-used rule. A scheduled
