@@ -37,6 +37,10 @@ class Source:
             (debit, 4, "text"): struct.pack(">I", branch(debit, 0x8006DBE0)),
             (ramp.ROW+44, 12, "data"): struct.pack(">3f", *self.speed),
         }
+        for calls in continuation.TEAM_CALLS.values():
+            for site, key in calls:
+                if site != release:
+                    spans[site-4, 8, "text"] = struct.pack(">2I", 0x38800000|key, branch(site, self.factory))
         return spans[at, size, kind]
 
 
@@ -67,6 +71,29 @@ class ProjectileContinuationBindingTest(unittest.TestCase):
             original = deepcopy(self.receipt)
             self.assertEqual(self.bind(model), GAMEPLAY)
             self.assertEqual(self.receipt, original)
+
+    def test_cohort_pair_requires_the_exact_followup_and_one_paid_marker(self):
+        choices = continuation.qualify_cohort(Source())
+        m = 0x0608
+        new = choices[m]
+        first, second = new["ordered_requests"]
+        meta = {**self.receipt, "source_release_site": first["site"], "source_normal_factory_key": first["key"],
+                "ordered_factory_calls": [first, second], "reaction_releases": {"basic-shot": [("type-2", 51), ("type-2", 52)]}}
+        member = new["source_member_sha256"]
+        rows = GAMEPLAY+b"projectile=shot-second|bullet|1|32|0|0|0|12|70|8|ignore-floor\nrelease-followup=basic-shot|3|shot-second\n"
+        annotated = deepcopy(meta)
+        self.assertEqual(continuation.bind_cohort(m, member, rows, annotated, choices),
+                         rows+continuation.POLICY+b"\nactor-contact=shot-second|continue-once-per-actor\n")
+        self.assertEqual(annotated["projectile_continuation_test"]["source_evidence_sha256"], continuation.TEAM_SHA256)
+        for edited in (rows.replace(b"followup=basic-shot|3", b"followup=basic-shot|4"),
+                       rows.replace(b"|1|shot\n", b"|2|shot\n"), rows.replace(b"variant=normal", b"variant=other")):
+            with self.assertRaises(ValueError):
+                continuation.bind_cohort(m, member, edited, deepcopy(meta), choices)
+        with self.assertRaises(ValueError):
+            continuation.bind_cohort(m, member, rows, {**meta, "ordered_factory_calls": [second, first]}, choices)
+        with self.assertRaises(ValueError):
+            continuation.bind_cohort(m, continuation.MEMBER_SHA256, rows, deepcopy(meta), choices)
+        self.assertEqual(continuation.bind_cohort(0x0615, member, rows, meta, choices), rows)
 
     def test_refuses_wrong_member_key_release_and_variants(self):
         with self.assertRaises(ValueError):

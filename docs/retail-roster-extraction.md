@@ -1180,12 +1180,13 @@ not audible playback.
 #### Machine Red projectile continuation test
 
 Add `--projectile-continuation-test` to a fresh `--basic-shot-test`
-extraction. This binds `actor-contact=shot|continue-once-per-actor`
-only to Machine Red's exact normal key-21 B shot. The extractor
-checks the original paid release, the exact normal member, and the
-[two-receiver receipt](api-map/gg4e08-rifle-next-receiver.json).
-It records the evidence hash in the local source index. Other
-type-2 keys, variants, and alternate releases do not inherit it.
+extraction. This opts in the exact normal B releases for Machine Red
+(`0600`/21), Cyber Mars (`0608`/51,52), Proto Red (`0616`/62), and
+Proto Mars (`061c`/63,64). The extractor checks the original paid
+release, exact normal member, ordered keys and the
+[live two-receiver receipt](live-rifle-team-checkpoint.md). Machine
+Red retains its earlier pinned single-shot receipt. Other keys,
+variants, and alternate releases do not inherit it.
 
 ```sh
 python3 -m tools.extract.retail_borg_roster "$GF_CATALOG" \
@@ -1198,8 +1199,9 @@ This changes only actor-contact continuation. The demo still uses
 its authored pose, timing, speed, collision sweep, and damage
 inputs. No default gameplay or retail admission changes. In the
 [generated-profile smoke](../tests/host/retail_projectile_continuation_smoke.py),
-the same paid shot hits both stationary Workshop receivers once
-on separate updates; the default preparation hits only the first.
+`--cohort` compares all four: each admitted shot hits both stationary
+Workshop receivers once on separate updates. The default or the
+offset control hits only the first.
 
 #### Type-0 ordinary B contact-tail test
 

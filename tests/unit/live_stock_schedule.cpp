@@ -94,16 +94,17 @@ void carrier(bool p125){
                    "Live B carrier: 2040 visits and six paid requests PASS");
 }
 
-void rifle(){
+void rifle(bool team=false){
     constexpr Pilot stock{5,WeaponStockRefillMode::SeedOnDepletion};
     for(const auto fanout:{1u,2u,1u,2u}){
-        check(compare_clock(stock,40,fanout)==0,"the close cue does not commit rifle stock");
-        for(unsigned arm=0;arm<3;++arm)
+        if(!team)check(compare_clock(stock,40,fanout)==0,"the close cue does not commit rifle stock");
+        for(unsigned arm=0;arm<(team?2u:3u);++arm)
             check(compare_clock(stock,220,fanout)==1,"a single paid cue funds all selected rifle requests");
     }
     std::cin>>std::ws;
     check(std::cin.eof()&&!std::cin.bad(),"exact live p076 extent");
-    std::puts("Live p076 B: 2800 visits, 12 debits and 18 requests PASS");
+    std::puts(team?"Live p076 team B: 1760 visits, 8 debits and 12 requests PASS":
+                   "Live p076 B: 2800 visits, 12 debits and 18 requests PASS");
 }
 
 void wire(){
@@ -141,6 +142,7 @@ int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--carrier"){carrier(false);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--carrier-p125"){carrier(true);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--rifle"){rifle();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--rifle-team"){rifle(true);return 0;}
     check(argc==1,"expected no arguments or a bounded source comparison");
     WeaponStockPlan plan;
     check(weapon_stock_plan({1,1,300,0},WeaponStockRefillMode::SeedOnDepletion,WeaponStockOperation::Debit,1,&plan)&&

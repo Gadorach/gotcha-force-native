@@ -173,6 +173,67 @@ void relationship_control(bool continuing,bool near_ally){
           world.actors()[1].health==(expected&2?163u:180u)&&world.actors()[2].health==(expected&4?163u:180u),
           "near ally must not consume an authored ordinary or continuing projectile");
 }
+
+const std::string followup="projectile=second|bullet|1|32|0|0|0|8|24|17|ignore-floor\n"
+                           "release-followup=fire|1|second\n";
+const std::string first_continues="actor-contact=bolt|continue-once-per-actor\n";
+const std::string second_continues="actor-contact=second|continue-once-per-actor\n";
+
+void paired_continuation(bool enabled,bool refused){
+    std::string rules=shooter+followup;
+    if(enabled)rules+=first_continues+second_continues;
+    if(refused)rules+="origin=second|0|0|0|0|target-height\n"; // absent muzzle provider
+    BattleMvpConfig config;
+    config.declared_actors=3;config.teams_declared=true;config.teams={0,1,1};
+    const auto body=load(receiver);
+    config.packages={load(rules),body,body};
+    config.spawn={BattlePoint{0,0},BattlePoint{0,145},BattlePoint{0,255}};
+    NativeBattleMvp world;
+    check(world.start(config),"paired continuation opens");
+    std::array<u32,2> ids{};
+    std::array<unsigned,2> hits{};
+    unsigned spends=0,refusals=0,retired=0;
+    for(unsigned n=0;n<35;++n){
+        std::array<GamePadState,kBattleMvpMaxActors> pads{};
+        std::array<BorgBattleInputs,kBattleMvpMaxActors> inputs{};
+        if(!n)inputs[0].pressed=BorgBattleInputs::b;
+        check(world.step_roster(pads,inputs,false),"paired continuation step");
+        for(const auto& event:world.package_events()){
+            if(event.actor!=0)continue;
+            if(event.kind==BorgBattleEventKind::StockSpent)++spends;
+            if(event.kind==BorgBattleEventKind::ExtraEmitRefused)++refusals;
+            if(event.kind==BorgBattleEventKind::Emitted){
+                check(!ids[0]&&event.object&&spends==1,"one debit precedes both authored emissions");ids[0]=event.object;
+            }
+            if(event.kind==BorgBattleEventKind::ExtraEmitted){
+                check(ids[0]&&!ids[1]&&event.object&&event.object!=ids[0],"follow-up has its own allocation");ids[1]=event.object;
+            }
+            if(event.kind==BorgBattleEventKind::Hit||event.kind==BorgBattleEventKind::Retired){
+                const unsigned i=event.object==ids[0]?0:1;
+                check(ids[i]&&event.object==ids[i],"hit and retirement retain their own pair identity");
+                if(event.kind==BorgBattleEventKind::Retired){++retired;continue;}
+                check(event.recipient==1||(event.recipient==2&&(hits[i]&2)),"each carrier reaches the first recipient first");
+                check(event.value==17&&!(hits[i]&(1u<<event.recipient)),"neither member reuses or consumes the other's history");
+                hits[i]|=1u<<event.recipient;
+            }
+        }
+    }
+    const unsigned expected=enabled?6:2, emitted=refused?1:2;
+    check(hits[0]==expected&&hits[1]==(refused?0:expected)&&spends==1&&refusals==unsigned(refused)&&retired==emitted&&
+          world.actors()[1].health==180-17*emitted&&world.actors()[2].health==180-17*(enabled?emitted:0)&&
+          world.package_action(0).stocks[0].current==3,"the paid pair has independent contact and no extra debit or refund");
+}
+
+void paired_refusals(){
+    BorgGameplayProfile invalid;
+    for(const auto& bad:std::array{
+        shooter+followup+first_continues, shooter+followup+second_continues,
+        shooter+followup+hold+second_continues,
+        shooter+followup+first_continues+second_continues+"return-stock=second|actor\n",
+        shooter+followup+first_continues+second_continues+"release=fire|2|primary|1|bolt\n",
+        shooter+followup+first_continues+second_continues+"release-followup=fire|1|bolt\n",
+    })check(!borg_read_gameplay_profile(bad,&invalid,nullptr),"mixed policies and broader continuation sequences still refuse");
+}
 } // namespace
 
 int main(){
@@ -181,5 +242,9 @@ int main(){
     run_case(true,false);
     run_case(true,true);
     for(bool continuing:{false,true})for(bool near_ally:{false,true})relationship_control(continuing,near_ally);
+    paired_refusals();
+    paired_continuation(false,false);
+    paired_continuation(true,false);
+    paired_continuation(true,true);
     std::puts("Native ordinary contact custody, slot reuse and publication refusal passed");
 }

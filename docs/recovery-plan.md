@@ -642,7 +642,11 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [p076 live rifle comparison](live-b-p076-checkpoint.md)
   keeps close selection, paid ranged fanout, admission and retirement
   separate for four normal Borgs. The two Mars variants each pay once
-  for two ordered requests. No new continuations or defaults are bound.
+  for two ordered requests.
+- **Landed:** the [live two-receiver rifle comparison](live-rifle-team-checkpoint.md)
+  verifies separate carrier history for all six p076 keys. The native
+  opt-in covers the four exact normal packages, including two direct
+  continuing shots on one paid marker. Defaults remain unchanged.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

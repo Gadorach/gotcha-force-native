@@ -1162,16 +1162,21 @@ on a tie. A guard still retires the shot. A miss, ally, or relation-refused
 body does not spend the continuation. The remainder of a contact update
 is not replayed to search for simultaneous hits.
 
-Only a positive-power, single-projectile release from an ordinary
-direct move may opt in. Guided, landing, sustained, child, and detached
-shots, release sequences, stock returns, and other actor-retirement
-effects are refused in combination. Move-owned contact presentation
-can still run on each accepted hit. This is an authored native rule
-informed by the [bounded rifle comparison](retail-code-atlas.md#machine-red-one-carrier-two-receivers).
+Ordinary direct positive-power single-projectile releases may opt in. A single grounded
+press can also use `release-followup` for exactly one distinct positive-power
+direct shot at the same one-stock marker, provided **both** projectile
+definitions opt in. The second launch still has its own result and contact
+history. Mixing continuation with a default or slot-hold policy in a pair
+is refused. Guided, landing, sustained, child, and detached shots, longer
+release sequences, stock returns, and actor-retirement effects are also
+refused in combination. Move-owned contact presentation can still run on
+each accepted hit.
+
+This is an authored native rule informed by the
+[two-receiver rifle comparison](live-rifle-team-checkpoint.md).
 No default retail package selects it. The
-[Machine Red Workshop test](retail-roster-extraction.md#machine-red-projectile-continuation-test)
-can opt into this one policy; it still uses the native sweep rather
-than the original collision scheduler. The
+[p076 Workshop opt-in](retail-roster-extraction.md#machine-red-projectile-continuation-test)
+uses the native sweep rather than the original collision scheduler. The
 [authored roster smoke](../tests/host/projectile_continuation_smoke.py)
 compares both policies without retail assets.
 

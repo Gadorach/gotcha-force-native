@@ -91,7 +91,8 @@ struct Assets {
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge,type60_flight,type60_ledge_flight,type60_turn_contact,type60_ledge_turn_contact,type60_selection,type60_ledge_selection,
-                live_b_carrier,live_b_rifle,live_b_rifle_close};
+                live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset};
+constexpr bool rifle_team_world(Run mode){return mode==Run::live_rifle_team||mode==Run::live_rifle_team_offset;}
 constexpr bool live_size_ledge_world(Run mode){
     return mode==Run::live_size_ledge||mode==Run::type60_ledge_flight||mode==Run::type60_ledge_turn_contact||
         mode==Run::type60_ledge_selection;
@@ -99,7 +100,7 @@ constexpr bool live_size_ledge_world(Run mode){
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
         mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
-        live_size_ledge_world(mode);
+        rifle_team_world(mode)||live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
@@ -167,6 +168,7 @@ class Replay {
     bool departure=false,alternate_departure=false,scaled_departure=false;
     bool remote=false;
     bool area_team=false;
+    bool rifle_team=false;
     unsigned ally=0;
     bool near_context=false;
     const LedgeBody* ledge_pair=nullptr; // one of the four fixed two-seat comparisons
@@ -200,9 +202,12 @@ class Replay {
     }
     void offer_pools(bool area){
         constexpr u32 bases[]{0x81066000,0x81064000,0x81069000,0x81120000};
-        const unsigned bytes[]{44*((area_team||live_size||ledge_pair)?96u:64u),32*(area_team?4u:(area||ally)?3u:2u),16*32,16*8};
+        const unsigned bytes[]{44*(rifle_team?128u:(area_team||live_size||ledge_pair)?96u:64u),
+                               32*((area_team||rifle_team)?4u:(area||ally)?3u:2u),16*32,16*8};
         archive::Setup sdk(mod,ram);
-        sdk.init_heap(archive::arena+0x100000);
+        // The third Sasuke's exact motion role extends into the default
+        // replay heap. Keep the original delivery address and move the heap.
+        sdk.init_heap(archive::arena+0x100000,rifle_team?archive::arena+0x20000:archive::arena);
         store(0x8043B5A0-21352,basis);store(0x8043B5A0-21024,pools);
         for(unsigned kind=0;kind<((hover||departure||live_size)?4u:3u);++kind){
             const auto row=pools+28*kind;
@@ -227,11 +232,13 @@ class Replay {
         const auto hit=basis+0x700000+0x2000*seat+0x3C00;
         const auto motion=basis+0x480000+0x6C000*seat-0x4400;
         const auto view=basis+0x270000+0x58000*seat-0x4400;
+        if(rifle_team&&motion+a.motion.size()>archive::arena+0x20000)
+            fail("third rifle receiver motion overlaps the declared archive heap");
         auto request=seeded_cpu();request.gpr[3]=seat;
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
         const auto& expected=departure?(alternate_departure?alt_drop_members:scaled_departure?scaled_drop_members:drop_members):
             live_size?live_size_members:hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
-        const auto member=seat==2?melee_members[0]:ledge_pair?ledge_pair[seat].member:
+        const auto member=seat==2?(rifle_team?live_size_members[0]:melee_members[0]):ledge_pair?ledge_pair[seat].member:
             size_sibling&&seat==1?size_sibling->member:stock_pilot&&seat==1?stock_pilot->member:
             live_wire&&seat==1?retail_live_wire_stock::member:expected[seat];
         if(request.lr!=0x8004124C||request.gpr[3]!=member||request.gpr[4]!=outputs||
@@ -256,7 +263,7 @@ class Replay {
     }
     void common_area_archive(const AreaAssets& area){
         constexpr u32 globals=archive::source_globals,bank=archive::source_bank;
-        const u32 owner=common_view_owner+(area_team?32:0);
+        const u32 owner=common_view_owner+((area_team||rifle_team)?32:0);
         if(area.view.slot!=1||byte(mode+41)||word(globals))fail("world area needs the exact normal common archive");
         store(archive::source_bank_basis,bank-archive::source_bank_delta);
         CPUState open{};
@@ -276,7 +283,7 @@ class Replay {
     void setup(const std::array<Assets,2>& assets,const AreaAssets* area,bool context,const Assets* third){
         store(0x8043B5A0-31852,scene);store(scheduler::mode_ptr,mode);
         store(0x8043B5A0-31824,0x81079000);
-        const unsigned count=(ally||area_team)?3:2;
+        const unsigned count=(ally||area_team||rifle_team)?3:2;
         at(mode+2)[0]=count==3?7:3;at(mode+12)[0]=1;
         at(0x803D3AE8+852)[0]=1;
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
@@ -285,7 +292,7 @@ class Replay {
         for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?
             (ledge_pair?ledge_pair[i].model:size_sibling&&i==1?size_sibling->model:stock_pilot&&i==1?stock_pilot->model:
              live_wire&&i==1?retail_live_wire_stock::model:pair[i]):
-            i<count?melee_models[0]:0xFFFF);
+            i<count?(rifle_team?live_size_models[0]:melee_models[0]):0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
             store(scene+60*i+0x114,300);store(scene+60*i+0x118,300);
@@ -298,6 +305,11 @@ class Replay {
         if(ally){
             at(scene+204)[0]=u8(ally!=1);
             at(scene+205)[0]=u8(ally!=2);
+        }
+        if(rifle_team){
+            if(!area)fail("loaded rifle team needs the original common archive");
+            at(scene+205)[0]=0;
+            store(scene+120+0x114,300);store(scene+120+0x118,300);
         }
         if(area_team){
             if(!third||!area)fail("loaded Remote area needs a separate Tau and common archive");
@@ -3019,7 +3031,7 @@ class Replay {
            !word(archive::source_globals))
             fail("ordinary rifle needs two spare shape cells and the original common archive");
         const auto ready=ram;
-        for(unsigned arm=0;arm<(close?1u:3u);++arm){
+        for(unsigned arm=rifle_team?2u:0u;arm<(close?1u:3u);++arm){
             ram=ready;
             if(arm){
                 for(unsigned i=0;i<arm;++i){
@@ -3036,6 +3048,7 @@ class Replay {
             for(unsigned n=1;n<=(close?live::rifle_close_visits:live::rifle_visits);++n){
                 const bool held=n==12;
                 store(pad,0);store(pad+32,held?0x200:0);
+                if(rifle_team)store(pad+64,0);
                 const auto before=live::stock(ram);
                 const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
                 live::Calls calls{*stock_pilot};
@@ -3043,18 +3056,21 @@ class Replay {
                 refill.next=&pay;pay.next=&request;request.next=&hp;
                 refill.visit=live::Calls::read_refill;pay.visit=live::Calls::read_debit;request.visit=live::Calls::read_factory;
                 refill.context=pay.context=request.context=&calls;
-                hp.visit=[](const CPUState& guest,void*){
-                    if(guest.lr!=0x8002F1DC||guest.gpr[3]!=target||guest.gpr[4]!=8)
+                hp.context=&rifle_team;
+                hp.visit=[](const CPUState& guest,void* context){
+                    const bool team=*static_cast<bool*>(context);
+                    if(guest.lr!=0x8002F1DC||(guest.gpr[3]!=target&&(!team||guest.gpr[3]!=fighter(2)))||
+                       (team?(guest.gpr[4]>180):guest.gpr[4]!=8))
                         fail("ordinary rifle HP call escaped the exact receiver lane");
                 };
-                hp.sample=[](const CPUState& guest){return be32(guest.ram+target-GC_RAM_BASE+0x290);};
+                hp.sample=[](const CPUState& guest){return be32(guest.ram+guest.gpr[3]-GC_RAM_BASE+0x290);};
                 auto cpu=seeded_cpu();
                 const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&refill,1u<<20);
                 const auto attacks=half(attack_count),carrier_free=half(contact::free_count+6),shape_free=half(contact::free_count+8);
                 if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
                    half(caster+0x1C6)!=stock_pilot->hp||calls.refills!=1||calls.commits!=unsigned(!close&&n==stock_pilot->cue)||
                    calls.requests!=calls.commits*(stock_pilot->second_factory_site?2u:1u)||
-                   hp.count>2||attacks>arm||carrier_free>arm||shape_free>arm){
+                   hp.count>(rifle_team?4u:2u)||attacks>arm||carrier_free>arm||shape_free>arm){
                     std::fprintf(stderr,"rifle world model=%04X arm=%u visit=%u cut=%08X lr=%08X\n",stock_pilot->model,arm,n,cut,cpu.lr);
                     fail("ordinary rifle left its bounded world, stock or resource lane");
                 }
@@ -3084,6 +3100,11 @@ class Replay {
                 if(n<=40)std::printf("rifle-action: %u %u %u %u %u %u %08X %08X %08X %08X\n",
                     n,f(1,0x584),f(1,0x580),f(1,0x540),f(1,0x5DA),f(1,0x1CEF),word(caster+0x5B4),word(caster+0x5BC),
                     word(caster+0x5D4),word(caster+0x1CD4));
+                if(rifle_team){
+                    const auto second=fighter(2);
+                    std::printf("rifle-team: %u %u %u %u %u %08X %08X %08X\n",n,half(second+0x1C6),half(second+0x20C),
+                                byte(second+0x26E),word(second+0x41C),word(second+0x20),word(second+0x24),word(second+0x28));
+                }
             }
         }
     }
@@ -3092,9 +3113,13 @@ class Replay {
         const auto pilot=*stock_pilot;
         constexpr auto caster=live::caster,target=live::victim;
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
-        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
-        put_float(at(scene+5636),900.f);put_float(at(scene+5644),run==Run::live_b_rifle?2800.f:1100.f);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=rifle_team?3:2;
+        put_float(at(scene+5636),900.f);put_float(at(scene+5644),run==Run::live_b_rifle||rifle_team?2800.f:1100.f);
         put_float(at(scene+5648),280.f);put_float(at(scene+5656),300.f);
+        if(rifle_team){
+            put_float(at(scene+5660),run==Run::live_rifle_team_offset?1400.f:960.f);
+            put_float(at(scene+5668),3035.f);
+        }
         unsigned opened=0;
         for(unsigned n=1;n<=200;++n){
             auto cpu=seeded_cpu();
@@ -3105,14 +3130,15 @@ class Replay {
         const auto initial=live::stock(ram);
         if(opened!=174||half(caster+0x3E8)!=pilot.model||half(caster+0x1C6)!=pilot.hp||half(target+0x1C6)!=180||
            initial.count!=pilot.capacity||initial.previous!=pilot.capacity||initial.clock||half(caster+0x78E)!=pilot.capacity||
-           half(caster+0x790)!=pilot.mode||half(caster+0x792)!=300)
+           half(caster+0x790)!=pilot.mode||half(caster+0x792)!=300||
+           (rifle_team&&(half(fighter(2)+0x3E8)!=0x000A||half(fighter(2)+0x1C6)!=180)))
             fail("live B stock original initialized owner or channel definition changed");
         for(unsigned i=0;i<4;++i)
             if(half(contact::free_count+2*i)||word(contact::free_head+4*i))fail("live B stock needs no admitted carrier/effect cells");
         std::printf("stock-open: %04X %u %u %u %u %08X %u\n",pilot.model,opened,pilot.mode,pilot.capacity,half(caster+0x792),
                     word(caster+0x4B0),unsigned(suppress_stock_retry));
         if(run==Run::live_b_carrier){live_b_carrier();return;}
-        if(run==Run::live_b_rifle||run==Run::live_b_rifle_close){live_rifle(run==Run::live_b_rifle_close);return;}
+        if(run==Run::live_b_rifle||run==Run::live_b_rifle_close||rifle_team){live_rifle(run==Run::live_b_rifle_close);return;}
         for(unsigned n=1;n<=live::visits;++n){
             const bool pressed=live::pressed(pilot,n)&&!(suppress_stock_retry&&n==831);
             store(pad,0);store(pad+32,pressed?0x200:0);
@@ -3371,7 +3397,8 @@ public:
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
          emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(live_size_world(mode)),departure(departure_world(mode)),
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
-          area_team(remote_team_world(mode)),ally(team_ally),near_context(near),ledge_pair(cohort),size_sibling(sibling),
+          area_team(remote_team_world(mode)),rifle_team(rifle_team_world(mode)),ally(team_ally),near_context(near),
+          ledge_pair(cohort),size_sibling(sibling),
           stock_pilot(stock),suppress_stock_retry(no_retry),live_wire(wire){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
                                    area_team||departure||live_size;
@@ -3564,6 +3591,13 @@ int main(int argc,char** argv){
         if(option.starts_with(rifle_close_prefix)&&option.size()==rifle_close_prefix.size()+1&&option.back()>='0'&&option.back()<='3'){
             stock=&retail_live_b_stock::rifles[unsigned(option.back()-'0')];mode=Run::live_b_rifle_close;
         }
+        for(const auto& [tag,run]:std::array{
+                std::pair{std::string_view("--live-rifle-team-"),Run::live_rifle_team},
+                std::pair{std::string_view("--live-rifle-offset-"),Run::live_rifle_team_offset}}){
+            if(option.starts_with(tag)&&option.size()==tag.size()+1&&option.back()>='0'&&option.back()<='3'){
+                stock=&retail_live_b_stock::rifles[unsigned(option.back()-'0')];mode=run;
+            }
+        }
     }
     if(no_retry){stock=&retail_live_b_stock::pilots[2];mode=Run::live_size;}
     if(wire)mode=Run::live_size;
@@ -3624,7 +3658,7 @@ int main(int argc,char** argv){
     const bool live_size=live_size_world(mode);
     const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure,scaled=mode==Run::scaled_ledge;
     const bool remote=remote_world(mode);
-    const bool area=fx!=Fx::Off||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
+    const bool area=fx!=Fx::Off||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||rifle_team_world(mode)||
         (mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
                             !live_size&&!placement_world(mode));
     std::array<Assets,2> assets{};

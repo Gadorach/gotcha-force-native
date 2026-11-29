@@ -45,6 +45,10 @@ request order, not a native collision or pool-exhaustion
 replay. The existing authored paired release and Machine
 Red continuation opt-ins are unchanged.
 
+The [two-receiver follow-up](live-rifle-team-checkpoint.md)
+later qualified continuation for every exact key here and
+expanded the scoped native opt-in.
+
 GCC with the O2 source module and Clang ASan/UBSan with the
 O1 module produced byte-identical receipts. The p125 live B
 receipt regenerated unchanged. Python unit discovery:

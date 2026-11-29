@@ -1482,14 +1482,23 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         for(const auto& r:m.releases){
             if(r.frame<=prior||r.frame>=m.duration||!borg_battle_release_valid(p,r))return false;
             const auto& primary=p.projectiles[r.projectile];
+            // Two ordinary direct shots may share a paid marker, but each
+            // must opt into its own contact history. This is not a return
+            // pair and does not widen the stop-and-hold policy.
+            const bool continuing_pair=primary.continue_after_actor_hit&&r.count==1&&r.cost==1&&
+                r.followups[0]<p.projectiles.size()&&r.followups[0]!=r.projectile&&
+                p.projectiles[r.followups[0]].continue_after_actor_hit&&
+                m.context==BorgBattleContext::Grounded&&m.activation==BorgBattleActivation::Press&&
+                !m.guard&&!m.release_gate&&!m.charge&&!m.aim_lock;
             if(primary.placement_hp||primary.hits_placements){
                 if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||m.guard||m.release_gate||m.aim_lock||m.charge||
                    m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
                    !borg_battle_direct_releases(p,m)||!r.debit_sound.empty())return false;
                 placement_released[r.projectile]=true;
             }
-            if(borg_has_scoped_actor_contact(p.projectiles[r.projectile])){
-                if(r.count||r.return_pair||m.releases.size()!=1||m.hold_cycles||!borg_battle_direct_releases(p,m))return false;
+            if(borg_has_scoped_actor_contact(primary)){
+                if((r.count&&!continuing_pair)||r.return_pair||m.releases.size()!=1||m.hold_cycles||
+                   !borg_battle_direct_releases(p,m))return false;
                 scoped_contact_released[r.projectile]=true;
             }
             if(primary.size_contact_steps){
@@ -1507,10 +1516,11 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             for(unsigned i=0;i<r.count;++i){
                 const auto extra=r.followups[i];
                 if(!borg_battle_emission_valid(p,255,0,extra)||p.projectiles[extra].rewind_hit||p.projectiles[extra].sustained||
-                     borg_has_scoped_actor_contact(p.projectiles[extra])||p.projectiles[extra].size_contact_steps||
+                     (borg_has_scoped_actor_contact(p.projectiles[extra])&&!continuing_pair)||p.projectiles[extra].size_contact_steps||
                      p.projectiles[extra].placement_hp||
                     p.projectiles[extra].hits_placements)
                     return false;
+                if(continuing_pair)scoped_contact_released[extra]=true;
             }
             if(m.aim_lock&&p.projectiles[r.projectile].guidance)return false;
             if(const auto& shot=p.projectiles[r.projectile];shot.sustained&&

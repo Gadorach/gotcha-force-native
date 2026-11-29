@@ -1275,7 +1275,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             hit_block,_=member.read(2,reaction_emit.HIT_BYTES)
             gameplay=reaction_emit.append_bindings(dol,hit_block,row.model,gameplay,battle_receipt)
         if continuation_source is not None:
-            gameplay=projectile_continuation.bind(row.model,member_digest,gameplay,battle_receipt,continuation_source)
+            gameplay=projectile_continuation.bind_cohort(row.model,member_digest,gameplay,battle_receipt,continuation_source)
         if speed_ramp_source is not None:
             gameplay=projectile_speed_ramp.bind(row.model,member_digest,gameplay,battle_receipt,speed_ramp_source)
         if contact_tail_source is not None:
@@ -1723,7 +1723,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     contact_indices = damage_contact_indices.recover(dol) if contact_index_test else None
     contact_floor = damage_amount_model.recover_finalizer(dol) if contact_floor_test else None
     contact_pause = contact_pose_pause.recover(dol) if contact_pause_test else None
-    continuation_source=projectile_continuation.qualify(dol) if projectile_continuation_test else None
+    continuation_source=projectile_continuation.qualify_cohort(dol) if projectile_continuation_test else None
     speed_ramp_source=projectile_speed_ramp.qualify(dol) if projectile_speed_ramp_test else None
     contact_tail_source=projectile_contact_tail.qualify(dol) if projectile_contact_tail_test else None
     sasuke_air_source=sasuke_air_point_policy.qualify(dol) if sasuke_air_points_test else None
@@ -1773,7 +1773,9 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         if contact_pause is not None:
             shared_index["contact_pause_test"] = contact_pause["native"]
         if continuation_source is not None:
-            shared_index["projectile_continuation_test"]={**continuation_source,"borg":"gg4e08:0600"}
+            shared_index["projectile_continuation_test"]={**continuation_source[projectile_continuation.MODEL],"borg":"gg4e08:0600"}
+            shared_index["projectile_continuation_cohort"]={
+                f"gg4e08:{m:04x}": proof for m, proof in continuation_source.items()}
         if speed_ramp_source is not None:
             shared_index["projectile_speed_ramp_test"]={**speed_ramp_source,"borg":"gg4e08:0600"}
         if contact_tail_source is not None:
@@ -1986,6 +1988,9 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             if contact_tail_source is not None and row.model in contact_tail_source and (
                     "projectile_contact_tail_test" not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"type-0 contact-tail route did not enter its authored shot package: {row.id}")
+            if continuation_source is not None and row.model in continuation_source and (
+                    "projectile_continuation_test" not in summary.get("basic_shot_battle_test", {})):
+                raise ValueError(f"p076 continuation route did not enter its authored shot package: {row.id}")
             if "dragon_carrier_collision" in summary:
                 dragon_carriers["borgs"][row.id]["collision"]=summary["dragon_carrier_collision"]
                 dragon_carriers["borgs"][row.id]["visuals"]=summary["dragon_carrier_visuals"]
@@ -2176,7 +2181,7 @@ def main():
     parser.add_argument("--basic-shot-test", action="store_true",
                          help="add a normal-only authored B-shot Battle Test to the qualified cohort")
     parser.add_argument("--projectile-continuation-test", action="store_true",
-                        help="opt Machine Red's authored ordinary B shot into receiver continuation; requires --basic-shot-test")
+                          help="opt exact normal p076 single and paired B shots into receiver continuation; requires --basic-shot-test")
     parser.add_argument("--projectile-speed-ramp-test", action="store_true",
                         help="opt Machine Red's authored ordinary B shot into a scaled speed ramp; requires --basic-shot-test")
     parser.add_argument("--projectile-contact-tail-test", action="store_true",

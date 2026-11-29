@@ -36,6 +36,7 @@ RECEIPTS = {
     "live-b-carrier": "67848772a5e9f76792db0737395b9dc08448e0a25f514f7f23c8927a5411dd64",
     "live-b-p125": "f523e91bc05b135c5d87c144c3b4b9b2fef1e4d36e8d9c384d9076ae825362a9",
     "live-b-p076": "3e0e6789913f22efef6b25d704d34f26bd7e2c1ed7d7c4d9b82983cfd0455d47",
+    "live-rifle-team": "de83b92b7e4df04e7c4ef6c31b9c199b165e973ea989f62d1096508f24509583",
     "live-wire-stock": "e2228cdad6903910ce623667991aebbbddd353aa606ffe90f4952fccb31d9feb",
     "live-type60-siblings": "466e198c7b2e7bc1fc35de519fda41c093563d23fbdf86924f84b56b0fc83494",
     "type0-contact-cohort": "64a93a1058988c4e3d20162354f9752c94d98edd9f1d00beb7f54931d09df83e",
@@ -47,6 +48,7 @@ NOTES = {
     "borg-controller-audit.md": "b35db5d5b39d35e02acf8b6297b74a730d67daa77d39e27d2c85a0b38ea08d6f",
     "borg-movement-families.md": "0aaf8d61941a1e4b26e57a10d986fb5e6873aa5aee8e4e8b2d27d155f080db70",
     "type0-contact-cohort-checkpoint.md": "76c6950a37f5a884758715c973f6f2b31881fb3cece187748f73242f2f0c6bce",
+    "live-rifle-team-checkpoint.md": "89c6516d1d24bc142b218f3ae28fa6a92755a3ea9a2bbd7d001b75f84ae73628",
 }
 DERIVED = {"borg-api-map", "native-stock-cue", "native-size-carrier-cohort"}
 
@@ -272,6 +274,17 @@ def build(root=DOCS):
         "Single debit persists under zero-, one- and two-cell controls; requests are not admissions.", p076_links)
     add("p076-rifle-stock-fields", "resources", "native-matched", "live-b-p076",
         "Portable mode-0 stock math against the reported fanout, not a native carrier pool replay.", p076_links)
+    rifle_team = data["live-rifle-team"]
+    team_links = [(r["borg"], {"ordered_type2_keys": [x["key"] for x in r["ordered_requests"]]})
+                  for r in rifle_team["pilots"]]
+    if rifle_team["controller_profile"] != profile or team_links != p076_links:
+        raise ValueError("live two-receiver proof escaped the paid p076 keys")
+    add("p076-two-receiver-rifles", "combat", "source-live", "live-rifle-team",
+        "Every admitted carrier keeps its identity across both original receivers; offset second control.",
+        [*team_links, (rifle_team["receiver"], {"role": "receiver"})])
+    add("p076-native-continuation", "combat", "native-matched", "live-rifle-team-checkpoint.md",
+        "Two-receiver continuation semantics only, on exact authored opt-ins, not source damage or timing.",
+        team_links, anchor="native-opt-in")
     wire = data["live-wire-stock"]
     add("wire-x-cue", "action", "source-live", "live-wire-stock",
         "One normal X press reaches the type-43 paid cue; linked contact is unqualified.", ((wire["pilot"], {}),))

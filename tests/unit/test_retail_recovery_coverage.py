@@ -39,6 +39,8 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         p076 = linked("p076-rifle-live-tail")
         self.assertEqual({i: row["ordered_type2_keys"] for i, row in p076 if row.get("role") != "receiver"},
                          {"gg4e08:0600": [21], "gg4e08:0608": [51, 52], "gg4e08:0616": [62], "gg4e08:061c": [63, 64]})
+        self.assertEqual({i for i, _ in linked("p076-native-continuation")}, {i for i, row in p076 if row.get("role") != "receiver"})
+        self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["combat"]["native-matched"], 19)
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
         row = self.rows["gg4e08:0620"]

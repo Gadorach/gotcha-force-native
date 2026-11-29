@@ -52,6 +52,9 @@ qualify a move or key.
 The [p076 follow-up](live-b-p076-checkpoint.md) verifies a
 different split: four models share B arbitration, but their one
 debit can fund either one or two rifle requests.
+The [two-receiver follow-up](live-rifle-team-checkpoint.md)
+now matches per-carrier continuation semantics in the four
+exact authored p076 opt-ins.
 
 ## Query or verify
 
