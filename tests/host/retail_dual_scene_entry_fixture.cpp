@@ -21,6 +21,7 @@
 #include "retail_type60_flight.hpp"
 #include "retail_type60_turn_contact.hpp"
 #include "retail_type60_selection.hpp"
+#include "retail_type60_lock_loss.hpp"
 #include <algorithm>
 #include <memory>
 #include <string_view>
@@ -2877,7 +2878,8 @@ class Replay {
             }
         }
     }
-    void observe_live_size(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,bool trace_selection,bool geometry){
+    void observe_live_size(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,
+                           bool trace_selection,bool geometry,bool trace_lock_loss){
         namespace live=retail_live_type60;
         constexpr u32 victim=fighter(0),caster=fighter(1),stock=live::stock;
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
@@ -2938,6 +2940,8 @@ class Replay {
                         retail_type60_turn_contact::contact_root(mod,inlet,ram,seeded_cpu(),arm,n);
                     if(trace_selection&&(hit_visit?n+1>=hit_visit:n==27))
                         retail_type60_selection::probe(mod,inlet,seeded_cpu(),arm,n,n==hit_visit,geometry);
+                    if(trace_lock_loss&&arm==1&&(n==31||n==32))
+                        retail_type60_lock_loss::probe(mod,inlet,seeded_cpu(),n);
                 }
                 const auto sphere=live::sasuke_core_sphere(ram);
                 std::printf("live-size-visit: %u %u %u %u %u %u %u %u %u %u %u",
@@ -3080,7 +3084,7 @@ public:
         setup(assets,area,explicit_layout,third);
     }
     void observe(Run mode,const retail_stage_grid_replay::Grids* grids,const retail_world_body_exit::Delivery* next,
-                 const LedgeRoute* route=nullptr,bool geometry=false){
+                 const LedgeRoute* route=nullptr,bool geometry=false,bool trace_lock_loss=false){
         if(ledge_pair){if(!grids||!route)fail("missing cohort stage inlet");observe_ledge_cohort(*grids,*route);return;}
         if(area_team){world_remote_area_policy(mode);return;}
         if(moving_world(mode)){
@@ -3095,7 +3099,7 @@ public:
             const bool select=mode==Run::type60_selection||mode==Run::type60_ledge_selection;
             const bool more=select||mode==Run::type60_turn_contact||mode==Run::type60_ledge_turn_contact;
             if(live_size_ledge_world(mode))observe_live_size_ledge(*grids,more||mode==Run::type60_ledge_flight,more,select,geometry);
-            else observe_live_size(*grids,more||mode==Run::type60_flight,more,select,geometry);
+            else observe_live_size(*grids,more||mode==Run::type60_flight,more,select,geometry,trace_lock_loss);
             return;
         }
         if(departure){
@@ -3217,7 +3221,8 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--scaled-ledge"))mode=Run::scaled_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--live-size"))mode=Run::live_size;
     if(argc==4&&!std::strcmp(argv[3],"--live-size-ledge"))mode=Run::live_size_ledge;
-    if(argc==4&&!std::strcmp(argv[3],"--type60-flight"))mode=Run::type60_flight;
+    const bool trace_lock_loss=argc==4&&!std::strcmp(argv[3],"--type60-lock-loss");
+    if(trace_lock_loss||(argc==4&&!std::strcmp(argv[3],"--type60-flight")))mode=Run::type60_flight;
     if(argc==4&&!std::strcmp(argv[3],"--type60-ledge-flight"))mode=Run::type60_ledge_flight;
     if(argc==4&&!std::strcmp(argv[3],"--type60-turn-contact"))mode=Run::type60_turn_contact;
     if(argc==4&&!std::strcmp(argv[3],"--type60-ledge-turn-contact"))mode=Run::type60_ledge_turn_contact;
@@ -3310,5 +3315,6 @@ int main(int argc,char** argv){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
                  remote_team_world(mode)?&third:nullptr)
-          .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get(),nullptr,flat_geometry||ledge_geometry);
+          .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get(),
+                   nullptr,flat_geometry||ledge_geometry,trace_lock_loss);
 }

@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "engine/core/types.hpp"
+#include "engine/graphics/source_intersection.hpp"
 
 namespace gf {
 
@@ -66,10 +67,7 @@ struct BattlePairSelection {
 // operands are the receiver's rank point and the sweep start, not the
 // broad-phase centres or the narrow-phase contact point.
 inline f32 battle_pair_swept_score(const std::array<f32,3>& receiver,const std::array<f32,3>& sweep_start){
-    const f32 x=f32(f64(receiver[0])-sweep_start[0]),y=f32(f64(receiver[1])-sweep_start[1]);
-    const f32 z=f32(f64(receiver[2])-sweep_start[2]);
-    const f32 yy=f32(f64(y)*y),zz=f32(f64(z)*z);
-    return f32(f64(std::fma(x,x,yy))+zz);
+    return source_paired_squared_distance(receiver,sweep_start);
 }
 struct BattlePairScoredSlot { u8 slot=0;f32 squared=0; };
 inline bool battle_pair_nearest_scored(std::span<const BattlePairScoredSlot> scan,f32 initial,std::optional<u8>* out){

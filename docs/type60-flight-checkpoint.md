@@ -44,6 +44,9 @@ launch cache. This is distinct from the descriptor-9 sphere
 sampled for core growth in the earlier receipt. The unlocked
 countdown does not run. The row supplies **50** to the range
 gate; the sampled locked prefixes do not exercise lock loss.
+The [lock-loss follow-up](type60-lock-loss-checkpoint.md)
+tests the sphere threshold and countdown in discarded copies
+of two of those powered inlets.
 
 The portable comparison matches four joint transforms and **31**
 speed, rescale, and endpoint steps. It takes both normalized

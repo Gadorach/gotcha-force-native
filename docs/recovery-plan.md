@@ -569,8 +569,12 @@ not a dependency of an ordinary combat/movement checkpoint.
   matches 37 decisions and their intermediate and final points on the
   captured scratch inputs. Portable admission also preserves the
   three nearest-pair winners. This does not change runtime collision.
-- **Next:** distinguish steering lock loss and the remaining
-  normalization inputs before an exact retail carrier binding.
+- **Landed:** [detached sphere-lock controls](type60-lock-loss-checkpoint.md)
+  distinguish owner eligibility, inclusive inner clearance, shape-only
+  clearing, and countdown/refresh. An owner that becomes available again
+  does not restore a cleared shape pointer.
+- **Next:** compare normalization and the remaining steering inputs, then
+  qualify type-33 effect lifetime before an exact retail carrier binding.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20
