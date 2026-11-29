@@ -439,10 +439,15 @@ not a dependency of an ordinary combat/movement checkpoint.
   joins both live warmed Remote paid points to actual Tau receiving
   samples at the matched idle phase. The sample-only scale neither
   changes root motion nor travels with an unrelated clip.
-- **Next:** compare the broader live terminal sequence, including
-  receiving motion and overlap after hits, beyond the supplied static
-  cuts. Keep publication, pair admission, ordered damage and HP/credit
-  writes separate before binding keys 19/20.
+- **Landed:** the [live authored terminal sequence](native-terminal-sequence-checkpoint.md)
+  matches the paid releases, sampled narrow masks, ordered writes and
+  both returns on one flat layout. Broad candidates and first airborne
+  roots differ. Removing motion admits three body hits from the second
+  token; removing only retention changes receiver overlap.
+- **Next:** isolate how accepted contacts select the original launch
+  pitch/yaw, and qualify the receiver broad-history and look-cache
+  boundaries separately. Keep publication, pair admission, ordered
+  damage and HP/credit writes separate before binding keys 19/20.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

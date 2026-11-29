@@ -1043,6 +1043,164 @@ void installed_retained_pose(const char* root,const char* art){
     std::puts("Native recovery sample: exact bound rig, repeatable and stale refusal PASS");
 }
 
+// Independent observation over an authored installed roster. The input
+// tool supplies a disposable package directory; no actors or phases are
+// injected after start, and the provider delegates to the regular view.
+void installed_terminal_sequence(const char* root,const char* art){
+    const auto catalog=pc::scan_borg_packages(root);
+    std::array<pc::BorgBattlePackageFiles,3> packages;
+    std::array<BorgBattleVisualAssets,3> visual;
+    std::string error;
+    BattleMvpConfig config;
+    config.declared_actors=3;config.teams_declared=true;config.teams={0,1,1};
+    config.spawn={BattlePoint{150,300},BattlePoint{450,300},BattlePoint{360,190}};
+    config.team_force={300,300};
+    config.damage_indices=BattleMvpDamageIndices{{0,0},{0,0,0},3,{0,0,0},3};
+    constexpr std::array ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
+    constexpr std::array expected_receivers{9u,9u,2u};
+    for(unsigned i=0;i<ids.size();++i){
+        if(!pc::load_borg_battle_package(root,catalog,ids[i],"normal",&packages[i],&error))check(false,error.c_str());
+        visual[i]=packages[i].visuals();config.packages[i]=packages[i].definition;
+        check(config.packages[i]->ground_pose&&config.packages[i]->idle_wrap_end_exclusive&&
+              config.packages[i]->area_receivers.size()==expected_receivers[i],"explicit sequence pose and receiver roles");
+    }
+    check(config.packages[1]->placement_command&&
+          config.packages[1]->projectiles[0].placement_terminal_area&&config.packages[2]->idle_joint_translation_scale,
+          "explicit owner placement, terminal and Tau idle policy");
+    InstalledLaunchBasis sasuke;
+    sasuke.load(packages[0],false);
+    const auto period=u32(sasuke.idle.end_frame);
+    check(period>19&&period<=600,"bounded Sasuke idle window");
+    // Absolute tick 125 is relative X visit 2. Remote gets one 116-frame
+    // warmup before the actual paid markers at ticks 118 and 123.
+    config.opening_pose={BattleOpeningPose{0,u16((18+period-125%period)%period)},
+                         BattleOpeningPose{0,9},BattleOpeningPose{0,20}};
+
+    auto low=stage_ground_fixture::triangle(0);
+    for(auto& vertex:low.vertices){vertex[0]*=2;vertex[2]*=2;}
+    auto high=low;
+    for(auto& vertex:high.vertices){vertex[0]=-vertex[0];vertex[2]=-vertex[2];}
+    Files terrain;terrain.test_floor=stage_ground_fixture::bytes({low,high},8,8);
+    store_be32(terrain.test_floor.data()+24,u32(-2000));
+    store_be32(terrain.test_floor.data()+28,u32(-2000));
+    headless::Render backend;RenderEngine render(backend);
+    NativeBattleMvpView view;
+    NativeBattleMvp world;
+    if(!render.initialize({},nullptr,&error)||
+       !view.load_packages(terrain,art,render,std::span(config.packages).first(3),visual,&error)||
+       !world.start(config,&view)||!view.update(world,&error))check(false,error.c_str());
+
+    auto print_vec=[](const BattleMvpVec& p){for(auto v:p)std::printf(" %08X",f32_to_bits(v));};
+    struct Provider final:IBorgBattleOrigins {
+        const NativeBattleMvpView& view;
+        std::array<const BorgGameplayProfile*,3> profiles;
+        mutable std::array<std::array<BattleMvpAreaReceiverShape,kBorgAreaReceivers>,3> shapes{};
+        mutable std::array<unsigned,3> counts{};
+        mutable unsigned launches=0;
+        explicit Provider(const NativeBattleMvpView& v,const BattleMvpConfig& c):
+            view(v),profiles{c.packages[0].get(),c.packages[1].get(),c.packages[2].get()}{}
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+        bool placement_launch(const BattleMvpPlacementQuery& q,BattleMvpPlacementLaunch* out)const override{
+            if(!view.package_placement_launch(q,out))return false;
+            check(q.owner()==1&&++launches<=2,"two exact paid marker calls only");
+            std::printf("native-sequence-paid: %u %u",q.world().tick(),q.spec().point_bone);
+            for(const auto& a:{out->point,out->direction})for(const auto v:a)std::printf(" %08X",f32_to_bits(v));
+            std::putchar('\n');
+            return true;
+        }
+        bool area_receivers(const BattleMvpAreaReceiverQuery& q,std::span<BattleMvpAreaReceiverPoints> out)const override{
+            if(!view.package_area_receivers(q,out))return false;
+            const auto seat=q.target();
+            check(seat<counts.size()&&!counts[seat]&&profiles[seat]->area_receivers.size()==out.size(),
+                  "one prospectively frozen receiver set per active visit");
+            counts[seat]=unsigned(out.size());
+            for(unsigned i=0;i<out.size();++i){
+                const auto shape=battle_mvp_area_receiver_shape(profiles[seat]->area_receivers[i],out[i]);
+                check(bool(shape),"authored receiving geometry from the shared view");
+                shapes[seat][i]=*shape;
+                std::printf("native-sequence-receiver: %u %u %u",q.world().tick()-123,seat,i);
+                for(auto v:out[i].first)std::printf(" %08X",f32_to_bits(v));
+                if(profiles[seat]->area_receivers[i].kind==BorgAreaReceiverKind::Capsule)
+                    for(auto v:out[i].last)std::printf(" %08X",f32_to_bits(v));
+                std::putchar('\n');
+            }
+            return true;
+        }
+    } origin(view,config);
+    const auto event_name=[](Event kind)->const char*{
+        switch(kind){
+        case Event::StockSpent:return "spend";
+        case Event::StockReturned:return "return";
+        case Event::PlacementCommand:return "command";
+        case Event::PlacementClosed:return "parent-close";
+        case Event::Retired:return "parent-retire";
+        case Event::PlacementAreaRequested:return "request";
+        case Event::PlacementAreaAllocated:return "allocate";
+        case Event::PlacementAreaBound:return "bind";
+        case Event::PlacementAreaRefused:return "area-refused";
+        case Event::PlacementAreaPublished:return "publish";
+        case Event::PlacementAreaClosed:return "close";
+        case Event::PlacementAreaRetired:return "retire";
+        case Event::PlacementAreaHit:return "placement-hit";
+        case Event::PlacementAreaAmountRequested:return "amount";
+        case Event::PlacementAreaAmountRefused:return "amount-refused";
+        case Event::PlacementAreaReceiverRefused:return "receiver-refused";
+        case Event::Hit:return "hit";
+        case Event::PlacementAreaReactionQueued:return "flight-queue";
+        case Event::PlacementAreaReactionStarted:return "flight-start";
+        case Event::PlacementAreaReactionHandoff:return "flight-end";
+        case Event::PlacementAreaReactionRefused:return "flight-refused";
+        default:return nullptr;
+        }
+    };
+    constexpr u8 b=BorgBattleInputs::b,x=BorgBattleInputs::x;
+    std::array<GamePadState,3> pads{};
+    std::array<BorgBattleInputs,3> moves{};
+    for(unsigned tick=1;tick<=179;++tick){
+        origin.counts.fill(0);
+        moves[1]=(tick==117||tick==122)?BorgBattleInputs{b,b,0}:tick==124?BorgBattleInputs{x,x,0}:BorgBattleInputs{};
+        if(!world.step_roster(pads,moves,false,&view,{},nullptr,nullptr,&origin)||world.tick()!=tick){
+            std::fprintf(stderr,"terminal sequence lost visit %u\n",tick);
+            check(false,"run the actual terminal sequence");
+        }
+        for(const auto& e:world.package_events())if(const auto* name=event_name(e.kind);name)
+            std::printf("native-sequence-event: %u %s %u %u %u %u\n",tick,name,e.object,e.recipient,e.value,e.source_object);
+        if(tick>=118&&tick<=131){
+            for(const auto& shot:world.projectiles())if(shot.placement!=BattlePlacementPhase::None){
+                check(shot.placement_motion.has_value(),"parent owns its authored flight");
+                std::printf("native-sequence-parent: %u %u %u %08X",tick,shot.id,shot.life,f32_to_bits(shot.placement_motion->speed));
+                print_vec(shot.position);std::putchar('\n');
+            }
+        }
+        if(tick>=124){
+            const auto age=tick-123;
+            std::printf("native-sequence-visit: %u %u",age,world.package_action(1).stocks[0].current);
+            for(unsigned seat=0;seat<3;++seat)std::printf(" %u",world.actors()[seat].health);
+            for(unsigned seat=0;seat<3;++seat)print_vec(world.actors()[seat].position);
+            const auto& owner=world.actors()[1];
+            std::printf(" %u %u\n",owner.damage_credited,owner.ally_damage_credited);
+            for(const auto& area:world.projectiles())if(area.placement_area_published()){
+                std::printf("native-sequence-area: %u %u %u %08X",age,area.id,area.placement_area_parent,f32_to_bits(area.package_radius));
+                print_vec(area.position);
+                unsigned broad=0,narrow=0,offset=0;
+                for(unsigned seat=0;seat<3;++seat){
+                    for(unsigned j=0;j<origin.counts[seat];++j){
+                        const auto& shape=origin.shapes[seat][j];
+                        const auto bit=1u<<(offset+j);
+                        if(shape.broad_overlap(area.position,area.package_radius))broad|=bit;
+                        if(shape.overlaps(area.position,area.package_radius))narrow|=bit;
+                    }
+                    offset+=expected_receivers[seat];
+                }
+                std::printf(" %05X %05X\n",broad,narrow);
+            }
+        }
+        if(!view.update(world,&error))check(false,error.c_str());
+    }
+    check(origin.launches==2,"both paid placements crossed the actual installed view");
+    render.shutdown();
+}
+
 void installed_area_receivers(const char* root,const char* art,bool inspect_basis=false,bool inspect_idle=false,
                               bool opening_pose=false,bool inspect_feet=false,bool inspect_legs=false){
     constexpr std::array<std::string_view,3> ids{"gg4e08:000a","gg4e08:0107","gg4e08:0807"};
@@ -1157,6 +1315,7 @@ int main(int argc,char** argv){
     if(argc==4&&std::string_view(argv[1])=="--installed-leg-pose"){installed_area_receivers(argv[2],argv[3],false,false,true,true,true);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-flat-pose"){installed_flat_pose(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-idle-joint-scale"){installed_flat_pose(argv[2],argv[3],true);return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--installed-terminal-sequence"){installed_terminal_sequence(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-retained-pose"){installed_retained_pose(argv[2],argv[3]);return 0;}
     check(argc==1,"expected an installed placement or receiver mode with BORGS_ROOT ART_ROOT");
 }
