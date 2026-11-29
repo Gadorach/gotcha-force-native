@@ -12,14 +12,15 @@ using Step=BattleAirborneStep;
 void check(bool ok,const char* why){
     if(!ok){std::fprintf(stderr,"airborne reaction: %s\n",why);std::abort();}
 }
-f32 read_word(){
+u32 read_hex(){
     std::string token;
     u32 word=0;
     check(bool(std::cin>>std::setw(9)>>token)&&token.size()==8,"bounded comparison word");
     const auto parse=std::from_chars(token.data(),token.data()+token.size(),word,16);
     check(parse.ec==std::errc{}&&parse.ptr==token.data()+token.size(),"hex comparison word");
-    return bits_to_f32(word);
+    return word;
 }
+f32 read_word(){return bits_to_f32(read_hex());}
 std::array<f32,3> read_vector(){return {read_word(),read_word(),read_word()};}
 bool exact(f32 a,f32 b){return f32_to_bits(a)==f32_to_bits(b);}
 bool exact(const std::array<f32,3>& a,const std::array<f32,3>& b){
@@ -69,6 +70,40 @@ void owned(){
     BattleAirborneReaction cancel{{-f32(23.1f*.6f),8,0},{.6f,.8f},23.1f,0};
     check(battle_airborne_reaction_above_floor(cancel,rates,limits,&cancel)==Step::AboveFloorProposal&&
           cancel.root[0]==0,"one rounded planar product precedes the root addition even at cancellation");
+    BattleContactOriginAngles angles;
+    check(battle_contact_origin_angles(root,root,0,32,&angles)&&angles==BattleContactOriginAngles{32767,-8192},
+          "coincident contact origins use the facing-independent fallback");
+    auto bad_root=root;bad_root[0]=std::numeric_limits<f32>::quiet_NaN();
+    check(!battle_contact_origin_angles(bad_root,root,0,32,&angles)&&angles==BattleContactOriginAngles{32767,-8192}&&
+          !battle_contact_origin_angles(root,root,0,32,nullptr),"missing or invalid origins leave the angle output untouched");
+    check(!battle_airborne_reaction_seed_from_angles(root,{1,0},40,&pose)&&pose==committed&&
+          !battle_airborne_reaction_seed_from_angles(root,{1,-16384},40,&pose)&&pose==committed&&
+          !battle_airborne_reaction_seed_from_angles(root,{1,8192},40,&pose)&&pose==committed,
+          "horizontal, vertical and downward angles cannot queue an upward seed");
+}
+void source_contact_angles(){
+    for(const unsigned arms:{7,8,8}){
+        for(unsigned arm=0;arm<arms;++arm){
+            const auto source=read_vector(),receiver=read_vector();
+            const auto yaw_offset=read_hex(),pitch_offset=read_hex();
+            const auto yaw=read_hex(),pitch=read_hex();
+            check(yaw_offset<=255&&pitch_offset<=255&&yaw<=65535&&pitch<=65535,"angle packet field domain");
+            BattleContactOriginAngles angles;
+            check(battle_contact_origin_angles(source,receiver,std::bit_cast<s8>(u8(yaw_offset)),
+                                                std::bit_cast<s8>(u8(pitch_offset)),&angles)&&
+                  u16(angles.yaw)==yaw&&u16(angles.pitch)==pitch,"detached contact-angle word comparison");
+            if(!arm){
+                const auto first_root=read_vector();
+                BattleAirborneReaction flight;
+                check(battle_airborne_reaction_seed_from_angles(receiver,angles,40,&flight)&&exact(flight.root,receiver)&&
+                      battle_airborne_reaction_above_floor(flight,{-.1f,-1.2f},{0,-80},&flight)==Step::AboveFloorProposal&&
+                      exact(flight.root,first_root),"same contact origins reproduce the first source airborne root");
+            }
+        }
+    }
+    std::cin>>std::ws;
+    check(std::cin.eof()&&!std::cin.bad(),"exact end of source angle comparisons");
+    std::puts("Airborne reaction: 23 exact contact angles and 3 exact first roots PASS");
 }
 void sample_original(){
     unsigned matched=0;
@@ -106,5 +141,6 @@ void sample_original(){
 int main(int argc,char** argv){
     owned();
     if(argc==2&&std::string_view(argv[1])=="--source-airborne")sample_original();
-    else check(argc==1,"expected no arguments or --source-airborne with qualified words");
+    else if(argc==2&&std::string_view(argv[1])=="--source-contact-angles")source_contact_angles();
+    else check(argc==1,"expected no arguments or a qualified source comparison");
 }

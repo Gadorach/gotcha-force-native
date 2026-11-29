@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include "engine/gameplay/battle_swept_circle.hpp"
@@ -13,6 +14,10 @@ struct BattleAirborneReaction {
 struct BattleAirborneImpulse {
     BattlePoint movement_axis{};
     f32 magnitude=0,cos_elevation=0,sin_elevation=0;
+};
+struct BattleContactOriginAngles {
+    s16 yaw=0,pitch=0; // absolute 16-bit turn units, independent of body heading
+    bool operator==(const BattleContactOriginAngles&)const=default;
 };
 struct BattleAirborneRates {
     f32 planar_delta=0,vertical_delta=0;
@@ -47,7 +52,29 @@ inline bool numeric_step(const BattleAirborneReaction& prior,const BattleAirborn
     return true;
 }
 inline bool valid_limit(f32 v){return bounded(v,-200,0)&&v!=0;}
+inline s32 contact_angle(f32 y,f32 x){
+    constexpr f32 units=bits_to_f32(0x4622F983);
+    const f32 scaled=f32(f32(std::atan2(f64(y),f64(x)))*units);
+    return s32(std::clamp(scaled,-32768.f,32767.f));
+}
 } // namespace battle_airborne_detail
+
+// Detached contact-origin convention. The caller selects actual object
+// roots, not proxy centres or a credit owner. This doesn't admit a hit or
+// publish facing, launch, or pose state. It uses host atan2.
+inline bool battle_contact_origin_angles(const std::array<f32,3>& source,const std::array<f32,3>& receiver,
+                                         s8 yaw_offset,s8 pitch_offset,BattleContactOriginAngles* out){
+    using namespace battle_airborne_detail;
+    if(!out||!position(source)||!position(receiver))return false;
+    f32 x=f32(receiver[0]-source[0]),y=f32(receiver[1]-source[1]),z=f32(receiver[2]-source[2]);
+    f32 xx=f32(x*x),zz=f32(z*z);
+    const f32 yy=f32(y*y);
+    if(f32(zz+f32(xx+yy))<.01f){x=y=xx=0;z=-1;zz=1;}
+    const s32 yaw=contact_angle(x,z)-s32(yaw_offset)*256;
+    const s32 pitch=-contact_angle(y,f32(xx+zz))-s32(pitch_offset)*256;
+    *out={std::bit_cast<s16>(u16(yaw)),std::bit_cast<s16>(u16(pitch))};
+    return true;
+}
 
 // The caller supplies already selected axes (including their numeric
 // convention) and an approved magnitude. This is not hit admission or a
@@ -64,6 +91,18 @@ inline bool battle_airborne_reaction_seed(const std::array<f32,3>& root,const Ba
     if(vertical<=0)return false;
     *out={root,impulse.movement_axis,planar,vertical};
     return true;
+}
+
+// Convert an accepted absolute angle pair into an upward launch seed.
+// Downward, vertical and backwards pitch bands are not qualified here.
+inline bool battle_airborne_reaction_seed_from_angles(const std::array<f32,3>& root,
+                                                      const BattleContactOriginAngles& angles,f32 magnitude,
+                                                      BattleAirborneReaction* out){
+    if(angles.pitch>=0||angles.pitch<=-16384)return false;
+    constexpr f32 radians=bits_to_f32(0x38C90FDB);
+    const f64 yaw=f32(f32(angles.yaw)*radians),elevation=f32(f32(-s32(angles.pitch))*radians);
+    return battle_airborne_reaction_seed(root,{{f32(std::sin(yaw)),f32(std::cos(yaw))},magnitude,
+                                               f32(std::cos(elevation)),f32(std::sin(elevation))},out);
 }
 
 // One unit-rate numeric proposal only. Use the old speeds for travel,

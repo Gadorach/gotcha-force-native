@@ -444,10 +444,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   both returns on one flat layout. Broad candidates and first airborne
   roots differ. Removing motion admits three body hits from the second
   token; removing only retention changes receiver overlap.
-- **Next:** isolate how accepted contacts select the original launch
-  pitch/yaw, and qualify the receiver broad-history and look-cache
-  boundaries separately. Keep publication, pair admission, ordered
-  damage and HP/credit writes separate before binding keys 19/20.
+- **Landed:** the [accepted area direction join](remote-area-reaction-checkpoint.md)
+  separates the area and recipient roots from shape centres and credit
+  ownership. The detached contact-origin helper matches the three
+  first airborne roots without supplying source axes.
+- **Next:** qualify a live opt-in for the contact-origin seed, and
+  keep the receiver broad-history and look-cache boundaries separate.
+  Do not bind keys 19/20 on the strength of the flat launch cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

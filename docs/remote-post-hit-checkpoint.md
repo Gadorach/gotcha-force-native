@@ -24,6 +24,9 @@ copies the accepted reaction yaw to the **movement** yaw. Body yaw
 remains independent: in discarded first-step controls a quarter-turn
 of body yaw alone does not redirect travel, while the same change to
 the movement yaw redirects X/Z without changing vertical travel.
+The [contact-direction follow-up](remote-area-reaction-checkpoint.md)
+now derives those angle words from the accepted area and recipient
+roots, independently of body heading and shape-centre overlap.
 
 ## The airborne rule and pose clock are separate
 
