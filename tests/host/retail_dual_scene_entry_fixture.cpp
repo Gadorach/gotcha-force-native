@@ -52,7 +52,7 @@ struct Assets {
     std::vector<u8> motion,view;
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading};
 constexpr bool bone_world(Run mode){return mode==Run::time_bones||mode==Run::remote_bones;}
 constexpr bool context_world(Run mode){return mode==Run::time_context||mode==Run::remote_context||bone_world(mode);}
 constexpr bool b_sequence_world(Run mode){return mode==Run::time_b_sequence||mode==Run::remote_b_sequence;}
@@ -62,6 +62,7 @@ constexpr bool idle_pose_world(Run mode){return mode==Run::remote_idle_pose||spr
 constexpr bool landing_world(Run mode){return mode==Run::remote_landing||mode==Run::remote_recovery;}
 constexpr bool look_world(Run mode){return mode==Run::remote_look_carry||mode==Run::remote_look_inlets;}
 constexpr bool post_hit_world(Run mode){return mode==Run::remote_post_hit||look_world(mode)||mode==Run::remote_look_lifetime||
+    mode==Run::remote_body_heading||
     mode==Run::remote_area_reaction||landing_world(mode);}
 constexpr bool terminal_pose_world(Run mode){return mode==Run::remote_terminal_pose||mode==Run::remote_pose_stages||mode==Run::tau_idle_pose;}
 constexpr bool area_geometry_world(Run mode){
@@ -1049,7 +1050,8 @@ class Replay {
         for(unsigned n=1;n<=60;++n){
             store(pad+32,n==1?0x400:0);
             const bool look_lifetime=mode==Run::remote_look_lifetime;
-            const auto previous=n<=18||look_lifetime?ram:std::vector<u8>{};
+            const bool body_heading=mode==Run::remote_body_heading&&retail_remote_body_heading::watched(n);
+            const auto previous=n<=18||look_lifetime||body_heading?ram:std::vector<u8>{};
             CallObservation hits{contact::hp_write};
             hits.sample=[](const CPUState& state){
                 const auto target=state.gpr[3];
@@ -1063,6 +1065,7 @@ class Replay {
             if(look_world(mode)&&retail_remote_look_carry::watched(n))
                 retail_remote_look_carry::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_look_inlets);
             if(look_lifetime)retail_remote_look_lifetime::observe(mod,previous,ram,seeded_cpu(),n);
+            if(body_heading)retail_remote_body_heading::observe(mod,previous,ram,seeded_cpu(),n);
             const bool bound=byte(area_shape);
             unsigned published=0;
             if(half(attack_count)>1+unsigned(sibling)||half(contact::receiver_count)!=receivers+unsigned(sibling))
@@ -1213,7 +1216,8 @@ class Replay {
                 store(pad+32,fresh_x&&n==6?0x400:0);
                 const bool watch_landing=landing_world(mode)&&arm==0&&retail_remote_landing::watched(n);
                 const bool look_lifetime=mode==Run::remote_look_lifetime&&arm==0;
-                const auto previous=n<=23||watch_landing||look_lifetime?ram:std::vector<u8>{};
+                const bool body_heading=mode==Run::remote_body_heading&&arm==0&&retail_remote_body_heading::watched(n);
+                const auto previous=n<=23||watch_landing||look_lifetime||body_heading?ram:std::vector<u8>{};
                 if(n==6){
                     auto fork=ram;
                     auto edge=seeded_cpu();
@@ -1269,6 +1273,7 @@ class Replay {
                     retail_remote_look_carry::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_look_inlets);
                 if(watch_landing)retail_remote_landing::observe(mod,previous,ram,seeded_cpu(),n,mode==Run::remote_recovery);
                 if(look_lifetime)retail_remote_look_lifetime::observe(mod,previous,ram,seeded_cpu(),n);
+                if(body_heading)retail_remote_body_heading::observe(mod,previous,ram,seeded_cpu(),n);
                 const auto check_area=[&](u32 cell,u32 shape_id,u32 parent,unsigned token){
                     if(byte(cell)&&(byte(cell+0x10)!=5||byte(cell+0x11)!=20||word(cell+0x8C)!=parent||
                        word(cell+0x90)!=owner||half(cell+0x26C)!=token))
@@ -1383,7 +1388,7 @@ class Replay {
                 fail("Remote cascade did not reach its separately returned carrier, shape and view cells");
             if(post_hit_world(mode)&&arm==0)
                  retail_remote_post_hit::neutral_tail(mod,ram,seeded_cpu(),scene,landing_world(mode),mode==Run::remote_recovery,
-                                                       mode==Run::remote_look_lifetime);
+                                                       mode==Run::remote_look_lifetime,mode==Run::remote_body_heading);
         }
     }
     void world_bomb(unsigned delay){
@@ -2498,6 +2503,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-look-carry"))mode=Run::remote_look_carry;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-look-inlets"))mode=Run::remote_look_inlets;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-look-lifetime"))mode=Run::remote_look_lifetime;
+    if(argc==4&&!std::strcmp(argv[3],"--world-remote-body-heading"))mode=Run::remote_body_heading;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-area-reaction"))mode=Run::remote_area_reaction;
     if(argc==4&&!std::strcmp(argv[3],"--world-remote-broad-history"))mode=Run::remote_broad_history;
     if(argc==4&&!std::strcmp(argv[3],"--world-tau-idle-pose"))mode=Run::tau_idle_pose;

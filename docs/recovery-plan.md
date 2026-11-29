@@ -480,9 +480,14 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** the [authored damped reaction spring](native-reacting-spring-checkpoint.md)
   borrows the previous completed velocity for the late pose and
   current queries. Clip recovery still owns the accepted landing pose.
-- **Next:** qualify source body-heading updates separately from launch
-  motion and look, then recheck the warmed source receiver cuts. Do
-  not bind keys 19/20 on these cuts alone.
+- **Landed:** the [source body-heading join](remote-body-heading-checkpoint.md)
+  separates sector snap and signed body turns from unit-rate flight
+  and later look. The shared turn helper matches the observed steps
+  on supplied pose rates; the source yaw agrees at all 15 warmed cuts.
+- **Next:** qualify a native body-turn opt-in with independent pose-rate
+  ownership, then compare the warmed receivers again. Do not drive
+  turn cadence from travel or camera, copy flight yaw directly to the
+  body, or bind keys 19/20 on these cuts alone.
   Keep arbitrary rig teardown, cross-seat queues, and original match-end
   return unqualified unless a specific shared decision needs them.
 - **Hold until a decision depends on it:** another side-prop census; the

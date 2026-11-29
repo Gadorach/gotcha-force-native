@@ -59,6 +59,8 @@ control does not retroactively clear the world matrix. The bit's
 full lifetime and the source body-yaw update are not qualified here.
 The [lifetime follow-up](remote-look-lifetime-checkpoint.md) joins
 the bit's clear to recovery-program completion rather than landing.
+The [source body-heading follow-up](remote-body-heading-checkpoint.md)
+qualifies the separate body-turn arithmetic on the observed rates.
 
 The live run retains the earlier paid points, narrow masks, HP,
 credit and 141 above-floor position matches. Runtime policy, default

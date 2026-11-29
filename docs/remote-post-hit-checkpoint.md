@@ -27,6 +27,9 @@ the movement yaw redirects X/Z without changing vertical travel.
 The [contact-direction follow-up](remote-area-reaction-checkpoint.md)
 now derives those angle words from the accepted area and recipient
 roots, independently of body heading and shape-centre overlap.
+The [body-heading follow-up](remote-body-heading-checkpoint.md)
+joins the separate sector snap and signed turn to the prepared pose
+rate, without changing the flight yaw.
 
 ## The airborne rule and pose clock are separate
 
