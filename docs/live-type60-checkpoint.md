@@ -57,6 +57,9 @@ The [authored sphere binding](native-size-receiver-checkpoint.md)
 does not install Patra's retail cast or change the default
 packages. Allocated type-33 behavior, retail expiry in a live
 round, and other receiver shape kinds remain separate.
+The [live ledge follow-up](live-size-ledge-checkpoint.md) uses
+the normal original cast to change Sasuke's decision at a
+natural `st03` ledge.
 
 GCC `-O2` and Clang ASan/UBSan passed the numeric probes. The
 O2/O1 source runs produced byte-identical receipts, and the earlier

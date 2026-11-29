@@ -83,7 +83,8 @@ struct Assets {
     std::vector<u8> spec_tail; // archive members with more than one spec record
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
-enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size};
+enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge};
+constexpr bool live_size_world(Run mode){return mode==Run::live_size||mode==Run::live_size_ledge;}
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
 }
@@ -2914,16 +2915,7 @@ class Replay {
                     fail("live size left the returning world or changed HP/credit");
                 }
                 if(!inlet.empty())live::observe_shape(mod,inlet,ram,seeded_cpu(),arm);
-                const auto count=half(contact::receiver_count);
-                if(count!=18||half(attack_count)>1)fail("live size receiver registry left the normal body/attack lists");
-                u32 sphere=0;
-                for(unsigned j=0;j<count;++j){
-                    const auto cell=word(contact::receiver_registry+4*j);
-                    if(word(cell+0x20)!=victim||word(cell+0x28)!=word(victim+0x3FC)+32+9*80)continue;
-                    if(sphere||word(cell+0x58))fail("live Sasuke sphere identity");
-                    sphere=cell;
-                }
-                if(!sphere)fail("the grown body lost its live sphere");
+                const auto sphere=live::sasuke_core_sphere(ram);
                 std::printf("live-size-visit: %u %u %u %u %u %u %u %u %u %u %u",
                             arm,n,half(stock),f(1,0x5E4),f(1,0x540),byte(bomb),byte(bomb+0x18),
                             half(attack_count),half(victim+0x20C),byte(live::delta),half(victim+0x750));
@@ -2935,11 +2927,107 @@ class Replay {
             }
         }
     }
+    void observe_live_size_ledge(const retail_stage_grid_replay::Grids& grids){
+        namespace live=retail_live_type60;
+        constexpr auto route=ledge_thresholds[0];
+        constexpr float start_x=995.f;
+        constexpr unsigned press=12,release=press+18,walk=55,visits=100;
+        retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
+        at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        put_float(at(scene+5636),start_x);put_float(at(scene+5640),route.y);put_float(at(scene+5644),route.z);
+        put_float(at(scene+5648),start_x+250.f);put_float(at(scene+5652),route.y);put_float(at(scene+5656),route.z+40.f);
+        const auto visit=[&](auto& memory,bool world,CallObservation* marker=nullptr){
+            auto cpu=seeded_cpu();
+            const auto cut=world?mod.run_to_or_return(cpu,memory,scheduler::dispatch,{0x80264290},marker,1u<<20):
+                mod.run_to_or_return(cpu,memory,scheduler::dispatch,{body_pass_end,0x80264290},marker,1u<<20);
+            if(world?cut!=0:(cut!=body_pass_end||cpu.lr!=0x80029490))fail("live cast ledge lost its actor/world boundary");
+        };
+        unsigned opened=0;
+        for(unsigned n=1;n<=200;++n){visit(ram,false);if(byte(scene+69)==4){opened=n;break;}}
+        if(opened!=174||half(live::stock)!=2||half(contact::free_count+6)||half(contact::free_count+4)||
+           word(live::victim+0x4AC)!=word(0x803C4D94)||word(live::caster+0x4AC)!=word(0x803C4D98)||
+           word(live::victim+0x4B0)!=0x802D3EE0||word(live::caster+0x4B0)!=0x803486A8)
+            fail("live cast ledge did not open the normal archive pair");
+        std::printf("cast-ledge-open: %u %u %u",opened,half(live::stock),half(contact::free_count+8));
+        for(const auto a:{live::victim,live::caster})
+            for(const auto off:{0x20u,0x24u,0x28u})std::printf(" %08X",word(a+off));
+        std::putchar('\n');
+        at(bomb+2)[0]=3;store(contact::free_head+12,bomb);store(contact::free_tail+12,bomb);store16(contact::free_count+6,1);
+        const auto ready=ram;
+        const auto a=live::victim;
+        const auto floor=[&](auto copy){
+            auto cpu=seeded_cpu();cpu.gpr[3]=a;cpu.gpr[4]=a+0x20;
+            cpu.fpr[1]=std::bit_cast<float>(be32(contact::at(copy,a+0x668)));
+            mod.run(cpu,copy,0x8003D6E4,4096);
+            return std::bit_cast<u32>(float(cpu.fpr[1]));
+        };
+        for(unsigned arm=0;arm<2;++arm){
+            ram=ready;
+            unsigned crossed=0,hit=0;
+            for(unsigned n=1;n<=visits;++n){
+                const bool held=n>=walk&&!crossed;
+                store(pad,held?0x10000:0);
+                at(pad+22)[0]=held?u8(-32):0;
+                store(pad+32,arm&&n==press?0x400:0);
+                const bool paying=arm&&n==release;
+                const bool can_hit=arm&&!hit&&n>release&&n<walk&&byte(bomb)&&half(attack_count);
+                const auto inlet=paying||can_hit?ram:std::vector<u8>{};
+                if(paying)live::observe_release(mod,inlet,seeded_cpu(),arm);
+                if(held||(crossed&&n==crossed+1)){
+                    auto actor=ram;
+                    CallObservation travel{0x800670DC};
+                    travel.sample=[](const CPUState& cpu){return be32(cpu.ram+cpu.gpr[3]-GC_RAM_BASE+0x674);};
+                    visit(actor,false,&travel);
+                    const auto rd=[&](u32 off){return be32(contact::at(actor,a+off));};
+                    if(held&&std::bit_cast<float>(rd(0x20))<route.edge){
+                        crossed=n;
+                        unsigned count=0;u32 limit=0;
+                        for(unsigned j=0;j<std::min(travel.count,8u);++j)if(travel.first_arguments[j]==a){
+                            ++count;limit=travel.samples[j];
+                        }
+                        if(count!=1||limit!=rd(0x674))fail("the live cast ledge did not consume the observed walk limit");
+                        std::printf("cast-ledge-edge: %u %u %u %08X %08X %08X",arm,n,count,floor(ram),floor(actor),limit);
+                        for(auto off:{0x20u,0x24u,0x28u,0xB4u})std::printf(" %08X",word(a+off));
+                        for(auto off:{0x20u,0x24u,0x28u,0xB4u})std::printf(" %08X",rd(off));
+                        std::putchar('\n');
+                    }else if(n==crossed+1){
+                        std::printf("cast-ledge-next: %u %u %08X %08X %08X %u %u %u\n",arm,n,
+                                    rd(0x20),rd(0x24),rd(0x28),unsigned(*contact::at(actor,a+0x5E4)),
+                                    unsigned(*contact::at(actor,a+0x5DB)),unsigned(*contact::at(actor,a+0x87)));
+                    }
+                }
+                const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+                CallObservation factory{live::cast};
+                visit(ram,true,&factory);
+                if(word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+                   factory.count!=unsigned(paying)||half(a+0x1C6)!=180||half(live::caster+0x1C6)!=150||
+                   word(a+0x41C)||word(live::caster+0x418)||word(live::caster+0x42C)||word(a+0x1E0))
+                    fail("live cast ledge changed HP/credit or failed to return");
+                if(paying){
+                    if(word(bomb+0xCC)!=a)fail("cast ledge carrier lost the normal target");
+                    live::observe_shape(mod,inlet,ram,seeded_cpu(),arm);
+                }
+                if(!hit&&half(a+0x20C)){
+                    if(!can_hit)fail("cast ledge live contact escaped its bounded release");
+                    hit=n;live::observe_hit(mod,inlet,seeded_cpu(),arm,n);
+                }
+                const auto sphere=live::sasuke_core_sphere(ram);
+                std::printf("cast-ledge-world: %u %u %u %u %u %u %u %u %u %u %u %u %u",arm,n,unsigned(held),half(live::stock),
+                            half(a+0x20C),half(a+0x750),f(0,0x5E4),f(0,0x5DB),f(0,0x87),
+                            byte(live::delta),byte(bomb),byte(bomb+0x18),half(attack_count));
+                for(auto off:{0x20u,0x24u,0x28u,0xB4u,0xB8u,0xC0u,0x674u,0x6D0u})std::printf(" %08X",word(a+off));
+                std::printf(" %08X %08X",word(sphere+0x88),word(sphere+0x7C));
+                std::putchar('\n');
+            }
+            if(!crossed||crossed==visits||bool(hit)!=bool(arm))
+                fail("cast ledge lost its required live contact or natural crossing");
+        }
+    }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
            Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr,const LedgeBody* cohort=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
-        emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(mode==Run::live_size),departure(departure_world(mode)),
+         emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(live_size_world(mode)),departure(departure_world(mode)),
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
          area_team(remote_team_world(mode)),ally(team_ally),near_context(near),ledge_pair(cohort){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
@@ -2967,7 +3055,12 @@ public:
         if(melee){observe_melee();return;}
         if(emperor){if(!grids)fail("missing Emperor stage inlet");observe_emperor(*grids);return;}
         if(hover){if(!grids)fail("missing hover stage inlet");observe_hover(*grids);return;}
-        if(live_size){if(!grids)fail("missing live size stage inlet");observe_live_size(*grids);return;}
+        if(live_size){
+            if(!grids)fail("missing live size stage inlet");
+            if(mode==Run::live_size_ledge)observe_live_size_ledge(*grids);
+            else observe_live_size(*grids);
+            return;
+        }
         if(departure){
             if(!grids)fail("missing departure stage inlet");
             if(mode==Run::natural_ledge)observe_natural_ledge(*grids);
@@ -3086,6 +3179,7 @@ int main(int argc,char** argv){
     if(argc==4&&!std::strcmp(argv[3],"--natural-ledge"))mode=Run::natural_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--scaled-ledge"))mode=Run::scaled_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--live-size"))mode=Run::live_size;
+    if(argc==4&&!std::strcmp(argv[3],"--live-size-ledge"))mode=Run::live_size_ledge;
     if(argc==4&&!std::strcmp(argv[3],"--world-moving-receiver"))mode=Run::moving_receiver;
     if(argc==4&&!std::strcmp(argv[3],"--world-ko"))mode=Run::world_ko;
     if(argc==4&&!std::strcmp(argv[3],"--world-match-end"))mode=Run::match_end;
@@ -3132,7 +3226,7 @@ int main(int argc,char** argv){
     const bool melee=mode==Run::melee||moving;
     const bool emperor=mode==Run::emperor;
     const bool hover=mode==Run::hover_floor;
-    const bool live_size=mode==Run::live_size;
+    const bool live_size=live_size_world(mode);
     const bool departure=departure_world(mode),alternate=mode==Run::aircraft_departure,scaled=mode==Run::scaled_ledge;
     const bool remote=remote_world(mode);
     const bool area=mode!=Run::entry&&mode!=Run::bomb&&mode!=Run::sasuke_air&&!melee&&!emperor&&!hover&&!departure&&
@@ -3156,7 +3250,8 @@ int main(int argc,char** argv){
         read(third.spec);read(third.hit);read(third.motion);read(third.view);
     }
     retail_stage_grid_replay::Grids grids{};
-    if(emperor||hover||moving||departure||live_size)grids=retail_stage_grid_replay::input();
+    if(emperor||hover||moving||departure||live_size)grids=mode==Run::live_size_ledge?
+        retail_stage_grid_replay::input(st03_sizes,st03_signatures):retail_stage_grid_replay::input();
     auto next=std::unique_ptr<retail_world_body_exit::Delivery>{};
     if(queued_world(mode)){
         next=std::make_unique<retail_world_body_exit::Delivery>();

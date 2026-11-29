@@ -51,7 +51,7 @@ def verify_source(image):
             raise ValueError("live size normal identity changed")
 
 
-def payload(afs):
+def actor_payload(afs):
     data = []
     with s.open_regular(afs) as stream:
         stamp = s.archive_stamp(stream)
@@ -70,8 +70,13 @@ def payload(afs):
                 data.append(chunk)
         if s.archive_stamp(stream)!=stamp:
             raise ValueError("live size AFS changed while reading")
+    return b"".join(data)
+
+
+def payload(afs):
+    actors = actor_payload(afs)
     grid = ledge.st42.source_inputs(afs)[-sum(r[0] for r in ledge.st42.GRIDS):]
-    return b"".join(data)+grid
+    return actors+grid
 
 
 def decode(text, packet=None):

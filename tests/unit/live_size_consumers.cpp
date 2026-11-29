@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include "engine/gameplay/borg_size_lease.hpp"
+#include "engine/gameplay/character_support_step.hpp"
 
 namespace {
 using namespace gf;
@@ -51,12 +52,14 @@ void ticks(BorgSizeLease& body,unsigned count){
     check(count<=940,"size clock comparison bound");
     for(unsigned i=0;i<count;++i)body.visit_size_clock();
 }
-void observed(){
+void observed(bool ledge=false){
     auto p=table();
     p.minimum=8;p.maximum=31;p.base=16;
-    for(unsigned arm=0;arm<3;++arm){
+    const unsigned arms=ledge?2:3,visits=ledge?100:63;
+    for(unsigned arm=0;arm<arms;++arm){
         auto body=lease(p);
-        for(unsigned i=0;i<63;++i){
+        unsigned crossings=0;
+        for(unsigned i=0;i<visits;++i){
             const auto delta=number<s16>();
             check(delta==0||delta==1,"live Patra uses one grow step");
             const auto refresh=body.applied_scale();
@@ -67,12 +70,28 @@ void observed(){
             same(body.target_scale(),"live target scale");
             same(body.applied_scale(),"live applied scale");
             same(body.applied_scale(),"live collider scale");
-            same(f32(40.f*refresh),"step limit uses the entering scale");
+            const auto limit=character_scaled_support_limit(40.f,refresh);
+            check(limit.has_value(),"bounded normal support dimension");
+            same(*limit,"step limit uses the entering scale");
             same(f32(22.f*body.applied_scale()),"sphere core uses the current scale");
+            if(ledge){
+                const auto mark=number<u8>();
+                check(mark<=1,"bounded crossing marker");
+                if(mark){
+                    const auto from=bits_to_f32(word()),to=bits_to_f32(word()),root=bits_to_f32(word());
+                    CharacterSupportStep step;
+                    check(from==50&&to==5&&character_support_step(to,from,*limit,&step),"the two natural floor planes");
+                    const bool drop=step.band==CharacterSupportStepBand::Drop;
+                    check(root==(drop?from:to)&&drop==(arm==0),"the live cast reverses the native endpoint verdict");
+                    ++crossings;
+                }
+            }
         }
+        check(crossings==unsigned(ledge),"one crossing on each live ledge route only");
     }
     end_packet();
-    std::puts("Live size consumers: 189 step limits and 189 sphere core radii PASS");
+    std::puts(ledge?"Live cast ledge: 200 dimension and core pairs, two crossing verdicts PASS":
+                    "Live size consumers: 189 step limits and 189 sphere core radii PASS");
 }
 void detached(){
     const auto source=table();
@@ -168,6 +187,7 @@ void authored(){
 
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--live-size"){observed();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--live-size-ledge"){observed(true);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--detached-size"){detached();return 0;}
     check(argc==1,"expected no arguments or a source comparison");
     authored();

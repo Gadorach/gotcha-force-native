@@ -16,6 +16,21 @@ inline unsigned byte(Memory& ram,u32 address){return *contact::at(ram,address);}
 inline u32 word(Memory& ram,u32 address){return be32(contact::at(ram,address));}
 inline u16 half(Memory& ram,u32 address){return contact::half(ram,address);}
 
+inline u32 sasuke_core_sphere(Memory& ram){
+    const auto count=half(ram,contact::receiver_count);
+    if(count!=18||half(ram,attack_count)>1)fail("live size receiver registry left the normal body/attack lists");
+    u32 sphere=0;
+    const auto descriptor=word(ram,victim+0x3FC)+32+9*80;
+    for(unsigned j=0;j<count;++j){
+        const auto cell=word(ram,contact::receiver_registry+4*j);
+        if(word(ram,cell+0x20)!=victim||word(ram,cell+0x28)!=descriptor)continue;
+        if(sphere||word(ram,cell+0x58))fail("live Sasuke sphere identity");
+        sphere=cell;
+    }
+    if(!sphere)fail("the live body lost its exact sphere");
+    return sphere;
+}
+
 inline void observe_release(const Module& mod,const Memory& before,const CPUState& seed,unsigned arm){
     auto copy=before;auto cpu=seed;
     retail_remote_landing::Inlet inlet{};

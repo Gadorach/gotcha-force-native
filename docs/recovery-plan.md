@@ -544,9 +544,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   distinguishes the entering dimension from the later collider
   scale on one installed shrink visit. Fixed rows and dashes stay
   separate; no retail package opts in.
-- **Next:** join a live original size cast to a natural ledge walk.
-  The declared-request and installed authored tests do not qualify
-  that source handoff or authorize a dynamic retail binding.
+- **Landed:** the [live original cast/ledge join](live-size-ledge-checkpoint.md)
+  changes Sasuke's 45-unit `st03` verdict using Patra's ordinary
+  zero-HP X and the actual receiving size clock. The shared numeric
+  comparison matches both decisions without a retail binding.
+- **Next:** qualify the native installed cast release and movement
+  contact against a declared stage inlet before any exact retail
+  cast or dynamic support opt-in. The source join does not match
+  native trajectory or later stage correction.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20
