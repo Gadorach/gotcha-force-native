@@ -557,9 +557,14 @@ not a dependency of an ordinary combat/movement checkpoint.
   separates the joint-7 point, lock-dependent aim, pre-motion
   ramp and scheduled shape-centre turns from the authored sweep.
   The contact world can rewrite the root after movement.
-- **Next:** qualify the live turn inputs and contact-time root
-  writer before installing an exact retail carrier. The portable
-  arithmetic does not solve the original guidance or world tail.
+- **Landed:** the [carrier turn/contact join](type60-turn-contact-checkpoint.md)
+  compares scheduled turns and identifies the pair pass's root
+  and midpoint writes. The three actual receiver descriptors
+  differ from the shared aim-lock descriptor.
+- **Next:** qualify contact selection and the steering inputs
+  that remain source-supplied before installing an exact retail
+  carrier. The portable turn does not establish lock loss,
+  normalization parity, or exact target selection.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

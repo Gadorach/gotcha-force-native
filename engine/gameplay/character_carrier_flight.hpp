@@ -39,4 +39,48 @@ inline CarrierVec character_carrier_endpoint(const CarrierVec& position,const Ca
     for(unsigned i=0;i<3;++i)result[i]=f32(f64(position[i])+displacement[i]);
     return result;
 }
+struct CarrierTurnSample {
+    f32 radians=0;
+    CarrierVec direction{};
+};
+
+// A bounded turn from a supplied unit heading, paired cross axis and
+// clamped cosine. This is not a target solver or a reproduction of the
+// original reciprocal-square-root and rotation-matrix estimator.
+inline std::optional<CarrierTurnSample> character_carrier_turn(
+    const CarrierVec& heading,const CarrierVec& axis,f32 cosine,f32 cap_degrees){
+    const f64 heading_length=std::hypot(f64(heading[0]),f64(heading[1]),f64(heading[2]));
+    const f64 axis_length=std::hypot(f64(axis[0]),f64(axis[1]),f64(axis[2]));
+    if(!std::isfinite(heading_length)||std::abs(heading_length-1.)>.001||!std::isfinite(axis_length)||
+       axis_length==0||!std::isfinite(cosine)||cosine< -1||cosine>1||
+       !std::isfinite(cap_degrees)||cap_degrees<0||cap_degrees>180)return {};
+    constexpr f32 radians_per_degree=0x1.1df46ap-6f;
+    const auto angle=std::min(f32(std::acos(f64(cosine))),f32(f64(cap_degrees)*radians_per_degree));
+    std::array<f64,3> a;
+    f64 parallel=0;
+    for(unsigned i=0;i<3;++i){a[i]=f64(axis[i])/axis_length;parallel+=a[i]*heading[i];}
+    const f64 c=std::cos(f64(angle)),s=std::sin(f64(angle));
+    CarrierTurnSample sample;
+    sample.radians=angle;
+    for(unsigned i=0;i<3;++i){
+        const auto j=(i+1)%3,k=(i+2)%3;
+        sample.direction[i]=f32(c*heading[i]+s*(a[j]*heading[k]-a[k]*heading[j])+(1.-c)*parallel*a[i]);
+    }
+    return sample;
+}
+
+struct CarrierContactShift {
+    CarrierVec delta{},sweep_end{},root{},centre{};
+};
+// Arithmetic after the pair solver selects a contact point. The solver,
+// animation update and any damage or retirement remain separate owners.
+inline CarrierContactShift character_carrier_contact_shift(
+    const CarrierVec& selected,const CarrierVec& end,const CarrierVec& root,const CarrierVec& centre){
+    CarrierContactShift out;
+    for(unsigned i=0;i<3;++i)out.delta[i]=f32(f64(selected[i])-end[i]);
+    out.sweep_end=character_carrier_endpoint(end,out.delta);
+    out.root=character_carrier_endpoint(root,out.delta);
+    out.centre=character_carrier_endpoint(centre,character_carrier_velocity(out.delta,.5f));
+    return out;
+}
 } // namespace gf

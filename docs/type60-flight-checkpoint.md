@@ -55,6 +55,9 @@ publishes a different root; this comparison does not identify
 that later writer. All four key rows share the listed static
 operands, but only key 0 ran live. There is no new runtime or
 default-package binding.
+The [turn/contact follow-up](type60-turn-contact-checkpoint.md)
+identifies that writer and compares the scheduled rotation
+without promoting the aim lock into a hit recipient.
 
 GCC with the O2 source module and Clang ASan/UBSan with
 the O1 module produced byte-identical receipts. Python unit

@@ -1,0 +1,32 @@
+{
+  "centre_writer_call": "8002DEB0",
+  "component_error_bound": 2e-06,
+  "contacts": [
+    {"aim_lock_descriptor":7,"case":"grounded-contact","centre_after":["43A047B6","43106312","43F6A85E"],"centre_before":["43A39879","43203615","43EDB52E"],"contact_receiver_descriptor":10,"delta":["C15430A0","C1FD3028","420F3300"],"root_after":["439C6354","42E381F4","44040763"],"root_before":["43A304D9","431166FF","43F62866"],"selected_point":["439C6354","42E381F4","44040763"],"stage":"st42","sweep_end_after":["439C6354","42E381F4","44040763"],"sweep_end_before":["43A304D9","431166FF","43F62866"],"swept_shape_kind":2,"visit":36,"world_root":["439C6354","42E381F4","44040763"]},
+    {"aim_lock_descriptor":7,"case":"jumping-contact","centre_after":["43A0E8B8","44218FB4","440345B4"],"centre_before":["43A11C64","441DF744","440194DC"],"contact_receiver_descriptor":9,"delta":["BF4EAE00","41E61C00","41586BC0"],"root_after":["43A06721","442A695D","4406F6DB"],"root_before":["43A0CE78","4423387D","4403952C"],"selected_point":["43A06721","442A695D","4406F6DB"],"stage":"st42","sweep_end_after":["43A06721","442A695D","4406F6DB"],"sweep_end_before":["43A0CE78","4423387D","4403952C"],"swept_shape_kind":2,"visit":41,"world_root":["43A06721","442A695D","4406F6DB"]},
+    {"aim_lock_descriptor":7,"case":"ledge-contact","centre_after":["4482220F","432A8367","4580989A"],"centre_before":["4482F668","432E5096","45809B63"],"contact_receiver_descriptor":12,"delta":["C1545940","C0F34BC0","BF322000"],"root_after":["447E3797","431B1162","458056AA"],"root_before":["4480C47E","4322ABC0","45805C3B"],"selected_point":["447E3797","431B1162","458056AA"],"stage":"st03","sweep_end_after":["447E3797","431B1162","458056AA"],"sweep_end_before":["4480C47E","4322ABC0","45805C3B"],"swept_shape_kind":2,"visit":36,"world_root":["447E3797","431B1162","458056AA"]}
+  ],
+  "kind": "gf-retail-type60-turn-contact",
+  "live_key": 0,
+  "prior_receipts": {"gg4e08-live-size-ledge.json":"daee7b9491de5fa582958c7d148c8f7545b6b3455d1a61d33a51192485f00528","gg4e08-live-type60.json":"df2354772e5be143702c243c932b64b148dc45be36d8f915a7717072a862a2d8","gg4e08-native-posed-size-ledge.json":"83a3bcd81074c42a027724bf7d47704d520203e6ef963758df5e6c6b0b4e23d6","gg4e08-type60-flight.json":"c5c23a672fe34d182c6254247ec39c71f9a9a07580535d362d5cbce01533d10c"},
+  "revision": 1,
+  "root_writer_call": "8002DE90",
+  "source_afs_sha256": "a9fc30d91c74ec232ad9602eb7783af54f7a3aa7baa19736471b9e0b15d76ce5",
+  "source_dol_sha256": "21454a8880c6254616662710d6ec626e43d853999da2cdfad700030960a94836",
+  "source_reports": {"st03":"419284343c6087f7043d8f3203f20395a86978ee6197bef1ed8b6f6513a651ca","st42":"e65d0b39c466cf98b3e2215ba54741d1c5f2b9037c8af8dc75e1d5494529f0dd"},
+  "turn_cap_degrees": 3,
+  "turn_cap_radians": "3D567750",
+  "turns": [
+    {"applied_radians":"3ABA9729","axis":["BEAD029B","BCF62E71","BD4A45E4"],"case":"grounded-contact","cosine":"3F7FFFEF","heading":["BD4E5B6F","BF2982D3","3F3F678B"],"rotated_before_normalization":["BD4F4B99","BF293D59","3F3FA3F9"],"stage":"st42","target_delta":["C1448540","C3207357","4335AF20"],"visit":32},
+    {"applied_radians":"3ACA62C3","axis":["BE982CCC","BCDDE595","BD34485D"],"case":"grounded-contact","cosine":"3F7FFFEC","heading":["BD4F4B99","BF293D59","3F3FA3F9"],"rotated_before_normalization":["BD505486","BF28F1EB","3F3FE55D"],"stage":"st42","target_delta":["C1189E20","C2F775D5","430C8E90"],"visit":34},
+    {"applied_radians":"3B1B2034","axis":["BE8549FF","BCC96FEB","BD210647"],"case":"grounded-contact","cosine":"3F7FFFD1","heading":["BD505483","BF28F1EA","3F3FE55D"],"rotated_before_normalization":["BD51F4E5","BF287E24","3F404948"],"stage":"st42","target_delta":["C0B84200","C293E0B2","42A8C174"],"visit":36},
+    {"applied_radians":"3D3BF7F7","axis":["C18D47EB","BC97F4D6","BFA681DF"],"case":"jumping-contact","cosine":"3F7FBB01","heading":["BD260DBD","3F577BB4","3F09D2C5"],"rotated_before_normalization":["BD1A5DB3","3F5D98CA","3EFFA370"],"stage":"st42","target_delta":["C168C560","43A712ED","4340BD9C"],"visit":32},
+    {"applied_radians":"3D26156A","axis":["C16694CC","BC445228","BF88938D"],"case":"jumping-contact","cosine":"3F7FCA22","heading":["BD1A5DB6","3F5D98CB","3EFFA373"],"rotated_before_normalization":["BD0FB21A","3F629C5D","3EED82DB"],"stage":"st42","target_delta":["C1481700","439DC5FF","43255CA0"],"visit":34},
+    {"applied_radians":"3D1C388B","axis":["C138DF3E","BC06CBE4","BF5BADA2"],"case":"jumping-contact","cosine":"3F7FD057","heading":["BD0FB219","3F629C5D","3EED82DB"],"rotated_before_normalization":["BD056738","3F66FCB6","3EDC1A92"],"stage":"st42","target_delta":["C11E5660","438914AA","43029F1C"],"visit":36},
+    {"applied_radians":"3D1E9F66","axis":["C10FEE15","BBAD5A61","BF2BA08C"],"case":"jumping-contact","cosine":"3F7FCEDD","heading":["BD056737","3F66FCB5","3EDC1A91"],"rotated_before_normalization":["BCF56AD6","3F6B1645","3ECA1A0F"],"stage":"st42","target_delta":["C0DF5C00","4355F51C","42B7EFE0"],"visit":38},
+    {"applied_radians":"3D2CBB73","axis":["C0D596E2","BB6353A8","BEFF3C3B"],"case":"jumping-contact","cosine":"3F7FC5BC","heading":["BCF56AD2","3F6B1645","3ECA1A0F"],"rotated_before_normalization":["BCDDA619","3F6F2680","3EB627B0"],"stage":"st42","target_delta":["C08974C0","43144F6C","4261ED80"],"visit":40},
+    {"applied_radians":"3AD44396","axis":["3DF1D896","3D58573D","BEAE5392"],"case":"ledge-contact","cosine":"3F7FFFEA","heading":["BF46DC49","BF05ECE7","BEB37E60"],"rotated_before_normalization":["BF471584","BF0593B9","BEB38A68"],"stage":"st03","target_delta":["C328C89C","C2E2767A","C29835C0"],"visit":32},
+    {"applied_radians":"3B0B7C1B","axis":["3DDAAF35","3D511DEA","BEA02355"],"case":"ledge-contact","cosine":"3F7FFFDA","heading":["BF471584","BF0593B9","BEB38A68"],"rotated_before_normalization":["BF4760F1","BF051E94","BEB397A9"],"stage":"st03","target_delta":["C2FC1A38","C2A85884","C2631780"],"visit":34},
+    {"applied_radians":"3B42A602","axis":["3DA285B8","3D2C4F21","BE7449B3"],"case":"ledge-contact","cosine":"3F7FFFB6","heading":["BF4760F0","BF051E93","BEB397A9"],"rotated_before_normalization":["BF47CAB5","BF047B4C","BEB3A471"],"stage":"st03","target_delta":["C28758D8","C233826C","C1F36600"],"visit":36}
+  ]
+}
