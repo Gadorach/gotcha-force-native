@@ -72,6 +72,7 @@ from tools.analyze.retail_projectile_origins import origin_candidates, origin_ta
 from tools.analyze import retail_projectile_continuation as projectile_continuation
 from tools.analyze import retail_projectile_contact_tail as projectile_contact_tail
 from tools.analyze import retail_sasuke_air_point_policy as sasuke_air_point_policy
+from tools.analyze import retail_p125_air_point_policy as p125_air_point_policy
 from tools.analyze import retail_blue_striker_boost as blue_striker_boost
 from tools.analyze import retail_cruise_boost_cohort as cruise_boost_cohort
 from tools.analyze import retail_cruise_boost_conditional as conditional_cruise_boost
@@ -910,7 +911,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             contact_power_test=False,contact_ladders=None,contact_tiers=None,contact_tier_reset_test=False,
              contact_audio=None,contact_visuals=None,contact_indices=None,contact_floor=None,contact_pause=False,
                continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,
-                   sasuke_air_source=None,blue_striker_boost_source=None,cruise_boost_cohort_source=None,
+                   sasuke_air_source=None,p125_air_source=None,blue_striker_boost_source=None,cruise_boost_cohort_source=None,
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None):
@@ -1373,6 +1374,9 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if sasuke_air_source is not None and row.model==sasuke_air_point_policy.MODEL:
         files["gameplay.txt"]=sasuke_air_point_policy.bind(
             row.model,member_digest,files.get("gameplay.txt",b""),battle_receipt,sasuke_air_source)
+    if p125_air_source is not None and row.model in p125_air_source:
+        files["gameplay.txt"]=p125_air_point_policy.bind(
+            row.model,member_digest,actor,files.get("gameplay.txt",b""),battle_receipt,p125_air_source[row.model])
     if blue_striker_boost_source is not None and row.model==blue_striker_boost.MODEL:
         files["gameplay.txt"]=blue_striker_boost.bind(
             row.model,member_digest,spec,files.get("gameplay.txt",b""),battle_receipt,blue_striker_boost_source)
@@ -1618,7 +1622,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
              contact_ladder_test=False,contact_tier_test=False,contact_tier_reset_test=False,contact_audio_decoder=None,
               contact_art_test=False,contact_index_test=False,contact_floor_test=False,contact_pause_test=False,
                projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,
-                  projectile_contact_tail_test=False,sasuke_air_points_test=False,blue_striker_boost_test=False,
+                   projectile_contact_tail_test=False,sasuke_air_points_test=False,p125_air_points_test=False,blue_striker_boost_test=False,
                    cruise_boost_cohort_test=False,conditional_cruise_boost_test=False,ground_drop_limit_test=False,
                    ground_drop_short_ledge_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
@@ -1644,6 +1648,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--projectile-contact-tail-test requires --basic-shot-test")
     if sasuke_air_points_test and not basic_shot:
         raise ValueError("--sasuke-air-points-test requires --basic-shot-test")
+    if p125_air_points_test and not basic_shot:
+        raise ValueError("--p125-air-points-test requires --basic-shot-test")
     if blue_striker_boost_test and not (basic_shot and cruise_lab):
         raise ValueError("--blue-striker-boost-test requires --basic-shot-test and --cruise-lab")
     if cruise_boost_cohort_test and not (basic_shot and cruise_lab):
@@ -1728,6 +1734,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     speed_ramp_source=projectile_speed_ramp.qualify(dol) if projectile_speed_ramp_test else None
     contact_tail_source=projectile_contact_tail.qualify(dol) if projectile_contact_tail_test else None
     sasuke_air_source=sasuke_air_point_policy.qualify(dol) if sasuke_air_points_test else None
+    p125_air_source=p125_air_point_policy.qualify(dol) if p125_air_points_test else None
     blue_striker_boost_source=blue_striker_boost.qualify(dol) if blue_striker_boost_test else None
     cruise_boost_cohort_source=cruise_boost_cohort.qualify(dol) if cruise_boost_cohort_test else None
     conditional_cruise_boost_source=conditional_cruise_boost.qualify(dol) if conditional_cruise_boost_test else None
@@ -1748,7 +1755,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     with open_regular(afs_path) as stream:
         if bomber_placements or any(source is not None for source in (
                 continuation_source,speed_ramp_source,contact_tail_source,ninja_bomb_source,
-                 sasuke_air_source,blue_striker_boost_source,cruise_boost_cohort_source,
+                  sasuke_air_source,p125_air_source,blue_striker_boost_source,cruise_boost_cohort_source,
                  conditional_cruise_boost_source,ground_drop_source,ko_force_source)):
             from tools.analyze.retail_action_input import verify_archive
             verify_archive(stream)
@@ -1786,6 +1793,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             shared_index["ninja_bomb_test"]=ninja_bomb_source
         if sasuke_air_source is not None:
             shared_index["sasuke_air_points_test"]={**sasuke_air_source,"borg":"gg4e08:000a"}
+        if p125_air_source is not None:
+            shared_index[p125_air_point_policy.KEY]={f"gg4e08:{m:04x}": proof for m, proof in p125_air_source.items()}
         if blue_striker_boost_source is not None:
             shared_index["blue_striker_boost_test"]={**blue_striker_boost_source,"borg":"gg4e08:0d00"}
         if cruise_boost_cohort_source is not None:
@@ -1978,7 +1987,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                              contact_pause=contact_pause is not None,
                                              continuation_source=continuation_source,speed_ramp_source=speed_ramp_source,
                                               ninja_bomb_source=ninja_bomb_source,contact_tail_source=contact_tail_source,
-                                               sasuke_air_source=sasuke_air_source,
+                                                sasuke_air_source=sasuke_air_source,p125_air_source=p125_air_source,
                                                  blue_striker_boost_source=blue_striker_boost_source,
                                                  cruise_boost_cohort_source=cruise_boost_cohort_source,
                                                  conditional_cruise_boost_source=conditional_cruise_boost_source,
@@ -1992,6 +2001,9 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             if continuation_source is not None and row.model in continuation_source and (
                     "projectile_continuation_test" not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"p076 continuation route did not enter its authored shot package: {row.id}")
+            if p125_air_source is not None and row.model in p125_air_source and (
+                    p125_air_point_policy.KEY not in summary.get("basic_shot_battle_test", {})):
+                raise ValueError(f"p125 air-point route did not enter its authored shot package: {row.id}")
             if "dragon_carrier_collision" in summary:
                 dragon_carriers["borgs"][row.id]["collision"]=summary["dragon_carrier_collision"]
                 dragon_carriers["borgs"][row.id]["visuals"]=summary["dragon_carrier_visuals"]
@@ -2188,7 +2200,9 @@ def main():
     parser.add_argument("--projectile-contact-tail-test", action="store_true",
                           help="hold the slot for three updates on reviewed single type-0 B shots; requires --basic-shot-test")
     parser.add_argument("--sasuke-air-points-test", action="store_true",
-                         help="use separate jump points with dash seed and delayed reset for normal Sasuke; requires --basic-shot-test")
+                          help="use separate jump points with dash seed and delayed reset for normal Sasuke; requires --basic-shot-test")
+    parser.add_argument("--p125-air-points-test", action="store_true",
+                          help="use separate jump points, dash seed and delayed reset for three exact normal p125 walkers; requires --basic-shot-test")
     parser.add_argument("--blue-striker-boost-test", action="store_true",
                         help="bind normal Blue Striker's unit-rate meter and exit threshold; requires --basic-shot-test and --cruise-lab")
     parser.add_argument("--cruise-boost-cohort-test", action="store_true",
@@ -2256,6 +2270,7 @@ def main():
                                              ninja_bomb_test=args.ninja_bomb_test,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
+                                               p125_air_points_test=args.p125_air_points_test,
                                                 blue_striker_boost_test=args.blue_striker_boost_test,
                                                 cruise_boost_cohort_test=args.cruise_boost_cohort_test,
                                                 conditional_cruise_boost_test=args.conditional_cruise_boost_test,

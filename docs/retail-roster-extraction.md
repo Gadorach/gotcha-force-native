@@ -1246,6 +1246,16 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   --basic-shot-test --sasuke-air-points-test
 ```
 
+#### Normal p125 air-points test
+
+Use `--p125-air-points-test` with the same `--basic-shot-test`
+workflow to select the same separate count, air-dash seed, and
+delayed reset on **Angel Nurse (`0900`), Angel Rescue (`0908`),
+and Nao (`090d`)** only. The extractor verifies each normal
+member and record against the [p125 air-point receipt](p125-air-points-checkpoint.md).
+The two flags can be combined. Neither changes jump height,
+source timing, or other package defaults.
+
 #### Blue Striker boost test
 
 Add `--blue-striker-boost-test` to a fresh `--basic-shot-test --cruise-lab`

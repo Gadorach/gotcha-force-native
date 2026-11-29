@@ -656,6 +656,10 @@ not a dependency of an ordinary combat/movement checkpoint.
   starting alignment switch slope versus flat for the three p125
   walkers and the Sasuke control. Only the fixed 40-unit verdict is
   bound in the three additional named opt-ins.
+- **Landed:** the [p125 air-point comparison](p125-air-points-checkpoint.md)
+  verifies the separate three-point count and delayed landing reset
+  on the same exact normal actors. The native opt-in changes only
+  accounting, not takeoff or landing timing.
 - **Next:** use the tracker to find the next shared profile where
   comparison would decide a reusable behavior. Keep
   charged, paired, and alternate-form actions gated separately. Hardware estimate,

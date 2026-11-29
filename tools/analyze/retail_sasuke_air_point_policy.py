@@ -15,6 +15,14 @@ OLD = b"air-action-budget=3"
 POINT_ROWS = (b"air-jump-points=3", b"air-dash-point=seed-if-zero", b"air-point-reset=next-grounded-update")
 
 
+def verify_count_stores(image):
+    for at, op in ((0x8006137C, "887F07477C6007754082000C38030001981F0747"),
+                   (0x80055DE0, "800305E05400D7FE98030087"), (0x80055A9C, "38000000981F0747")):
+        expected = bytes.fromhex(op)
+        if image.read(at, len(expected), "text") != expected:
+            raise ValueError("original air-point seed or reset store changed")
+
+
 def qualify(image, path=None):
     raw = read_bounded(path if path is not None else Path(__file__).resolve().parents[2] / EVIDENCE, 32 << 10)
     if sha256(raw).hexdigest() != EVIDENCE_SHA256 or image.sha256 != SOURCE_SHA256:
@@ -24,11 +32,7 @@ def qualify(image, path=None):
             proof["source_normal_member_sha256"], proof["air_point_limit"]) != (
             "gf-retail-sasuke-air-points", 1, SOURCE_SHA256, "gg4e08:000a", MEMBER_SHA256, 3):
         raise ValueError("Sasuke air-point evidence changed its identity")
-    for at, op in ((0x8006137C, "887F07477C6007754082000C38030001981F0747"),
-                   (0x80055DE0, "800305E05400D7FE98030087"), (0x80055A9C, "38000000981F0747")):
-        expected = bytes.fromhex(op)
-        if image.read(at, len(expected), "text") != expected:
-            raise ValueError("Sasuke exact seed or reset store changed")
+    verify_count_stores(image)
     edges = proof["original_edges"]
     if ([(r["used_at_request"], r["accepted_with_flick"], r["used_after_windup_entry"])
           for r in edges["dash_gates_and_entries"]] != [(0, True, 1), (1, True, 1), (2, True, 2), (3, True, 3)]
@@ -46,12 +50,18 @@ def qualify(image, path=None):
 def bind(model, digest, gameplay, receipt, proof):
     if model != MODEL:
         return gameplay
-    if (digest != MEMBER_SHA256 or not receipt or receipt.get("source_level") != 1
+    if digest != MEMBER_SHA256:
+        raise ValueError("Sasuke air-point opt-in needs the exact normal member")
+    return bind_rows(gameplay, receipt, proof, "sasuke_air_points_test")
+
+
+def bind_rows(gameplay, receipt, proof, key):
+    if (not receipt or receipt.get("source_level") != 1
             or receipt.get("retail_behavior_verified") is not False
             or receipt.get("air_action_budget") != {"operand": "09F", "value": 3,
                                                      "source": "combined jump and air-dash cap",
                                                      "retail_behaviour_verified": False}):
-        raise ValueError("Sasuke air-point opt-in needs the exact normal authored count and member")
+        raise ValueError("air-point opt-in needs the exact normal authored count")
     lines = gameplay.splitlines()
     if (lines.count(b"variant=normal") != 1 or lines.count(b"body-record=0") != 1 or lines.count(OLD) != 1
             or OLD+b"\n" not in gameplay
@@ -59,8 +69,8 @@ def bind(model, digest, gameplay, receipt, proof):
             or any(line.startswith((b"air-jump-points=", b"air-dash-point=", b"air-point-reset=", b"air-dash=none",
                                     b"dash-policy=",
                                     b"cruise-boost=", b"powered-flight=")) for line in lines)
-            or "sasuke_air_points_test" in receipt):
-        raise ValueError("Sasuke air-point opt-in cannot replace other movement policies")
+             or key in receipt):
+        raise ValueError("air-point opt-in cannot replace other movement policies")
     receipt.pop("air_action_budget")
-    receipt["sasuke_air_points_test"] = dict(proof)
+    receipt[key] = dict(proof)
     return gameplay.replace(OLD+b"\n", b"\n".join(POINT_ROWS)+b"\n", 1)

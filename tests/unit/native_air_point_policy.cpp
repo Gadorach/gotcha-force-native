@@ -56,9 +56,9 @@ void refuse(){
         })check(!borg_read_gameplay_profile(rules,&p,nullptr),"unowned, mixed or duplicate policy accepted");
 }
 
-void jumps_and_landing(bool counted){
+void jumps_and_landing(bool counted,const BattleMvpConfig* installed=nullptr){
     NativeBattleMvp world;
-    check(world.start(config(counted?jump_points+policy:"air-action-budget=3\n")),"jump fixture starts");
+    check(world.start(installed?*installed:config(counted?jump_points+policy:"air-action-budget=3\n")),"jump fixture starts");
     GamePadState jump{};jump.b=true;
     for(unsigned used=1;used<=3;++used){
         step(world,jump);
@@ -119,9 +119,34 @@ void ground_dash_does_not_seed(){
     check(actor.grounded&&actor.dash_ticks&&!actor.dash_airborne&&!actor.package_air_points_used,
           "seed applies only to accepted airborne dashes");
 }
+
+void installed_p125(){
+    const auto peer=load(mover);
+    constexpr std::array hp{150u,180u,180u};
+    for(unsigned i=0;i<hp.size();++i)for(bool counted:{false,true}){
+        std::array<u8,4> header{};
+        check(std::fread(header.data(),1,header.size(),stdin)==header.size(),"bounded installed profile prefix");
+        const unsigned length=unsigned(header[0])*16777216+unsigned(header[1])*65536+unsigned(header[2])*256+header[3];
+        check(length&&length<=kBorgGameplayBytes,"bounded installed profile length");
+        std::string text(length,'\0');
+        check(std::fread(text.data(),1,text.size(),stdin)==text.size(),"complete installed profile");
+        const auto p=load(text);
+        check(p->variant=="normal"&&p->movement==BorgBattleMovement::Grounded&&p->health==hp[i]&&
+              p->air_jump_points==(counted?3u:0u)&&p->air_action_budget==(counted?0u:3u)&&
+              p->air_dash_seeds_point==counted&&p->air_points_reset_next_grounded==counted&&
+              !p->flight_ticks&&!p->cruise&&!p->air_dash_disabled,"installed p125 has only the scoped point policy");
+        BattleMvpConfig config;
+        config.packages={p,peer};config.spawn={BattlePoint{0,0},BattlePoint{0,800}};
+        std::printf("native-p125-profile: %u %u\n",i,unsigned(counted));
+        jumps_and_landing(counted,&config);
+    }
+    check(std::getc(stdin)==EOF&&!std::ferror(stdin),"exact installed p125 profile extent");
+}
 } // namespace
 
-int main(){
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--p125-installed"){installed_p125();return 0;}
+    check(argc==1,"expected no arguments or bounded p125 profiles");
     refuse();
     jumps_and_landing(false);
     jumps_and_landing(true);

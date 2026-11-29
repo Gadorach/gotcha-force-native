@@ -27,6 +27,7 @@ RECEIPTS = {
     "roster-wall": "104eb2d5c17cc0188908fd48e9958a7d792a554d7de19e85fdee5f60d7293313",
     "ground-step-census": "c92820c91012e60c6d35ab802cc95c87fddb45d6eb5c198431f0023d1e87dbe0",
     "sasuke-air-points": "e347cab0866c4cf5ad41fcfd0a71d731ef79d040e14d5160e31920d4614b6e1d",
+    "p125-air-points": "2d52f7f55236d7ed9953efbdda1a4415d5add74d6f937b719e5bbfe9d31f86ff",
     "cruise-boost-cohort": "27d651ee6dda99ba323a7c30d2976b1dbb105f52a58e0a75bb7157755e83b20d",
     "cruise-boost-conditional": "f1961847d6413deb1b0c098c7476df0c086c99eda01b217a3d2bd97e9b8d5421",
     "ledge-thresholds": "141eac346a13cf3f75288314a07948dc906f6e02b2d181d1c08aeddd9eab811f",
@@ -230,6 +231,19 @@ def build(root=DOCS):
         ((sasuke, {}),))
     add("sasuke-air-point-policy", "movement", "native-matched", "sasuke-air-points",
         "Separate jump points, dash and delayed grounded reset; no general movement match.", ((sasuke, {}),))
+    p125_air = data["p125-air-points"]
+    if (p125_air["controller_profile"] != "p125" or any(
+            (rows[a["borg"]]["static_action"]["selected_profile"], rows[a["borg"]]["selected_actor_spec_record"]) != ("p125", 0)
+            for a in p125_air["pilots"])):
+        raise ValueError("p125 air-point evidence escaped its selected normal profiles")
+    add("p125-air-point-branches", "movement", "source-bounded", "p125-air-points",
+        "Loaded actors with declared fall, dash and relaunch inlets; not a live dash route.", records(p125_air["pilots"]))
+    add("p125-scheduled-jump", "movement", "source-live", "p125-air-points",
+        "One held jump through pose-adjusted landing and the later count reset, without seeded meter.",
+        records(p125_air["pilots"]))
+    add("p125-native-air-accounting", "movement", "native-matched", "p125-air-points",
+        "Separate points, dash seed and delayed reset only; not source jump height, gating or motion timing.",
+        records(p125_air["pilots"], jump_points=p125_air["air_point_limit"]))
     for name in ("cruise-boost-cohort", "cruise-boost-conditional"):
         cases = data[name]["cases"]
         for case in cases:

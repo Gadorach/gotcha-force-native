@@ -52,6 +52,9 @@ qualify a move or key.
 Their [short-ledge comparison](ledge-p125-checkpoint.md) also
 links a movement verdict to the actual selected floor, not
 merely the geometric edge.
+[Air-point verification](p125-air-points-checkpoint.md) adds
+separate jump/dash accounting and the observed landing reset,
+not complete locomotion.
 The [p076 follow-up](live-b-p076-checkpoint.md) verifies a
 different split: four models share B arbitration, but their one
 debit can fund either one or two rifle requests.

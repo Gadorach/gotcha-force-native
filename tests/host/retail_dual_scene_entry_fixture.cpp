@@ -110,7 +110,7 @@ struct Assets {
 };
 struct AreaAssets {std::array<u8,21504> collision;archive::Source view;};
 enum class Run {entry,bomb,area,reaction,cascade,terminal,melee,sasuke_air,emperor,hover_floor,moving_receiver,world_ko,match_end,team_pair,allied_ko,force_unspent,funded_handoff,time_placement,remote_placement,time_context,remote_context,time_bones,remote_bones,time_b_sequence,remote_b_sequence,time_b_flight,remote_b_flight,remote_x_sequence,remote_area_policy,remote_area_cascade,remote_area_narrow,remote_area_geometry,remote_area_receivers,remote_launch_basis,remote_idle_pose,remote_ground_spring,remote_leg_pose,remote_terminal_pose,remote_post_hit,remote_landing,remote_recovery,remote_area_damage,remote_pose_stages,remote_look_carry,tau_idle_pose,remote_area_reaction,remote_broad_history,remote_look_inlets,remote_look_lifetime,remote_body_heading,ground_departure,aircraft_departure,natural_ledge,scaled_ledge,live_size,live_size_ledge,type60_flight,type60_ledge_flight,type60_turn_contact,type60_ledge_turn_contact,type60_selection,type60_ledge_selection,
-                live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset};
+                live_b_carrier,live_b_rifle,live_b_rifle_close,live_rifle_team,live_rifle_team_offset,p125_air};
 constexpr bool rifle_team_world(Run mode){return mode==Run::live_rifle_team||mode==Run::live_rifle_team_offset;}
 constexpr bool live_size_ledge_world(Run mode){
     return mode==Run::live_size_ledge||mode==Run::type60_ledge_flight||mode==Run::type60_ledge_turn_contact||
@@ -119,7 +119,7 @@ constexpr bool live_size_ledge_world(Run mode){
 constexpr bool live_size_world(Run mode){
     return mode==Run::live_size||mode==Run::type60_flight||mode==Run::type60_turn_contact||
         mode==Run::type60_selection||mode==Run::live_b_carrier||mode==Run::live_b_rifle||mode==Run::live_b_rifle_close||
-        rifle_team_world(mode)||live_size_ledge_world(mode);
+        rifle_team_world(mode)||mode==Run::p125_air||live_size_ledge_world(mode);
 }
 constexpr bool departure_world(Run mode){
     return mode==Run::ground_departure||mode==Run::aircraft_departure||mode==Run::natural_ledge||mode==Run::scaled_ledge;
@@ -2114,19 +2114,39 @@ class Replay {
             }
         }
     }
-    void observe_sasuke_air(){
-        constexpr u32 a=fighter(0),cache=0x87,count=0x747,policy=0x7CD,meter=0x736;
+    void observe_air_points(const retail_stage_grid_replay::Grids* grids=nullptr){
+        const bool p125=grids!=nullptr;
+        const unsigned seat=p125?1:0;
+        const u32 a=fighter(seat);
+        constexpr u32 cache=0x87,count=0x747,policy=0x7CD,meter=0x736;
         constexpr u32 selector=0x5E4,pulse=0x5D4,ready=0x588,flags=0x5E0,local_gate=0x544;
+        const char* tag=p125?"p125-air":"sasuke-air";
+        const auto actor_visit=[&]{
+            auto cpu=seeded_cpu();
+            if(mod.run_to_or_return(cpu,ram,scheduler::dispatch,{body_pass_end,0x80264290},nullptr,1u<<20)!=body_pass_end||
+               cpu.lr!=0x80029490)fail("p125 original air-point opening left the actor pass");
+        };
+        if(p125){
+            if(!stock_pilot)fail("p125 air points need an exact normal pilot");
+            retail_stage_grid_replay::bind(mod,ram,stage,*grids,false);
+            at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
+        }
         unsigned opening=0;
         for(unsigned n=1;n<=224;++n){
-            opened_actor_visit();
+            if(p125)actor_visit();else opened_actor_visit();
             if(byte(scene+69)==4){opening=n;break;}
         }
         const auto spec=word(a+0x4AC);
-        if(opening!=174||!spec||half(a+0x3E8)!=10||f(0,0x661)||f(0,policy)||byte(spec+0x9F)!=3||
-           half(a+meter)!=10000||f(0,count))
-            fail("Sasuke air-point probe needs the initialized normal count policy");
-        std::printf("sasuke-air-start: %u %u %u %u %u\n",opening,f(0,0x661),f(0,policy),byte(spec+0x9F),half(a+meter));
+        if(opening!=174||spec!=word(0x803C4D94+4*seat)||!spec||half(a+0x3E8)!=(p125?stock_pilot->model:10)||
+           f(seat,0x661)||f(seat,policy)||byte(spec+0x9F)!=3||half(a+meter)!=10000||f(seat,count))
+            fail("air-point probe needs the initialized normal count policy");
+        if(p125){
+            if(word(a+0x4B0)!=0x802D6710||half(a+0x1C6)!=stock_pilot->hp||half(fighter(0)+0x1C6)!=180||
+               word(a+0x24)!=0x41200000||f(seat,selector)||f(seat,cache))
+                fail("p125 air-point probe needs the selected class and flat floor");
+            std::printf("p125-air-open: %04X %u %08X\n",stock_pilot->model,half(a+0x1C6),word(a+0x4B0));
+        }
+        std::printf("%s-start: %u %u %u %u %u\n",tag,opening,f(seat,0x661),f(seat,policy),byte(spec+0x9F),half(a+meter));
         const auto opened=ram;
         const auto run_lower=[&](unsigned select,u32 entry,u32 callee,u32 caller,bool already_selected=false){
             if(!already_selected){
@@ -2134,9 +2154,9 @@ class Replay {
                 mod.run(select_cpu,ram,0x8006A750,4096);
                 if(select_cpu.gpr[3]!=1)fail("declared Sasuke lower state refused");
             }
-            if(f(0,selector)!=select||f(0,local_gate)||
-               word(0x802D37A8+4*f(0,0x5DB))!=entry)
-                fail("Sasuke air-point selector no longer binds its exact lower handler");
+            if(f(seat,selector)!=select||f(seat,local_gate)||
+               word(0x802D37A8+4*f(seat,0x5DB))!=entry)
+                fail("air-point selector no longer binds its exact lower handler");
             CPUState cpu{};cpu.gpr[3]=a;
             const auto cut=mod.run_to_or_return(cpu,ram,entry,{callee,0x80264290},nullptr,4096);
             if(cut!=callee||cpu.lr!=caller+4||cpu.gpr[3]!=a){
@@ -2145,10 +2165,10 @@ class Replay {
             }
         };
         run_lower(4,0x8005F978,0x8004BEB8,0x8005FA1C);
-        std::printf("sasuke-air-entry: 4 0 %u %u %u\n",f(0,count),half(a+meter),f(0,cache));
+        std::printf("%s-entry: 4 0 %u %u %u\n",tag,f(seat,count),half(a+meter),f(seat,cache));
         ram=opened;
         run_lower(5,0x8005FAF0,0x80066AC0,0x8005FB60);
-        std::printf("sasuke-air-entry: 5 0 %u %u %u\n",f(0,count),half(a+meter),f(0,cache));
+        std::printf("%s-entry: 5 0 %u %u %u\n",tag,f(seat,count),half(a+meter),f(seat,cache));
         for(unsigned used=0;used<=3;++used){
             for(unsigned flick=0;flick<2;++flick){
                 ram=opened;
@@ -2156,12 +2176,12 @@ class Replay {
                 store(a+flags,0x40);store16(a+0x5D8,u16(flick?0x21:0));
                 CPUState dash{};dash.gpr[3]=a;
                 mod.run(dash,ram,0x800693FC,4096);
-                if(dash.gpr[3]!=flick||f(0,selector)!=(flick?15:6)||f(0,count)!=used||half(a+0x5D8)!=flick)
+                if(dash.gpr[3]!=flick||f(seat,selector)!=(flick?15:6)||f(seat,count)!=used||half(a+0x5D8)!=flick)
                     fail("Sasuke air dash selector spent points or changed the flick gate");
-                std::printf("sasuke-air-dash-gate: %u %u %u %u %u\n",used,flick,dash.gpr[3],f(0,count),half(a+0x5D8));
+                std::printf("%s-dash-gate: %u %u %u %u %u\n",tag,used,flick,dash.gpr[3],f(seat,count),half(a+0x5D8));
                 if(flick){
                     run_lower(15,0x80061338,0x80066AC0,0x800613A0,true);
-                    std::printf("sasuke-air-entry: 15 %u %u %u %u\n",used,f(0,count),half(a+meter),f(0,cache));
+                    std::printf("%s-entry: 15 %u %u %u %u\n",tag,used,f(seat,count),half(a+meter),f(seat,cache));
                 }
             }
         }
@@ -2177,12 +2197,12 @@ class Replay {
                 CPUState test{};test.gpr[3]=a;
                 mod.run(test,ram,active?0x800692BC:0x80069210,4096);
                 const unsigned accepted=unsigned((active||admitted)&&used<3&&!inhibit);
-                if(test.gpr[3]!=accepted||f(0,selector)!=(accepted?8:active?16:6)||f(0,count)!=used)
+                 if(test.gpr[3]!=accepted||f(seat,selector)!=(accepted?8:active?16:6)||f(seat,count)!=used)
                     fail("Sasuke relaunch request changed its count, latch or priority boundary");
-                std::printf("sasuke-air-gate: %u %u %u %u %u %u\n",active,used,admitted,inhibit,accepted,f(0,count));
+                 std::printf("%s-gate: %u %u %u %u %u %u\n",tag,active,used,admitted,inhibit,accepted,f(seat,count));
                 if(accepted&&active&&admitted==0&&inhibit==0){
                     run_lower(8,0x80060454,0x8004BEB8,0x80060548,true);
-                    std::printf("sasuke-air-entry: 8 %u %u %u %u\n",used,f(0,count),half(a+meter),f(0,cache));
+                     std::printf("%s-entry: 8 %u %u %u %u\n",tag,used,f(seat,count),half(a+meter),f(seat,cache));
                 }
             }
         for(unsigned used:{1u,3u}){
@@ -2196,11 +2216,25 @@ class Replay {
                     fail("Sasuke resource branch left the wrapper before input");
             };
             resource();
-            const auto airborne=f(0,count);
+            const auto airborne=f(seat,count);
             run_lower(7,0x80060228,0x8004BEB8,0x80060294);
-            const auto landed=f(0,count),cleared=f(0,cache);
+            const auto landed=f(seat,count),cleared=f(seat,cache);
             resource();
-            std::printf("sasuke-air-land: %u %u %u %u %u %u\n",used,airborne,landed,cleared,f(0,count),half(a+meter));
+            std::printf("%s-land: %u %u %u %u %u %u\n",tag,used,airborne,landed,cleared,f(seat,count),half(a+meter));
+        }
+        if(!p125)return;
+        ram=opened;
+        for(unsigned n=1;n<=108;++n){
+            store(pad+32,n<=18?0x100:0);
+            const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
+            auto cpu=seeded_cpu();
+            const auto stop=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},nullptr,1u<<20);
+            if(stop||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
+               half(a+0x1C6)!=stock_pilot->hp||half(fighter(0)+0x1C6)!=180||half(attack_count)||
+               word(a+0x1E0)||word(a+0x418)||word(a+0x41C))
+                fail("p125 original jump left its returning world, support or contact boundary");
+            std::printf("p125-air-world: %u %u %u %u %u %u %u %08X %08X\n",n,unsigned(n<=18),
+                         f(seat,selector),f(seat,0x5DB),f(seat,cache),f(seat,count),half(a+meter),word(a+0x24),word(a+0x6D0));
         }
     }
     void observe_emperor(const retail_stage_grid_replay::Grids& grids){
@@ -3447,6 +3481,7 @@ public:
         if(hover){if(!grids)fail("missing hover stage inlet");observe_hover(*grids);return;}
         if(live_size){
             if(!grids)fail("missing live size stage inlet");
+            if(mode==Run::p125_air){observe_air_points(grids);return;}
             if(live_wire){observe_live_wire(*grids);return;}
             if(stock_pilot){observe_live_b_stock(*grids,mode);return;}
             const bool select=mode==Run::type60_selection||mode==Run::type60_ledge_selection;
@@ -3462,7 +3497,7 @@ public:
             else observe_departure(*grids);
             return;
         }
-        if(mode==Run::sasuke_air){observe_sasuke_air();return;}
+        if(mode==Run::sasuke_air){observe_air_points();return;}
         const bool world=mode!=Run::entry;
         const auto start=ram;
         for(unsigned delay:{0u,10u}){
@@ -3610,6 +3645,10 @@ int main(int argc,char** argv){
         constexpr std::string_view witch_prefix="--live-b-p125-";
         if(option.starts_with(witch_prefix)&&option.size()==witch_prefix.size()+1&&option.back()>='0'&&option.back()<='2'){
             stock=&retail_live_b_stock::witches[unsigned(option.back()-'0')];mode=Run::live_b_carrier;
+        }
+        constexpr std::string_view p125_air_prefix="--p125-air-";
+        if(option.starts_with(p125_air_prefix)&&option.size()==p125_air_prefix.size()+1&&option.back()>='0'&&option.back()<='2'){
+            stock=&retail_live_b_stock::witches[unsigned(option.back()-'0')];mode=Run::p125_air;
         }
         constexpr std::string_view rifle_prefix="--live-b-p076-";
         if(option.starts_with(rifle_prefix)&&option.size()==rifle_prefix.size()+1&&option.back()>='0'&&option.back()<='3'){

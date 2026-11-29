@@ -47,6 +47,9 @@ class RetailRecoveryCoverageTest(unittest.TestCase):
         p125_movement = linked("p125-native-drop-verdict")
         self.assertEqual({i for i, _ in p125_movement}, {i for i, row in p125 if row.get("role") != "receiver"})
         self.assertTrue(all(step["source_falls"] for _, step in p125_movement))
+        accounting = linked("p125-native-air-accounting")
+        self.assertEqual({i for i, _ in accounting}, {i for i, _ in p125_movement})
+        self.assertEqual({r["jump_points"] for _, r in accounting}, {3})
         self.assertEqual(self.report["summary"]["distinct_subjects_by_axis_and_grade"]["movement"]["native-matched"], 18)
 
     def test_nonzero_normal_record_and_forms_do_not_leak(self):
