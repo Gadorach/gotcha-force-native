@@ -19,9 +19,9 @@ u32 word(){
     return out;
 }
 bool drop(f32 coefficient,f32 refreshed_scale){
-    const f32 limit=f32(coefficient*refreshed_scale);
+    const auto limit=character_scaled_support_limit(coefficient,refreshed_scale);
     CharacterSupportStep step;
-    check(character_support_step(10,110,limit,&step),"support comparison accepts the numeric inlet");
+    check(limit&&character_support_step(10,110,*limit,&step),"support comparison accepts the numeric inlet");
     return step.band==CharacterSupportStepBand::Drop;
 }
 void compare(){
@@ -31,7 +31,8 @@ void compare(){
         const auto observed=word(),has_verdict=word(),fell=word();
         check((coefficient==80||coefficient==140)&&std::isfinite(refresh)&&refresh>=.7f&&refresh<=1.4f,
               "qualified coefficient and actual refresh-scale domain");
-        check(f32_to_bits(f32(coefficient*refresh))==observed,"binary32 dimension write matches the source sample");
+        const auto sampled=character_scaled_support_limit(coefficient,refresh);
+        check(sampled&&f32_to_bits(*sampled)==observed,"binary32 dimension write matches the source sample");
         check(has_verdict<=1&&fell<=has_verdict,"declared coordinate verdict");
         if(has_verdict){++decisions;check(drop(coefficient,refresh)==bool(fell),"observed crossing drop decision");}
     }

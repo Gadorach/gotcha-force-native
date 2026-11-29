@@ -59,6 +59,9 @@ original size effect's render and lifetime pipeline.
 The [loaded Patra/Sasuke follow-up](live-type60-checkpoint.md)
 joins an ordinary X input, zero-HP contact, and the separate
 size consumer to the growth of a live receiving sphere.
+The [native authored refresh follow-up](native-scaled-support-checkpoint.md)
+checks the two size samples on the same crossing visit. It
+does not bind either retail actor's dynamic support.
 
 GCC `-O2` and Clang ASan/UBSan passed the portable step tests.
 Their O2/O1 source comparisons produced the same receipt

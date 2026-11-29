@@ -567,6 +567,7 @@ struct BorgGameplayProfile {
     std::optional<BorgTrailingChainSpec> trailing_chain;
     std::optional<BorgGroundPose> ground_pose;
     std::optional<f32> ground_drop_limit;
+    std::optional<f32> scaled_ground_drop_limit; // coefficient refreshed from the entering size lease
     std::vector<BorgGroundPoseLeg> ground_legs;
     std::optional<f32> ground_pose_reaction_damping;
     bool ground_pose_recovery_clip_exclusive=false;
@@ -978,6 +979,13 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if((p.record_zero_body||p.idle_authored_loop)&&p.movement==BorgBattleMovement::NormalGRed)return false;
     if(p.idle_wrap_end_exclusive&&!p.opening_pose_supported())return false;
     if(p.ground_drop_limit&&(!p.opening_pose_supported()||p.damage_kind||!finite(*p.ground_drop_limit,0,300)))return false;
+    if(const auto coefficient=p.scaled_ground_drop_limit;coefficient){
+        if(p.ground_drop_limit||!p.size_receiver||!finite(*coefficient,0,300))return false;
+        const auto& size=*p.size_receiver; // profile/table bounds checked above
+        if(size.scales[size.base]!=1.f)return false;
+        for(unsigned i=size.minimum;i<=size.maximum;++i)
+            if(f32(*coefficient*size.scales[i])>300.f)return false;
+    }
     if((p.pose_look||p.pose_look_anchor)&&(!p.opening_pose_supported()||p.damage_kind||p.contact_pose_hold_receive||
        p.trailing_chain||(p.area_reaction_recovery&&!p.pose_look_recovery_tail_reset)))return false;
     if(p.pose_look_recovery_tail_reset&&(!p.pose_look||!p.area_reaction_recovery))return false;
@@ -1755,6 +1763,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             f32 limit=0;
             if(next.ground_drop_limit||!scalar(value,0,300,&limit))return fail("invalid or duplicate ground drop limit");
             next.ground_drop_limit=limit;
+        }else if(key=="scaled-ground-drop-limit"){
+            f32 coefficient=0;std::array<std::string_view,2> a;
+            if(next.scaled_ground_drop_limit||!split_fields(value,&a)||a[0]!="entering-scale-v1"||
+               !scalar(a[1],0,300,&coefficient))return fail("invalid or duplicate scaled ground drop limit");
+            next.scaled_ground_drop_limit=coefficient;
         }else if(key=="size-receiver"){
             std::array<std::string_view,5> a;std::array<u16,3> indices;
             if(next.size_receiver||!split_fields(value,&a)||!number(a[0],0,31,&indices[0])||

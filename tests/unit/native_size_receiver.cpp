@@ -51,7 +51,10 @@ auto receiver(bool excluded=false){
 }
 
 struct Floor final:IBattleMvpTerrain{
-    bool height(f32 x,f32,f32,f32* out)const override{*out=x<edge?upper:0.f;return true;}
+    f32 high;
+    explicit Floor(f32 height=upper):high(height){}
+    // The authored grid includes the upper triangle at the shared edge.
+    bool height(f32 x,f32,f32,f32* out)const override{*out=x<=edge?high:0.f;return true;}
 };
 struct Origins final:IBorgBattleOrigins{
     NativeBattleMvpView* view;
@@ -190,6 +193,162 @@ BattleMvpConfig duel(bool excluded=false){
     config.team_force={48,62};
     return config;
 }
+
+struct ScaledRoute{
+    const char* name;
+    s8 change;
+    unsigned coefficient,move_start,contact_visit,probe_visit;
+    f32 gap;
+    bool falls,fixed=false,dash=false;
+};
+constexpr std::array scaled_routes{
+    ScaledRoute{"entering-shrink", -2,140,29,37,43,17.f,false},
+    ScaledRoute{"inner-shrink", -2,140,29,37,43,16.f,false},
+    ScaledRoute{"later-shrink", -2,140,30,37,0,0,true},
+    ScaledRoute{"fixed-shrink", -2,140,30,37,0,0,false,true},
+    ScaledRoute{"unit-growth", 1,80,29,0,0,0,true},
+    ScaledRoute{"settled-growth", 1,80,29,2,0,0,false},
+    ScaledRoute{"dash-growth", 1,80,29,2,0,0,true,false,true},
+};
+constexpr std::string_view receiver_shape_rows(){
+    return receive_rows.substr(0,receive_rows.find("ground-drop-limit="));
+}
+BattleMvpConfig scaled_duel(const ScaledRoute& route){
+    auto cast=std::string(cast_rows);
+    if(route.change<0)cast.replace(cast.find("size-contact=orb|1"),sizeof("size-contact=orb|1")-1,"size-contact=orb|-2");
+    auto rows=std::string(receiver_shape_rows())+(route.change<0?"size-receiver=14|16|16|none|0.7,0.81,1\n":
+                                                                 "size-receiver=16|16|17|none|1,1.4\n");
+    rows+=(route.fixed?"ground-drop-limit=":"scaled-ground-drop-limit=entering-scale-v1|")+
+        std::to_string(route.coefficient)+"\n";
+    auto config=duel();
+    config.packages={profile(cast),profile(rows)};
+    return config;
+}
+struct ScaledCrossing{
+    BattleMvpVec root{};
+    f32 entering=0,applied=0,limit=0;
+    unsigned tick=0;
+    bool operator==(const ScaledCrossing&)const=default;
+};
+ScaledCrossing scaled_crossing(const ScaledRoute& route,const BattleMvpConfig& config,const IBattleMvpTerrain& terrain,
+                               NativeBattleMvpView* view=nullptr,RenderEngine* render=nullptr){
+    NativeBattleMvp world;
+    std::string error;
+    check(!world.start(config),"a scaled or fixed route still needs a terrain owner");
+    if(!world.start(config,&terrain)||(view&&!view->update(world,&error)))check(false,error.c_str());
+    check(world.actors()[1].position==BattleMvpVec{0,100,0}&&world.has_ground_drop_limit(),
+          "starts on the declared upper plane");
+    Origins origins(view);
+    Floor foreign(100);
+    check(!world.step({},false,&foreign)&&world.tick()==0&&world.recipient_size(1)==BattleMvpSizeSample{},
+          "foreign terrain leaves the size and support visit untouched");
+    ScaledCrossing crossing;
+    unsigned contacts=0,spends=0;
+    const auto goal=route.change<0?.7f:1.4f;
+    for(unsigned n=1;n<=60;++n){
+        if(crossing.tick&&route.falls)break;
+        const auto before=*world.recipient_size(1);
+        const auto old_root=world.actors()[1].position;
+        std::array<GamePadState,2> pads{};
+        std::array<BorgBattleInputs,2> inputs{};
+        if(n>=route.move_start&&!crossing.tick)pads[1].dpad_right=true;
+        pads[1].l=route.dash&&n==route.move_start;
+        if(n+1==route.contact_visit||n+1==route.probe_visit)inputs[0]=cast_edge;
+        auto point=old_root;
+        if(view&&(n==route.contact_visit||n==route.probe_visit)){
+            Mat4 previous;
+            check(view->package_pose_matrix(world,1,0,&previous),"previous posed centre for the declared test muzzle");
+            constexpr BattleMvpVec local{};
+            mat4_transform_point(previous,local.data(),point.data());
+        }
+        if(n==route.probe_visit){
+            point[0]+=5;point[1]+=route.gap-100; // the tested step takes the root to the lower plane
+        }
+        point[2]-=65;
+        origins.inlet=point;
+        const auto queries=origins.queries;
+        check(world.step(pads,false,&terrain,nullptr,nullptr,nullptr,inputs,&origins),"advance the scaled walk world");
+        const auto after=*world.recipient_size(1);
+        const auto& receiver=world.actors()[1];
+        check(receiver.health==180&&world.actors()[0].health==150&&!world.hits()&&
+              !receiver.damage_taken&&!world.actors()[0].damage_credited&&world.team_force()==config.team_force,
+              "the size/support comparison cannot debit HP, credit or Force");
+        bool contact=false;
+        for(const auto& event:world.package_events()){
+            if(event.kind==Event::StockSpent)++spends;
+            if(event.kind==Event::ProjectileContact){check(event.recipient==1&&!event.value,"size contact is zero HP");++contacts;contact=true;}
+            check(event.kind!=Event::SizeContactRefused,"a valid posed route cannot fall back or refuse its size query");
+        }
+        if(n==route.contact_visit)
+            check(contact&&before.applied==1.f&&after.applied==1.f&&after.target==goal&&after.remaining==900,
+                  "the first admitted contact changes the target, not the entering or applied scale");
+        if(view&&!view->update(world,&error))check(false,error.c_str());
+        if(!crossing.tick&&receiver.position[0]>edge){
+            check(old_root[0]<=edge&&old_root[1]==100&&receiver.grounded!=route.falls&&
+                  receiver.position[1]==(route.falls?100.f:0.f),"actual walk must take the frozen support verdict");
+            if(route.dash)check(receiver.position[0]-old_root[0]==config.packages[1]->dash,
+                                "the default limit was consumed by an actual dash step");
+            const auto limit=route.dash?config.step_height:route.fixed?f32(route.coefficient):
+                *character_scaled_support_limit(f32(route.coefficient),before.applied);
+            crossing={receiver.position,before.applied,after.applied,limit,n};
+            if(route.probe_visit){
+                check(n==route.probe_visit&&origins.queries==queries+1&&
+                      f32_to_bits(before.applied)==0x3F3FFFFF&&f32_to_bits(limit)==0x42D1FFFF&&
+                      origins.scale==.7f&&after.applied==.7f&&after.target==.7f,
+                      "support uses about 105 from entering size; current collision already uses .70");
+                const f32 lateral=std::hypot(origins.current[0]-point[0],origins.current[1]-point[1]);
+                const f32 current_reach=f32(22.f*origins.scale)+1.f,old_reach=f32(22.f*before.applied)+1.f;
+                check(origins.current[2]>point[2]&&origins.current[2]<point[2]+100&&lateral<old_reach&&
+                      (lateral<=current_reach)==(route.gap<17)&&contact==(route.gap<17),
+                      "old core would hit both probes; only the inside current-core probe hits");
+            }
+            if(view){
+                render->begin_frame({});render->reset_arena();
+                check(view->draw(*render,world,640,480,&error)>0&&render->end_frame()&&view->package_body_draws(0)&&
+                      view->package_body_draws(1),"both installed bodies submit at the decisive crossing");
+            }
+        }else if(crossing.tick){
+            check(receiver.grounded&&receiver.position[1]==0.f,"the next refresh cannot undo a completed snap");
+            break;
+        }
+    }
+    const auto expected_spends=unsigned(route.contact_visit!=0)+unsigned(route.probe_visit!=0);
+    check(crossing.tick&&spends==expected_spends&&world.shots_spawned()==expected_spends&&
+          contacts==unsigned(route.contact_visit!=0)+unsigned(route.probe_visit&&route.gap<17),
+          "the bounded crossing uses only the declared fresh casts");
+    return crossing;
+}
+
+void scaled_routes_match(std::span<const ScaledCrossing,7> rows){
+    const auto same_xz=[](const auto& a,const auto& b){return a.root[0]==b.root[0]&&a.root[2]==b.root[2];};
+    check(rows[0]==rows[1]&&rows[0].tick==43&&same_xz(rows[0],rows[2])&&rows[2].tick==44&&rows[2].limit==98.f&&
+          rows[2].entering==.7f&&rows[2].applied==.7f&&rows[3].tick==44&&same_xz(rows[2],rows[3])&&
+          rows[3].limit==140&&rows[3].applied==.7f,"one visit later the updated scale drops; a fixed row still snaps");
+    check(same_xz(rows[4],rows[5])&&rows[4].tick==rows[5].tick&&rows[4].limit==80&&rows[5].limit==112&&
+          rows[5].entering==1.4f&&rows[6].limit==45&&rows[6].applied==1.4f,
+          "settled growth reverses the walk, but a dash keeps the legacy limit");
+}
+
+void scaled_authored(){
+    BorgGameplayProfile out;
+    const auto row=std::string(body)+std::string(receiver_shape_rows());
+    constexpr std::string_view size="size-receiver=16|16|17|none|1,1.4\n";
+    constexpr std::string_view limit="scaled-ground-drop-limit=entering-scale-v1|80\n";
+    const auto good=row+std::string(size)+std::string(limit);
+    check(borg_read_gameplay_profile(good,&out,nullptr)&&out.scaled_ground_drop_limit==80,"scoped size-dependent row parses");
+    for(const auto& bad:{row+std::string(limit),good+"ground-drop-limit=40\n",good+std::string(limit),
+                        row+"size-receiver=16|16|17|none|1,4\n"+std::string(limit),
+                        row+"size-receiver=16|16|17|none|.7,1\n"+std::string(limit)}){
+        check(!borg_read_gameplay_profile(bad,&out,nullptr)&&out.scaled_ground_drop_limit==80,
+              "unsupported size/support combinations are refused transactionally");
+    }
+    const Floor floor(100);
+    std::array<ScaledCrossing,scaled_routes.size()> rows;
+    for(unsigned i=0;i<rows.size();++i)
+        rows[i]=scaled_crossing(scaled_routes[i],scaled_duel(scaled_routes[i]),floor);
+    scaled_routes_match(rows);
+}
+
 void authored(){
     const Floor floor;
     const auto c=duel();
@@ -236,6 +395,17 @@ public:
     bool write(const std::string&,const u8*,std::size_t)override{return false;}
     bool erase(const std::string&)override{return false;}
 };
+auto floor_bytes(f32 height){
+    std::vector<StihTriangle> triangles;
+    const auto rect=[&](f32 x0,f32 x1,f32 y){
+        auto a=stage_ground_fixture::triangle(y),b=a;
+        a.vertices={{{x0,y,-1000},{x0,y,1000},{x1,y,-1000}}};
+        b.vertices={{{x1,y,1000},{x1,y,-1000},{x0,y,1000}}};
+        triangles.push_back(a);triangles.push_back(b);
+    };
+    rect(-1000,edge,height);rect(edge,1000,0);
+    return stage_ground_fixture::bytes(triangles);
+}
 void installed(const char* root,const char* stage){
     const auto packages=pc::scan_borg_packages(root);
     std::array<pc::BorgBattlePackageFiles,2> files;
@@ -244,16 +414,8 @@ void installed(const char* root,const char* stage){
        !pc::load_borg_battle_package(root,packages,"gg4e08:000a","normal",&files[1],&error))check(false,error.c_str());
     check(!borg_package_casts_size(*files[0].definition)&&!files[1].definition->size_receiver,"default files remain unmodified");
     const std::array assets{files[0].visuals(),files[1].visuals()};
-    std::vector<StihTriangle> triangles;
-    const auto rect=[&](f32 x0,f32 x1,f32 y){
-        auto a=stage_ground_fixture::triangle(y),b=a;
-        a.vertices={{{x0,y,-1000},{x0,y,1000},{x1,y,-1000}}};
-        b.vertices={{{x1,y,1000},{x1,y,-1000},{x0,y,1000}}};
-        triangles.push_back(a);triangles.push_back(b);
-    };
-    rect(-1000,edge,upper);rect(edge,1000,0);
     Files terrain;
-    terrain.floor=stage_ground_fixture::bytes(triangles);
+    terrain.floor=floor_bytes(upper);
     headless::Render backend;RenderEngine render(backend);
     if(!render.initialize({},nullptr,&error))check(false,error.c_str());
     const auto exercise=[&](bool blocked){
@@ -266,6 +428,19 @@ void installed(const char* root,const char* stage){
     const auto growing=exercise(false);
     same_route(growing,exercise(true));
     std::printf("installed size receiver: crossing %u, lower-floor contact %u in both runs\n",growing.crossing,growing.landed);
+    terrain.floor=floor_bytes(100);
+    std::array<ScaledCrossing,scaled_routes.size()> rows;
+    for(unsigned i=0;i<rows.size();++i){
+        NativeBattleMvpView view;
+        const auto config=scaled_duel(scaled_routes[i]);
+        if(!view.load_packages(terrain,stage,render,std::span(config.packages).first(2),assets,&error))
+            check(false,error.c_str());
+        rows[i]=scaled_crossing(scaled_routes[i],config,view,&view,&render);
+        const auto& r=rows[i];
+        std::printf("installed scaled support: %s %u %08X %08X %08X %.0f\n",scaled_routes[i].name,r.tick,
+                    f32_to_bits(r.entering),f32_to_bits(r.applied),f32_to_bits(r.limit),r.root[1]);
+    }
+    scaled_routes_match(rows);
     render.shutdown();
 }
 }
@@ -273,5 +448,6 @@ void installed(const char* root,const char* stage){
 int main(int argc,char** argv){
     check(argc==1||argc==3,"usage: native_size_receiver [BORG_ROOT STAGE_ART]");
     authored();
+    scaled_authored();
     if(argc==3)installed(argv[1],argv[2]);
 }

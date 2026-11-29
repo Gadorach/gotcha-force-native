@@ -32,8 +32,10 @@ installed bodies without resizing them.
 The [Borg API rows](borg-gameplay-api.md#zero-hp-size-contacts-and-posed-sphere-receivers)
 are opt-in. No roster extraction or default package was changed.
 The native sweep is not retail type-60 carrier flight. Mesh and
-joint scaling, dynamic support, type-33 effects, retail stock
-allocation and other attack shapes are still separate.
+joint scaling, type-33 effects, retail stock allocation and
+other attack shapes are still separate. The optional
+[entering-scale support row](native-scaled-support-checkpoint.md)
+does not affect this test's fixed drop limit or enable a retail row.
 
 The installed proof passed with GCC and Clang ASan/UBSan.
 The earlier 189-visit live type-60 receipt reproduced byte for byte;

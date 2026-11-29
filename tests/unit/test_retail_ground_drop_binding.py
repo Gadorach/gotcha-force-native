@@ -38,8 +38,9 @@ class GroundDropBindingTest(unittest.TestCase):
             self.assertEqual(receipt[b.TEST_KEY], proof)
             for bad, digest, values in (
                     (profile.replace(b"normal", b"edited"), "member", proof),
-                    (profile.replace(b"0:1", b"0:1\nbody-motion=static-grounded"), "member", proof),
-                    (profile+b"ground-drop-limit=40\n", "member", proof),
+                     (profile.replace(b"0:1", b"0:1\nbody-motion=static-grounded"), "member", proof),
+                     (profile+b"ground-drop-limit=40\n", "member", proof),
+                     (profile+b"scaled-ground-drop-limit=entering-scale-v1|40\n", "member", proof),
                     (profile, "other-member", proof), (profile, "member", {"observed_step_limit": 140})):
                 receipt = dict(original)
                 with self.assertRaises(ValueError):

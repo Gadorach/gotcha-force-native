@@ -540,10 +540,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   appends only the three named constant limits. The installed
   normal actors change their support verdicts without changing
   their approach or the independently moving peer.
-- **Next:** test the entering-scale support refresh separately
-  from current collider publication before introducing any dynamic
-  support row. Fixed drop rows and the standalone census do not
-  opt in to dynamic size.
+- **Landed:** the [authored scaled support refresh](native-scaled-support-checkpoint.md)
+  distinguishes the entering dimension from the later collider
+  scale on one installed shrink visit. Fixed rows and dashes stay
+  separate; no retail package opts in.
+- **Next:** join a live original size cast to a natural ledge walk.
+  The declared-request and installed authored tests do not qualify
+  that source handoff or authorize a dynamic retail binding.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

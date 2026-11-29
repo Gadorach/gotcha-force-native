@@ -179,7 +179,8 @@ def bind(model, digest, spec, gameplay, receipt, proof):
              or key(b"variant") != [b"variant=normal"] or key(b"body-record") != [b"body-record=0"]
             or not gameplay.endswith(b"\n") or key(b"health") != [f"health={hp}".encode("ascii")]
             or len(key(b"movement")) != 1 or not key(b"movement")[0].startswith(b"movement=grounded-v1|")
-            or any(key(name) for name in (b"body-motion", b"cruise-boost", b"cruise-entry", b"ground-drop-limit"))
+             or any(key(name) for name in (b"body-motion", b"cruise-boost", b"cruise-entry",
+                                           b"ground-drop-limit", b"scaled-ground-drop-limit"))
              or len(key(b"walk")) != 1 or proof.get("observed_step_limit") != limit):
         raise ValueError("ground drop opt-in requires the exact normal authored walking profile")
     if key_name == TEST_KEY:

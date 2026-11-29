@@ -778,7 +778,7 @@ public:
             return p&&p->ground_pose.has_value();
         });
         const bool has_ground_drop=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
-            return p&&p->ground_drop_limit.has_value();
+            return p&&(p->ground_drop_limit||p->scaled_ground_drop_limit);
         });
         const bool has_pose_look=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&p->pose_look.has_value();
@@ -2146,6 +2146,15 @@ private:
         //Preflight terrain before mutating a tick. A missing grid is not floor0.
         std::array<f32,kBattleMvpMaxActors> ground{};
         for(unsigned i=0;i<actor_count();++i)if(!floor(terrain,actors_[i].position[0],actors_[i].position[2],actors_[i].position[1],&ground[i]))return false;
+        std::array<std::optional<f32>,kBattleMvpMaxActors> scaled_drop_limits{};
+        if(size_contact_round_)for(unsigned i=0;i<actor_count();++i)
+            if(const auto coefficient=config_.packages[i]->scaled_ground_drop_limit;coefficient&&actor_participating(i)){
+                // Freeze the entering dimension before movement or the
+                // separate collider clock. Never sample the size target.
+                if(!size_leases_[i])return false;
+                scaled_drop_limits[i]=character_scaled_support_limit(*coefficient,size_leases_[i]->applied_scale());
+                if(!scaled_drop_limits[i])return false;
+            }
         if(config_.local_aim_cycle)for(unsigned i=0;i<local_count;++i){
             if(!actors_[i].health||!aim_eligible(i,local_aim_[i]))local_aim_[i]=255;
             if(actors_[i].health&&(local_input.cycle_aim&(1u<<i)))cycle_package_aim(i);
@@ -2334,7 +2343,8 @@ private:
             const bool was_dashing=actor.dash_ticks!=0;
              const u8 contact_slot=actor_target(i);
              NativeBorgContactResult contact;
-             const auto drop_limit=definition&&actor.grounded&&!was_dashing?definition->ground_drop_limit:std::nullopt;
+             const auto drop_limit=definition&&actor.grounded&&!was_dashing?
+                 (scaled_drop_limits[i]?scaled_drop_limits[i]:definition->ground_drop_limit):std::nullopt;
              if(!resolve_native_body_motion(i,contact_slot==255?(i==0?1:0):contact_slot,
                                            actor.velocity,actor.grounded,terrain,&contact,{},{},drop_limit)){
                  ready_=false;return false;

@@ -2216,6 +2216,20 @@ visit. This does not scale body meshes, other attacks' proxies, peer
 contact, or an authored `ground-drop-limit`. See the
 [installed size receiver](native-size-receiver-checkpoint.md).
 
+`scaled-ground-drop-limit=entering-scale-v1|coefficient` opts the
+same sized recipient into a separate downhill policy. It requires a
+unit base scale, a terrain-bound round, no fixed `ground-drop-limit`
+on that package, and a coefficient and every reachable product in
+`0..300`. On each visit the engine freezes `binary32(coefficient ×
+entering applied scale)` before movement. Ordinary grounded descent
+uses that value; the later size tick still supplies the current
+collider radius. The size target is never a support limit.
+
+This row does not change climb allowance, stage or peer truncation,
+dashes, or airborne motion. It inherits the size lane's normal
+two-seat scope and does not opt any generated package in. See the
+[scaled support refresh checkpoint](native-scaled-support-checkpoint.md).
+
 ### Independent extra releases
 
 `release-extra=move|frame|projectile` adds one independent projectile
