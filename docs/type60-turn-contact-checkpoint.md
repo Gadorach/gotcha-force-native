@@ -48,6 +48,9 @@ these samples the pre-contact root happens to equal the sweep
 endpoint; they remain separate fields. The comparison takes
 the selected point as an input and does not reproduce the
 source pair selection or authorize contact from a lock.
+The [selection follow-up](type60-selection-checkpoint.md) keeps
+the live narrow decisions and ranks their actual operands
+without conflating the rank point with the selected contact point.
 
 There is no runtime or package binding in this checkpoint.
 

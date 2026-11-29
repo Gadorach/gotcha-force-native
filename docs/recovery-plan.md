@@ -561,10 +561,13 @@ not a dependency of an ordinary combat/movement checkpoint.
   compares scheduled turns and identifies the pair pass's root
   and midpoint writes. The three actual receiver descriptors
   differ from the shared aim-lock descriptor.
-- **Next:** qualify contact selection and the steering inputs
-  that remain source-supplied before installing an exact retail
-  carrier. The portable turn does not establish lock loss,
-  normalization parity, or exact target selection.
+- **Landed:** the [live nearest-pair comparison](type60-selection-checkpoint.md)
+  separates broad admission, narrow decisions and actual
+  receiver-centre-to-sweep-start ranking. Ranking by the
+  selected contact point instead changes all three live winners.
+- **Next:** match the narrow geometry on the captured scratch
+  inputs and distinguish the steering lock-loss branch before an
+  exact retail carrier binding. Neither test is runtime parity.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

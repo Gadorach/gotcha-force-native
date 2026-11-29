@@ -9,6 +9,8 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -59,6 +61,34 @@ struct BattlePairSelection {
     f32 best_squared = 0;
     bool operator==(const BattlePairSelection&) const = default;
 };
+
+// Nearest scoring for a supplied, already admitted sweep pair. Its
+// operands are the receiver's rank point and the sweep start, not the
+// broad-phase centres or the narrow-phase contact point.
+inline f32 battle_pair_swept_score(const std::array<f32,3>& receiver,const std::array<f32,3>& sweep_start){
+    const f32 x=f32(f64(receiver[0])-sweep_start[0]),y=f32(f64(receiver[1])-sweep_start[1]);
+    const f32 z=f32(f64(receiver[2])-sweep_start[2]);
+    const f32 yy=f32(f64(y)*y),zz=f32(f64(z)*z);
+    return f32(f64(std::fma(x,x,yy))+zz);
+}
+struct BattlePairScoredSlot { u8 slot=0;f32 squared=0; };
+inline bool battle_pair_nearest_scored(std::span<const BattlePairScoredSlot> scan,f32 initial,std::optional<u8>* out){
+    if(!out)return false;
+    out->reset();
+    if(!std::isfinite(initial)||initial<0||scan.size()>256)return false;
+    std::array<bool,256> seen{};
+    std::optional<u8> winner;
+    for(const auto& candidate:scan){
+        if(seen[candidate.slot]||!std::isfinite(candidate.squared)||candidate.squared<0)return false;
+        seen[candidate.slot]=true;
+        if(candidate.squared<=initial){
+            initial=candidate.squared;
+            winner=candidate.slot;
+        }
+    }
+    *out=winner;
+    return true;
+}
 
 inline bool battle_pair_profile_valid(const BattlePairProfile& p) {
     return p.loaded && std::isfinite(p.minimum_radius) && p.minimum_radius >= 0 &&
