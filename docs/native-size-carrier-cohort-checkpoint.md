@@ -36,6 +36,8 @@ size, and first expiry-step size match all **12** corresponding
 words from the [detached source receipt](api-map/gg4e08-type60-scale.json).
 That arithmetic comparison is not evidence for live original
 Bastet, Isis, or Sekhmet trajectories or expiry visits.
+The [source follow-up](live-type60-siblings-checkpoint.md)
+compares their bounded live `st42` prefixes separately.
 
 No runtime or package-generation rules change. Keeping the
 overlay local to each duel avoids making the size receiver's

@@ -166,6 +166,7 @@ class Replay {
     unsigned ally=0;
     bool near_context=false;
     const LedgeBody* ledge_pair=nullptr; // one of the four fixed two-seat comparisons
+    const retail_live_type60::Route* size_sibling=nullptr;
     u8* at(u32 a){return contact::at(ram,a);}
     u32 word(u32 a){return be32(at(a));}
     u16 half(u32 a){return contact::half(ram,a);}
@@ -223,7 +224,8 @@ class Replay {
         mod.run_to(request,ram,0x800410BC,{0x8000B07C});
         const auto& expected=departure?(alternate_departure?alt_drop_members:scaled_departure?scaled_drop_members:drop_members):
             live_size?live_size_members:hover?hover_members:emperor?emperor_members:melee?melee_members:remote?remote_members:members;
-        const auto member=seat==2?melee_members[0]:ledge_pair?ledge_pair[seat].member:expected[seat];
+        const auto member=seat==2?melee_members[0]:ledge_pair?ledge_pair[seat].member:
+            size_sibling&&seat==1?size_sibling->member:expected[seat];
         if(request.lr!=0x8004124C||request.gpr[3]!=member||request.gpr[4]!=outputs||
            word(outputs)!=data||word(outputs+4)!=0xF0000000||word(outputs+8)!=hit||
            word(outputs+12)!=motion||word(outputs+16)!=view||word(outputs+20)!=0xF0000000||
@@ -272,7 +274,8 @@ class Replay {
         at(scene+0x1828)[0]=3;at(scene+5593)[0]=3;at(scene+5594)[0]=u8(count);
         const auto& pair=departure?(alternate_departure?alt_drop_models:scaled_departure?scaled_drop_models:drop_models):
             live_size?live_size_models:hover?hover_models:emperor?emperor_models:melee?melee_models:remote?remote_models:models;
-        for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?(ledge_pair?ledge_pair[i].model:pair[i]):i<count?melee_models[0]:0xFFFF);
+        for(unsigned i=0;i<6;++i)store16(scene+16+2*i,i<2?
+            (ledge_pair?ledge_pair[i].model:size_sibling&&i==1?size_sibling->model:pair[i]):i<count?melee_models[0]:0xFFFF);
         for(unsigned i=0;i<2;++i){
             at(scene+203+i)[0]=i;
             store(scene+60*i+0x114,300);store(scene+60*i+0x118,300);
@@ -2883,6 +2886,7 @@ class Replay {
                            bool trace_selection,bool geometry,bool trace_lock_loss,bool trace_norm,retail_live_type33::Run fx){
         namespace live=retail_live_type60;
         constexpr u32 victim=fighter(0),caster=fighter(1),stock=live::stock;
+        const auto route=size_sibling?*size_sibling:live::routes[0];
         retail_stage_grid_replay::bind(mod,ram,stage,grids,false);
         at(stage)[0]=1;at(stage+8)[0]=1;at(scene+28)[0]=2;
         const auto staged=ram;
@@ -2898,7 +2902,8 @@ class Replay {
                    cpu.lr!=0x80029490)fail("live size opening left the actor pass");
                 if(byte(scene+69)==4){opened=n;break;}
             }
-            if(opened!=174||half(victim+0x1C6)!=180||half(caster+0x1C6)!=150||half(stock)!=2||
+            if(opened!=174||half(victim+0x1C6)!=180||half(caster+0x1C6)!=route.hp||half(stock)!=2||
+               half(caster+0x3E8)!=route.model||
                word(victim+0xB4)!=one||word(victim+0xB8)!=one||half(victim+0x750)||
                half(contact::free_count+6)||word(contact::free_head+12)||half(contact::free_count+4))
                 fail("live size needs exact open bodies and empty carrier/effect pools");
@@ -2913,28 +2918,47 @@ class Replay {
             const bool funded=fx==retail_live_type33::Run::Funded&&arm;
             const auto hit_visit=std::array{0u,36u,41u}[arm];
             const unsigned cast_at=arm?12u:1u,release_visit=cast_at+18;
+            unsigned observed_release=0,observed_hit=0;
             for(unsigned n=1;n<=(fx==retail_live_type33::Run::Off?63u:retail_live_type33::last);++n){
                 store(pad,arm==2&&n<=32?0x100:0);
                 store(pad+32,n==cast_at?0x400:0);
-                const bool birth=n==release_visit;
-                const bool flight=trace_flight&&n>release_visit&&n<=(hit_visit?hit_visit:27);
+                bool birth=!size_sibling&&n==release_visit;
+                const bool flight=trace_flight&&!size_sibling&&n>release_visit&&n<=(hit_visit?hit_visit:27);
                 const bool anchor=funded&&n==hit_visit+1;
-                auto inlet=birth||flight||anchor?ram:std::vector<u8>{};
+                const auto token=half(victim+0x20C);
+                const bool sibling_flight=size_sibling&&observed_release&&byte(bomb)&&byte(bomb+0x18)==1&&!token&&
+                    (arm||n<=observed_release+8);
+                auto inlet=birth||flight||anchor||size_sibling?ram:std::vector<u8>{};
                 if(birth)live::observe_release(mod,inlet,seeded_cpu(),arm);
-                if(n==hit_visit)live::observe_hit(mod,ram,seeded_cpu(),arm,n,funded?retail_live_type33::cell:0);
+                if(!size_sibling&&n==hit_visit)live::observe_hit(mod,ram,seeded_cpu(),arm,n,funded?retail_live_type33::cell:0);
                 const std::array clocks{word(scene+168),word(scene+172),word(scene+176)};
                 auto cpu=seeded_cpu();
                 CallObservation factory{live::cast};
                 const auto cut=mod.run_to_or_return(cpu,ram,scheduler::dispatch,{0x80264290},&factory,1u<<20);
                 if(cut||word(scene+168)!=clocks[0]+1||word(scene+172)!=clocks[1]+1||word(scene+176)!=clocks[2]+1||
-                   factory.count!=unsigned(n==release_visit)||half(victim+0x1C6)!=180||half(caster+0x1C6)!=150||
+                   (!size_sibling&&factory.count!=unsigned(n==release_visit))||half(victim+0x1C6)!=180||half(caster+0x1C6)!=route.hp||
                    word(victim+0x41C)||word(caster+0x418)||word(caster+0x42C)){
                     std::fprintf(stderr,"live size arm=%u visit=%u cut=%08X lr=%08X\n",arm,n,cut,cpu.lr);
                     fail("live size left the returning world or changed HP/credit");
                 }
+                if(size_sibling){
+                    if(factory.count){
+                        if(factory.count!=1||observed_release||factory.caller!=route.release_site||
+                           factory.arguments[0]!=caster||factory.arguments[1]!=route.key)
+                            fail("live sibling release left its exact factory lane");
+                        observed_release=n;birth=true;
+                        live::observe_release(mod,inlet,seeded_cpu(),arm,route);
+                    }
+                    if(half(victim+0x20C)!=token){
+                        if(token||observed_hit||!observed_release||n<=observed_release||half(victim+0x20C)!=1)
+                            fail("live sibling contact did not obtain exactly one fresh token after birth");
+                        observed_hit=n;
+                        live::observe_hit(mod,inlet,seeded_cpu(),arm,n,0,route);
+                    }
+                }
                 if(birth){
                     live::observe_shape(mod,inlet,ram,seeded_cpu(),arm);
-                    if(trace_flight)retail_type60_flight::launch(mod,inlet,ram,seeded_cpu(),arm,n,trace_norm);
+                    if(trace_flight)retail_type60_flight::launch(mod,inlet,ram,seeded_cpu(),arm,n,trace_norm,route.key);
                 }
                 if(anchor)retail_live_type33::anchor(mod,inlet,seeded_cpu(),ram,arm,n);
                 if(flight){
@@ -2948,6 +2972,9 @@ class Replay {
                     if(trace_lock_loss&&arm==1&&(n==31||n==32))
                         retail_type60_lock_loss::probe(mod,inlet,seeded_cpu(),n);
                 }
+                if(sibling_flight)retail_type60_flight::flight(mod,inlet,ram,seeded_cpu(),arm,n);
+                if(size_sibling&&observed_hit==n)
+                    retail_type60_turn_contact::contact_root(mod,inlet,ram,seeded_cpu(),arm,n);
                 const auto sphere=live::sasuke_core_sphere(ram);
                 std::printf("live-size-visit: %u %u %u %u %u %u %u %u %u %u %u",
                             arm,n,half(stock),f(1,0x5E4),f(1,0x540),byte(bomb),byte(bomb+0x18),
@@ -2961,6 +2988,10 @@ class Replay {
                 if(funded&&n+1>=hit_visit)effect.sample(ram,arm,n);
             }
             if(funded&&!effect.returned)fail("type-33 did not retire within the bounded world");
+            if(size_sibling){
+                if(!observed_release)fail("live sibling world did not take the ordinary X route");
+                std::printf("live-size-sibling: %u %u %u %u\n",route.key,arm,observed_release,observed_hit);
+            }
         }
     }
     void observe_live_size_ledge(const retail_stage_grid_replay::Grids& grids,bool trace_flight,bool trace_turn_contact,
@@ -3073,11 +3104,12 @@ class Replay {
     }
 public:
     Replay(const Module& m,const std::vector<u8>& original,const std::array<Assets,2>& assets,const AreaAssets* area,
-           Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr,const LedgeBody* cohort=nullptr):
+           Run mode,unsigned team_ally=0,bool near=false,const Assets* third=nullptr,const LedgeBody* cohort=nullptr,
+           const retail_live_type60::Route* sibling=nullptr):
         mod(m),ram(original),melee(mode==Run::melee||moving_world(mode)),
          emperor(mode==Run::emperor),hover(mode==Run::hover_floor),live_size(live_size_world(mode)),departure(departure_world(mode)),
         alternate_departure(mode==Run::aircraft_departure),scaled_departure(mode==Run::scaled_ledge),remote(remote_world(mode)),
-         area_team(remote_team_world(mode)),ally(team_ally),near_context(near),ledge_pair(cohort){
+          area_team(remote_team_world(mode)),ally(team_ally),near_context(near),ledge_pair(cohort),size_sibling(sibling){
         const bool explicit_layout=context_world(mode)||b_sequence_world(mode)||b_flight_world(mode)||mode==Run::remote_x_sequence||
                                    area_team||departure||live_size;
         if(explicit_layout){
@@ -3237,6 +3269,14 @@ int main(int argc,char** argv){
     const bool trace_lock_loss=argc==4&&!std::strcmp(argv[3],"--type60-lock-loss");
     if(trace_lock_loss||(argc==4&&!std::strcmp(argv[3],"--type60-flight")))mode=Run::type60_flight;
     if(argc==4&&!std::strcmp(argv[3],"--type60-ledge-flight"))mode=Run::type60_ledge_flight;
+    const retail_live_type60::Route* sibling=nullptr;
+    if(argc==4){
+        const std::string_view option=argv[3];
+        constexpr std::string_view prefix="--type60-sibling-";
+        if(option.starts_with(prefix)&&option.size()==prefix.size()+1&&option.back()>='0'&&option.back()<='3'){
+            sibling=&retail_live_type60::routes[unsigned(option.back()-'0')];mode=Run::type60_flight;
+        }
+    }
     const bool flat_norm=argc==4&&!std::strcmp(argv[3],"--type60-norm");
     const bool ledge_norm=argc==4&&!std::strcmp(argv[3],"--type60-ledge-norm");
     if(flat_norm||(argc==4&&!std::strcmp(argv[3],"--type60-turn-contact")))mode=Run::type60_turn_contact;
@@ -3303,8 +3343,9 @@ int main(int argc,char** argv){
                         live_size?live_size_motion_sizes[i]:hover?hover_motion_sizes[i]:emperor?emperor_motion_sizes[i]:melee?melee_motion_sizes[i]:
                         (remote?remote_motion_sizes:motion_sizes)[i]);
         a.view.resize(departure?(alternate?alt_drop_view_sizes:scaled?scaled_drop_view_sizes:drop_view_sizes)[i]:
-                       live_size?live_size_view_sizes[i]:hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
-                       (remote?remote_view_sizes:view_sizes)[i]);
+                         live_size?live_size_view_sizes[i]:hover?hover_view_sizes[i]:emperor?emperor_view_sizes[i]:melee?melee_view_sizes[i]:
+                         (remote?remote_view_sizes:view_sizes)[i]);
+        if(sibling&&i==1)a.view.resize(sibling->view_bytes);
         read(a.spec);read(a.hit);read(a.motion);read(a.view);
     }
     AreaAssets common{};
@@ -3329,7 +3370,7 @@ int main(int argc,char** argv){
     }else if(context_world(mode)){
         for(bool near:{false,true})Replay(mod,original,assets,nullptr,mode,0,near).observe(mode,nullptr,nullptr);
     }else Replay(mod,original,assets,area?&common:nullptr,mode,mode==Run::allied_ko?2:0,false,
-                 remote_team_world(mode)?&third:nullptr)
+                  remote_team_world(mode)?&third:nullptr,nullptr,sibling)
           .observe(mode,(emperor||hover||moving||departure||live_size)?&grids:nullptr,next.get(),
                    nullptr,flat_geometry||ledge_geometry,trace_lock_loss,flat_norm||ledge_norm,fx);
 }

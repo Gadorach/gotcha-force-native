@@ -597,10 +597,13 @@ not a dependency of an ordinary combat/movement checkpoint.
 - **Landed:** [pair-scoped authored presets](native-size-duel-presets-checkpoint.md)
   make the four signed size tests launchable from the shared desktop
   Battle Test without installing either half into the base roster.
-- **Next:** use original live sibling execution only for unresolved choices
-  that matter to a binding, or carry the shared test pattern to other
-  validated roster mechanics. Hardware estimate, cumulative trajectory
-  and original type-33 art remain outside authored qualification.
+- **Landed:** the [live source sibling comparison](live-type60-siblings-checkpoint.md)
+  joins all four keys to ordinary X input in three shared layouts.
+  Their sampled launches, motion and root corrections match; their
+  size requests retain all four signed steps.
+- **Next:** carry the shared test pattern to other validated roster mechanics,
+  rather than generalizing these layouts into a retail binding. Hardware
+  estimate, cumulative trajectory and original type-33 art remain separate.
   Keep alternate aircraft contact and cruise refill separate from
   ordinary grounding. Revisit source pose-rate and later receiver
   residuals when they decide a shared binding; do not bind keys 19/20

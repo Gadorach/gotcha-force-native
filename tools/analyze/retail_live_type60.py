@@ -79,11 +79,15 @@ def payload(afs):
     return actors+grid
 
 
-def decode(text, packet=None):
+def decode(text, packet=None, *, key=0, goal=TARGET):
+    route = next(r for r in cast.ROUTES if r.key==key)
+    steps = (2 if key>=2 else 1)*(-1 if key%2 else 1)
+    config = "803811E0" if key%2 else "803486A8"
+    effect_site, effect_selector = ("8002F798", 2) if steps<0 else ("8002F848", 1)
     trace = d.Report(text, 199)
     for layout, start_x in enumerate((150, 320)):
         if trace.take("live-size-open", (layout,), "dddhhhh") != (
-                OPENING, 2, 32, d.bits(start_x), d.bits(280), "803486A8", d.ZERO):
+                OPENING, 2, 32, d.bits(start_x), d.bits(280), config, d.ZERO):
             raise ValueError("live size did not open the two exact normal scene bodies")
     rows = []
     for arm, (name, press, hit) in enumerate(CASES):
@@ -93,15 +97,15 @@ def decode(text, packet=None):
         bind = None
         for n in range(1, VISITS+1):
             if n==release:
-                if trace.take("live-size-release", (arm,), "ddddhd") != (1, 1, 2, 1, "801602FC", 0):
+                if trace.take("live-size-release", (arm,), "ddddhd") != (1, 1, 2, 1, f"{route.release_sites[0]:08X}", key):
                     raise ValueError("source VM cue, stock debit or selected carrier key changed")
                 site, group, step, radius, *centre = trace.take("live-size-bind", (arm,), "hddhhhh")
                 if (site, group, step, radius) != ("801446C4", 6, 7, d.bits(50)):
-                    raise ValueError("the original carrier did not publish the bound key-0 sphere")
+                    raise ValueError("the original carrier did not publish the bound sphere")
                 bind = {"visit": n, "group": group, "descriptor": step, "radius": radius, "centre": centre}
             if n==hit:
-                if trace.take("live-size-hit", (arm, n), "hdhdddhddhh") != (
-                        "8002F1D8", 0, "8002F848", 1, 1, 0, "8002C5D0", 1, 1, ONE, ONE):
+                if trace.take("live-size-hit", (arm, n), "hdhdddhidhh") != (
+                        "8002F1D8", 0, effect_site, effect_selector, 1, 0, "8002C5D0", steps, 1, ONE, ONE):
                     raise ValueError("live pair, zero-HP writer, missing effect or size-consumer boundary changed")
             stock, x_selector, release_phase, active, carrier_phase, attack_count, token, queued, timer, *words = (
                 trace.take("live-size-visit", (arm, n), "d"*9+"h"*13))
@@ -111,16 +115,16 @@ def decode(text, packet=None):
             phase_expected = 0 if n<release else 1 if hit is None or n<=hit else 2 if n==hit+1 else 3
             if (stock, active, carrier_phase, attack_count, token, queued, timer) != (
                     2-int(n>=release), int(active_expected), phase_expected,
-                    int(n>=release and (hit is None or n<=hit)), expected_token, int(n==hit),
+                    int(n>=release and (hit is None or n<=hit)), expected_token, steps&255 if n==hit else 0,
                     900-n+hit if expected_token else 0):
                 raise ValueError("live size stock, carrier, contact, or timer ownership changed")
             if n==press and (x_selector, release_phase) != (44, 1):
                 raise ValueError("fresh X did not enter the installed ordinary cast program")
             if n==release and (x_selector, release_phase) != (44, 3):
                 raise ValueError("release did not consume the installed X subphase")
-            expected_scale = size.advance(last_scale, TARGET) if hit is not None and n>hit else ONE
+            expected_scale = size.advance(last_scale, goal) if hit is not None and n>hit else ONE
             if (applied, target, collider_scale, limit, radius) != (
-                    expected_scale, TARGET if expected_token else ONE, expected_scale,
+                    expected_scale, goal if expected_token else ONE, expected_scale,
                     d.bits(40*d.scalar(last_scale)), d.bits(22*d.scalar(expected_scale))):
                 raise ValueError("dimension refresh and current sphere radius did not keep their separate inputs")
             if not d.scalar(broad)>=d.scalar(radius):
@@ -128,7 +132,7 @@ def decode(text, packet=None):
             if n==hit and ((arm==1 and root_y!=ledge.DOWN) or (arm==2 and d.scalar(root_y)<200)):
                 raise ValueError("the grounded and moving receiver cases no longer discriminate the pose")
             if packet is not None:
-                packet.append((queued, timer, target, applied, collider_scale, limit, radius))
+                packet.append((steps if n==hit else 0, timer, target, applied, collider_scale, limit, radius))
             last_scale = applied
             named = {press, release, VISITS}
             if hit is not None:
@@ -143,7 +147,7 @@ def decode(text, packet=None):
                      "receiver_jump_held_visits": 32 if arm==2 else 0,
                      "size_contact": None if hit is None else {"visit": hit, "receiver": "gg4e08:000a",
                                                                 "requested_hp": 0, "receiver_hp": 180,
-                                                                "token": 1, "size_delta": 1,
+                                                                 "token": 1, "size_delta": steps,
                                                                 "recipient_effect_requested": True,
                                                                 "recipient_effect_allocated": False},
                      "bind": bind, "samples": samples})

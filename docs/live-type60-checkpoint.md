@@ -63,6 +63,8 @@ model, heap and descriptor lifetime.
 The [live ledge follow-up](live-size-ledge-checkpoint.md) uses
 the normal original cast to change Sasuke's decision at a
 natural `st03` ledge.
+The [original sibling follow-up](live-type60-siblings-checkpoint.md)
+compares the other three keys in the same `st42` layouts.
 
 GCC `-O2` and Clang ASan/UBSan passed the numeric probes. The
 O2/O1 source runs produced byte-identical receipts, and the earlier

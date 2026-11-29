@@ -52,16 +52,18 @@ void ticks(BorgSizeLease& body,unsigned count){
     check(count<=940,"size clock comparison bound");
     for(unsigned i=0;i<count;++i)body.visit_size_clock();
 }
-void observed(bool ledge=false){
+void observed(bool ledge=false,bool siblings=false){
     auto p=table();
     p.minimum=8;p.maximum=31;p.base=16;
     const unsigned arms=ledge?2:3,visits=ledge?100:63;
+    constexpr std::array<s16,4> signed_steps{1,-1,2,-2};
+    for(unsigned key=0;key<(siblings?4u:1u);++key)
     for(unsigned arm=0;arm<arms;++arm){
         auto body=lease(p);
         unsigned crossings=0;
         for(unsigned i=0;i<visits;++i){
             const auto delta=number<s16>();
-            check(delta==0||delta==1,"live Patra uses one grow step");
+            check(delta==0||delta==signed_steps[key],"live cast uses its declared signed size step");
             const auto refresh=body.applied_scale();
             body.visit_size_clock();
             if(delta)queue(body,delta);
@@ -90,7 +92,8 @@ void observed(bool ledge=false){
         check(crossings==unsigned(ledge),"one crossing on each live ledge route only");
     }
     end_packet();
-    std::puts(ledge?"Live cast ledge: 200 dimension and core pairs, two crossing verdicts PASS":
+    std::puts(siblings?"Live size siblings: 756 signed lease, dimension and core visits PASS":
+              ledge?"Live cast ledge: 200 dimension and core pairs, two crossing verdicts PASS":
                     "Live size consumers: 189 step limits and 189 sphere core radii PASS");
 }
 void detached(){
@@ -188,6 +191,7 @@ void authored(){
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--live-size"){observed();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--live-size-ledge"){observed(true);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--live-size-siblings"){observed(false,true);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--detached-size"){detached();return 0;}
     check(argc==1,"expected no arguments or a source comparison");
     authored();

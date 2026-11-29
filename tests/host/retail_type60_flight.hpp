@@ -21,12 +21,13 @@ inline unsigned receiver_slot(Memory& m,u32 lock){
     return (descriptor-base)/80+1;
 }
 inline void launch(const Module& mod,const Memory& before,Memory& joined,const CPUState& seed,unsigned arm,unsigned visit,
-                   bool trace_norm=false){
+                   bool trace_norm=false,unsigned key=0){
     const auto transform=observe_call(mod,before,seed,joint,matrix_point,0x80144750);
     auto aim=observe_call(mod,before,seed,carrier,initial_aim,0x80144760);
     auto scale=observe_call(mod,before,seed,carrier+0x38,scale_vec,0x80144784);
     const auto lock=word(aim.ram,carrier+0xC8);
-    if(transform.seed.gpr[4]!=table+8||transform.seed.gpr[5]!=carrier+0x20||
+    const auto local=table+44*key+8;
+    if(key>=4||transform.seed.gpr[4]!=local||transform.seed.gpr[5]!=carrier+0x20||
        aim.seed.gpr[4]!=caster||aim.seed.gpr[5]!=1||scale.seed.gpr[4]!=carrier+0x38||
        half(joined,carrier+0x1C)!=480||bool(lock)!=bool(arm)||word(joined,carrier+0xCC)!=(arm?victim:0))
         fail("live type-60 launch did not own its original joint, target or birth clock");
@@ -35,7 +36,7 @@ inline void launch(const Module& mod,const Memory& before,Memory& joined,const C
     std::printf("type60-launch: %u %u %u %u %u %08X %08X",arm,visit,half(joined,carrier+0x1C),
                 byte(joined,carrier+0x1CB),receiver_slot(aim.ram,lock),std::bit_cast<u32>(float(scale.seed.fpr[1])),word(joined,carrier+0x48));
     for(unsigned k=0;k<12;++k)std::printf(" %08X",word(aim.ram,joint+4*k));
-    for(const auto at:{table+8,carrier+0x20,caster+0x518})vec(aim.ram,at);
+    for(const auto at:{local,carrier+0x20,caster+0x518})vec(aim.ram,at);
     if(lock)vec(aim.ram,lock+0x64);
     else std::printf(" 00000000 00000000 00000000");
     for(unsigned k=0;k<3;++k)std::printf(" %08X",word(aim.ram,caster+0x8D4+48+8+16*k));
