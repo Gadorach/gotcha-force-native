@@ -6,6 +6,7 @@
 #include "engine/gameplay/startup_actor_setup.hpp"
 #include "engine/gameplay/startup_actor_class.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
+#include "engine/gameplay/battle_protection.hpp"
 namespace gf {
 struct StartupActorReload {s16 current=0,previous=0,target=0,mode=0,interval=0;f32 remaining=0;};
 //562B8's fresh reload rows: source channels0/2, middle channel untouched after
@@ -77,7 +78,7 @@ inline bool startup_actor_pre_update(const StartupActorRuntimeProfile& p,const S
     if(!character_air_resource_recover({s.value736,s.counter73a,s.field747},s.field661,flags,s.cached87,s.limit736,s.increment736,&resource))return fail("resource branch");
     s.value736=resource.value736;s.counter73a=resource.delay73a;s.field747=resource.air_actions747;
     if(!(flags&0x01000000u))for(unsigned i=0;i<4;++i){auto& v=s.timers684[i];if(v>0){v=f32(v-s.timer_delta);if(v<=0){v=0;if(i==0)s.field6c2=s.field6be;else if(i==1)return fail("8003D3E8 consumer required");else if(i==2)return fail("8003D444 consumer required");else{s.field6c8=0;s.field6ca=0;}}}}
-    if(s.timer720>0){s.timer720=f32(s.timer720-s.timer_delta);if(s.timer720<=0){s.timer720=0;s.klass.field272=0;}}
+    battle_protection_visit(s.timer720,s.klass.field272,s.timer_delta);
     for(unsigned i=0;i<8;++i){const u32 handle=s.peers[i];if(!handle)continue;bool known=false;u8 phase=0;for(const auto& observation:peers)if(observation.handle==handle){if(known&&phase!=observation.phase18)return fail("inconsistent peer phase");phase=observation.phase18;known=true;}
         if(!known)return fail("missing peer phase observation");
         if(std::bit_cast<s8>(phase)>1){for(unsigned j=i;j<7;++j)s.peers[j]=s.peers[j+1];s.peers[7]=0;--s.peer_count;}}

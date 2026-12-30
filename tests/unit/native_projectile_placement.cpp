@@ -1550,8 +1550,8 @@ void placement_area_pose_floor(PoseFloorCase mode){
     }
     check(false,"pose-floor visit did not finish in the bounded window");
 }
-enum class RecoveryCase {Clean,Wall,MissingPose,MissingEntry};
-void placement_area_recovery(RecoveryCase mode,bool look=false){
+enum class RecoveryCase {Clean,Wall,MissingPose,MissingEntry,RefuseGetUp,InterruptGetUp};
+void placement_area_recovery(RecoveryCase mode,bool look=false,unsigned locals=0){
     struct Plane final:IBattleMvpTerrain {
         bool wall=false;
         bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
@@ -1576,13 +1576,18 @@ void placement_area_recovery(RecoveryCase mode,bool look=false){
     poses.refuse=mode==RecoveryCase::MissingEntry;
     auto config=setup(paid+carrier+command+command_area+changed(area_reaction,"|1|2|30","|0.25|2|40"),
                        probe+area_landing+area_recovery+(look?look_tail+recovery_look_reset:""),225);
+    if(locals){
+        config.local_aim_cycle=true;config.roster_local_players=u8(locals);
+        config.declared_actors=3;config.spawn[2]={400,500};config.packages[2]=profile(probe);
+    }
     NativeBattleMvp world;
     check(world.start(config,&terrain),"start authored area recovery round");
-    const auto tick=[&](BorgBattleInputs a={},BorgBattleInputs b={},GamePadState pad={}){
-        check(world.step_roster(std::array<GamePadState,2>{{{},pad}},std::array<BorgBattleInputs,2>{{a,b}},
+    const auto tick=[&](BorgBattleInputs a={},BorgBattleInputs b={},GamePadState pad={},BorgBattleInputs c={}){
+        check(world.step_roster(std::array<GamePadState,3>{{{},pad,{}}},std::array<BorgBattleInputs,3>{{a,b,c}},
                                 false,&terrain,{},nullptr,nullptr,&poses),"advance authored recovery round");
     };
     tick(press);tick();tick(command_press);tick();
+    check(world.actors()[1].hit_flash&&!world.actors()[1].ordinary_protected(),"hit flash gives no get-up protection");
     check(world.area_look_tail_reset_active(1)==look&&!world.area_look_tail_reset_active(0),
           "the admitted area seed owns the recipient tail only when authored");
     for(unsigned n=0;n<40&&!event(world,Event::PlacementAreaReactionHandoff);++n)tick();
@@ -1604,7 +1609,7 @@ void placement_area_recovery(RecoveryCase mode,bool look=false){
     tick();
     check(world.tick()==at&&world.actors()[1].package_recovery_sample==initial.package_recovery_sample&&poses.visits==1&&
           world.set_paused(false),"paused world cannot sample or consume recovery");
-    if(mode!=RecoveryCase::Clean){
+    if(mode==RecoveryCase::Wall||mode==RecoveryCase::MissingPose){
         terrain.wall=mode==RecoveryCase::Wall;poses.refuse=mode==RecoveryCase::MissingPose;
         tick();
         const auto* handoff=event(world,Event::PlacementAreaRecoveryHandoff);
@@ -1619,10 +1624,28 @@ void placement_area_recovery(RecoveryCase mode,bool look=false){
     const std::array<unsigned,6> change_at{1,4,5,10,11,19};
     for(unsigned n=1;n<=19;++n){
         const auto previous=world.actors()[1].position;
-        tick({},press,steer);
+        poses.refuse=(mode==RecoveryCase::RefuseGetUp&&n==11)||(mode==RecoveryCase::InterruptGetUp&&n==13);
+        tick({},press,steer,locals&&n==11?press:BorgBattleInputs{});
         const auto& actor=world.actors()[1];
+        if(poses.refuse){
+            check(event(world,Event::PlacementAreaRecoveryHandoff)&&!actor.package_recovery_sample&&
+                  actor.invulnerability720==(n==11?0:59),"failed pose cannot start or refresh a get-up timer");
+            return;
+        }
+        const bool protected_now=n>=11&&(n<19||locals==2);
+        check(actor.invulnerability720==(protected_now?60:0)&&actor.ordinary_protected()==protected_now&&
+              world.aim_target_of(0)==1,"only accepted get-up visits refresh protection, preserving aim");
+        if(n==12){
+            const auto now=world.tick();
+            check(world.set_paused(true),"pause during get-up");
+            tick();
+            check(world.tick()==now&&actor.invulnerability720==60&&world.set_paused(false),"pause holds protection");
+        }
+        if(locals&&n==18)check(std::any_of(world.projectiles().begin(),world.projectiles().end(),
+            [](const auto& p){return p.active&&p.owner==2&&p.position[0]<0;}),
+            "an ordinary projectile crosses the protected target without an impact or retirement");
         check(actor.grounded&&actor.position[1]==0&&actor.facing==initial.facing&&actor.action==BattleMvpAction::Land&&
-              actor.package_recovery_sample&&!event(world,Event::Started)&&world.hits()==1,
+              actor.package_recovery_sample&&(!event(world,Event::Started)||(locals&&n==11))&&world.hits()==1,
                "active recovery owns motion, and refuses new input including on its completion visit");
         check(world.area_look_tail_reset_active(1)==(look&&n!=19),
               "only program completion releases the tail, not grounding or pose markers");
@@ -1639,6 +1662,20 @@ void placement_area_recovery(RecoveryCase mode,bool look=false){
     tick({},press);
     check(!world.actors()[1].package_recovery_sample&&event(world,Event::Started)&&!event(world,Event::PlacementAreaRecoveryPhase),
           "only a fresh action on the following native visit is admitted");
+    if(!locals)return;
+    for(unsigned age=1;age<=60;++age){
+        if(age>1)tick();
+        check(world.actors()[1].invulnerability720==(locals==2?60-age:0),"only a local seat keeps the 60-visit tail");
+        if(age==15){
+            check(world.set_paused(true),"pause after get-up");tick();
+            check(world.actors()[1].invulnerability720==(locals==2?45:0)&&world.set_paused(false),
+                  "post-recovery countdown follows simulation visits");
+        }
+    }
+    const auto hp=world.actors()[1].health;
+    tick({},{},{},press);
+    for(unsigned n=0;n<10&&world.actors()[1].health==hp;++n)tick();
+    check(world.actors()[1].health+3==hp,"same shot connects after protection expires");
 }
 void superseded_area_reaction(bool look=false){
     struct Plane : IBattleMvpTerrain {
@@ -1732,4 +1769,7 @@ int main(){
         placement_area_recovery(mode);
         placement_area_recovery(mode,true);
     }
+    placement_area_recovery(RecoveryCase::RefuseGetUp);
+    placement_area_recovery(RecoveryCase::InterruptGetUp);
+    for(unsigned locals:{1,2})placement_area_recovery(RecoveryCase::Clean,false,locals);
 }

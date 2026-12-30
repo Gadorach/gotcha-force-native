@@ -2454,6 +2454,18 @@ input closed through the final sample. The row requires
 `area-reaction-landing`. Combining it with `ground-pose` requires
 `ground-pose-recovery=clip-exclusive-v1`.
 
+On this path `8005D258` selects recovery. The next accepted visit enters
+`8005D494` and refreshes the protection timer to 60, as does each later
+get-up visit. Completion (`8005D990`) clears the suppression mask and
+removes the timer for CPU seats. The native duel treats seat 1 as the
+practice opponent; larger rounds use the declared local count. The
+unit-rate countdown runs before handlers (`80055BE8`). Pausing freezes
+it. Failed pose and contact proposals cannot refresh it. Ordinary body
+hits skip protected recipients before consuming a projectile, guard
+or area contact. They remain selectable with a yellow target ring.
+This only covers the declared recovery program. Ordinary extracted
+rosters still lack the entry, stun and knockback protection producers.
+
 `placement-terminal-area-amount=parent|ordered-v1|carrier-relative|tier|quarter`
 opts only this terminal area into [ordered damage](native-area-ordered-amount-checkpoint.md).
 The last two fields can instead be `tier-exempt` and `quarter-exempt`.

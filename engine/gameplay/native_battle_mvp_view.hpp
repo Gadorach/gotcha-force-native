@@ -1498,7 +1498,7 @@ public:
             render.state().texture=0;geometry_.clear();
         }
         if(target_hud_&&world.package_battle()&&round_result==BattleMvpResult::Fighting&&pose_current(world)){
-            const unsigned humans=world.config().local_aim_cycle?locals:1;
+            const unsigned humans=world.config().human_seats();
             std::array<BattleTargetHud::Projection,2> projections{};
             for(unsigned local=0;local<humans;++local){
                 if(split_view&&local!=viewer)continue;

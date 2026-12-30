@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/hsd_record_animation.hpp"
 #include "engine/gameplay/menu_scene.hpp"
 #include "engine/graphics/source_angles.hpp"
@@ -23,7 +24,7 @@ inline void battle_target_mark_state(BattleTargetMark& mark,const std::array<f32
     const f32 factor=scale>1?std::fma(.25f,scale-1,1.f):scale;
     mark.melee=distance<=ranges[1]*factor;
     mark.in_range=!mark.melee&&distance<=ranges[0];
-    mark.protected_target=timer720>0||(status272&2);
+    mark.protected_target=battle_ordinary_protected(timer720,status272);
 }
 
 class BattleTargetHud {

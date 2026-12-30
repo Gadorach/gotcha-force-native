@@ -15,6 +15,7 @@
 #include <vector>
 #include "engine/input/input_map.hpp"
 #include "engine/gameplay/battle_clock.hpp"
+#include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
 #include "engine/gameplay/battle_pair_targeting.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
@@ -155,10 +156,11 @@ struct BattleMvpActor {
     static constexpr f32 lab_glide_sink=1.5f;
     u16 model=0;u16 damage_model=0;u8 team=0;BattleMvpVec position{};BattlePoint facing{0,1};f32 vertical_speed=0;
     unsigned health=100;bool grounded=true;BattleMvpAction action=BattleMvpAction::Idle;
-    // Source receiver state for the target display (+720, +272). Native
+    // Ordinary receiver state and target display (+720, +272). Native
     // hit flash, hit stop and attack-specific immunity are separate signals.
     f32 invulnerability720=0;
     u16 status272=0;
+    bool ordinary_protected()const{return battle_ordinary_protected(invulnerability720,status272);}
     std::array<unsigned,2> cooldown{};unsigned attack_ticks=0,hit_flash=0;
     BattlePoint velocity{};f32 movement_speed=0,move_forward=0,move_right=0;
     f64 travel_distance=0;unsigned landing_ticks=0;
@@ -530,6 +532,9 @@ struct BattleMvpConfig {
     bool local_aim_cycle=false; // standalone authored rosters
     u8 roster_local_players=2; // the first one or two actor slots
     u8 impact_shape_slots=max_impact_shape_slots; // opt-in carriers and impact areas only
+    // Native seat policy for the +3F3 branch and opponent labels. The
+    // duel has a practice/CPU opponent even with two input buffers.
+    unsigned human_seats()const{return declared_actors>2?roster_local_players:1u;}
     bool solo()const{return solo_model!=0||provisional_walk;}
 };
 inline bool battle_mvp_ko_force_valid(const BattleMvpConfig& config,unsigned count){
@@ -2313,6 +2318,7 @@ private:
             if(actor.contact_sound_cooldown)--actor.contact_sound_cooldown;
             if(actor.contact_pose_hold_ticks)--actor.contact_pose_hold_ticks;
             if(!actor.health){actor.action=BattleMvpAction::Defeated;continue;}
+            battle_protection_visit(actor.invulnerability720,actor.status272,1.f);
             for(auto& cooldown:actor.cooldown)if(cooldown)--cooldown;
             if(actor.attack_ticks)--actor.attack_ticks;
             if(actor.hit_flash)--actor.hit_flash;
@@ -3438,6 +3444,15 @@ private:
             return handoff(BattleAreaRecoveryHandoff::Contact);
         if(!area_recovery_pose_ready(seat,program.sample,origins))return handoff(BattleAreaRecoveryHandoff::Pose);
 
+        // 8005D258 only selects the successor. 8005D494 refreshes +720
+        // on each accepted get-up visit, including the final 8005D990.
+        if(own.state.phase==BattleLandingPhase::RecoveryEntry||own.state.phase==BattleLandingPhase::RecoveryWait){
+            body.invulnerability720=60;
+            if(next.phase==BattleLandingPhase::Complete){
+                body.status272=0;
+                if(seat>=config_.human_seats())body.invulnerability720=0;
+            }
+        }
         body.position=next.root;
         publish_area_travel(body,contact);
         body.action=BattleMvpAction::Land;body.package_recovery_sample=program.sample;
@@ -3756,7 +3771,7 @@ private:
             if(!age||age%core.interval)continue;
             for(u8 i=0;i<actor_count();++i){
                 const auto& actor=actors_[i];
-                if(!actor.health||!field_scope_matches(core.scope,field.owner,i))continue;
+                if(!actor.health||actor.ordinary_protected()||!field_scope_matches(core.scope,field.owner,i))continue;
                 const f32 x=field.centre[0]-actor.position[0],y=field.centre[1]-actor.position[1]-config_.actor_height*.5f,
                           z=field.centre[2]-actor.position[2];
                 if(x*x+y*y+z*z>f32(core.radius)*core.radius||
@@ -3889,7 +3904,7 @@ private:
     }
     // Recovered 8002FD7C at the MVP hit boundary.
     bool package_hit_relation(unsigned owner,u8 recipient,bool detached_area=false)const{
-        if(owner>=actors_.size()||recipient>=actors_.size())return false;
+        if(owner>=actors_.size()||recipient>=actors_.size()||actors_[recipient].ordinary_protected())return false;
         BattlePairFields a{},b{};
         a.declared=a.exists=a.active=true;
         // In the scoped object-to-body pair, the area is distinct from its
@@ -3920,7 +3935,7 @@ private:
             // Duels and effects with indirect ownership still use their
             // existing aim-selected body and late relation filter.
             const u8 target=actor_target(owner);f32 entry=0;
-            if(target!=255&&probe(target,&entry))return {target,entry};
+            if(target!=255&&!actors_[target].ordinary_protected()&&probe(target,&entry))return {target,entry};
             return {};
         }
         PackageBodyContact best;
@@ -4920,7 +4935,7 @@ private:
         const auto owner_team=actors_[shot.owner].team;
         for(u8 i=0;blast.damage&&i<actor_count();++i){
             const auto& actor=actors_[i];
-            if(!actor.health||(!blast.include_owner&&actor.team==owner_team))continue;
+            if(!actor.health||actor.ordinary_protected()||(!blast.include_owner&&actor.team==owner_team))continue;
             const f32 x=actor.position[0]-shot.position[0],y=actor.position[1]+config_.actor_height*.5f-shot.position[1],
                       z=actor.position[2]-shot.position[2];
             if(x*x+y*y+z*z>radius_squared)continue;
@@ -5153,7 +5168,7 @@ private:
     PoseAreaBody sample_package_area_body(const IBorgBattleOrigins* origins,unsigned i,bool size_only){
         PoseAreaBody body;
         const auto& specs=config_.packages[i]->area_receivers;
-        if(!actor_participating(i)||specs.empty()||(size_only&&!size_leases_[i]))return body;
+        if(!actor_participating(i)||actors_[i].ordinary_protected()||specs.empty()||(size_only&&!size_leases_[i]))return body;
         const f32 scale=size_only?size_leases_[i]->applied_scale():1.f;
         body.refusal=BattleMvpAreaReceiverRefusal::Unavailable;
         if(!origins||actors_[i].source_ground_motion)return body;
@@ -5253,7 +5268,7 @@ private:
     bool resolve_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,
                                       f32 radius,u16 height,u8 target,DamageRoleScope scope=DamageRoleScope::Unbound,
                                        const BorgPlacementAreaReaction* reaction=nullptr,const OrderedAreaAmount* ordered=nullptr){
-        if(target>=actor_count()||!actors_[target].health)return false;
+        if(target>=actor_count()||!actors_[target].health||actors_[target].ordinary_protected())return false;
         const auto& actor=actors_[target];
         const f32 x=centre[0]-actor.position[0],z=centre[2]-actor.position[2];
         const f32 inset=std::min(config_.actor_radius,config_.actor_height*.5f);
