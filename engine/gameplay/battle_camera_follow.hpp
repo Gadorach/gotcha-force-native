@@ -56,6 +56,19 @@ struct BattleCameraMode4Orbit {
     std::array<f32,3> orbit{},eye{};
 };
 
+namespace battle_camera_follow_detail {
+inline bool blend_opponent_orbit(BattleCameraFollowState& state,const Vec& pivot,f32 weight){
+    auto ray=sub(state.target,pivot);
+    if(!normalize(ray))return false;
+    ray=scale(ray,state.distance348);
+    for(unsigned k=0;k<3;++k){
+        const f32 desired=state.target[k]+ray[k];
+        state.horizontal318[k]=std::fma(1.f-weight,state.horizontal318[k],f32(weight*desired));
+    }
+    return valid(state.horizontal318)&&eye_from_orbit(state);
+}
+}
+
 // Bound-target low-radius D11C branch after FE60 projects the real opponent.
 // Return the orbit and eye before 101C8 changes angles or clamps pitch.
 inline bool battle_camera_mode4_orbit(const BattleCameraMode4OrbitInput& in,BattleCameraMode4Orbit* out){
@@ -63,20 +76,10 @@ inline bool battle_camera_mode4_orbit(const BattleCameraMode4OrbitInput& in,Batt
     if(!out||!in.target_bound||(in.actor_flags&0x00100020u)||!std::isfinite(in.radius)||
        in.radius<=0||in.radius>1000.f||!valid(in.anchor)||!valid(in.projected_target)||!valid(in.previous_orbit))
         return false;
-    auto ray=sub(in.anchor,in.projected_target);
-    if(!normalize(ray))return false;
-    ray=scale(ray,in.radius);
-    BattleCameraMode4Orbit next;
-    for(unsigned k=0;k<3;++k){
-        const f32 desired=f32(in.anchor[k]+ray[k]);
-        next.orbit[k]=std::fma(.75f,in.previous_orbit[k],f32(.25f*desired));
-    }
-    ray=sub(next.orbit,in.anchor);
-    if(!normalize(ray))return false;
-    ray=scale(ray,in.radius);
-    for(unsigned k=0;k<3;++k)next.eye[k]=f32(in.anchor[k]+ray[k]);
-    if(!valid(next.orbit)||!valid(next.eye))return false;
-    *out=next;return true;
+    BattleCameraFollowState state;
+    state.target=in.anchor;state.horizontal318=in.previous_orbit;state.distance348=in.radius;
+    if(!blend_opponent_orbit(state,in.projected_target,.25f))return false;
+    *out={state.horizontal318,state.eye};return true;
 }
 
 struct BattleCameraMode4PivotInput {
@@ -97,7 +100,7 @@ struct BattleCameraMode4Pivot {
 inline bool battle_camera_mode4_pivot(const BattleCameraMode4PivotInput& in,BattleCameraMode4Pivot* out){
     using namespace source_intersection_detail;
     if(!out||!in.target_bound||in.roll||!valid(in.opponent_point)||!std::isfinite(in.upper)||!std::isfinite(in.lower)||
-       in.lower>in.upper||!std::isfinite(in.radius)||in.radius<=0||in.radius>1000.f)return false;
+       in.lower>in.upper||!std::isfinite(in.radius)||in.radius<=0||in.radius>26000.f)return false;
     Mat4 inverse;
     if(!mat4_inverse_affine(in.previous_view,&inverse))return false;
     Vec point;
@@ -115,6 +118,34 @@ inline bool battle_camera_mode4_pivot(const BattleCameraMode4PivotInput& in,Batt
     mat4_transform_point(inverse,local.data(),next.world_point.data());
     if(!valid(next.world_point))return false;
     *out=next;return true;
+}
+
+// The ordinary angle pass takes the horizontal radius from the blended orbit,
+// then contracts that orbit if the opponent-relative pitch exceeds its band.
+inline bool battle_camera_correct_angles(BattleCameraFollowState& state,const std::array<f32,3>& opponent,
+                                         f32 width,f32* pitch_factor,bool* clamped,bool* used_fallback){
+    using namespace battle_camera_follow_detail;
+    auto ray=sub(state.target,state.horizontal318);
+    const bool small=fallback(ray,state.angles70[1]);
+    state.distance348=std::sqrt(f32(ray[0]*ray[0]+ray[2]*ray[2]));
+    if(!source_heading_s16(-ray[1],state.distance348,&state.angles70[0])||
+       !source_heading_s16(ray[0],ray[2],&state.angles70[1])||!std::isfinite(width)||width<=0)return false;
+    const auto delta=sub(opponent,state.target);
+    const auto squared=dot(delta,delta);
+    if(!std::isfinite(squared)||squared<0)return false;
+    const f32 factor=std::clamp(.3f*(1.5f*std::sqrt(squared)/width),.3f,1.f);
+    const s16 limit=s16(12288.f*factor);
+    const s16 old_pitch=state.angles70[0];
+    state.angles70[0]=std::clamp<s16>(old_pitch,-limit,limit);
+    *pitch_factor=factor;*clamped=old_pitch!=state.angles70[0];*used_fallback=small;
+    return !*clamped||contract_orbit(state);
+}
+
+inline bool battle_camera_correct_radius(BattleCameraFollowState& state,f32 minimum,f32 maximum,bool* clamped){
+    const auto radius=std::clamp(state.distance348,minimum,maximum);
+    *clamped=radius!=state.distance348;
+    state.distance348=radius;
+    return !*clamped||battle_camera_follow_detail::contract_orbit(state);
 }
 
 //Numeric0C918→CB8C(0→2)→CDC0 first-follow slice. The native owner performs
@@ -146,21 +177,12 @@ inline bool battle_camera_first_follow(const BattleCameraFollowProfile& profile,
     s.horizontal318[2]=f32(std::fma(4.f,s.horizontal318[2],f32(s.target[2]+delta[2]))/5.f);
     if(!eye_from_orbit(s))return fail("source orbit normalization");
     //101C8 reads50C even with a null508 relationship.
-    delta=sub(s.target,s.horizontal318);p.angle_fallback=fallback(delta,s.angles70[1]);
-    const f32 horizontal=f32(f32(delta[0]*delta[0])+f32(delta[2]*delta[2]));
-    if(!std::isfinite(horizontal)||horizontal<0)return fail("source pitch distance");
-    s.distance348=f32(std::sqrt(horizontal));
-    if(!source_heading_s16(-delta[1],s.distance348,&s.angles70[0])||!source_heading_s16(delta[0],delta[2],&s.angles70[1]))return fail("source signed angle conversion");
-    const auto target_delta=sub(in.target50c,s.target);const auto target_squared=dot(target_delta,target_delta);if(!std::isfinite(target_squared)||target_squared<0)return fail("source50C distance");
-    const f32 factor=f32(bits_to_f32(0x3e99999a)*f32(f32(1.5f*f32(std::sqrt(target_squared)))/in.width668));
-    p.pitch_factor=std::clamp(factor,bits_to_f32(0x3e99999a),1.f);
-    const auto limit=s16(s32(f32(12288.f*p.pitch_factor)));const auto low=s16(s32(f32(-12288.f*p.pitch_factor)));
-    const auto old_pitch=s.angles70[0];s.angles70[0]=std::clamp(old_pitch,low,limit);p.pitch_clamped=old_pitch!=s.angles70[0];
-    if(p.pitch_clamped&&!contract_orbit(s))return fail("source pitch clamp geometry");
+    if(!battle_camera_correct_angles(s,in.target50c,in.width668,&p.pitch_factor,&p.pitch_clamped,&p.angle_fallback))
+        return fail("source angle correction");
     p.actor5b0=std::bit_cast<s16>(u16(u32(std::bit_cast<u16>(s.angles70[1]))+0x8000u));
     //1063C/10664 observe this eye before FFFC's radius contraction.
     p.height_probe_eye=s.eye;p.pre_clamp_distance=s.distance348;
-    if(s.distance348<p.minimum||s.distance348>p.maximum){s.distance348=std::clamp(s.distance348,p.minimum,p.maximum);p.radius_clamped=true;if(!contract_orbit(s))return fail("source radius clamp geometry");}
+    if(!battle_camera_correct_radius(s,p.minimum,p.maximum,&p.radius_clamped))return fail("source radius clamp geometry");
     if(!valid(s.eye)||!valid(s.target)||!valid(s.horizontal318)||!battle_camera_pose_detail::basis(s.eye,s.target,&p.up,&p.world114,&p.view394,error))return fail("final source view basis");
     *out=p;if(error)error->clear();return true;
 }

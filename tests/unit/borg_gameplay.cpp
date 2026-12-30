@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <bit>
+#include <filesystem>
+#include <fstream>
 #include "engine/gameplay/native_battle_mvp.hpp"
 #include "engine/gameplay/borg_movement_audio.hpp"
 #include "engine/gameplay/character_pose.hpp"
@@ -42,6 +44,239 @@ std::shared_ptr<const BorgGameplayProfile> parse(std::string_view text){
     BorgGameplayProfile p;std::string error;
     if(!borg_read_gameplay_profile(text,&p,&error)){std::fputs(error.c_str(),stderr);std::abort();}
     return std::make_shared<const BorgGameplayProfile>(std::move(p));
+}
+void ground_walk(){
+    const std::string row="ground-walk=10|9.5|9|8.5|8|12|0.0399999991|11|19|clear\n";
+    const auto base=std::string(player)+row;
+    const auto cycle=base+"walk-cycle=0|25\n";
+    const auto timed=base+"walk-reselect=99|140\n";
+    const auto selected=parse(timed);
+    check(selected->walk_cycle&&selected->walk_cycle->reselect_after==99&&selected->walk_cycle->end==140,
+          "timed walk preserves the full clip end");
+    BorgGameplayProfile refused;
+    {
+        auto rules=cycle;
+        rules.replace(rules.find("|beam|"),6,"|shuriken|");
+        rules.replace(rules.find("|any|4|"),7,"|grounded|10|");
+        const std::string aim="pose-walk-aim=b-shot|3:6|3:5|3:7|6|4|16|2048|18432\n";
+        const std::string spin="projectile-spin-record=shot|15|100|-4096\n";
+        const auto valid=rules+aim+spin+"pose-both=x-volley|3\n";
+        auto bound=parse(valid);
+        check(bound->projectiles[0].record_look->spin_y==-4096&&bound->moves[0].walk_aim->turn==2048&&
+              bound->moves[1].both_blend==3,"signed record spin and lane policies");
+        for(const auto& bad:{valid+aim,valid+spin,valid+"pose-both=b-shot|3\n",valid+"pose-both=x-volley|3\n",
+                valid+"projectile-animation=shot|0.36|0|0\n",valid+"look=shot|10|1|2|3\n",
+                rules+"pose-both=x-volley|6\n",rules+"pose-walk-aim=b-shot|3:6|3:5|3:7|6|10|16|2048|18432\n",
+                rules+"pose-walk-aim=b-shot|3:6|3:5|3:7|6|4|16|2048|16383\n",
+                rules+"projectile-spin-record=shot|15|100|0\n",rules+"projectile-spin-record=shot|15|100|-32769\n",
+                cycle+spin,cycle+aim})
+            check(!borg_read_gameplay_profile(bad,&refused,nullptr),"reject ambiguous action or spin binding");
+        BattleMvpConfig config;config.spawn={BattlePoint{0,0},BattlePoint{0,-1400}};
+        config.packages={bound,parse(target)};
+        NativeBattleMvp firing,walking;
+        check(firing.start(config)&&walking.start(config),"layered walking pair");
+        std::array<GamePadState,2> pad{};
+        for(unsigned n=0;n<62;++n){
+            pad[0].dpad_up=n!=10&&n!=11;
+            std::array<BorgBattleInputs,2> buttons{};
+            if(n==7||n==28)buttons[0]={1,1,0};
+            check(firing.step_roster(pad,buttons,false)&&walking.step(pad,false),"matching walk visits");
+            const auto& a=firing.actors()[0];const auto& b=walking.actors()[0];
+            check(a.position==b.position&&a.facing==b.facing&&a.velocity==b.velocity&&
+                  bool(a.walk)==bool(b.walk)&&(!a.walk||a.walk->visits==b.walk->visits),
+                  "throw leaves stop, restart and travel untouched");
+            check(bool(a.walk_aim)==((n>=7&&n<17)||(n>=28&&n<38))&&
+                  bool(a.walk_return)==((n>=17&&n<28)||(n>=38&&n<54)),"moving throw and interrupted return lifetime");
+        }
+        BorgGroundBlend phase{16,0};
+        borg_ground_return_extend(phase,{19,3});
+        check(phase.duration==16,"equal remaining duration keeps the requested return");
+        borg_ground_return_extend(phase,{19,2});
+        check(phase.duration==18,"longer lower blend extends the initial return by the excess plus one");
+        config.packages[0]=parse(valid+"walk-stop=10|120\n");
+        check(firing.start(config),"return to stopped lower lane");
+        for(unsigned n=0;n<48;++n){
+            pad[0].dpad_up=n<14;
+            pad[0].dpad_down=n>=30;
+            std::array<BorgBattleInputs,2> buttons{};
+            if(n==7)buttons[0]={1,1,0};
+            check(firing.step_roster(pad,buttons,false),"throw, release and reverse");
+            const auto& a=firing.actors()[0];
+            if(n>=17&&n<30)check(a.walk_idle&&a.walk_return&&a.walk_return->visits==n-17&&
+                a.walk_return->duration==16,"upper returns to idle after a moving throw");
+            if(n==30)check(a.walk&&a.walk_return&&a.walk_return->visits==13&&
+                a.walk_return->duration==12+a.walk->duration+1,"mode 5 extends before advancing on reversal");
+        }
+    }
+    for(const auto& text:{std::string(target)+row,base+row,base+"ground-drive=9|12|30\n",
+            std::string(player)+"walk-stick=30\n",base+"walk-stick=0\n",base+"walk-stick=128\n",
+            base+"walk-stick=30\nwalk-stick=30\n",
+            base+"walk-stop=10|120\n",cycle+"walk-stop=0|120\n",cycle+"walk-stop=121|120\n",
+            cycle+"walk-stop=1|8193\n",cycle+"walk-stop=1|0\n",cycle+"walk-stop=1|1\nwalk-stop=1|1\n",
+            std::string(player)+"ground-walk=10|9|9|8|8|12|0.04|11|19|native\nwalk-cycle=0|25\nwalk-stop=10|120\n",
+            std::string(player)+"walk-cycle=0|25\n",base+"walk-cycle=25|25\n",base+"walk-cycle=0|8193\n",
+            timed+"walk-cycle=0|140\n",cycle+"walk-reselect=19|25\n",timed+"walk-reselect=99|140\n",
+            base+"walk-reselect=0|140\n",base+"walk-reselect=18|140\n",base+"walk-reselect=99|99\n",
+            base+"walk-reselect=99|8193\n",std::string(player)+"walk-reselect=99|140\n",
+            base+"walk-cycle=0|25\nwalk-cycle=0|25\n",std::string(player)+"ground-walk=10|9|9|8|8|12|0|11|19|clear\n",
+            std::string(player)+"ground-walk=10|9|9|8|8|12|0.04|19|11|clear\n",
+            std::string(player)+"ground-walk=10|9|9|8|8|12|0.04|11|19|drift\n"})
+        check(!borg_read_gameplay_profile(text,&refused,nullptr),"malformed walk or conflicting binding refused");
+    BattleMvpConfig c;
+    c.spawn={BattlePoint{0,0},BattlePoint{0,-1000}};
+    c.packages={parse(cycle+"ground-drive=10|12|30\nwalk-stop=10|120\n"),parse(target)};
+    const auto& spec=*c.packages[0]->ground_walk;
+    for(int sector=0;sector<=4;++sector){
+        BorgGroundWalkState test;
+        check(test.request(spec,0,source_heading_wrap(-8192*sector))&&test.duration==u32(11+2*sector)&&
+              test.speed==10-.5f*f32(sector),"signed sector and turn span");
+    }
+    NativeBattleMvp world;
+    std::array<GamePadState,2> pads{};
+    pads[0].dpad_up=true;
+    check(world.start(c)&&world.step(pads,false),"admit walk");
+    const auto& actor=world.actors()[0];
+    check(actor.walk&&actor.walk->duration==11&&!actor.movement_speed&&!actor.walk->visits,
+          "aligned request without displacement");
+    check(world.step(pads,false)&&actor.walk&&actor.walk->sustained&&actor.movement_speed==10,
+          "zero turn completes on first movement");
+    check(world.step(pads,false)&&actor.velocity==BattlePoint{0,-12},"travel starts after completion");
+    pads[0]={};pads[0].dpad_right=true;
+    check(world.step(pads,false)&&actor.walk&&actor.walk->turn.rate7e==-655&&actor.velocity.x>0&&
+          actor.velocity.z< -11,"steer by a signed fraction of remaining angle");
+    pads[0]={};
+    check(world.step(pads,false)&&!actor.walk&&!actor.movement_speed,"clear stop has no braking displacement");
+    for(unsigned n=0;n<14;++n){
+        if(n)check(world.step(pads,false),"stop step");
+        check(actor.walk_idle&&actor.walk_idle->visits==n&&actor.walk_idle->duration==10&&
+              !actor.movement_speed&&actor.walk_idle->frame({0,120})==n-unsigned(n>=10),"idle continues after stop blend");
+    }
+    pads[0].dpad_right=true;
+    check(world.step(pads,false)&&actor.walk&&!actor.walk_idle,"walk retires the idle pose clock");
+    pads[0]={};
+    check(world.step(pads,false)&&actor.walk_idle,"short walk enters stop");
+    pads[0].dpad_right=true;
+    check(world.step(pads,false)&&actor.walk&&!actor.walk_idle,"early movement interrupts stop");
+    {
+        auto gated=c;
+        gated.packages[0]=parse(cycle+"ground-drive=10|12|30\nwalk-stop=10|120\nwalk-stick=30\n");
+        NativeBattleMvp test;
+        const auto& local=test.actors()[0];
+        NativeBorgMovementFrame camera;
+        check(test.start(gated)&&native_borg_movement_frame({1,0},&camera),"rotated camera");
+        for(int i=0;i<8;++i){
+            GamePadState input;
+            input.stick_x=3;input.stick_y=-19;
+            input.dpad_up=i==0||i==1||i==7;
+            input.dpad_down=i>=3&&i<=5;
+            input.dpad_right=i>=1&&i<=3;
+            input.dpad_left=i>=5&&i<=7;
+            check(borg_walk_heading(input,30,16384)==source_heading_wrap(16384-i*8192),
+                  "digital movement follows all eight camera-relative sectors despite stick drift");
+        }
+        auto visit=[&](int x,int y){
+            std::array<GamePadState,2> input{};
+            input[0].stick_x=x;input[0].stick_y=y;
+            check(test.step(input,false,nullptr,nullptr,&camera),"routed stick visit");
+        };
+        visit(17,-24);
+        check(!local.walk&&local.velocity==BattlePoint{},"radius squared 865 stays neutral");
+        visit(18,-24);
+        check(local.walk&&local.walk->heading==8192&&local.velocity==BattlePoint{},"radius 30 includes diagonal");
+        visit(0,-128);
+        check(local.walk&&local.movement_speed>0,"start turning");
+        auto stopped=local.position;
+        visit(0,-29);
+        check(local.walk_idle&&!local.walk&&local.position==stopped&&!local.movement_speed,
+              "residual stick stops even during the initial blend");
+        visit(0,-1);
+        check(local.walk_idle&&local.walk_idle->visits==1&&local.position==stopped,
+              "residual input cannot re-enter through ground-drive");
+        visit(5,-30);
+        check(local.walk&&!local.walk->visits&&local.walk->heading==16384&&local.position==stopped,
+              "restart selects the camera octant with no retained displacement");
+        visit(0,-127);
+        check(local.walk&&local.velocity.x==local.walk->speed&&local.velocity.z==0,"entry pace on first movement");
+        gated.packages[1]=gated.packages[0];
+        std::array<GamePadState,2> pair{};
+        pair[1].stick_y=-19;
+        const auto& peer=test.actors()[1];
+        check(test.start(gated)&&test.step(pair,false)&&peer.walk,"world-space duel command bypasses local stick gate");
+        const auto peer_visit=[&]{
+            return test.step_roster(pair,std::array<BorgBattleInputs,2>{},false,nullptr,{},nullptr,
+                                    nullptr,nullptr,{},BattleMvpLocalRosterInput{&camera});
+        };
+        check(test.start(gated)&&peer_visit()&&!peer.walk,"peer camera uses local stick threshold");
+        pair[1].stick_y=-30;
+        check(peer_visit()&&peer.walk&&peer.walk->heading==16384,"peer camera controls its own walk heading");
+    }
+    check(world.start(c)&&!actor.walk&&world.step(pads,false)&&actor.walk&&actor.walk->duration==15,
+          "restart and right-angle request");
+    pads[0]={};pads[0].dpad_down=true;
+    for(unsigned n=1;n<=16;++n)
+        check(world.step(pads,false)&&actor.walk&&actor.velocity==BattlePoint{9,0}&&
+              actor.walk->sustained==(n==16),"turn retains travel through signed division remainder");
+    pads[0].l=true;
+    check(world.step(pads,false)&&actor.dash_ticks&&!actor.walk,"dash takes ownership of travel");
+    pads[0]={};pads[0].dpad_up=true;
+    check(world.start(c)&&world.step(pads,false)&&actor.walk,"restart re-requests walk");
+    pads[0].b=true;
+    check(world.step(pads,false)&&!actor.grounded&&!actor.walk,"jump retires walk");
+    const auto damp=std::string(player)+"ground-walk=6|5.5|5|4.5|4|12|0.0333|11|19|damp\n";
+    const auto tail=damp+"walk-reselect=99|140\nidle-wrap=end-exclusive\nwalk-stop=10|65\n";
+    const std::string brake="walk-brake=100|10|0.959999979\n";
+    for(const auto& invalid:{damp,tail,tail+brake+brake,tail+"walk-brake=99|10|0.96\n",
+            tail+"walk-brake=100|40|0.96\n",tail+"walk-brake=100|10|1\n",tail+"walk-brake=100|10|0\n",
+            timed+brake,damp+"walk-cycle=0|140\nidle-wrap=end-exclusive\nwalk-stop=10|65\n"+brake,
+            damp+"walk-reselect=99|140\nwalk-stop=10|65\n"+brake})
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid damped stop refused");
+    c.packages[0]=parse(tail+brake);
+    pads[0]={};pads[0].dpad_up=true;
+    check(world.start(c)&&world.step(pads,false)&&world.step(pads,false)&&world.step(pads,false)&&
+          actor.walk&&actor.walk->speed==12,"walk before brake");
+    pads[0]={};
+    f32 speed=12;
+    for(unsigned n=0;n<=42;++n){
+        if(n)speed*=.96f;
+        if(n==42)speed=0;
+        const f32 before=actor.position[2];
+        check(world.step(pads,false)&&!actor.walk&&!actor.walk_idle&&actor.walk_brake&&
+              actor.walk_brake->visits==std::min(n,41u)&&actor.walk_brake->speed==speed&&actor.position[2]==before-speed,
+              "brake retains initial speed, damps before motion and stops on completion");
+    }
+    check(world.step(pads,false)&&!actor.walk_brake&&actor.walk_idle&&!actor.walk_idle->visits&&
+          !actor.movement_speed,"completed brake requests idle");
+    pads[0].dpad_right=true;
+    check(world.step(pads,false)&&actor.walk&&!actor.walk_idle,"restart from idle");
+    pads[0]={};
+    check(world.step(pads,false)&&actor.walk_brake&&actor.walk_brake->speed==5&&actor.velocity==BattlePoint{5,0},
+          "release during turn preserves the requested travel direction and entry speed");
+    pads[0].dpad_up=true;
+    check(world.step(pads,false)&&actor.walk&&!actor.walk_brake&&!actor.movement_speed,"fresh walk interrupts brake");
+    pads[0]={};
+    check(world.step(pads,false)&&actor.walk_brake,"second brake");
+    pads[0].b=true;
+    check(world.step(pads,false)&&!actor.grounded&&!actor.walk_brake,"jump interrupts brake");
+    const auto stages=damp+"walk-cycle=25|65\nidle-wrap=end-exclusive\nwalk-stop=10|127\n";
+    const std::string part="walk-brake-clip=0:21|25|10|60|0.959999979\n";
+    for(const auto& invalid:{tail+part,stages+part+part,stages+brake+part,stages+"walk-brake-clip=0:21|10|10|60|0.96\n",
+            stages+"walk-brake-clip=0:21|25|10|127|0.96\n",stages+"walk-brake-clip=0:21|25|10|10|0.96\n",
+            stages+"walk-brake-clip=0:128|25|10|60|0.96\n",stages+"walk-brake-clip=0:21|25|10|60|1\n"})
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid separate brake refused");
+    c.packages[0]=parse(stages+part);
+    pads[0]={};pads[0].dpad_up=true;
+    check(world.start(c)&&world.step(pads,false)&&world.step(pads,false)&&world.step(pads,false),"walk into stop clip");
+    pads[0]={};
+    speed=12;
+    for(unsigned n=0;n<=88;++n){
+        if(n)speed*=.96f;
+        if(n==88)speed=0;
+        check(world.step(pads,false)&&actor.walk_brake&&actor.walk_brake->idle_wait==(n>=27)&&
+              actor.walk_brake->done==(n==88)&&actor.walk_brake->speed==speed&&!actor.walk_idle,
+              "damping continues across the idle wait until the terminal check");
+    }
+    check(world.step(pads,false)&&actor.walk_idle&&!actor.walk_idle->visits&&!actor.walk_brake,
+          "return to neutral after separate stop program");
 }
 void opening_pose(){
     const auto baseline=parse(player);
@@ -150,6 +385,59 @@ struct WallGround final:IBattleMvpTerrain {
         return true;
     }
 };
+void roster_walks(const char* root){
+    namespace fs=std::filesystem;
+    unsigned clear=0,damp=0,native=0;
+    BattleMvpConfig c;
+    c.spawn={BattlePoint{0,0},BattlePoint{0,-1000}};
+    c.packages[1]=parse(target);
+    WallGround floor;
+    for(const auto& item:fs::directory_iterator(root)){
+        if(item.is_symlink()||!item.is_directory()||!item.path().filename().string().starts_with("gg4e08-"))continue;
+        const auto path=item.path()/"gameplay.txt";
+        if(!fs::is_regular_file(fs::symlink_status(path)))continue;
+        check(fs::file_size(path)<=16384,"bounded gameplay profile");
+        std::ifstream stream(path,std::ios::binary);
+        const std::string rules{std::istreambuf_iterator<char>(stream),{}};
+        const auto p=parse(rules);
+        if(!p->ground_walk)continue;
+        const auto& walk=*p->ground_walk;
+        check(p->walk_stick_radius==30,"converted walk radius");
+        c.packages[0]=p;
+        NativeBattleMvp world;
+        check(world.start(c,&floor),"converted walk duel");
+        const auto& a=world.actors()[0];
+        auto visit=[&](int y){
+            std::array<GamePadState,2> pads{};
+            pads[0].stick_y=y;
+            check(world.step(pads,false,&floor),"converted walk step");
+        };
+        visit(-30);
+        check(a.walk&&!a.walk->visits&&!a.movement_speed,"converted entry at threshold");
+        visit(-30);
+        check(a.movement_speed==walk.entry[0],"converted straight entry speed");
+        visit(-30);
+        check(std::abs(a.movement_speed-walk.travel)<.0001f,"converted sustained speed");
+        const auto before=a.position;
+        visit(-29);
+        check(!a.walk,"converted release below threshold");
+        if(walk.clear_on_stop){
+            ++clear;
+            check(a.position==before&&!a.movement_speed&&bool(a.walk_idle)==bool(p->walk_stop),"converted clear stop");
+        }else if(walk.damp_on_stop){
+            ++damp;
+            check(a.walk_brake&&std::abs(a.movement_speed-walk.travel)<.0001f,"converted retained brake entry");
+            visit(0);
+            check(a.walk_brake&&a.walk_brake->speed==walk.travel*p->walk_brake->retention,"converted damping");
+        }else ++native;
+        const auto stopped=a.position;
+        visit(30);
+        check(a.walk&&!a.walk->visits&&!a.walk_brake&&!a.walk_idle&&a.position==stopped&&!a.movement_speed&&
+              a.walk->speed==walk.entry[4],"converted reversal selects a fresh sector without travel");
+    }
+    check(clear==142&&damp==17&&native==22,"converted stop coverage");
+    std::puts("181 converted walks: threshold, entry, travel, release and reversal passed");
+}
 void roster_direct_contact_cases(){
     struct SplitFloor final:IBattleMvpTerrain {
         bool wall=false;
@@ -2579,6 +2867,188 @@ void aim_gated_release_cases(){
               interrupted==unsigned(scenario==3)&&!action.release_pending,"aim, bounded timeout and interruption resolve once");
     }
 }
+void turning_volley_cases(){
+    using E=BorgBattleEventKind;
+    const std::string text=R"(GFBORG-GAMEPLAY 1
+variant=normal
+movement=grounded-v1|8|13|14
+health=500
+rig-prefix=visual/prefix
+pose-profile=visual/pose
+idle=0:0
+walk=0:1
+air=0:2
+dash=0:3
+stock=ammo|5|300
+projectile=first|bullet|1|32|0|0|0|12|70|8|ignore-floor
+projectile=second|bullet|1|32|0|0|0|12|70|8|ignore-floor
+move=fire|b|10|grounded|41|3:11
+release=fire|16|ammo|1|first
+release-followup=fire|16|second
+actor-contact=first|continue-once-per-actor
+actor-contact=second|continue-once-per-actor
+turning-volley=fire|1200|3072|30|8|20|3:0|5|11|5|20|4
+)";
+    const auto p=parse(text);
+    const auto& v=*p->moves.front().turning_volley;
+    check(v.windup_frame(4)==0&&v.windup_frame(5)==1&&v.windup_frame(15)==11,"windup freeze and cue boundary");
+    BorgGameplayProfile refused;
+    struct Muzzles final:IBorgBattleOrigins {
+        bool coincident=false;
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket& spec,BattleMvpVec* out)const override{
+            *out={0,spec.bone?200.f:50.f,-9900};return true;
+        }
+        bool spatial_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
+                            const BorgBattleSocket& spec,BattleMvpVec* point,BattleMvpVec* root)const override{
+            *root={3,4,0};
+            if(coincident){*point={0,50,9900};return true;}
+            return socket(owner,actor,tick,move,frame,spec,point);
+        }
+    } muzzles;
+    for(const bool fast:{false,true}){
+        const auto speed=fast?80.f:50.f,cap=fast?160.f:120.f;
+        auto flight=text;
+        for(unsigned i=0;i<2;++i){
+            const std::string name=i?"second":"first",old="|32|0|0|0|12|70|";
+            flight.replace(flight.find(old),old.size(),fast?"|80|0|0|0|12|300|":"|50|0|0|0|12|300|");
+            flight+="origin="+name+"|"+std::to_string(i)+"|0|0|0|target-height\n";
+            flight+="projectile-spatial-ramp="+name+(fast?"|0.5|160\n":"|0.5|120\n");
+        }
+        for(const auto& bad:{flight+"projectile-speed-ramp=first|1|100\n",
+                             text+"projectile-spatial-ramp=first|0.5|160\n",
+                             text+"origin=first|0|0|0|0|target-height\nprojectile-spatial-ramp=first|0.5|161\n"}){
+            check(!borg_read_gameplay_profile(bad,&refused,nullptr),"mixed ramp, absent origin or excess cap refused");
+        }
+        NativeBattleMvp world;BattleMvpConfig config;
+        config.packages={parse(flight),parse(target)};
+        config.arena_half=10000;config.spawn={BattlePoint{0,-9900},BattlePoint{0,9900}};
+        check(world.start(config),"spatial flight starts");
+        for(unsigned tick=0;tick<=178;++tick){
+            check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
+                             {BorgBattleInputs{u8(!tick),0,0},{}},&muzzles),"spatial flight steps");
+            if(tick<16)continue;
+            const unsigned age=tick-16;
+            for(unsigned i=0;i<2;++i){
+                const auto& shot=world.projectiles()[i];
+                const auto travel=std::hypot(shot.position[0]-shot.previous[0],shot.position[1]-shot.previous[1],
+                                             shot.position[2]-shot.previous[2]);
+                check(shot.active&&shot.life==300-age&&shot.package_flight_speed==std::min(cap,speed+.5f*age)&&
+                      std::abs(travel-(age?std::min(cap,speed+.5f*(age-1)):1.f))<.002f&&
+                      (i?shot.velocity[1]<0:shot.velocity[1]==0),
+                       "unit launch, then XYZ displacement at old speed and independent capped scalar");
+            }
+        }
+        check(!world.actors()[1].volley_members&&world.actors()[0].volley_target==255,"cleanup releases membership");
+        muzzles.coincident=true;
+        check(world.start(config),"coincident target fixture");
+        for(unsigned tick=0;tick<=16;++tick)
+            check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
+                {BorgBattleInputs{u8(!tick),0,0},{}},&muzzles),"coincident target steps");
+        const auto& shot=world.projectiles()[0];
+        check(shot.velocity==BattleMvpVec{speed*.6f,speed*.8f,0},"coincident target uses normalized resident Z");
+        muzzles.coincident=false;
+        config.declared_actors=3;config.local_aim_cycle=true;config.teams_declared=true;
+        config.packages[2]=parse(target);config.teams={0,1,1};
+        config.spawn[1]={0,-6900};config.spawn[2]={4000,-9900};
+        check(world.start(config),"two eligible rivals");
+        for(unsigned tick=0;tick<=25;++tick){
+            std::array<BorgBattleInputs,3> buttons{};
+            buttons[0].pressed=u8(tick==0||tick==17);
+            check(world.step_roster(std::array<GamePadState,3>{},buttons,false,nullptr,{},nullptr,nullptr,&muzzles,
+                                    {},{nullptr,u8(tick==1),{}}),"cycle pending rival during volley");
+            check(world.actors()[0].volley_target==(tick<25?1:2)&&world.actors()[1].volley_members==u8(tick<25)&&
+                  world.actors()[2].volley_members==u8(tick==25),"only repeat transfers membership");
+            if(tick==16)check(world.aim_target_of(0)==2&&world.projectiles()[0].velocity==BattleMvpVec{0,0,speed},
+                              "installed rival owns the first bearing despite an early target cycle");
+        }
+    }
+    for(const auto& invalid:{text+"entry-stock=fire|ammo|1\n",text+"stock-clock=ammo|add-on-debit\n",
+                            text+"turning-volley=fire|1200|3072|30|8|20|3:0|5|11|5|20|4\n",
+                            text+"release-aim-gate=fire|16|1|3\n",text+"aim-lock=fire|2\n"}){
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"volley refuses competing scheduler or stock policy");
+    }
+    for(auto field:{"|41|","|3072|","|11|","|30|8|","|16|ammo","|1|first"}){
+        auto invalid=text;const auto begin=invalid.find(field)+1;
+        invalid.replace(begin,invalid.find('|',begin)-begin,"0");
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"volley rejects changed timing, turn or debit");
+    }
+    BorgVolleyVisit angles{{},32760,-32760};
+    check(angles.turn(16)&&angles.body==-32760,"signed angle wrap accepts equality");
+    angles={0.f,0,-32768};
+    check(!angles.turn(3072)&&angles.body==-3072,"opposite heading turns negative");
+    angles.desired.reset();
+    check(angles.turn(3072)&&angles.body==-3072,"lost target leaves heading and settles");
+    BorgVolleyState gate{1};
+    check(!gate.wait(v,[](int step){return step!=1;},[]{return false;})&&gate.aim_left==0,
+          "timeout without a cue never fires");
+    gate={2};
+    check(!gate.wait(v,[](int step){return step==1;},[]{return false;})&&gate.upper_event==1&&gate.aim_left==1,
+          "a missed turn latches the cue");
+    check(!gate.wait(v,[](int step){check(!step,"pending cue still visits VM with zero step");return false;},
+                     []{return true;})&&gate.aim_left==1&&!gate.upper_event,
+          "read the post-VM event; a settled turn bypasses subtraction");
+    for(unsigned scenario=0;scenario<13;++scenario){
+        BorgBattleActionState a;a.reset(*p);
+        BorgVolleyVisit target_visit{scenario==0?1200.f:1201.f,0,16384};
+        if(scenario==4||scenario==5)a.stocks[0].current=scenario==4?0:1;
+        std::vector<E> events;std::vector<unsigned> paid,attempts,completed;
+        std::vector<u32> admitted;
+        const auto count=[&](E e){return std::count(events.begin(),events.end(),e);};
+        for(unsigned n=0;n<=(scenario==5?316u:65u);++n){
+            const bool press=!n||(n==17&&(scenario==5||scenario==6||scenario>=10))||(n==25&&scenario==7);
+            target_visit.cancel=(n==25&&scenario==7)||(n==24&&scenario==10);
+            if(n==25&&scenario==11)a.volley.upper_event=-1;
+            if(scenario==8)target_visit.desired=source_heading_wrap(target_visit.body+16384);
+            a.visit(*p,{u8(press),u8(n<=19),0},scenario!=12||n<25,scenario==9&&n==16,
+                [&](const auto& shot,u8,u8 channel)->u32{
+                    check(channel==255&&a.volley.post_release&&a.volley.rearm_left==8&&a.volley.aim_left==20&&
+                          paid.back()==n&&shot.id==(attempts.size()%2?"second":"first"),
+                          "setup and payment precede both ordered requests");
+                    attempts.push_back(n);
+                    if(scenario==1||(scenario==2&&attempts.size()==2))return 0;
+                    return 40+unsigned(attempts.size());
+                },[&](E e,u8,u16,u32 object,u16){
+                    events.push_back(e);
+                    if(e==E::StockSpent)paid.push_back(n);
+                    if(e==E::Completed)completed.push_back(n);
+                    if(e==E::Emitted||e==E::ExtraEmitted)admitted.push_back(object);
+                },{},0,nullptr,{},&target_visit);
+            if(!n&&scenario==4)check(count(E::EntryStockEmpty)==1&&a.move==0,"empty feedback does not veto entry");
+            if(n==16&&scenario==4)check(a.volley.post_release&&a.volley.rearm_left==8&&a.volley.aim_left==20,
+                                        "refused debit still enters the second phase");
+            if(n==16&&scenario==5)check(a.stocks[0].refill_clock==300,"last stock arms the full clock");
+            if(scenario==6&&n>=25&&n<=30){
+                check(a.volley.blend_left==(n<=26?4u:30-n)&&a.frame==16,"repeat prefix, zero-step wait and blend");
+            }
+            if(n==315)check(!a.stocks[0].current&&a.stocks[0].refill_clock==1,"depletion stays empty for 299 visits");
+        }
+        if(!scenario){check(events.empty(),"inclusive close branch has no ranged fallback");continue;}
+        if(scenario==9){check(count(E::Interrupted)==1&&!count(E::Marker)&&paid.empty(),"interruption wins over cue");continue;}
+        if(scenario==4){
+            check(paid.empty()&&attempts.empty()&&count(E::StockRefused)==1,"refused debit creates no carrier");continue;
+        }
+        check(!paid.empty()&&paid[0]==(scenario==8?30u:16u)&&attempts.size()==2*paid.size(),
+              "unit-step cue or timeout pays once per pair");
+        if(scenario==5){
+            check(count(E::RepeatStockRefused)==1&&count(E::StockRefilled)==1&&a.stocks[0].current==5&&
+                  completed==std::vector<unsigned>{25},"unsatisfied repeat exits and depletion restores the cap");continue;
+        }
+        if(scenario==10||scenario==12){
+            check(!count(E::Repeated)&&paid==std::vector<unsigned>{16}&&
+                  (scenario==10?completed==std::vector<unsigned>{24}:count(E::Interrupted)==1),
+                  "cancel on final decrement or unsupported airborne successor prevents re-entry");continue;
+        }
+        if(scenario==6||scenario==7||scenario==11){
+            check(count(E::Repeated)==1&&paid==std::vector<unsigned>{16,26}&&completed==std::vector<unsigned>{scenario==11?51u:55u},
+                  "fresh B buffers, check precedes cancel, successor pays on its next wait");continue;
+        }
+        check(a.stocks[0].current==4&&a.stocks[0].previous==5&&!a.stocks[0].refill_clock&&
+              paid.size()==1&&completed==std::vector<unsigned>{paid.front()+25},
+              "holding cannot repeat and refusal never refunds");
+        check(admitted.size()==(scenario==1?0u:scenario==2?1u:2u)&&
+              (admitted.size()<2||admitted[0]!=admitted[1]),"pool pressure keeps independent identities");
+    }
+}
 void grouped_stock_return_cases(){
     constexpr std::string_view body=R"(GFBORG-GAMEPLAY 1
 variant=normal
@@ -3212,6 +3682,24 @@ release=toss|1|ball|1|ball
         "impact-area=ball|stage|1|1|2|1|1\n"+std::string(shared));
     const auto staged=profile(2);
     BorgGameplayProfile rejected;
+    const std::string art="impact-record-bank=visual/impact.hsd\n"
+        "area-visual-key=ball|22|material-zero|0|0.01|0.01|0.01|1\n"
+        "area-visual-key=ball|22|material-zero|16|1.25|1.25|1.25|1\n"
+        "area-visual-key=ball|18|static|1|2|1|2|1\narea-visual-key=ball|18|static|10|2.5|1|2.5|0\n"
+        "area-visual-key=ball|23|static|17|1.25|1.25|1.25|1\narea-visual-key=ball|23|static|47|1.5625|1.5625|1.5625|0\n";
+    const auto visual=parse(staged+art);
+    const auto& area=*visual->projectiles[0].impact_area;
+    const auto halfway=borg_area_visual_sample(area.layers[2],32);
+    check(area.visual_ticks()==48&&area.layers.size()==3&&halfway&&halfway->alpha==.5f&&halfway->scale[1]==1.40625f&&
+          !borg_area_visual_sample(area.layers[0],17)&&!borg_area_visual_sample(area.layers[1],0)&&
+          !borg_area_visual_sample(area.layers[2],16)&&!borg_area_visual_sample(area.layers[2],48),
+          "area visual layers use independent inclusive windows");
+    for(const auto extra:{"22|material-zero|17|1|1|1|0","18|static|10|1|1|1|1","23|static|120|1|1|1|1",
+                          "22|static|18|1|1|1|1","19|static|0|1|1|1|1","23|static|48|nan|1|1|1"})
+        check(!borg_read_gameplay_profile(staged+art+"area-visual-key=ball|"+extra+"\n",&rejected,nullptr),
+              "ambiguous, invalid and over-budget area effects refuse");
+    check(!borg_read_gameplay_profile(staged+art.substr(art.find("area-visual-key=")),&rejected,nullptr),
+          "area visual requires its archive");
     check(!parse(staged)->projectiles[0].impact_area->shared_shape&&
            parse(staged+std::string(shared))->projectiles[0].impact_area->shared_shape,
           "native shape occupancy is opt-in");
@@ -3239,7 +3727,7 @@ release=toss|1|ball|1|ball
         NativeBattleMvp world;BattleMvpConfig config;WallGround wall;wall.plane=150;
         config.actor_radius=22;config.actor_height=120;config.impact_shape_slots=slots;
         config.declared_actors=3;config.teams_declared=true;config.teams={0,1,0};
-        config.packages={parse(profile(lane,slots==2)+std::string(shared)),idle,probe};
+        config.packages={parse(profile(lane,slots==2)+std::string(shared)+art),idle,probe};
         config.spawn={BattlePoint{0,0},BattlePoint{0,lane==1?135.f:206.f},BattlePoint{-300,0}};
         check(world.start(config,&wall),"shared impact shapes start");
         std::array<GamePadState,kBattleMvpMaxActors> pads{};
@@ -3251,7 +3739,9 @@ release=toss|1|ball|1|ball
             if(has(world,BorgBattleEventKind::ImpactHazardRefused)||has(world,BorgBattleEventKind::ImpactHazardPlaced))
                 expected_impact=world.tick();
         }
-        check(expected_impact&&world.start(config,&wall),"restart the same shape-budget fixture for the timed probe");
+        check(world.impact_records()[0].ticks==(slots==2?48:0),"area effects require successful shape allocation");
+        check(expected_impact&&world.start(config,&wall)&&!world.impact_records()[0].ticks,
+              "restart clears cosmetic state before the timed probe");
         u32 impact_tick=0,area_id=0;
         unsigned area_refusals=0,area_hits=0,direct_hits=0,probe_attempts=0,probe_refusals=0;
         for(unsigned i=0;i<24;++i){
@@ -3307,8 +3797,114 @@ release=toss|1|ball|1|ball
 }
 }
 int main(){
+    ground_walk();
+    if(const auto* root=std::getenv("GF_WALK_ROSTER"))roster_walks(root);
     opening_pose();
     ground_pose_profile();
+    {
+        BattleMvpConfig drive;
+        drive.packages={parse(std::string(player)+"ground-drive=9|12|30\n"
+            "camera-follow=160|450|550|0.0199999996|0.0450000018|0.0199999996|0.0450000018\n"),parse(target)};
+        NativeBattleMvp world;
+        check(world.start(drive),"admit the walk and dash speed profile");
+        std::array<GamePadState,2> pads{};
+        pads[0].stick_y=-32;
+        const auto speed=[&](f32 expected){return std::abs(world.actors()[0].movement_speed-expected)<.001f;};
+        check(world.step(pads,false)&&speed(9)&&world.step(pads,false)&&speed(12),
+              "ground walk applies the entry and sustained displacement");
+        pads[0].l=true;
+        check(world.step(pads,false)&&speed(30),"ground dash uses its own entry speed");
+        pads[0].l=false;pads[0].b=true;
+        check(world.step(pads,false)&&!world.actors()[0].grounded,"jump exits the ground drive");
+        for(unsigned i=0;i<100;++i)check(world.step({},false),"advance the native landing");
+        pads[0].b=false;
+        check(world.actors()[0].grounded&&world.step(pads,false)&&speed(9),"walk after landing uses the entry speed again");
+    }
+    {
+        const std::string base=std::string(player)+"ground-drive=9|12|30\n";
+        const std::string timing="ground-dash-timing=forward|2|3|12,3,0\n";
+        BattleMvpConfig config;
+        config.packages={parse(base+timing),parse(target)};
+        config.spawn={BattlePoint{0,0},BattlePoint{0,1000}};
+        const auto close=[](f32 actual,f32 expected){return std::abs(actual-expected)<.001f;};
+        for(unsigned held:{1u,3u,8u}){
+            NativeBattleMvp world;
+            check(world.start(config),"admit the timed ground dash");
+            const unsigned active=std::clamp(held+1,3u,5u);
+            for(unsigned visit=0;visit<active+4;++visit){
+                std::array<GamePadState,2> pads{};
+                pads[0].l=visit<held;
+                check(world.step(pads,false),"advance the timed ground dash");
+                const auto& actor=world.actors()[0];
+                if(visit<active){
+                    check(actor.package_dash_frame==std::min(visit,2u)&&close(actor.movement_speed,30),
+                          "dash advances to the cue, then holds that frame while driving");
+                }else if(visit<active+3){
+                    const std::array<f32,3> settle{12,3,0};
+                    check(actor.package_dash_frame==visit-active+3&&close(actor.movement_speed,settle[visit-active]),
+                          "dash settle publishes its frame and planar speed together");
+                }else{
+                    check(!actor.package_dash_frame&&!actor.dash_ticks&&close(actor.position[2],f32(active*30+15)),
+                          "release and expiry return to idle after the full settle");
+                }
+            }
+        }
+        NativeBattleMvp blocked;
+        config.spawn[1]={0,100};
+        std::array<GamePadState,2> pads{};
+        pads[0].l=true;
+        check(blocked.start(config)&&blocked.step(pads,false)&&!blocked.actors()[0].package_dash_frame&&
+              !blocked.actors()[0].dash_ticks&&blocked.actors()[0].position[2]<30,
+              "solid body contact cancels the timed dash and later settle");
+        BorgGameplayProfile invalid;
+        check(!borg_read_gameplay_profile(base+timing+timing,&invalid,nullptr)&&
+              !borg_read_gameplay_profile(base+"ground-dash-timing=left|2|3|12,3,0\n",&invalid,nullptr)&&
+              !borg_read_gameplay_profile(base+"ground-dash-timing=forward|2|3|12,\n",&invalid,nullptr),
+              "duplicate, unbound directional and incomplete dash timings refuse");
+    }
+    {
+        const std::string base=std::string(player)+"air-jump-points=3\n";
+        const std::string jump="ground-jump=26.1|11|0.100000001|1|5\n";
+        BattleMvpConfig config;
+        config.packages={parse(base+jump),parse(target)};
+        config.spawn={BattlePoint{0,0},BattlePoint{1000,1000}};
+        const auto close=[](f32 actual,f32 expected){return std::abs(actual-expected)<.002f;};
+        const std::array<std::pair<unsigned,f32>,7> heights{{
+            {1,26.1f},{11,281.6f},{12,306.6f},{36,606.6f},{37,606.6f},{38,605.6f},{71,11.6f}
+        }};
+        for(bool steer:{false,true}){
+            NativeBattleMvp world;
+            check(world.start(config),"admit the ordinary ground jump");
+            for(unsigned visit=1;visit<=73;++visit){
+                std::array<GamePadState,2> pads{};
+                pads[0].b=visit<=8;
+                if(steer&&visit>=12)pads[0].stick_y=32;
+                check(world.step(pads,false),"advance the ordinary ground jump");
+                const auto& actor=world.actors()[0];
+                check(actor.grounded==(visit==73)&&actor.package_ground_jump==(visit<73)&&
+                      actor.package_landing_pending==(visit==72)&&
+                      (visit!=72||(actor.position[1]==0&&actor.package_air_points_used==1)),
+                      "flat contact selects landing; the following entry clears airborne state");
+                check(close(actor.position[2],steer&&visit>=12?f32(std::min(visit,72u)-11)*5.f:0.f),
+                      "fall steering uses five units per visit after the rise phase");
+                for(const auto& [sample,expected]:heights)
+                    if(visit==sample)check(close(actor.position[1],expected),"ground jump matches retained airborne heights");
+            }
+            check(world.actors()[0].position[1]==0,"native contact clamps the crossing to the floor");
+        }
+        NativeBattleMvp relaunch;
+        std::array<GamePadState,2> pads{};
+        pads[0].b=true;
+        check(relaunch.start(config)&&relaunch.step(pads,false)&&relaunch.step({},false)&&relaunch.step(pads,false)&&
+              !relaunch.actors()[0].package_ground_jump&&relaunch.actors()[0].package_air_points_used==2&&
+              close(relaunch.actors()[0].vertical_speed,config.packages[0]->jump-config.gravity),
+              "air relaunch returns to native jump parameters");
+        BorgGameplayProfile invalid_jump;
+        std::string error;
+        check(!borg_read_gameplay_profile(base+jump+jump,&invalid_jump,&error)&&
+              !borg_read_gameplay_profile(base+"ground-jump=2|60|1|1|5\n",&invalid_jump,&error),
+              "duplicate jump programs and an exhausted rise are refused");
+    }
     const std::string scoped=std::string(player)+"body-record=0\n";
     check(!parse(player)->record_zero_body&&parse(scoped)->record_zero_body,"record-zero is a declared authored body scope");
     BorgGameplayProfile invalid_scope;
@@ -3521,6 +4117,7 @@ int main(){
     add_debit_stock_cases();
     entry_stock_cases();
     aim_gated_release_cases();
+    turning_volley_cases();
     cruise_boost_cases();
     air_action_budget_cases();
     pose_ground_offset_cases();

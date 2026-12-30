@@ -157,6 +157,12 @@ Each row names an exact variant and a distinct marker. Duplicate Borg
 IDs are allowed; spawn markers cannot be reused. The current host admits
 only each package's declared base variant.
 
+For two opponents on the same PC, add `--split-battle` to the launch
+command. P1 plays in the top view and P2 in the bottom view. Each camera
+follows its player's aim selection. Each half shows both teams' health
+and its own local resources. Pause to see controls. Co-op and one-local
+presets use the shared camera.
+
 An optional `opening-pose=SEAT|HEADING|IDLE_FRAME` sets a
 [starting pose](native-opening-pose-checkpoint.md) for one physical
 fighter, using one-based seat numbers in fighter-row order. `HEADING`

@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 #include "engine/input/input_map.hpp"
+#include "engine/gameplay/battle_clock.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
 #include "engine/gameplay/battle_pair_targeting.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
@@ -35,6 +36,7 @@
 #include "engine/gameplay/character_fly_toggle.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
 #include "engine/gameplay/borg_gameplay.hpp"
+#include "engine/gameplay/borg_ground_walk.hpp"
 #include "engine/core/source_surface_push.hpp"
 namespace gf {
 using BattleMvpVec=std::array<f32,3>;
@@ -119,13 +121,44 @@ struct BattleMvpDamageTier {
         }else meter=u8(total);
     }
 };
+struct BattleMvpAirDashWindup {
+    BattlePoint travel;
+    CharacterMovementTurn turn;
+};
+struct BattleMvpAirDashRecovery {
+    f32 speed=0;
+    unsigned frame=0;
+    bool falling=false;
+};
 struct BattleMvpActor {
+    bool package_ground_walk=false;
+    std::optional<BorgGroundWalkState> walk;
+    std::optional<BorgGroundBlend> walk_idle;
+    std::optional<BorgGroundBrakeState> walk_brake;
+    bool package_ground_jump=false;
+    std::optional<u16> package_dash_frame;
+    std::optional<f32> package_air_dash_speed;
+    std::optional<BattleMvpAirDashWindup> package_air_dash_windup;
+    std::optional<BattleMvpAirDashRecovery> package_air_dash_recovery;
+    f32 package_floor_offset=0;
+    bool package_landing_pending=false;
+    void clear_package_air_dash(){
+        package_air_dash_speed.reset();
+        package_air_dash_windup.reset();
+        package_air_dash_recovery.reset();
+        package_floor_offset=0;
+        package_landing_pending=false;
+    }
     static constexpr unsigned takeoff_duration=6,landing_duration=6; //native MVP phase windows
     static constexpr unsigned lab_air_windup=5,lab_air_burst=8,lab_air_recovery=6;
     static constexpr unsigned lab_glide_entry=6;
     static constexpr f32 lab_glide_sink=1.5f;
     u16 model=0;u16 damage_model=0;u8 team=0;BattleMvpVec position{};BattlePoint facing{0,1};f32 vertical_speed=0;
     unsigned health=100;bool grounded=true;BattleMvpAction action=BattleMvpAction::Idle;
+    // Source receiver state for the target display (+720, +272). Native
+    // hit flash, hit stop and attack-specific immunity are separate signals.
+    f32 invulnerability720=0;
+    u16 status272=0;
     std::array<unsigned,2> cooldown{};unsigned attack_ticks=0,hit_flash=0;
     BattlePoint velocity{};f32 movement_speed=0,move_forward=0,move_right=0;
     f64 travel_distance=0;unsigned landing_ticks=0;
@@ -138,6 +171,10 @@ struct BattleMvpActor {
     std::optional<BattlePoint> package_aim_heading;
     f32 package_aim_slope=0;
     bool package_target_visible=true;
+    // Native participating fighters provide the ordinary class-zero tracking
+    // record. A stock replacement at the same seat is a different target.
+    u8 volley_target=255,volley_members=0;
+    u32 volley_generation=0;
     unsigned takeoff_ticks=0,dash_ticks=0,dash_duration=0,dash_cooldown=0,air_dashes_used=0;
     unsigned lab_air_windup_ticks=0,lab_air_recovery_ticks=0;
     unsigned lab_glide_entry_ticks=0;
@@ -146,8 +183,11 @@ struct BattleMvpActor {
     bool source_ground_motion=false; //historical name: source-owned motion requires an explicit source-pose consumer
     u8 package_move=BorgBattleActionState::none;
     u16 package_frame=0;
+    bool package_volley_blending=false;
     std::optional<u16> package_opening_idle_frame{};
     u32 package_action_born=0;
+    std::optional<s16> walk_aim;
+    std::optional<BorgGroundBlend> walk_return;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
     u32 package_damage_serial=0;
     u32 package_last_hit_tick=0;
@@ -179,7 +219,7 @@ inline void battle_mvp_reaction_facing(BattleMvpActor& body,BattlePoint facing){
     if(body.facing==facing)return;
     body.facing=facing;
     // Keep a live attack's aim in world space while the body turns beneath it.
-    if(body.package_move!=BorgBattleActionState::none)
+    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim)
         body.upper_body_yaw=native_borg_aim_delta(body.facing,body.aim_facing);
 }
 class NativeBattleMvp;
@@ -280,6 +320,8 @@ public:
     virtual ~IBorgBattleOrigins()=default;
     virtual bool socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
+    virtual bool spatial_socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,
+                                BattleMvpVec*,BattleMvpVec*)const{return false;}
     virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
     virtual bool area_receivers(const BattleMvpAreaReceiverQuery&,std::span<BattleMvpAreaReceiverPoints>)const{return false;}
     virtual bool recipient_effect_anchor(const BattleMvpRecipientEffectQuery&,BattleMvpVec*)const{return false;}
@@ -327,6 +369,7 @@ struct BattleMvpProjectile {
     BorgProjectileLook package_look{};
     BorgProjectileAnimation package_animation{};
     u32 born_tick=0;
+    s16 record_launch_yaw=0;
     bool sustained=false;
     BattleMvpVec beam_origin{}; // owner's translation offset, or world launch point for a sweep
     f32 beam_fraction=1;
@@ -343,6 +386,7 @@ struct BattleMvpProjectile {
     u16 package_base_damage=0; // snapshotted at allocation, before field damage changes
     u8 package_hit_recipients=0; // per-shot history; actors keep their round slots
     bool package_ramp_deflected=false; // a shot-pull field owns subsequent velocity
+    f32 package_flight_speed=0; // separate from the velocity used for this visit
     bool package_impact_shape=false;
     BattleMvpBallisticFlight ballistic{};
     u8 package_contact_return_left=0;
@@ -791,7 +835,7 @@ public:
 class NativeBattleMvp {
     friend class BattleReservePreparation;
 public:
-    static constexpr unsigned tick_rate=60,max_projectiles=128;
+    static constexpr unsigned tick_rate=kBattleTicksPerSecond,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
         if(active_area_receiver_query_||!bound_pose_publishable())return false;
         if(config.solo_model&&config.solo_model!=0x0615&&config.solo_model!=0x000a)return false;
@@ -2186,7 +2230,10 @@ private:
         if(opponent_ai)for(unsigned i=1;i<actor_count();++i)pad_store[i]=ai_input(i);
         //Preflight terrain before mutating a tick. A missing grid is not floor0.
         std::array<f32,kBattleMvpMaxActors> ground{};
-        for(unsigned i=0;i<actor_count();++i)if(!floor(terrain,actors_[i].position[0],actors_[i].position[2],actors_[i].position[1],&ground[i]))return false;
+        for(unsigned i=0;i<actor_count();++i){
+            const auto& actor=actors_[i];
+            if(!floor(terrain,actor.position[0],actor.position[2],actor.position[1]+actor.package_floor_offset,&ground[i]))return false;
+        }
         std::array<std::optional<f32>,kBattleMvpMaxActors> scaled_drop_limits{};
         if(size_contact_round_)for(unsigned i=0;i<actor_count();++i)
             if(const auto coefficient=config_.packages[i]->scaled_ground_drop_limit;coefficient&&actor_participating(i)){
@@ -2240,6 +2287,24 @@ private:
         for(unsigned i=0;i<actor_count();++i){
             auto& actor=actors_[i];
             actor.package_recovery_sample.reset();
+            // Only the ordinary grounded branch can carry this request forward.
+            auto prior_walk=std::exchange(actor.walk,std::nullopt);
+            auto prior_idle=std::exchange(actor.walk_idle,std::nullopt);
+            auto prior_brake=std::exchange(actor.walk_brake,std::nullopt);
+            if(actor.package_dash_frame&&(!actor.health||!actor.grounded||pulled[i]||source_ready[i])){
+                actor.package_dash_frame.reset();
+                actor.dash_ticks=0;
+            }
+            if(!actor.health||actor.grounded||pulled[i]||source_ready[i]||package_interrupted[i]){
+                if(actor.package_air_dash_speed||actor.package_air_dash_windup||actor.package_air_dash_recovery)
+                    actor.dash_ticks=0;
+                actor.clear_package_air_dash();
+            }
+            if(actor.package_ground_jump&&
+               (!actor.health||actor.grounded||actor.dash_ticks||pulled[i]||package_interrupted[i]||source_ready[i])){
+                actor.package_ground_jump=false;
+                actor.takeoff_ticks=0;
+            }
             if(actor.reaction_ticks){
                 if(!--actor.reaction_ticks){actor.reaction_yaw=actor.reaction_pitch=0;}
                 else{actor.reaction_yaw*=.75f;actor.reaction_pitch*=.75f;}
@@ -2283,6 +2348,19 @@ private:
                 continue;
             }
             actor.source_ground_motion=false;
+            // The floor probe requests landing. Only the next lower-body
+            // entry clears airborne status; resource reset runs after that.
+            // Planar motion can carry the actor off the contacted plane
+            // before the next selector visit. Never snap down to a new floor.
+            if(actor.package_landing_pending&&
+               std::abs(actor.position[1]+actor.package_floor_offset-ground[i])>.001f)
+                actor.package_landing_pending=false;
+            if(actor.package_landing_pending){
+                begin_native_landing(actor,ground[i],definition);
+                actor.velocity={};actor.movement_speed=actor.move_forward=actor.move_right=0;
+                actor.action=BattleMvpAction::Land;
+                continue;
+            }
             if(step_package_area_recovery(i,terrain,ground[i],origins)||step_package_area_reaction(i,terrain,ground[i],origins)){
                 package_interrupted[i]=true;
                 fly_visit(true);
@@ -2302,9 +2380,14 @@ private:
             }
             const auto& modifier=walk_modifiers_[i];
             const f32 slo=definition?package_actor_slow(i):1.f;
-            const f32 walk=definition?definition->walk*(modifier.ticks?f32(modifier.percent)/100.f:1.f)*slo:config_.move_speed;
+            const f32 walk_scale=(modifier.ticks?f32(modifier.percent)/100.f:1.f)*slo;
+            const f32 walk=definition?definition->walk*walk_scale:config_.move_speed;
             const f32 jump=definition?definition->jump:config_.jump_speed;
-            const f32 dash_speed=definition?definition->dash*slo:config_.dash_speed;
+            const auto* ground_drive=definition&&definition->ground_drive?&*definition->ground_drive:nullptr;
+            const auto* ground_jump=definition&&definition->ground_jump?&*definition->ground_jump:nullptr;
+            const auto* air_dash=definition&&definition->air_dash_drive?&*definition->air_dash_drive:nullptr;
+            const auto* recovery=definition&&definition->air_dash_recovery?&*definition->air_dash_recovery:nullptr;
+            const bool was_walking=std::exchange(actor.package_ground_walk,false);
             if(actor.landing_ticks)--actor.landing_ticks;
             if(actor.takeoff_ticks)--actor.takeoff_ticks;
             if(actor.dash_cooldown)--actor.dash_cooldown;
@@ -2314,6 +2397,16 @@ private:
             if(lab_air&&actor.dash_airborne&&actor.dash_ticks==1)
                 actor.lab_air_recovery_ticks=BattleMvpActor::lab_air_recovery;
             if(actor.dash_ticks)--actor.dash_ticks;
+            // Program 12 tests the previous motion's completion before
+            // advancing. Its final wait visit still integrates movement.
+            if(auto& phase=actor.package_air_dash_recovery;phase&&!phase->falling&&++phase->frame>unsigned(recovery->end_frame)+1)
+                phase->falling=true;
+            if(!actor.dash_ticks){
+                actor.package_dash_frame.reset();
+                if(recovery&&actor.package_air_dash_speed)
+                    actor.package_air_dash_recovery=BattleMvpAirDashRecovery{*actor.package_air_dash_speed,0};
+                actor.package_air_dash_speed.reset();
+            }
             fly_visit(package_interrupted[i]);
             if(definition&&definition->fly_toggle&&actor.package_fly.powered()){
                 actor.grounded=false;actor.landing_ticks=0;
@@ -2323,17 +2416,105 @@ private:
             }
             if(actor.package_fly.phase==CharacterFlyPhase::Recovery)
                 actor.vertical_speed=std::max(actor.vertical_speed,-BattleMvpActor::lab_glide_sink);
+            bool ground_jump_entry=false;
             if(!fly_owns_input[i]&&pads[i].b&&!previous_[i].b){
                 if(actor.grounded){
-                    actor.grounded=false;actor.vertical_speed=jump;actor.takeoff_ticks=BattleMvpActor::takeoff_duration;
+                    ground_jump_entry=true;
+                    actor.package_ground_jump=ground_jump&&!actor.dash_ticks&&!actor.landing_ticks&&!package_interrupted[i];
+                    actor.grounded=false;
+                    actor.vertical_speed=actor.package_ground_jump?ground_jump->launch:jump;
+                    actor.takeoff_ticks=actor.package_ground_jump?ground_jump->rise_visits:BattleMvpActor::takeoff_duration;
                     actor.landing_ticks=actor.dash_ticks=actor.air_dashes_used=0;
+                    actor.package_dash_frame.reset();
                     actor.package_air_points_used=definition&&(definition->air_jump_points||definition->air_action_budget)?1:0;
                 }else if(definition&&actor.package_air_points_used<
-                         (definition->air_action_budget?definition->air_action_budget:definition->air_jump_points)){
+                          (definition->air_action_budget?definition->air_action_budget:definition->air_jump_points)){
+                    if(std::exchange(actor.package_ground_jump,false))actor.takeoff_ticks=0;
                     ++actor.package_air_points_used;actor.vertical_speed=jump;actor.dash_ticks=0;
+                    actor.clear_package_air_dash();
                     airborne_jump[i]=true;
                 }
             }
+            f32 x=axis(pads[i].stick_x),z=axis(pads[i].stick_y);
+            x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
+            auto direction=native_borg_move_direction(x,z,input_frame?*input_frame:NativeBorgMovementFrame{});
+            bool has_input=direction.x!=0||direction.z!=0;
+            const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
+            const auto can_start_dash=[&]{
+                if(fly_owns_input[i]||!dash_held||previous_dash||actor.dash_ticks||actor.lab_air_windup_ticks||
+                   actor.lab_air_recovery_ticks||(actor.dash_cooldown&&(!lab_air||actor.grounded))||
+                   (air_dash&&(ground_jump_entry||airborne_jump[i])))return false;
+                if(config_.provisional_walk)
+                    return actor.grounded?config_.provisional_ground_dash&&previously_grounded[i]:
+                        lab_air&&!previously_grounded[i]&&!actor.takeoff_ticks&&!actor.air_dashes_used;
+                if(definition&&definition->dash_disabled)return false;
+                return actor.grounded||((!definition||!definition->air_dash_disabled)&&actor.air_dashes_used<config_.air_dashes&&
+                    (!definition||!definition->air_action_budget||actor.package_air_points_used<definition->air_action_budget));
+            };
+            const auto begin_air_dash_drive=[&]{
+                actor.package_air_dash_windup.reset();
+                actor.dash_ticks=actor.dash_duration=air_dash->visits;
+                actor.package_air_dash_speed=air_dash->speed;
+                actor.vertical_speed=0;
+                actor.facing=actor.dash_direction;
+            };
+            const auto begin_dash=[&]{
+                auto dash=has_input?direction:actor.facing;unit(dash.x,dash.z,true);
+                const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
+                actor.dash_motion=std::abs(side)>std::abs(front)?(side<0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right):(front<0?BattleMvpDashDirection::Backward:BattleMvpDashDirection::Forward);
+                actor.dash_direction=dash;
+                if(!actor.grounded&&definition&&definition->air_dash_seeds_point){
+                    u8 used=0;
+                    if(!character_air_point_entry({definition->air_jump_points,true},actor.package_air_points_used,
+                                                  AirPointEntry::DashWindup,&used))return false;
+                    actor.package_air_points_used=used;
+                }
+                if(lab_air&&!actor.grounded){
+                    actor.lab_air_windup_ticks=BattleMvpActor::lab_air_windup;++actor.air_dashes_used;
+                }else{
+                    actor.dash_ticks=actor.dash_duration=config_.dash_duration;actor.dash_cooldown=config_.dash_cooldown;actor.dash_airborne=!actor.grounded;
+                    if(definition&&!actor.dash_airborne){
+                        if(const auto& timing=definition->ground_dash[unsigned(actor.dash_motion)];timing){
+                            actor.dash_ticks=actor.dash_duration=timing->duration();
+                            actor.package_dash_frame=0;
+                        }
+                    }
+                    if(actor.dash_airborne){
+                        ++actor.air_dashes_used;actor.takeoff_ticks=0;
+                        actor.package_ground_jump=false;
+                        actor.package_air_dash_recovery.reset();
+                        if(const auto* windup=definition&&definition->air_dash_windup?&*definition->air_dash_windup:nullptr;windup){
+                            CharacterMovementTurn turn;
+                            s16 desired=0;
+                            if(!source_heading_s16(actor.facing.x,actor.facing.z,&turn.body72)||
+                               !source_heading_s16(dash.x,dash.z,&desired))return false;
+                            turn.delta5aa=source_heading_wrap(s32(desired)-turn.body72);
+                            const auto updates=windup->turn_updates[source_heading_sector(turn.delta5aa,1)];
+                            if(!character_movement_turn_begin(turn,updates,&turn))return false;
+                            actor.package_air_dash_windup=BattleMvpAirDashWindup{
+                                {actor.velocity.x*windup->carry,actor.velocity.z*windup->carry},turn};
+                            actor.vertical_speed*=windup->carry;
+                            actor.dash_ticks=actor.dash_duration=updates+1;
+                        }else if(air_dash){
+                            begin_air_dash_drive();
+                        }else{
+                            actor.vertical_speed=0;
+                            actor.facing=dash;
+                        }
+                        if(definition&&definition->air_action_budget)++actor.package_air_points_used;
+                    }
+                }
+                return true;
+            };
+            if(actor.package_air_dash_windup&&!actor.dash_ticks)begin_air_dash_drive();
+            // The authored air dash owns Y from its entry visit. The
+            // legacy dash still starts after native vertical movement.
+            if(air_dash&&!lab_air&&!actor.grounded&&can_start_dash()&&!begin_dash()){
+                ready_=false;return false;
+            }
+            const bool windup_entry=actor.package_air_dash_windup&&actor.dash_ticks==actor.dash_duration;
+            actor.package_floor_offset=0;
+            const bool ground_jump_fall=actor.package_ground_jump&&!actor.takeoff_ticks;
             const bool was_gliding=actor.lab_gliding;
             actor.lab_gliding=config_.provisional_glide&&!actor.grounded&&!actor.takeoff_ticks&&
                 pads[i].b&&actor.vertical_speed<=0;
@@ -2346,55 +2527,182 @@ private:
                     actor.vertical_speed=std::max(actor.vertical_speed,definition->flight_lift);
                     ++actor.package_flight_used;
                 }
-                if(lab_air||!(actor.dash_ticks&&actor.dash_airborne)){actor.position[1]+=actor.vertical_speed;actor.vertical_speed-=config_.gravity;}
-                if(actor.position[1]<=ground[i])begin_native_landing(actor,ground[i],definition);
+                const bool package_air_dash_motion=actor.package_air_dash_speed||actor.package_air_dash_windup;
+                if(!windup_entry&&(package_air_dash_motion||lab_air||!(actor.dash_ticks&&actor.dash_airborne))){
+                    f32 gravity=config_.gravity;
+                    if(package_air_dash_motion)gravity=air_dash->gravity;
+                    else if(actor.package_air_dash_recovery)gravity=recovery->gravity;
+                    else if(actor.package_ground_jump)gravity=ground_jump_fall?ground_jump->fall_gravity:ground_jump->rise_gravity;
+                    actor.position[1]+=actor.vertical_speed;
+                    actor.vertical_speed-=gravity;
+                }
+                const bool dash_fall=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->falling;
+                const bool dash_height=(package_air_dash_motion||(actor.package_air_dash_recovery&&!dash_fall))&&
+                    definition->air_dash_floor_offset;
+                if(dash_height)
+                    actor.package_floor_offset=*definition->air_dash_floor_offset*recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
+                if(actor.position[1]<=ground[i]){
+                    NativeBorgStaticSurface surface;
+                    const bool flat=(dash_height||dash_fall||ground_jump_fall)&&(!terrain||
+                        (terrain->static_surface(actor.position[0],actor.position[2],before[i][1]+actor.package_floor_offset,&surface)&&
+                         surface.normal==BattleMvpVec{0,1,0}&&surface.height==ground[i]));
+                    if(flat){
+                        BattleMvpVec corrected;
+                        const auto gate=battle_flat_landing_candidate(actor.position,before[i],actor.package_floor_offset,
+                                                                     {true,ground[i],{0,1,0}},&corrected);
+                        if(gate==BattleFlatLandingResult::Candidate){
+                            actor.position=corrected;
+                            // Wind-up and pre-expiry drive can snap without a landing callback.
+                            actor.package_landing_pending=ground_jump_fall||actor.package_air_dash_recovery||
+                                (actor.package_air_dash_speed&&actor.dash_ticks==1);
+                        }else if(gate!=BattleFlatLandingResult::AbovePlane&&gate!=BattleFlatLandingResult::Separating){
+                            ready_=false;return false;
+                        }
+                    }else begin_native_landing(actor,ground[i],definition);
+                }
             }
-            f32 x=axis(pads[i].stick_x),z=axis(pads[i].stick_y);
-            x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
-            const auto direction=native_borg_move_direction(x,z,input_frame?*input_frame:NativeBorgMovementFrame{});
-            const bool has_input=direction.x!=0||direction.z!=0;
-            const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
-            const bool dash_allowed=config_.provisional_walk?
-                (actor.grounded?config_.provisional_ground_dash&&previously_grounded[i]:
-                 lab_air&&!previously_grounded[i]&&!actor.takeoff_ticks&&!actor.air_dashes_used):
-                 ((!definition||!definition->dash_disabled)&&(actor.grounded||
-                   ((!definition||!definition->air_dash_disabled)&&actor.air_dashes_used<config_.air_dashes&&
-                    (!definition||!definition->air_action_budget||
-                     actor.package_air_points_used<definition->air_action_budget))));
             if(start_air_burst&&!actor.grounded){
                 actor.dash_airborne=true;actor.dash_ticks=actor.dash_duration=BattleMvpActor::lab_air_burst;
             }
-            const bool dash_cooldown_clear=(lab_air&&!actor.grounded)||!actor.dash_cooldown;
-            if(!fly_owns_input[i]&&dash_held&&!previous_dash&&!actor.dash_ticks&&!actor.lab_air_windup_ticks&&
-               !actor.lab_air_recovery_ticks&&dash_cooldown_clear&&dash_allowed){
-                auto dash=has_input?direction:actor.facing;unit(dash.x,dash.z,true);
-                const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
-                actor.dash_motion=std::abs(side)>std::abs(front)?(side<0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right):(front<0?BattleMvpDashDirection::Backward:BattleMvpDashDirection::Forward);
-                actor.dash_direction=dash;
-                if(!actor.grounded&&definition&&definition->air_dash_seeds_point){
-                    u8 used=0;
-                    if(!character_air_point_entry({definition->air_jump_points,true},actor.package_air_points_used,
-                                                  AirPointEntry::DashWindup,&used)){ready_=false;return false;}
-                    actor.package_air_points_used=used;
-                }
-                if(lab_air&&!actor.grounded){
-                    actor.lab_air_windup_ticks=BattleMvpActor::lab_air_windup;++actor.air_dashes_used;
-                }else{
-                    actor.dash_ticks=actor.dash_duration=config_.dash_duration;actor.dash_cooldown=config_.dash_cooldown;actor.dash_airborne=!actor.grounded;
-                    if(actor.dash_airborne){++actor.air_dashes_used;actor.vertical_speed=0;actor.takeoff_ticks=0;actor.facing=dash;
-                        if(definition&&definition->air_action_budget)++actor.package_air_points_used;} //classified air dash always faces its travel direction
-                }
+            if(can_start_dash()&&!begin_dash()){
+                ready_=false;return false;
             }
-            if(actor.dash_ticks){
-                if(has_input&&!config_.provisional_walk){actor.dash_direction=direction;unit(actor.dash_direction.x,actor.dash_direction.z,true);}
-                if(actor.dash_airborne)actor.facing=actor.dash_direction;
+            const auto* ground_dash=ground_drive&&!actor.dash_airborne?ground_drive:nullptr;
+            f32 dash_speed=definition?(ground_dash?ground_dash->dash:definition->dash)*slo:config_.dash_speed;
+            const bool strafe=config_.package_strafe&&actor.grounded&&(pads[i].r||pads[i].trigger_r_pressed);
+            const bool ordinary=actor.grounded&&previously_grounded[i]&&!actor.landing_ticks&&
+                !package_interrupted[i]&&!pulled[i];
+            const auto* walk_spec=ordinary&&definition&&definition->ground_walk&&!strafe&&!fly_owns_input[i]?
+                &*definition->ground_walk:nullptr;
+            std::optional<s16> walk_heading;
+            // Only the roster's second local pad supplies a peer camera.
+            // World-space commands in slot 1 include the hosted duel AI.
+            if(walk_spec&&(i==0||input_frame)&&definition->walk_stick_radius&&!actor.dash_ticks&&
+               !actor.package_air_dash_windup&&!actor.package_air_dash_recovery&&!ground_jump_fall){
+                const auto forward=area_heading_word(input_frame?input_frame->forward:BattlePoint{0,-1});
+                if(!forward){ready_=false;return false;}
+                walk_heading=borg_walk_heading(pads[i],definition->walk_stick_radius,*forward);
+                has_input=walk_heading.has_value();
+                direction=has_input?opening_heading(u16(*walk_heading)):BattlePoint{};
+            }
+            const bool ground_walk=ground_drive&&has_input&&ordinary;
+            if(auto& windup=actor.package_air_dash_windup;windup){
+                if(windup_entry)actor.velocity={};
                 else{
+                    bool turned=false;
+                    if(!character_movement_turn_step(windup->turn,1,&windup->turn,&turned)){
+                        ready_=false;return false;
+                    }
+                    source_heading_xz(windup->turn.body72,&actor.facing.x,&actor.facing.z);
+                    actor.velocity=windup->travel;
+                }
+            }else if(actor.dash_ticks){
+                if(has_input&&!config_.provisional_walk&&!ground_dash){
+                    actor.dash_direction=direction;unit(actor.dash_direction.x,actor.dash_direction.z,true);
+                }
+                if(actor.dash_airborne){
+                    actor.facing=actor.dash_direction;
+                    if(auto& speed=actor.package_air_dash_speed;speed){
+                        dash_speed=*speed*slo;
+                        // The countdown clears planar loss before the final drive step.
+                        if(actor.dash_ticks>1||!recovery)*speed=std::max(0.f,*speed-air_dash->planar_loss);
+                    }
+                }
+                else if(actor.package_dash_frame){
+                    const auto& timing=*definition->ground_dash[unsigned(actor.dash_motion)];
+                    // The final ticks are the authored settle. Release can
+                    // shorten the drive but still moves on the release visit.
+                    if(actor.dash_ticks<=timing.settle.size()){
+                        const auto sample=timing.settle.size()-actor.dash_ticks;
+                        actor.package_dash_frame=u16(timing.cue+sample+1);
+                        dash_speed=timing.settle[sample]*slo;
+                    }else{
+                        actor.package_dash_frame=u16(std::min<unsigned>(actor.dash_duration-actor.dash_ticks,timing.cue));
+                        if(*actor.package_dash_frame==timing.cue&&!dash_held)
+                            actor.dash_ticks=unsigned(timing.settle.size())+1;
+                    }
+                }else{
                     const auto dash=actor.dash_direction;const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
                     actor.dash_motion=std::abs(side)>std::abs(front)?(side<0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right):(front<0?BattleMvpDashDirection::Backward:BattleMvpDashDirection::Forward);
                 }
                 actor.velocity={actor.dash_direction.x*dash_speed,actor.dash_direction.z*dash_speed};
-            }
-            else{
+            }else if(auto& phase=actor.package_air_dash_recovery;phase){
+                // Recovery and the subsequent fall both use direct stick
+                // drift plus damped travel along the outgoing dash heading.
+                auto drift=direction;
+                unit(drift.x,drift.z,true);
+                phase->speed*=recovery->retention;
+                const f32 pace=phase->speed*slo,steer=recovery->steer*walk_scale;
+                actor.velocity={actor.dash_direction.x*pace+drift.x*steer,actor.dash_direction.z*pace+drift.z*steer};
+            }else if(ground_jump_fall){
+                auto travel=direction;
+                unit(travel.x,travel.z,true);
+                const f32 pace=ground_jump->fall_steer*walk_scale;
+                actor.velocity={travel.x*pace,travel.z*pace};
+            }else if(walk_spec&&has_input){
+                const auto desired=walk_heading?walk_heading:area_heading_word(direction);
+                auto& state=actor.walk.emplace();
+                if(!desired){ready_=false;return false;}
+                if(prior_walk){
+                    state=*prior_walk;
+                    // A separate action may have written the body after the
+                    // last movement visit. Preserve signed words otherwise.
+                    if(opening_heading(u16(state.turn.body72))!=actor.facing){
+                        const auto body=area_heading_word(actor.facing);
+                        if(!body){ready_=false;return false;}
+                        state.turn.body72=*body;
+                    }
+                    if(!state.advance(*walk_spec,*desired)){ready_=false;return false;}
+                    const auto travel=opening_heading(u16(state.heading));
+                    const f32 pace=state.speed*walk_scale;
+                    actor.velocity={travel.x*pace,travel.z*pace};
+                }else{
+                    const auto body=area_heading_word(actor.facing);
+                    if(!body||!state.request(*walk_spec,*body,*desired)){ready_=false;return false;}
+                    actor.velocity={}; // request only; first displacement is next visit
+                }
+                actor.facing=opening_heading(u16(state.turn.body72));
+            }else if(walk_spec&&prior_walk&&walk_spec->clear_on_stop){
+                actor.velocity={};
+                if(const auto& stop=definition->walk_stop;stop)
+                    actor.walk_idle=BorgGroundBlend{stop->blend,0};
+            }else if(walk_spec&&definition->walk_brake&&(prior_walk||prior_brake)){
+                // 8005F6C0, config bit 0: request 31 and move once at the
+                // retained speed. Subsequent unit-time visits test lower
+                // completion, damp, then move along the retained heading.
+                const auto& brake=*definition->walk_brake;
+                if(prior_brake&&prior_brake->done){
+                    // Native scheduler stand-in: next ordinary neutral visit
+                    // assumes both idle handlers are selected and +5E0 bit 0
+                    // is clear. 8006A474 itself only selects the lower row.
+                    actor.velocity={};
+                    actor.walk_idle=BorgGroundBlend{definition->walk_stop->blend,0};
+                }else{
+                    auto& state=actor.walk_brake.emplace();
+                    if(prior_walk){
+                        state.duration=brake.blend;
+                        state.heading=prior_walk->heading;
+                        state.speed=prior_walk->speed;
+                    }else{
+                        state=*prior_brake;
+                        state.advance(brake,*definition->walk_cycle,*definition->walk_stop);
+                    }
+                    const auto travel=opening_heading(u16(state.heading));
+                    const f32 pace=state.speed*walk_scale;
+                    actor.velocity={travel.x*pace,travel.z*pace};
+                }
+            }else if(ground_walk){
+                const f32 pace=(was_walking?ground_drive->walk:ground_drive->entry)*walk_scale;
+                auto travel=direction;
+                unit(travel.x,travel.z,true);
+                actor.velocity={travel.x*pace,travel.z*pace};
+            }else{
+                // 8005F6C0 exits when the blend clears. On the qualified
+                // idle alias the next selector advances the same clip.
+                if(walk_spec&&prior_idle){
+                    actor.walk_idle=prior_idle;
+                    ++actor.walk_idle->visits;
+                }
                 //All burst exits (expiry, jump, landing, collision or ledge) return
                 //to the same bounded controller, not a flight of leftover dash speed.
                 const f32 pace=actor.grounded&&config_.provisional_ground_pace?f32(*config_.provisional_ground_pace)*.01f:walk;
@@ -2415,17 +2723,24 @@ private:
                 contact.position=actor.position;contact.actual_delta={};contact.grounded=true;
             }
             actor.position=contact.position;actor.grounded=contact.grounded;actor.velocity=contact.actual_delta;
+            if(!actor.grounded){actor.walk.reset();actor.walk_idle.reset();actor.walk_brake.reset();}
+            if(actor.package_air_dash_recovery&&(contact.terrain_blocked||contact.body_hit||contact.bounds_hit))
+                actor.package_air_dash_recovery->speed=0;
+            actor.package_ground_walk=ground_walk&&!was_dashing&&actor.grounded;
             actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);actor.travel_distance+=actor.movement_speed;
-            if(actor.dash_ticks&&(contact.terrain_blocked||contact.body_hit||actor.movement_speed<dash_speed*.99f||(!actor.grounded&&!actor.dash_airborne))){
+            const bool dash_blocked=(actor.package_dash_frame||actor.package_air_dash_speed||actor.package_air_dash_windup)?
+                contact.bounds_hit:actor.movement_speed<dash_speed*.99f;
+            if(actor.dash_ticks&&(contact.terrain_blocked||contact.body_hit||dash_blocked||(!actor.grounded&&!actor.dash_airborne))){
                 actor.dash_ticks=0;
+                actor.package_dash_frame.reset();
+                if(!actor.package_landing_pending)actor.clear_package_air_dash();
                 if(lab_air&&actor.dash_airborne&&!actor.grounded)actor.lab_air_recovery_ticks=BattleMvpActor::lab_air_recovery;
             }
             if(lab_air&&!actor.dash_ticks)actor.dash_airborne=false;
             const bool moving=actor.movement_speed>.05f;
             if(has_input&&!was_dashing&&actor.grounded&&previously_grounded[i]&&!actor.landing_ticks&&!package_interrupted[i])
                 walk_distance[i]=actor.movement_speed;
-            const bool strafe=config_.package_strafe&&actor.grounded&&(pads[i].r||pads[i].trigger_r_pressed);
-            if(has_input&&!was_dashing&&!strafe){
+            if(has_input&&!was_dashing&&!strafe&&!actor.walk&&!actor.package_air_dash_recovery){
                 if(moving)actor.facing=native_borg_turn(actor.facing,actor.velocity,config_.turn_per_tick);
                 // A grounded roster CPU can steer even if a solid peer
                 // canceled translation. Use its stick direction, not its
@@ -2488,9 +2803,69 @@ private:
             u8 available_anchors=0;
             for(unsigned set=0;set<kBorgBattleAnchorSets;++set)
                 if(anchor_paths_[i][set].count)available_anchors|=u8(1u<<set);
+            // The host supplies a pending rival, centre and cancellation input.
+            // A selector refresh, not each aim visit, changes the installed target.
+            BorgVolleyVisit volley;
+            const auto& moves=config_.packages[i]->moves;
+            const BorgGroundBlend* lower=actor.walk?&*actor.walk:actor.walk_idle?&*actor.walk_idle:nullptr;
+            if(auto& phase=actor.walk_return;phase){
+                if(!lower||package_interrupted[i])phase.reset();
+                else{
+                    borg_ground_return_extend(*phase,*lower);
+                    if(++phase->visits>=phase->duration)phase.reset();
+                }
+            }
+            // The moving request owns only the upper lane. 8006DEE8 updates
+            // steering before the pose/cue visit; the current native target
+            // bearing substitutes for 8006672C. Out-of-arc successor selection
+            // remains unsupported: leave the directional pose on that path.
+            if(action.move>=moves.size()||!moves[action.move].walk_aim)actor.walk_aim.reset();
+            if(actor.walk_aim){
+                const auto& aim=*moves[action.move].walk_aim;
+                const int delta=source_heading_wrap(int(area_heading_word(tracking).value_or(0))-
+                                                     int(area_heading_word(actor.facing).value_or(0)));
+                if(std::abs(delta)>aim.limit)actor.walk_aim.reset();
+                else{
+                    auto& angle=*actor.walk_aim;
+                    angle=s16(angle+std::clamp(std::clamp(delta,-16384,16384)-angle,-int(aim.turn),int(aim.turn)));
+                }
+            }
+            if(std::any_of(moves.begin(),moves.end(),[](const auto& m){return bool(m.turning_volley);})){
+                volley.body=area_heading_word(actor.facing).value_or(0);
+                if(range)volley.distance=std::hypot(*range,other.position[1]-actor.position[1]);
+                if(action.move!=BorgBattleActionState::none&&moves[action.move].turning_volley){
+                    if(const auto seat=volley_target(i);seat!=255){
+                        const auto point=package_aim_point(seat);
+                        const BattlePoint delta{point[0]-actor.position[0],point[2]-actor.position[2]};
+                        volley.desired=area_heading_word(delta);
+                        actor.aim_facing=native_borg_direction({0,0},delta,actor.facing);
+                    }else{
+                        refresh_volley_target(i,255);
+                        actor.aim_facing=actor.facing;
+                    }
+                }else if(actor.package_target_visible)volley.desired=area_heading_word(tracking);
+                volley.cancel=pads[i].b&&!previous_[i].b;
+            }
+            const auto old_heading=volley.body;
+            auto apply_turn=[&]{
+                if(volley.body!=old_heading)actor.facing=opening_heading(u16(volley.body));
+            };
              action.visit(*config_.packages[i],fly_owns_input[i]?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
-                [&](const auto& shot,u8 move,u8 return_stock){return emit_package(i,move,shot,return_stock,origins);},
+                [&](const auto& shot,u8 move,u8 return_stock){
+                    apply_turn();return emit_package(i,move,shot,return_stock,origins);
+                },
                 [&](auto kind,u8 move,u16 frame,u32 object,u16 value){
+                    if(move<moves.size()&&moves[move].turning_volley){
+                        if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated)
+                            refresh_volley_target(i,actor.package_target_visible?package_target:u8(255));
+                        else if(kind==BorgBattleEventKind::Interrupted||kind==BorgBattleEventKind::Completed)
+                            refresh_volley_target(i,255);
+                    }
+                    if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated){
+                        actor.walk_return.reset();
+                        actor.walk_aim.reset();
+                        if(move<moves.size()&&moves[move].walk_aim&&actor.walk)actor.walk_aim=0;
+                    }
                     if(kind==BorgBattleEventKind::Started){
                         actor.package_action_born=tick_;
                         const auto& package=*config_.packages[i];
@@ -2501,15 +2876,29 @@ private:
                             // native controller reuses its existing dash state.
                             const auto ticks=package.moves[move].charge->ticks;
                             actor.package_charge_total=u16(ticks);
+                            actor.walk.reset();
+                            actor.walk_idle.reset();
+                            actor.walk_brake.reset();
+                            actor.package_dash_frame.reset();
+                            actor.clear_package_air_dash();
                             actor.dash_ticks=actor.dash_duration=ticks;
                             actor.dash_direction=actor.facing;
                             actor.dash_motion=BattleMvpDashDirection::Forward;
                             actor.dash_airborne=!actor.grounded;
-                            if(actor.dash_airborne){++actor.air_dashes_used;actor.vertical_speed=0;actor.takeoff_ticks=0;}
+                             if(actor.dash_airborne){
+                                 ++actor.air_dashes_used;actor.vertical_speed=0;actor.takeoff_ticks=0;
+                                 actor.package_ground_jump=false;
+                             }
                         }
                     }
-                    if(kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted)
+                    if(kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted){
+                        if(kind==BorgBattleEventKind::Completed&&actor.walk_aim&&lower&&move<moves.size()&&moves[move].walk_aim){
+                            actor.walk_return=BorgGroundBlend{moves[move].walk_aim->return_blend,0};
+                            borg_ground_return_extend(*actor.walk_return,*lower);
+                        }
+                        actor.walk_aim.reset();
                         actor.package_charge_total=0;
+                    }
                     if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated||
                        kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted){
                          actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.aim_facing=tracking;
@@ -2526,9 +2915,12 @@ private:
                     if(kind==BorgBattleEventKind::Emitted)emit_package_followers(i,move,frame);
                 },range,available_anchors,[&](u8 move,u8 stock,u32 first,u32 second){
                     pair_returns_[i][stock]={true,{first,second},move};
-                },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt);
+                },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
+            apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
+            actor.package_volley_blending=action.volley.blend_left!=0;
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
+            if(actor.walk_aim)actor.upper_body_yaw=0; // directional clips already encode the turn
         }
         if(package){
             for(auto& field:fields_)if(field.id&&field.spec.follow){
@@ -2638,6 +3030,7 @@ private:
         if(!solo){
             for(unsigned i=0;i<actor_count();++i)if(auto& actor=actors_[i];!actor.health){
                 actor.action=BattleMvpAction::Defeated;
+                actor.walk_aim.reset();actor.walk_return.reset();
                 walk_modifiers_[i]={};
                 for(auto& field:fields_)if(field.id&&field.spec.follow&&field.owner==i)field={};
                 if(package&&actor.package_move!=BorgBattleActionState::none){
@@ -2736,6 +3129,25 @@ public:
     }
     u8 aim_target_of(unsigned actor)const{
         return actor_participating(actor)?package_aim_target(actor):u8(255);
+    }
+    // 80025944 ranks eligible seats by XYZ distance, replacing on ties.
+    // Participation and team checks remain native. Physical contact and
+    // player aim cycling keep their independent planar nearest-body query.
+    u8 roster_cpu_target(unsigned owner)const{
+        if(owner<config_.roster_local_players||!actor_participating(owner))return 255;
+        const auto& profile=config_.packages[owner];
+        if(!profile||!profile->cpu_scan_radius)return actor_target(owner);
+        f32 best_squared=*profile->cpu_scan_radius * *profile->cpu_scan_radius;
+        u8 best=255;
+        const auto& start=actors_[owner].position;
+        for(u8 seat=0;seat<target_count();++seat){
+            if(!aim_eligible(owner,seat))continue;
+            const auto& p=actors_[seat].position;
+            const f32 dx=p[0]-start[0],dy=p[1]-start[1],dz=p[2]-start[2];
+            const f32 squared=std::fma(dx,dx,dy*dy)+dz*dz;
+            if(squared<=best_squared){best=seat;best_squared=squared;}
+        }
+        return best;
     }
     const auto& team_force()const{return team_force_;}const auto& team_tally()const{return team_tally_;}
     const auto& ko_force_remaining()const{return ko_force_remaining_;}
@@ -2851,17 +3263,29 @@ private:
                                     std::optional<f32> vertical_end={},std::optional<f32> verified_airborne_floor={},
                                     std::optional<f32> ground_drop_limit={})const{
         const auto& actor=actors_[owner];const auto& other=actors_[legacy_peer];
-        const NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
+        NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
              config_.actor_height,config_.step_height,grounded,other.health!=0,vertical_end,verified_airborne_floor,ground_drop_limit};
-        if(actor_count()<=2||!config_.packages[owner])return native_borg_resolve_contact(request,terrain,out);
+        // Native contact uses collider heights. Keep the unshifted root for
+        // pose publication, without rounding it through a second subtraction.
+        const f32 offset=grounded||vertical_end?0:actor.package_floor_offset;
+        request.position[1]+=offset;
+        request.other_position[1]+=other.package_floor_offset;
+        const auto finish=[&](bool ok){
+            if(ok&&offset)out->position[1]=actor.position[1];
+            return ok;
+        };
+        if(actor_count()<=2||!config_.packages[owner])return finish(native_borg_resolve_contact(request,terrain,out));
 
         // Physical peers are not attack targets. Allies and immune actors
         // are solid too; use positions already accepted in this actor visit.
         static_assert(kBattleMvpMaxActors-1<=kNativeBorgContactPeerLimit);
         std::array<BattleMvpVec,kBattleMvpMaxActors-1> bodies;
         unsigned count=0;
-        for(unsigned i=0;i<actor_count();++i)if(i!=owner&&actors_[i].health)bodies[count++]=actors_[i].position;
-        return native_borg_resolve_contact(request,{bodies.data(),count},terrain,out);
+        for(unsigned i=0;i<actor_count();++i)if(i!=owner&&actors_[i].health){
+            bodies[count]=actors_[i].position;
+            bodies[count++][1]+=actors_[i].package_floor_offset;
+        }
+        return finish(native_borg_resolve_contact(request,{bodies.data(),count},terrain,out));
     }
     struct LiveAreaReaction {
         BattleAirborneReaction flight;
@@ -3031,6 +3455,8 @@ private:
     static void begin_native_landing(BattleMvpActor& actor,f32 height,const BorgGameplayProfile* profile){
         actor.position[1]=height;actor.vertical_speed=0;actor.grounded=true;
         actor.landing_ticks=BattleMvpActor::landing_duration;actor.takeoff_ticks=actor.dash_ticks=0;
+        actor.package_ground_jump=false;
+        actor.clear_package_air_dash();
         actor.air_dashes_used=actor.package_flight_used=0;
         if(!profile||!profile->air_points_reset_next_grounded)actor.package_air_points_used=0;
         actor.lab_air_windup_ticks=actor.lab_air_recovery_ticks=actor.lab_glide_entry_ticks=0;actor.lab_gliding=false;
@@ -4155,6 +4581,25 @@ private:
         }
         finish_package_rewind(owner);return false;
     }
+    void refresh_volley_target(unsigned owner,u8 target){
+        // 8006A104 / 8006BF80, ordinary roster recipients. Native seat
+        // bits and participation stand in for +3E5 and target eligibility.
+        const u8 bit=u8(1u<<owner);
+        for(auto& actor:actors_)actor.volley_members&=u8(~bit);
+        auto& source=actors_[owner];
+        source.volley_target=target;
+        source.volley_generation=actor_generation(target);
+        if(target!=255)actors_[target].volley_members|=bit;
+    }
+    u8 volley_target(unsigned owner)const{
+        const auto& source=actors_[owner];
+        const u8 seat=source.volley_target;
+        // 8006660C / 8006EC84: a lost record or membership cannot be
+        // replaced by a newly selected rival in the middle of a shot.
+        if(!aim_eligible(owner,seat)||source.volley_generation!=actor_generation(seat)||
+           !(actors_[seat].volley_members&(1u<<owner)))return 255;
+        return seat;
+    }
     BattleMvpVec package_aim_point(u8 target)const{
         auto point=actors_[target].position;
         point[1]+=config_.actor_height*.5f;
@@ -4172,7 +4617,7 @@ private:
             actor.position[1]+config_.actor_height*.6f,actor.position[2]+aim.z*(config_.actor_radius+12)};
         f32 additional_rise=0;
         const auto frame=package_actions_[owner].frame;
-        std::optional<BattleMvpVec> placement_direction;
+        std::optional<BattleMvpVec> launch_direction;
         const auto* launch=definition.placement_launch?&*definition.placement_launch:nullptr;
         if(definition.placement_launch_even){
             // This emission is synchronous with the one-unit debit:
@@ -4200,17 +4645,32 @@ private:
                 return 0;
             }
             muzzle=sample.point;
-            placement_direction=d;
+            launch_direction=d;
         }else if(definition.socket){
             const auto& spec=*definition.socket;
-            if(!origins||!origins->socket(owner,actor,tick_,move,frame,spec,&muzzle)||
+            const bool spatial=definition.speed_ramp&&definition.speed_ramp->spatial;
+            BattleMvpVec resident_z{};
+            if(!origins||!(spatial?origins->spatial_socket(owner,actor,tick_,move,frame,spec,&muzzle,&resident_z):
+                                   origins->socket(owner,actor,tick_,move,frame,spec,&muzzle))||
                !std::all_of(muzzle.begin(),muzzle.end(),[](f32 x){return std::isfinite(x)&&std::abs(x)<=1e5f;})){
                 record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
             }
-            const u8 socket_target=package_aim_target(owner);
+            const u8 socket_target=spatial?volley_target(owner):package_aim_target(owner);
             const auto& target=actors_[socket_target==255?owner:socket_target];
-            // A body-heading launch samples the socket only for position.
-            if(!body_heading&&actor.package_aim_heading){
+            if(spatial){
+                // 80083E64 with bearing control FF and a zero local offset.
+                // Missing or coincident targets use resident matrix 0, column Z.
+                auto direction=resident_z;
+                if(socket_target!=255){
+                    auto delta=package_aim_point(socket_target);
+                    for(unsigned k=0;k<3;++k)delta[k]-=muzzle[k];
+                    if(std::hypot(delta[0],delta[1],delta[2])>0)direction=delta;
+                }
+                const auto length=std::hypot(direction[0],direction[1],direction[2]);
+                if(!std::isfinite(length)||length<=0)return 0;
+                for(auto& v:direction)v/=length;
+                launch_direction=direction;
+            }else if(!body_heading&&actor.package_aim_heading){
                 if(spec.aim_height)additional_rise=definition.speed*actor.package_aim_slope;
             }else if(!body_heading&&actor.package_target_visible){
                 aim=native_borg_direction({muzzle[0],muzzle[2]},{target.position[0],target.position[2]},aim);
@@ -4257,7 +4717,7 @@ private:
         }
         const u32 first=allocate_package_volley(owner,move,definition,muzzle,aim,return_stock,0,path,additional_rise,
                                                 /*radial=*/false,/*direct_release=*/true,
-                                                 placement_direction?&*placement_direction:nullptr,carrier?&*carrier:nullptr);
+                                                 launch_direction?&*launch_direction:nullptr,carrier?&*carrier:nullptr);
         if(first&&launch){
             record_package(BorgBattleEventKind::PlacementPoseLaunch,owner,move,frame,first,
                            u16((unsigned(launch->point_bone)<<8)|launch->direction_bone));
@@ -4295,7 +4755,7 @@ private:
     u32 allocate_package_volley(unsigned owner,u8 move,const BorgBattleProjectileDefinition& definition,
                                 const BattleMvpVec& muzzle,BattlePoint aim,u8 return_stock,u32 emitter=0,
                                 const BattleMvpAnchorPath* rewind_path=nullptr,f32 additional_rise=0,
-                                 bool radial=false,bool direct_release=false,const BattleMvpVec* placement_direction=nullptr,
+                                 bool radial=false,bool direct_release=false,const BattleMvpVec* launch_direction=nullptr,
                                  const CarrierFlightState* carrier=nullptr){
         if(bool(definition.size_carrier)!=bool(carrier)||(carrier&&!direct_release))return 0;
         unsigned free=0;for(const auto& shot:projectiles_)free+=shot.slot_free();
@@ -4314,8 +4774,8 @@ private:
             shot={true,++next_id_,u8(owner),definition.visual==BorgAttackVisual::Beam?BattleMvpWeapon::EnergyBeam:
                   definition.visual==BorgAttackVisual::Shuriken?BattleMvpWeapon::Shuriken:
                   definition.visual==BorgAttackVisual::Orb?BattleMvpWeapon::Orb:BattleMvpWeapon::Bullet,
-                   muzzle,muzzle,placement_direction?BattleMvpVec{(*placement_direction)[0]*definition.speed,
-                        (*placement_direction)[1]*definition.speed,(*placement_direction)[2]*definition.speed}:
+                   muzzle,muzzle,launch_direction?BattleMvpVec{(*launch_direction)[0]*definition.speed,
+                        (*launch_direction)[1]*definition.speed,(*launch_direction)[2]*definition.speed}:
                         BattleMvpVec{definition.speed*(aim.x*c-aim.z*s),
                        definition.rise+additional_rise,definition.speed*(aim.z*c+aim.x*s)},definition.lifetime,false,
                     damage,definition.gravity,definition.radius,move,definition.floor,
@@ -4323,18 +4783,21 @@ private:
                    u8(&definition-config_.packages[owner]->projectiles.data()),return_stock};
             shot.package_emitter=emitter;
             shot.package_direct_release=direct_release;
+            if(definition.speed_ramp&&definition.speed_ramp->spatial)shot.package_flight_speed=definition.speed;
             if(carrier){shot.size_carrier=*carrier;shot.velocity=carrier->velocity;}
             shot.package_base_damage=damage;
             shot.package_look=definition.look.value_or(BorgProjectileLook{});shot.born_tick=tick_;
+            if(definition.record_look&&definition.record_look->launch_yaw)
+                shot.record_launch_yaw=area_heading_word(actors_[owner].facing).value_or(0);
             if(definition.placement_hp){
                 shot.active=false;shot.placement=BattlePlacementPhase::Opening;
                 shot.placement_hp=definition.placement_hp;
                 if(definition.placement_flight)
                     shot.placement_motion=NativePlacementFlight{
-                        placement_direction?*placement_direction:BattleMvpVec{aim.x,0,aim.z},definition.speed};
+                        launch_direction?*launch_direction:BattleMvpVec{aim.x,0,aim.z},definition.speed};
             }
             shot.package_animation=definition.animation.value_or(BorgProjectileAnimation{
-                definition.visual==BorgAttackVisual::Shuriken?.36f:0.f,0,0});
+                definition.visual==BorgAttackVisual::Shuriken&&!definition.record_look?.36f:0.f,0,0});
             if(definition.sustained){
                 shot.sustained=true;
                 const auto length=std::hypot(definition.speed,shot.velocity[1]);
@@ -4763,15 +5226,16 @@ private:
             }
         }
     }
-    void place_package_impact_hazard(ImpactHazard patch,u32 parent){
+    bool place_package_impact_hazard(ImpactHazard patch,u32 parent){
         const auto slot=std::find_if(impact_hazards_.begin(),impact_hazards_.end(),[](const auto& p){return !p.id;});
         if(slot==impact_hazards_.end()||next_id_==std::numeric_limits<u32>::max()||
            (patch.shared_shape&&!reserve_package_impact_shape(next_id_+1))){
             record_package(BorgBattleEventKind::ImpactHazardRefused,patch.owner,patch.move,0,parent,0);
-            return;
+            return false;
         }
         patch.id=++next_id_;patch.born=tick_;*slot=patch;
         record_package(BorgBattleEventKind::ImpactHazardPlaced,patch.owner,patch.move,0,patch.id,patch.remaining);
+        return true;
     }
     bool accept_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,u8 target,DamageRoleScope scope,
                                       const BorgPlacementAreaReaction* reaction=nullptr,const OrderedAreaAmount* ordered=nullptr){
@@ -4894,10 +5358,17 @@ private:
         if(const auto& hazard=definition.impact_hazard;hazard&&matches_impact_lane(reason,hazard->lane))
             start_package_impact_pattern(shot,*hazard,definition.impact_world_space,hazard_patterns_,BorgBattleEventKind::ImpactHazardStarted,
                                         BorgBattleEventKind::ImpactHazardRefused);
-        if(const auto& area=definition.impact_area;area&&matches_impact_trigger(reason,area->trigger))
-            place_package_impact_hazard({.centre=shot.position,.owner=shot.owner,.move=shot.package_move,
+        if(const auto& area=definition.impact_area;area&&matches_impact_trigger(reason,area->trigger)){
+            const bool placed=place_package_impact_hazard({.centre=shot.position,.owner=shot.owner,.move=shot.package_move,
                 .remaining=area->queries,.damage=area->damage,.radius=area->initial_radius,
                 .gain=area->gain,.cap=area->cap,.shared_shape=area->shared_shape},shot.id);
+            // One cosmetic lifetime for all layers. The shape can retire
+            // while the last layer is still visible.
+            if(placed&&!area->layers.empty())for(auto& slot:impact_records_)if(!slot.ticks){
+                slot={shot.position,area->visual_ticks(),shot.owner,borg_area_visual_binding(shot.package_projectile,0)};
+                break;
+            }
+        }
         // Allocation above never borrows the parent's pending slot. Terrain
         // keeps occupancy for an extra visit, without keeping the shot damaging.
         if(std::exchange(shot.package_impact_shape,false))
@@ -5263,6 +5734,9 @@ private:
     }
     void step_package_shot(BattleMvpProjectile& shot,const IBattleMvpTerrain* terrain,const PoseAreaReceivers* size_receivers){
         const auto& definition=config_.packages[shot.owner]->projectiles[shot.package_projectile];
+        const auto& ramp=definition.speed_ramp;
+        const bool spatial=ramp&&ramp->spatial;
+        const bool opening=spatial&&shot.born_tick==tick_;
         if(shot.size_carrier){step_package_size_carrier(shot,definition,size_receivers);return;}
         if(definition.impact_area&&definition.impact_area->shared_shape&&!shot.package_impact_shape){
             if(!reserve_package_impact_shape(shot.id)){
@@ -5302,7 +5776,11 @@ private:
         }
         BattleMvpVec step{};
         std::optional<BattleMvpVec> flight_end;
-        if(shot.placement_motion){
+        if(opening){
+            // 800C3D2C publishes one unit from the muzzle. The shared
+            // collision stand-in tests that segment; no active clock yet.
+            for(unsigned k=0;k<3;++k)step[k]=shot.velocity[k]/shot.package_flight_speed;
+        }else if(shot.placement_motion){
             flight_end=shot.position;
             if(shot.born_tick!=tick_){
                 const auto ground=[&](const BattleMvpVec& point)->std::optional<f32>{
@@ -5324,6 +5802,12 @@ private:
             }
         }else{
             if(definition.ballistic_aim)launch_package_ballistic(shot,definition);
+            if(spatial&&!shot.package_ramp_deflected){
+                // 800C4540: unguided movement only. Native fields can
+                // still take ownership of velocity below.
+                const auto length=std::hypot(shot.velocity[0],shot.velocity[1],shot.velocity[2]);
+                if(length>0)for(auto& v:shot.velocity)v=(v/length)*shot.package_flight_speed;
+            }
             break_package_guidance_in_fields(shot,{},1,false);
             step_package_guidance(shot);
             pull_package_shot(shot);
@@ -5333,6 +5817,8 @@ private:
             // the shared segment queries still test the same endpoint once.
             const f32 rise=definition.ballistic_aim?shot.velocity[1]-shot.package_gravity*.5f:shot.velocity[1];
             step={shot.velocity[0]*travel,rise*travel,shot.velocity[2]*travel};
+            if(spatial&&!shot.package_ramp_deflected)
+                shot.package_flight_speed=std::min(ramp->cap,shot.package_flight_speed+ramp->gain);
         }
         const auto& profile=*config_.packages[shot.owner];
         const auto size_steps=definition.size_contact_steps;
@@ -5473,13 +5959,13 @@ private:
         if(retire==PackageRetirement::None){
             if(std::abs(shot.position[0])>config_.arena_half+300||std::abs(shot.position[2])>config_.arena_half+300||shot.position[1]<-10000)
                 retire=PackageRetirement::Outside;
-            else if((!shot.placement_published()||shot.born_tick!=tick_)&&!--shot.life){
+            else if(!opening&&(!shot.placement_published()||shot.born_tick!=tick_)&&!--shot.life){
                 expire_package_fuse(shot,definition);return;
             }
         }
         if(retire!=PackageRetirement::None)retire_package_shot(shot,retire);
         else if(!shot.landed){
-            if(const auto& ramp=definition.speed_ramp;ramp&&!shot.package_ramp_deflected){
+            if(ramp&&!spatial&&!shot.package_ramp_deflected){
                 // Use the current speed for the entire tested step. A
                 // surviving shot gains speed only for its next visit.
                 const f32 speed=std::hypot(shot.velocity[0],shot.velocity[2]);
@@ -5589,6 +6075,7 @@ private:
     u8 package_aim_target(unsigned owner)const{
         const unsigned locals=config_.roster_local_players;
         if(config_.local_aim_cycle&&owner<locals&&aim_eligible(owner,local_aim_[owner]))return local_aim_[owner];
+        if(owner>=locals&&config_.packages[owner]&&config_.packages[owner]->cpu_scan_radius)return roster_cpu_target(owner);
         if(owner>=locals&&owner-locals<cpu_aim_.size()&&aim_eligible(owner,cpu_aim_[owner-locals]))
             return cpu_aim_[owner-locals];
         return actor_target(owner);
@@ -5621,7 +6108,8 @@ private:
     GamePadState ai_input()const{return ai_input(1);}
     GamePadState ai_input(unsigned actor)const{
         GamePadState pad;if(actor>=actor_count()||!actors_[actor].health)return pad;
-        const u8 target=actor_target(actor);if(target==255)return pad;
+        const u8 target=actor>=config_.roster_local_players?roster_cpu_target(actor):actor_target(actor);
+        if(target==255)return pad;
         f32 x=actors_[target].position[0]-actors_[actor].position[0],z=actors_[target].position[2]-actors_[actor].position[2];const f32 distance=std::sqrt(x*x+z*z);unit(x,z,true);
         const f32 side=(tick_/120)%2?1.f:-1.f;
         const f32 approach=distance>700?1.f:distance<300?-.7f:0.f;
@@ -5657,6 +6145,7 @@ private:
         auto& actor=actors_[target];
         const auto before=actor.health;
         actor.health-=std::min(actor.health,amount);actor.hit_flash=8;
+        if(actor.volley_target!=255)refresh_volley_target(target,255);
         if(actor.health<before){
             if(config_.packages[target]&&config_.packages[target]->pose_look)actor.package_look_reset_tick=tick_;
             finish_package_area_reaction(target,BattleAreaReactionHandoff::Superseded);

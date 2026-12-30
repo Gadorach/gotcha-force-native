@@ -369,6 +369,9 @@ public:
             return fail(error,"reserve body or grounded receiver is unavailable");
         view.published_reserve_generation_=world.pending_reserve_->generation;
         world.pending_reserve_->receiving_published=true;
+        // The incoming generation can publish its own camera before its first
+        // gameplay visit. The surviving seat keeps its current-tick history.
+        view.publish_combat_cameras(world);
         if(error)error->clear();
         return true;
     }
@@ -452,7 +455,10 @@ private:
     }
     static bool visit(NativeBattleMvp& world,const NativeBattleMvpView& view,const std::array<GamePadState,2>& pads,
                       const std::array<BorgBattleInputs,2>& buttons,const NativeBorgMovementFrame* movement){
-        return world.step_roster_impl(pads,buttons,false,&view,{},movement,nullptr,nullptr,{},{movement});
+        if(!view.split_battle_)return world.step_roster_impl(pads,buttons,false,&view,{},movement,nullptr,nullptr,{},{movement});
+        const auto camera=view.combat_camera(world,1,640,224);
+        const auto peer=camera?NativeBattleMvpView::movement_frame(*camera):NativeBattleMvpView::movement_frame_for(world,1,640,224);
+        return world.step_roster_impl(pads,buttons,false,&view,{},movement,nullptr,nullptr,{},{&peer});
     }
     bool bound_view_current(const NativeBattleMvp& world,const NativeBattleMvpView& view,const RenderEngine& render)const{
         return world.owns_motion_scope(round_)&&world.config().packages[seat_]==reserve_&&

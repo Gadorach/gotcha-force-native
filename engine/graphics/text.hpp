@@ -39,7 +39,7 @@ namespace gf {
 // Renders ASCII UI text with an embedded bitmap font.
 //
 // Covered characters: space, '0'-'9', 'A'-'Z' and the punctuation
-// `.,:!?/-'()%+`. Everything else (lowercase included) is drawn as a hollow
+// `.,:!?/-'()%+[]#;`. Everything else (lowercase included) is drawn as a hollow
 // "missing glyph" box rather than silently skipped.
 class TextRenderer {
 public:
@@ -94,7 +94,7 @@ private:
         u8 rows[kGlyphRows];  // bit 0 = leftmost column, bit k = column k
     };
 
-    static constexpr s32 kGlyphCount = 49;
+    static constexpr s32 kGlyphCount = 53;
 
     // Table order is fixed by index_of(): space, digits, uppercase, punctuation.
     static constexpr s32 index_of(char c) {
@@ -114,6 +114,10 @@ private:
         case ')': return 46;
         case '%': return 47;
         case '+': return 48;
+        case '[': return 49;
+        case ']': return 50;
+        case '#': return 51;
+        case ';': return 52;
         default: return -1;
         }
     }
@@ -169,6 +173,10 @@ private:
         {{0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}},  // ')'   .#.../..#../...#./...#./...#./..#../.#...
         {{0x13, 0x13, 0x08, 0x04, 0x02, 0x19, 0x19}},  // '%'   ##..#/##..#/...#./..#../.#.../#..##/#..##
         {{0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},  // '+'   ...../..#../..#../#####/..#../..#../.....
+        {{0x1C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1C}},  // '['   ..###/..#../..#../..#../..#../..#../..###
+        {{0x07, 0x04, 0x04, 0x04, 0x04, 0x04, 0x07}},  // ']'   ###../..#../..#../..#../..#../..#../###..
+        {{0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A}},  // '#'   .#.#./.#.#./#####/.#.#./#####/.#.#./.#.#.
+        {{0x00, 0x06, 0x06, 0x00, 0x06, 0x06, 0x02}},  // ';'   ...../.##../.##../...../.##../.##../.#...
     };
 
     // Hollow box: visible, obviously not a normal glyph, never a silent skip.

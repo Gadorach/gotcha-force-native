@@ -220,9 +220,14 @@ package recording `retail_behaviour_verified: false` and its provenance
 | `0f06` | DEATH EYE | 26.40 | 0.40 |
 | `0004` | (not in the table) | 9.92 | 9.92 |
 
-Twenty-six rigs are bound in total. The shift happens inside the pose
+Twenty-six rigs were bound in this measurement. The shift happens inside the pose
 evaluation, so `bounds()`, the camera fit and the draw use the same corrected
 geometry while the actor itself never moves.
+
+The [grounded movement extraction](retail-roster-extraction.md#grounded-battle-test-movement)
+now retires the eight Valkyrie offsets when it replaces the preview's
+`0:1` with the verified `0:0` idle. Those offsets were measured on
+the walking pose and put the new idle below the floor.
 
 ## Binding families
 

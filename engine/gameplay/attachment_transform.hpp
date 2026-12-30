@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include "engine/core/source_heading.hpp"
+#include "engine/graphics/source_basis.hpp"
 #include "engine/graphics/transform.hpp"
 namespace gf {
 struct AttachmentBoneTransformInput {
@@ -26,8 +27,10 @@ struct AttachmentMountTurn {
     std::array<s16,3> angles{};
     u32 tick=0;
     bool started=false;
-    std::array<f32,3> sample(const std::array<f32,3>& target,const std::array<u16,3>& step,u32 now){
+    std::array<f32,3> sample(const std::array<f32,3>& target,const std::array<u16,3>& step,u32 now,
+                            const std::array<s16,3>& start={}){
         if(started&&now<tick)*this={};
+        if(!started)angles=start;
         const bool advance=!started||now!=tick;
         std::array<f32,3> result=target;
         for(unsigned k=0;k<3;++k)if(step[k]){
@@ -130,6 +133,26 @@ inline bool attachment_world_axes_mount_transform(std::span<const Mat4> bones,u8
     next.world=mat4_from_srt(angles,scale,next.position.data());
     if(!attachment_transform_detail::affine(next.world))return fail();
     *out=next;return true;
+}
+inline bool attachment_parent_mount_basis(const Mat4& parent,const Mat4& joint,bool average,Mat4* out){
+    using namespace source_basis_detail;
+    if(!out||!attachment_transform_detail::affine(parent)||!attachment_transform_detail::affine(joint))return false;
+    auto next=joint;
+    if(average){
+        for(unsigned row=0;row<3;++row)for(unsigned col=0;col<3;++col)
+            next.at(row,col)=std::fma(.5f,joint.at(row,col),.5f*parent.at(row,col));
+    }else{
+        constexpr f32 threshold=bits_to_f32(0x2edbe6fe);
+        const auto x=column(parent,0);
+        bool built=false;
+        if(!basis(0,x,column(joint,1),threshold,&next,&built))return false;
+        if(!built&&(!basis(1,x,column(joint,2),threshold,&next,&built)||!built))return false;
+        const f32 scale[]{length(x),length(column(parent,1)),length(column(parent,2))};
+        next=mat4_multiply(next,mat4_scale(scale));
+    }
+    if(!attachment_transform_detail::affine(next))return false;
+    *out=next;
+    return true;
 }
 // Separate80047AA4 identity-base branch used by source84==0F props. Never fake
 // a parent bone to enter the older copied-bone API; its refusals stay unchanged.

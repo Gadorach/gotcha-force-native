@@ -301,7 +301,7 @@ their authored paces, because they are not cruise pilots.
 
 Add **`--source-pace`** to a fresh extraction with `--role-clips`. This
 includes the movement-operand index and declares `lab-ground-pace` on the
-**179** normal looks with an exact ground-travel mapping and a single
+**181** normal looks with an exact ground-travel mapping and a single
 statically selected actor record. The travel operand (`02C`) is scaled
 so that `12` gives the existing lab target of `5` native units per tick,
 then rounded to hundredths. This preserves relative pace, not retail
@@ -316,10 +316,10 @@ record 0 (`18`).
 The flag changes grounded travel only; default pace, air steering,
 jump and dash settings are unchanged. It cannot be combined with
 `--lab-cruise`. The picker filters to exact looks that declare the pace.
-Two of the 181 mapped normal walkers have conditional record sources
-and refuse pace mode; alternate looks do not inherit a normal declaration.
-The headless sweep measured all **179** declared targets, with **33**
-distinct paces. This is still a no-combat, no-save solo lab.
+The earlier headless lab sweep measured **179** targets before the
+additional record bindings. The current 181 declarations contain **33**
+distinct paces. Alternate looks do not inherit a normal declaration.
+This is still a no-combat, no-save solo lab.
 
 Add **`--lab-jump`** to the same command to enable **Shift** for a single
 grounded jump. The exact look must also declare `ground-takeoff`,
@@ -1177,6 +1177,30 @@ above to verify mixed samples, muted playback and malformed-sample refusal.
 Offscreen OpenGL with an SDL dummy audio device verified submission,
 not audible playback.
 
+#### Grounded rifle action test
+
+Use a fresh destination. `--rifle-action-test` needs `--basic-shot-test`
+and enables the four normal p076 receiver-continuation bindings below.
+It refuses `--projectile-speed-ramp-test`, which scales a different
+authored launch. Existing packages need a fresh extraction.
+
+```sh
+python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
+  "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
+  local/grounded-rifles --role-clips --source-pace --action-clips \
+  --basic-shot-test --rifle-action-test
+PYTHONPATH=. python3 -B tests/host/retail_rifle_action_smoke.py \
+  build/battle-accuracy-cmake/gf_native local/grounded-rifles --opengl
+```
+
+The [converter](../tools/analyze/retail_rifle_action.py) checks the DOL,
+phase table, requests, local descriptors, original receipts, member and
+actor hashes, clip offsets and clocks, and the existing normal release
+before replacing any row. `source-index.json` records the proof and
+stand-ins under `basic_shot_battle_test.rifle_action_test`. The opt-in
+changes grounded ranged B only. It supplies neither close melee nor a
+complete moveset. See the [evidence and test limits](live-b-p076-checkpoint.md#native-grounded-rifle-test).
+
 #### Machine Red projectile continuation test
 
 Add `--projectile-continuation-test` to a fresh `--basic-shot-test`
@@ -1230,6 +1254,176 @@ authored hit and debit stay unchanged and that only native slot return moves
 from update 0 to update 3. Authored time, damage, sockets and collision proxies
 are not replaced by this binding.
 
+#### Grounded Battle Test movement
+
+The [extractor](../tools/analyze/retail_ground_walk.py) checks the selected
+record and matching `--source-pace` evidence for each animated ground
+fighter. It reads the five sector speeds, sustained speed and steering
+gain directly at `+0x18..+0x30`. Each candidate configuration must agree
+on the handlers, the carry from turn to travel, both turn counts and
+the stop branch. The lab's normalized preview pace stays separate.
+
+The scan/pursuit extraction below with `--rifle-action-test` gave 198
+gameplay profiles. Of those:
+
+| Binding | Profiles | Scope |
+|---|---:|---|
+| `ground-walk` | 181 | 142 clear speed on release, 17 damp until program completion, 22 keep native braking. |
+| `walk-stick` | 181 | Local ordinary walking uses radius 30 and eight camera-relative directions. |
+| `walk-cycle` | 120 | Matched mode-2 program, unmirrored looping descriptor and exact local clip. Fourteen loop back to a nonzero sample. |
+| `walk-reselect` | 8 | `0B00`–`0B07`: all three configured lanes select local `0:1`. After sample 99 the program requests sample zero with no new blend. |
+| `walk-stop` | 118 | 101 aliases of looping idle `0:0` plus 17 distinct stop programs. The idle blend lasts ten updates. |
+| `walk-brake` | 8 | Valkyries play the remainder of `0:1` from sample 100 through 140. |
+| `walk-brake-clip` | 9 | Wings `0A00`–`0A0A` except `0A02` and `0A07` play `0:21`, then enter a timed idle wait. |
+
+`8010D450` supplies 30 to `8008B73C` for the main stick. The extractor
+checks that operand and the composition of `80433928` and `802DA770`.
+The held direction is neutral below squared radius 900. `80066AC0`
+adds the direction offset to the reference heading. Only the ordinary
+camera reference is covered. The desktop uses routed axes as a stand-in
+for the original pad clamp. See the [controller request](battle-recovery-handoff.md#controller-calibration).
+
+Set `GF_WALK_ROSTER` to the extracted `borgs` directory when running
+`borg_gameplay` to exercise all 181 walks on a flat test floor. The
+test drives the signed stick through −30, −29 and +30 for aligned
+entry, travel, release and reversal. It checks immediate stops for 142
+profiles and retained speed followed by damping for 17. For the other
+22 it checks release and restart without asserting an original brake curve.
+
+For the Valkyries, `8004CD24` checks the old frame. The continuation
+selects the same nonlooping 140-frame clip in mode 0, then `8004C52C`
+branches to the same wait. The [clock test](../tests/unit/character_motion_loop_clock.cpp)
+compares 410 visits with the shared interpreter per turn duration.
+Run `native_battle_mvp_borg` with the same variable to compare two restarts on all eight motion
+banks, including all 28 joints after the initial blend. The same test
+checks all 17 brake and idle sequences against direct clip playback,
+socket queries, end samples, interruptions and idle wrapping.
+
+`8005F624` and `8005F6C0` request `0:31`. For the 17 configurations
+with flags `0xD` and these exact programs, release clears acceleration
+and moves at retained speed. On subsequent updates `8005F6C0` advances
+the lower program, checks `+1D0E`, applies damping and moves. At unit
+actor time the multiplier is `0.959999979`. The Valkyrie tail repeats
+sample 109 on visit 10, reaches 140 on visit 41 and completes on 42
+(request = 0). The Wings have a 12, 15 or 25 end sample. Their first
+wait continues into `0:0`, and the terminal wait checks 60 elapsed
+updates. These are interpreter comparisons at unit time.
+
+`8006A474` clears speed and calls `8006A750` for lower selector zero.
+The native scheduler assumes both lanes can enter idle on the next
+ordinary neutral visit. Original `8005F23C` and `8005F2A4` need nonzero
+program identities and completed lanes, and the latter requires
+`+5E0 & 1` clear. The reset preserves this bit. Upper scheduling,
+interruption and the conditional mirror-state write still need a
+scheduled comparison. All three configured descriptors explicitly
+select unmirrored clips here. Idle uses its own `0:0`; the old Valkyrie
+height correction measured on `0:1` no longer applies. Idle mesh bounds
+can still cross the floor, particularly on `0A05` and `0A0A`. No hover
+height or floor-contact rule is inferred from those bounds.
+
+Root selectors `-1`, `1`, `2` qualify for timing only with lower
+`+1D9B` clear: derived root displacement is not applied to position.
+The 53 other walks retain native timing. These include mirror inheritance,
+class events and mode-4 transitions. The looping clocks cover the two
+primary lanes; independent attachment lanes remain provisional. A movement declaration does
+not establish original input admission, action movement, time or size
+scaling, slope travel, or complete move coverage.
+
+Both [Ninjas](sasuke-air-points-checkpoint.md#ordinary-ground-travel)
+also bind the four ground-dash directions. With `--basic-shot-test`,
+[throw qualification](../tools/analyze/retail_ninja_presentation.py)
+checks the two normal packages' source member, body, prefix, motion bank,
+lane order and mirror table, strict clips, B programs, hand selectors
+and record-15 spin before writing `gameplay.txt` and `visual/body.pose`.
+The `basic_shot_battle_test.ninja_throw` receipt labels the native action
+clock. This is specific to `0000` and `000a`; other Ninja variants need
+their own evidence. Add `--ninja-bomb-test` to a
+separate extraction to play their grounded X tests. Keep this separate
+from the basic-attack CPU and team-result controls below.
+
+#### Opponent reticle and target status
+
+[Cockpit extraction](../tools/analyze/retail_target_hud.py) checks the
+original code, model and message banks. `battle-hud/single.gfh` and
+`split.gfh` carry the respective cockpit archives and a 24-byte GFTH
+header. `badges.gfh` carries a 32-byte GFNB header and an in-memory copy
+of `name00_mdl.arc` populated with the default names. `80029FD4` selects
+the strings, `80097D04` indexes `nm_msg.mdt`, and `80098084` copies
+three tile rows per glyph into the original model's palette-indexed atlas.
+The installer checks the complete files. Local package battles select
+the bank for their layout. Older installations can omit the banks.
+
+Each local camera projects its own target after the scene and ink.
+All rings precede the name strips, target HP and main HUD. `80080990`
+advances one turn in 64 active visits. `80080F88` selects records
+48/49 and adds pulsing record 50 in melee range. `8006AE60` compares
+XYZ distance. All 198 ordinary profiles have a common reach across
+the three source states; 52 have zero reach. The native view uses
+the body bounds centre as a stand-in for the selected target shape.
+The original protected selector is yellow with a black outline.
+Hit flash and hit stop do not establish protection. The roster still
+needs the original spawn, stun and knockback state producers. Team
+gauges, radar and local HP and weapon displays still use test UI or
+remain absent.
+
+Set `GF_TARGET_HUD` to the installed `battle-hud` directory when
+running `stage_viewport_render` to exercise both layouts, both colour
+selectors, the eight-visit pulse, camera clipping and the name bank.
+
+#### Interactive Ninja comparison
+
+Use fresh paths for the source packages and both installations:
+
+```sh
+mkdir local/picker-input
+python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
+  "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
+  local/picker-input/borgs --role-clips --source-pace --action-clips \
+  --basic-shot-test --basic-melee-test --sasuke-air-points-test \
+  --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test
+python3 -B -m tools.extract.interactive_battle_demo local/picker-input \
+  build/battle-accuracy-cmake/gf_native local/content/native-battle-mvp-v1 \
+  local/picker --source-ground-assets local/content/source-gred-ground-v9
+python3 -B -m tools.extract.interactive_battle_demo local/picker-input \
+  build/battle-accuracy-cmake/gf_native local/content/native-battle-mvp-v1 \
+  local/practice --practice local/content/source-gred-ground-v9
+GF_DEMO_BORG=gg4e08:000a local/picker/play.sh
+python3 -B tests/host/interactive_ninja_smoke.py local/picker local/practice --opengl --sweep-stops
+```
+
+The ordinary picker has 198 extracted fighters and two test sticks. Both
+Ninjas have the grounded X test. The practice picker has 214 entries,
+including authored examples. Practice Sasuke uses its shuriken and close B,
+airborne rules, effects and pose profile. The installer transfers verified
+ground rows and, for a matching pose profile and exact throw rows,
+the hand, throw and star bindings. These replace the practice procedural
+star while preserving its stock, speed, release and repeat rules.
+Preview roles may fill missing clips. An existing directional dash,
+landing, air dash or paired takeoff binding keeps ownership.
+
+Both installers check the ST42 floor and the secondary and tertiary grids
+when a fighter uses stage collision. The engine still checks the matching
+stage model and grids on selection. The smoke test switches in both directions
+and compares attacks, stops and restarts with and without OpenGL.
+It checks both hand draws and the three star layers, including the
+change in projected width on consecutive simulation ticks.
+`--sweep-stops` also runs the 101 ordinary profiles with both immediate
+stopping and a qualified idle blend headlessly.
+To inspect a single run, use:
+
+```sh
+local/picker/show-attacks.sh gg4e08:000a --exercise-walk-stop --frames 120 --headless --no-audio
+```
+
+`borg-walk` reports the routed input, actual velocity, actor position,
+pose sample, previous pose weight, matrix-0 position and camera eye.
+The script briefly leaves a small stick deflection, then tests clean
+keyboard release and reversal. A new walk request has an entry speed
+but zero displacement. `800591F0` and `80059280` check release through
+`80069000`; `80059310` permits re-entry through `80068F9C` for the
+Ninjas after higher-priority handlers decline. Both clear velocity at
+release while the ten-update animation blend continues.
+
 #### Sasuke air-points test
 
 Add `--sasuke-air-points-test` to a fresh `--basic-shot-test` extraction to
@@ -1245,6 +1439,54 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   local/sasuke-air-points --role-clips --source-pace --action-clips \
   --basic-shot-test --sasuke-air-points-test
 ```
+
+The jump, air-dash and landing clips are bound independently of the point
+opt-in. The extractor checks the program/descriptor choices against the
+resolved local motion slots, including the end sample of `0:25`.
+
+#### Roster CPU scan and pursuit
+
+Add `--cpu-scan-test` to the basic shot extraction for the inclusive
+20,000-unit XYZ rival scan. `--cpu-pursuit-test` additionally requires
+that flag and adds direct steering with amplitude 54 and arrival distance
+200. The timer speed comes from the selected actor record at `+0x2C`.
+Use a fresh output directory for each comparison.
+
+```sh
+python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
+  "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
+  local/roster-pursuit --role-clips --source-pace --action-clips \
+  --basic-shot-test --basic-melee-test --sasuke-air-points-test \
+  --cpu-scan-test --cpu-pursuit-test
+PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
+  build/battle-accuracy-cmake/gf_native local/roster-pursuit --cpu-pursuit --opengl --sweep
+```
+
+This combination produced 206 normal packages with 198 gameplay declarations.
+All 198 received the scan. Of those, 168 received XYZ pursuit and 19 XZ
+pursuit. The ground approach requires one bound actor record, a supported
+positive speed, and agreement among candidate config class bytes: class 2
+uses XZ, classes 0, 1, 4 and 5 use XYZ. Other classes, ambiguous bindings
+and separate flight policies keep their native approach. This is an
+experimental selection of the shared helpers. The roster supplies the target
+position; original node selection, RNG order and class dispatch remain open.
+`--trace-package-battle` logs `borg-cpu` requests before each update;
+compare with `borg-api` starts, debits and hits on the same round and tick.
+For direct pursuit, `stick` uses native Y-down coordinates and `direction`
+prints the held direction bits. The extractor checks the eight octants
+at `0x80433928`. `--sweep` runs 150 headless updates per gameplay
+declaration and counts profiles with starts, emissions, hits and repeats.
+With `--rifle-action-test` and recovered walk speeds, the direction test
+recorded 29,700 commands across all 198 profiles. Within 150 ticks,
+184 profiles started an attack, 85 emitted an object, 180 registered
+a hit and 172 started at least two attacks. These counts
+overlap. A fighter still approaching at tick 150 can attack later.
+
+`--cpu-pursuit` also runs the four-fighter Workshop match through both
+KOs. With `--opengl` the test compares command and event histories, then
+compares two native split-screen captures of Remote Bomber at the first
+movement update, before and after a restart. The intervening tick-zero
+capture must differ. These comparisons measure native repeatability.
 
 #### Normal p125 air-points test
 
@@ -1373,13 +1615,26 @@ python3 -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   --basic-shot-test --ninja-bomb-test
 ```
 
-The trial uses a separate five-round stock, an authored release at
-tick 12, native ballistic aim/refit, and a growing area on an accepted
-actor or static-stage hit. A stage with projectile geometry, such as
-the authored Workshop, is required. The socket point and clip are
-source operands; the single full-body pose, native frames, collision
-geometry, damage inputs and slot budget are authored, not retail
-conversions. The trial plays no original bomb launch audio.
+The trial uses a separate five-round stock, native ballistic aim/refit,
+and a growing area on an accepted actor or static-stage hit. Normal
+Ninja's unit-rate grounded action releases on action frame 22, completes
+on visit 48, and starts a 300-visit refill clock when depleted. The action
+can reach the cue with empty stock; a paid cue still spends stock if the
+carrier pool refuses the launch. Sasuke retains the authored tick-12
+release. Both request `4:0` on both lanes with a six-visit entry blend
+and draw record 14 at 200%. `8007E2DC` adds 6144 to launch yaw each
+active visit. The fuse remains upright and the silhouette barely changes.
+Both use native collision, damage and
+pool budgets. A stage with projectile geometry, such as Workshop, is
+required. The trial plays no original bomb launch audio.
+
+`8007E5FC` requests `80085E00` with type-5 row zero. On successful
+placement the common effect uses ring 18 (ages 0–10), fireball 22
+(0–16) and smoke 23 (17–47). The display outlives the damage shape.
+The split view currently shares the single-view effect bank. Smoke
+shows distinct polygon bands; material playback and hardware appearance
+still need comparison. The picker can exercise the full window with
+`show-attacks.sh gg4e08:0000 --continuous-battle-demo --frames 134 --no-audio`.
 
 To compare it against the same extraction without the flag and
 exercise both impact paths in a generated Workshop:
@@ -1389,11 +1644,10 @@ PYTHONPATH=. python3 -B tests/host/retail_ninja_bomb_smoke.py \
   /path/to/gf_native /path/to/baseline /path/to/ninja-bomb
 ```
 
-The headless and offscreen OpenGL fixtures changed only two of 206
-gameplay profiles. Both bombs removed 9 HP on direct contact at tick
-64 and 19 more at tick 65. The wall case placed the area without a
-direct hit. These are authored fixture results, not retail damage
-or timing.
+The fixture checks that only two gameplay profiles change, that the
+direct hit and area have separate identities and damage, and that a wall
+can trigger the area without a body hit. Its absolute impact ticks depend
+on the Workshop placement and native flight and collision.
 
 ### Try the opt-in close-B melee Battle Test
 
@@ -1508,7 +1762,8 @@ Time Bomber (`0106`) with `1:0`, and Death Borg Beta (`0109`) and Tau
 neutral seeds 0, 2, and 0. Remote Bomber (`0107`) also ships its `1:0`
 opening after its body was admitted with `body-material=immutable-highlight`:
 its only refused mesh carries the reviewed `0x00030082` stage, and the
-shared draw path already applies the original `STQ=(1,1,0)` UV. The
+shared draw path uses the current view's highlight in a lit battle and
+the constant `STQ=(1,1,0)` UV in inspection. The
 screenshot check shows the body and both stockless contacts. No bomb
 detonation, Thunder Wire, or other special attacks are bound by these
 tests.
@@ -2369,8 +2624,8 @@ rounds. Each family below records how it was admitted and what stays authored:
   `0107` was the one body whose only refusal was a material stage, and it is
   now admitted. Its single `0x00030082` mesh is the reviewed immutable
   highlight; `body-material=immutable-highlight` admits exactly that
-  signature, and the shared draw path applies the original `STQ=(1,1,0)`
-  UV. It is not the general mode-2 relaxation.
+  signature. The shared draw path computes the lit highlight per view and
+  retains the constant UV without an eligible light.
 - **X-only pilots are now supported**: `0303` Delta II and `0c02` Beam
   Tank declare an `x` move and rely on the showcase's existing frame-41 and
   frame-126 presses; the HUD reports a missing B. Remaining X-side routes

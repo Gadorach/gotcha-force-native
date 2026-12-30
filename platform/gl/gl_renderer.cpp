@@ -13,8 +13,7 @@
 #include "engine/graphics/fog.hpp"
 
 #include <SDL.h>
-#include <GL/gl.h>
-#include <GL/glext.h>
+#include <SDL_opengl.h>
 
 #include <algorithm>
 #include <array>
@@ -513,6 +512,9 @@ public:
         unsigned w = width_, h = height_;
         if (window_) window_->size(&w, &h);
         drawable_width_=w;drawable_height_=h;frame_open_=true;
+        coordinate_width_=frame.drawable_coordinates?w:width_;
+        coordinate_height_=frame.drawable_coordinates?h:height_;
+        viewport_={};
         glViewport(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h));
         // Clear is affected by write masks and scissor, unlike portable state.
         glDisable(GL_SCISSOR_TEST);
@@ -521,8 +523,7 @@ public:
         glClearColor(frame.clear_r, frame.clear_g, frame.clear_b, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         functions.UseProgram(program_);
-        functions.Uniform2f(scale_location_, 2.0f / static_cast<float>(std::max(1u,frame.drawable_coordinates?w:width_)),
-                            2.0f / static_cast<float>(std::max(1u,frame.drawable_coordinates?h:height_)));
+        set_coordinate_scale(coordinate_width_,coordinate_height_);
         functions.BindBuffer(GL_ARRAY_BUFFER, vbo_);
     }
 
@@ -530,6 +531,7 @@ public:
         if (!call.vertex_count) return;
         if (call.vertex_first + call.vertex_count > vertex_count_) return;
         if(!linear_fog_valid(call.fog))return;
+        if(!apply_viewport(call.viewport))return;
 
         // Per-draw depth state is part of the seam: UI passes submit depth_test
         // off, and leaving the test on would silently discard them wherever the
@@ -604,10 +606,39 @@ public:
         ++draws_;
     }
 
-    void end_frame() override {frame_open_=false;}
+    void end_frame() override {
+        // Readback and presentation operate on the whole drawable after the
+        // last draw, even if that draw was scoped to one half of the frame.
+        apply_viewport({});
+        frame_open_=false;
+    }
     void present() override { if (context_) SDL_GL_SwapWindow(static_cast<SDL_Window*>(window_->native_handle())); }
 
 private:
+    void set_coordinate_scale(u32 width,u32 height){
+        functions.Uniform2f(scale_location_,2.f/std::max(1u,width),2.f/std::max(1u,height));
+    }
+    bool apply_viewport(const RenderViewport& viewport){
+        if(viewport==viewport_)return true;
+        if(viewport==RenderViewport{}){
+            glDisable(GL_SCISSOR_TEST);
+            glViewport(0,0,GLsizei(drawable_width_),GLsizei(drawable_height_));
+            set_coordinate_scale(coordinate_width_,coordinate_height_);
+        }else{
+            const u64 right=u64(viewport.x)+viewport.width,bottom=u64(viewport.y)+viewport.height;
+            if(!viewport.width||!viewport.height||right>viewport.reference_width||bottom>viewport.reference_height)return false;
+            const auto x=GLint(u64(viewport.x)*drawable_width_/viewport.reference_width);
+            const auto x_end=GLint(right*drawable_width_/viewport.reference_width);
+            const auto y=GLint(drawable_height_-bottom*drawable_height_/viewport.reference_height);
+            const auto y_end=GLint(drawable_height_-u64(viewport.y)*drawable_height_/viewport.reference_height);
+            glViewport(x,y,x_end-x,y_end-y);
+            glScissor(x,y,x_end-x,y_end-y);
+            glEnable(GL_SCISSOR_TEST);
+            set_coordinate_scale(viewport.width,viewport.height);
+        }
+        viewport_=viewport;
+        return true;
+    }
     static GLenum blend_factor(u8 value) {
         switch (value) {
         case 1: return GL_ZERO;
@@ -646,6 +677,8 @@ private:
     u32 vertex_count_ = 0;
     unsigned width_ = 640, height_ = 480;
     unsigned drawable_width_=0,drawable_height_=0;bool frame_open_=false;
+    unsigned coordinate_width_=0,coordinate_height_=0;
+    RenderViewport viewport_;
     u64 draws_ = 0;
     std::unordered_map<u32, GLuint> textures_;
 };

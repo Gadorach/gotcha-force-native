@@ -39,6 +39,7 @@ release=toss|1|bombs|1|bomb
 )";
 const std::string arc="ballistic-aim=bomb|0.8\n";
 const std::string refit="ballistic-gravity-refit=bomb|4|0|7.5|0.15\n";
+const std::string yaw="projectile-yaw-record=bomb|14|200|6144\n";
 
 struct Muzzle final:IBorgBattleOrigins {
     bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec* out)const override{
@@ -73,6 +74,10 @@ void parser_cases(){
           "profile reads both opt-ins");
     BorgGameplayProfile refused;
     const auto reject=[&](const std::string& text){return !borg_read_gameplay_profile(text,&refused,nullptr);};
+    const auto look=parse(shooter+arc+yaw)->projectiles[0].record_look;
+    check(look&&look->launch_yaw&&look->spin_y==6144&&look->scale_percent==200&&
+          reject(shooter+yaw)&&reject(shooter+arc+yaw+yaw)&&reject(shooter+arc+"projectile-yaw-record=bomb|14|200|0\n")&&
+          reject(shooter+arc+yaw+"projectile-record=bomb|14|200\n"),"unique ballistic launch yaw");
     check(reject(shooter+refit)&&reject(shooter+arc+arc)&&reject(shooter+arc+refit+refit)&&
           reject(shooter+"ballistic-aim=missing|0.8\n")&&reject(shooter+"ballistic-aim=bomb|1.6\n")&&
           reject(shooter+arc+"ballistic-gravity-refit=bomb|4|1|7.5|0.15\n"),
@@ -87,7 +92,7 @@ void parser_cases(){
 }
 
 void live_gate_cases(){
-    const auto thrower=parse(shooter+arc+refit);
+    const auto thrower=parse(shooter+arc+refit+yaw);
     const auto weak=parse(std::string(standing)+"movement=stationary-v1\n");
     const auto ally=parse(mobile+"move=finish|x|10|any|6|0:0\nmelee=finish|1|1|80|40|60|32|180\n");
     Terrace ground;Muzzle muzzle;
@@ -106,6 +111,9 @@ void live_gate_cases(){
             check(world.step_roster(pads,inputs,false,&ground,{},nullptr,nullptr,&muzzle),"launch/KO ordering step");
         }
         const auto& a=world.actors()[0];const auto& shot=world.projectiles()[0];
+        s16 heading=0;
+        check(source_heading_s16(a.facing.x,a.facing.z,&heading)&&heading!=0&&shot.record_launch_yaw==heading,
+              "record retains launch body yaw across the launch target's KO");
         check(world.shots_spawned()==1&&shot.active&&!world.actors()[1].health&&
               !world.package_action(0).stocks[0].current,"target dies between paid emission and the live launch visit");
         const BattleMvpVec expected=replacement?BattleMvpVec{23.97356f,1.87707f,31.96474f}:

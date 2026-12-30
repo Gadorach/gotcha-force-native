@@ -5,7 +5,7 @@
 
 namespace gf {
 
-inline constexpr u32 kBattleRosterTicksPerSecond=60;
+inline constexpr u32 kBattleRosterTicksPerSecond=NativeBattleMvp::tick_rate;
 
 // Standalone session rules only. Native KOs take precedence over the
 // optional timeout. Refused Force continuations stop without a point.

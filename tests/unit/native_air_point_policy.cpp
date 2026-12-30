@@ -31,7 +31,12 @@ std::shared_ptr<const BorgGameplayProfile> load(std::string_view rules){
     return std::make_shared<const BorgGameplayProfile>(std::move(p));
 }
 struct Ledge final:IBattleMvpTerrain {
-    bool height(f32 x,f32,f32,f32* out)const override{*out=x<20?100.f:0.f;return true;}
+    f32 upper=100;
+    f32 second_drop=2000;
+    bool height(f32 x,f32,f32,f32* out)const override{*out=x<20?upper:x<second_drop?0.f:-200.f;return true;}
+    bool static_surface(f32 x,f32 z,f32 y,NativeBorgStaticSurface* out)const override{
+        *out={};return height(x,z,y,&out->height);
+    }
 };
 
 void step(NativeBattleMvp& world,GamePadState pad={},const IBattleMvpTerrain* terrain=nullptr){
@@ -117,7 +122,224 @@ void ground_dash_does_not_seed(){
     step(world,pad);
     const auto& actor=world.actors()[0];
     check(actor.grounded&&actor.dash_ticks&&!actor.dash_airborne&&!actor.package_air_points_used,
-          "seed applies only to accepted airborne dashes");
+           "seed applies only to accepted airborne dashes");
+}
+
+void active_air_dash_drive(){
+    const std::string drive="air-dash=0:23|0\nair-dash-drive=31|30|0.180000007|0.200000003|5\n";
+    const auto c=config(jump_points+policy+drive);
+    const auto close=[](f32 actual,f32 expected){return std::abs(actual-expected)<.001f;};
+    NativeBattleMvp takeoff;
+    check(takeoff.start(c),"simultaneous jump and dash fixture starts");
+    GamePadState jump_dash{};jump_dash.b=jump_dash.l=true;
+    step(takeoff,jump_dash);
+    check(!takeoff.actors()[0].grounded&&!takeoff.actors()[0].dash_ticks&&
+          takeoff.actors()[0].package_air_points_used==1,"ground launch takes priority over the air dash");
+    Ledge terrain;terrain.upper=300;
+    for(bool relaunch:{false,true}){
+        NativeBattleMvp world;
+        check(world.start(c,&terrain),"active air-dash fixture starts");
+        GamePadState right{};right.dpad_right=true;
+        for(unsigned i=0;i<24&&world.actors()[0].grounded;++i)step(world,right,&terrain);
+        step(world,{},&terrain);
+        const auto& actor=world.actors()[0];
+        check(!actor.grounded&&actor.vertical_speed<0&&actor.package_air_points_used==0,"falling zero-point inlet");
+        const f32 dash_y=actor.position[1];
+        f32 y=dash_y,vertical=0,speed=30;
+        for(unsigned visit=0;visit<(relaunch?3u:31u);++visit){
+            right.l=visit==0;step(world,right,&terrain);
+            y+=vertical;vertical-=.2f;
+            check(actor.package_air_dash_speed&&actor.dash_ticks==31-visit&&actor.package_air_points_used==1&&
+                  close(actor.position[1],y)&&close(actor.vertical_speed,vertical)&&close(actor.movement_speed,speed),
+                  "active entry resets Y speed before moving; subsequent visits apply falling and planar loss");
+            speed-=.18f;
+        }
+        if(relaunch){
+            GamePadState jump{};jump.b=true;
+            step(world,jump,&terrain);
+            check(!actor.package_air_dash_speed&&!actor.dash_ticks&&actor.package_air_points_used==2&&
+                  close(actor.position[1],y+c.packages[0]->jump),"relaunch owns the visit before active dash integration");
+        }else{
+            check(close(dash_y-actor.position[1],93),"thirty post-entry visits drop 93 units");
+            step(world,{},&terrain);
+            check(!actor.package_air_dash_speed&&!actor.dash_ticks&&close(actor.vertical_speed,vertical-c.gravity),
+                  "ordinary fall resumes with the active phase's outgoing velocity");
+            for(unsigned i=0;i<100&&!actor.grounded;++i)step(world,{},&terrain);
+            check(actor.grounded&&actor.package_air_points_used==1,"native contact cancels air motion and retains the point");
+            step(world,{},&terrain);
+            check(actor.package_air_points_used==0,"grounded update resets the point");
+        }
+    }
+    BorgGameplayProfile invalid;
+    check(!borg_read_gameplay_profile(mover+"air-dash-drive=31|30|.18|.2|5\n",&invalid,nullptr)&&
+          !borg_read_gameplay_profile(mover+drive+drive,&invalid,nullptr)&&
+          !borg_read_gameplay_profile(mover+"air-dash=0:23|0\nair-dash-drive=31|1|.18|.2|5\n",&invalid,nullptr),
+          "unbound, duplicate, and reversing air-dash drives refuse");
+}
+
+void air_dash_windup(){
+    const std::string windup="air-dash-windup=0:14|0.5|5|6|7|8|9\n";
+    const auto c=config(jump_points+policy+"air-dash=0:23|0\nair-dash-drive=31|30|0.18|0.2|5\n"+windup);
+    const auto close=[](f32 actual,f32 expected){return std::abs(actual-expected)<.001f;};
+    const std::array<std::array<s8,2>,5> axes{{{0,60},{60,60},{60,0},{60,-60},{0,-60}}};
+    for(unsigned sector=0;sector<axes.size();++sector){
+        NativeBattleMvp world;
+        check(world.start(c),"air dash windup fixture starts");
+        GamePadState jump{};jump.b=true;
+        step(world,jump);step(world);
+        const auto& actor=world.actors()[0];
+        const auto entry=actor.position;
+        const auto entry_facing=actor.facing;
+        f32 vertical=actor.vertical_speed*.5f;
+        const unsigned turns=5+sector;
+        GamePadState dash{};dash.l=true;dash.stick_x=axes[sector][0];dash.stick_y=axes[sector][1];
+        step(world,dash);
+        check(actor.package_air_dash_windup&&!actor.package_air_dash_speed&&actor.dash_ticks==turns+1&&
+              actor.position==entry&&actor.facing==entry_facing&&actor.package_air_points_used==1&&
+              close(actor.vertical_speed,vertical),"windup enters without moving, rotating or spending another point");
+        f32 y=entry[1];
+        for(unsigned visit=1;visit<=turns;++visit){
+            step(world);
+            y+=vertical;vertical-=.2f;
+            check(actor.package_air_dash_windup&&!actor.package_air_dash_speed&&actor.dash_ticks==turns+1-visit&&
+                  close(actor.position[1],y)&&close(actor.vertical_speed,vertical)&&actor.movement_speed==0,
+                  "windup keeps carried travel and applies gravity for its turn sector");
+        }
+        const auto goal=actor.dash_direction;
+        check(actor.facing.x*goal.x+actor.facing.z*goal.z>.99999f,"signed turn reaches the captured dash direction");
+        step(world);
+        check(!actor.package_air_dash_windup&&actor.package_air_dash_speed&&actor.dash_ticks==31&&
+              close(actor.position[1],y)&&close(actor.movement_speed,30)&&close(actor.vertical_speed,-.2f),
+              "active entry follows the last windup update at level altitude");
+    }
+    NativeBattleMvp ledge;
+    Ledge terrain;
+    check(ledge.start(c,&terrain),"windup ledge fixture starts");
+    GamePadState right{};right.dpad_right=true;
+    for(unsigned visit=0;visit<24&&ledge.actors()[0].grounded;++visit)step(ledge,right,&terrain);
+    step(ledge,right,&terrain);
+    const auto& actor=ledge.actors()[0];
+    check(!actor.grounded&&actor.package_air_points_used==0&&actor.movement_speed>0,"moving walk-off inlet");
+    const auto entry=actor.position;
+    const auto inlet_velocity=actor.velocity;
+    const f32 vertical=actor.vertical_speed;
+    right.l=true;step(ledge,right,&terrain);
+    check(actor.position==entry&&actor.package_air_points_used==1,"stationary windup entry seeds an empty counter once");
+    step(ledge,{},&terrain);
+    check(close(actor.position[0]-entry[0],inlet_velocity.x*.5f)&&close(actor.position[1]-entry[1],vertical*.5f)&&
+          close(actor.position[2]-entry[2],inlet_velocity.z*.5f),"windup carries the halved planar and vertical inlet");
+    GamePadState jump{};jump.b=true;
+    step(ledge,jump,&terrain);
+    check(!actor.package_air_dash_windup&&!actor.dash_ticks&&actor.package_air_points_used==2,
+          "accepted native relaunch cancels the pending burst");
+    BorgGameplayProfile invalid;
+    check(!borg_read_gameplay_profile(mover+windup,&invalid,nullptr)&&
+          !borg_read_gameplay_profile(mover+"air-dash=0:23|0\nair-dash-drive=31|30|.18|.2|5\n"+windup+windup,&invalid,nullptr),
+          "a windup must bind an active burst exactly once");
+}
+
+void air_dash_recovery(){
+    const std::string drive="air-dash=0:23|0\nair-dash-drive=31|30|0.18|0.2|5\n";
+    const std::string recovery="air-dash-recovery=0:25|5|0.99|1|5\n";
+    const std::string offset="air-dash-floor-offset=55\n";
+    auto c=config(jump_points+policy+drive+recovery+offset);
+    c.step_height=10;
+    const auto close=[](f32 actual,f32 expected){return std::abs(actual-expected)<.001f;};
+    GamePadState right{};right.dpad_right=true;
+    GamePadState drift{};drift.dpad_down=true;
+    GamePadState jump{};jump.b=true;
+    for(int mode=0;mode<6;++mode){
+        NativeBattleMvp world;
+        Ledge terrain;
+        terrain.upper=mode==2||mode==4?20.f:mode==3?60.f:300.f;
+        auto setup=c;
+        if(mode==4)terrain.second_drop=855;
+        if(mode==5)setup.packages[0]=load(mover+jump_points+policy+drive+recovery+offset+
+            "move=charge-move|x|80|any|20|none\n"
+            "field=charge-move|1|sphere|90|90|90|30|60|40|190|90|220|120\n"
+            "field-follow=charge-move|source\nfield-core-damage=charge-move|enemies|90|10|6\n"
+            "move-charge=charge-move|20\n");
+        check(world.start(setup,&terrain),"air dash recovery fixture starts");
+        const auto& actor=world.actors()[0];
+        for(unsigned i=0;i<24&&actor.grounded;++i)step(world,right,&terrain);
+        check(!actor.grounded,"recovery fixture walks off the ledge");
+        auto dash=right;dash.l=true;
+        for(unsigned i=0;i<31;++i){
+            step(world,i?right:dash,&terrain);
+            check(actor.package_floor_offset==55&&!actor.grounded&&actor.dash_ticks==31-i,
+                  "active dash keeps the lower-lane collider offset");
+            if(mode==2&&i>=28)
+                check(actor.position[1]==-55&&actor.package_landing_pending==(i==30),
+                      "snap without callback holds the active dash until expiry");
+        }
+        if(mode==4){
+            check(actor.package_landing_pending&&actor.position[0]>terrain.second_drop,
+                  "last active step leaves the contacted plane");
+            step(world,{},&terrain);
+            check(!actor.package_landing_pending&&!actor.grounded&&actor.package_air_dash_recovery&&
+                  actor.position[1]>-100,"old landing callback cannot teleport the actor to the lower plane");
+            continue;
+        }
+        if(mode==2){
+            step(world,{},&terrain);
+            check(actor.grounded&&actor.position[1]==0&&!actor.package_floor_offset&&actor.package_air_points_used==1&&
+                  !actor.package_air_dash_recovery,"landing clears the offset and cancels recovery before the point reset");
+            step(world,{},&terrain);
+            check(!actor.package_air_points_used,"resource reset follows landing entry");
+            continue;
+        }
+        auto position=actor.position;
+        const auto facing=actor.facing;
+        f32 speed=24.6f,vertical=-6.2f;
+        for(unsigned i=0;i<7;++i){
+            step(world,drift,&terrain);
+            speed*=.99f;
+            position[0]+=speed;position[1]+=vertical;position[2]+=5;vertical-=1;
+            check(actor.package_air_dash_recovery&&actor.package_air_dash_recovery->frame==i&&
+                  !actor.dash_ticks&&actor.facing==facing&&actor.package_floor_offset==55&&
+                  close(actor.position[0],position[0])&&close(actor.position[2],position[2])&&
+                  close(actor.position[1],std::max(position[1],-55.f))&&close(actor.vertical_speed,vertical),
+                  "recovery retains dash momentum, adds drift without turning and switches gravity");
+            if(mode==1){
+                step(world,jump,&terrain);
+                check(!actor.package_air_dash_recovery&&!actor.package_floor_offset&&actor.package_air_points_used==2,
+                      "relaunch cancels recovery and resets its height");
+                break;
+            }
+            if(mode==5){
+                const std::array<GamePadState,kBattleMvpMaxActors> pads{};
+                std::array<BorgBattleInputs,kBattleMvpMaxActors> commands{};
+                commands[0].pressed=BorgBattleInputs::x;
+                check(world.step_roster(pads,commands,false,&terrain)&&actor.dash_ticks==20&&
+                      !actor.package_air_dash_recovery&&!actor.package_floor_offset&&!actor.package_landing_pending,
+                      "accepted charge takes complete ownership of the airborne burst");
+                step(world,{},&terrain);
+                check(actor.dash_ticks==19&&!actor.package_air_dash_recovery,"old momentum cannot resume during charge");
+                break;
+            }
+            if(mode==3&&position[1]<=-55){
+                check(actor.package_landing_pending&&!actor.grounded,"recovery requests landing at the offset plane");
+                step(world,{},&terrain);
+                check(actor.grounded&&!actor.package_air_dash_recovery&&actor.position[1]==0,
+                      "recovery landing entry restores the standing root");
+                break;
+            }
+        }
+        if(!mode){
+            step(world,{},&terrain);
+            check(actor.package_air_dash_recovery&&actor.package_air_dash_recovery->falling&&
+                  !actor.package_floor_offset&&!actor.grounded&&close(actor.movement_speed,speed*.99f)&&
+                  close(actor.vertical_speed,vertical-1),"fall clears the offset but preserves gravity and momentum");
+            for(unsigned i=0;i<40&&!actor.package_landing_pending;++i)step(world,{},&terrain);
+            check(actor.package_landing_pending&&actor.position[1]==0&&!actor.grounded,"fall selects landing on contact");
+            step(world,{},&terrain);
+            check(actor.grounded&&!actor.package_air_dash_recovery,"landing entry terminates the carried fall");
+        }
+    }
+    BorgGameplayProfile invalid;
+    for(const auto& rules:std::array{recovery,drive+offset,drive+recovery+recovery,drive+recovery+offset+offset,
+            drive+"air-dash-recovery=0:25|5|1.1|1|5\n",drive+recovery+"air-dash-floor-offset=-1\n"})
+        check(!borg_read_gameplay_profile(mover+rules,&invalid,nullptr),"invalid recovery/offset accepted");
 }
 
 void installed_p125(){
@@ -153,4 +375,7 @@ int main(int argc,char** argv){
     ledge_dash(false);
     ledge_dash(true);
     ground_dash_does_not_seed();
+    active_air_dash_drive();
+    air_dash_windup();
+    air_dash_recovery();
 }

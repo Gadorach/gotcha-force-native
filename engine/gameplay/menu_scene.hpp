@@ -175,6 +175,20 @@ public:
         f32 normal=0,band=0;if(!selector_ring_dimensions(&normal,&band)||render.model_pass()||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(diameter)||x<0||y<0||x>=camera.viewport_width||y>=camera.viewport_height||diameter*.5f-band<1||diameter>normal)return 0;
         const auto saved=render.state();Mat4 identity;if(!render.upload_matrix(0,identity.m))return 0;const auto count=draw_selector_at(render,camera,x,y,(diameter-normal)*.5f);render.state()=saved;return count;
     }
+    // Single, flat, unlit screen model with an explicit root replacement.
+    // Use the same triangle submission and material path as the MAIN selector.
+    unsigned draw_screen_model(RenderEngine& render,const Camera& camera,f32 x,f32 y,f32 c,f32 s,
+                               f32 sx,f32 sy,f32 alpha=1)const{
+        if(!loaded_||active_pose_||render.model_pass()||scene_.joints.size()!=1||scene_.meshes.size()!=1||
+           scene_.lighting.declared||scene_.menu_motion.present||scene_.meshes[0].hidden||
+           (scene_.meshes[0].render_mode&12u)||scene_.meshes[0].generated_uv_required||
+           !(std::abs(x)<=1e6f&&std::abs(y)<=1e6f&&std::abs(c)<=1&&std::abs(s)<=1&&
+             sx>0&&sx<=128&&sy>0&&sy<=128&&alpha>=0&&alpha<=1))return 0;
+        const auto saved=render.state();
+        const auto count=draw_screen_mesh(render,camera,0,x,y,c,s,0,sx,sy,alpha);
+        render.state()=saved;
+        return count;
+    }
     // Recovered menu mode-2 presentation: keep only the active option's models,
     // and suppress the screen-space selector while its camera transition runs.
     void set_menu_focus(unsigned item,bool show_selector){if(focus_item_!=(item<7?item:7)||show_selector_!=show_selector)pointer_geometry_.clear();focus_item_=item<7?item:7;show_selector_=show_selector;}
@@ -365,14 +379,16 @@ public:
                 // Indexed corners repeatedly reference the same source vertex.
                 // Transform/light each referenced vertex once per mesh/view.
                 shaded_.resize(source_[m].size());
-                shaded_ready_.assign(source_[m].size(),false);
+                screen_.resize(source_[m].size());
+                projection_.assign(source_[m].size(),Projection::Unseen);
                 const auto normal_transform=mat4_normal_transform(matrix);
                 if(lighting.declared)prepared_lights_.prepare(lighting,origin,camera.eye);
                 for(std::size_t i=0;i+2<source_mesh.indices.size();i+=3) {
-                  Vertex triangle[3];
+                  const auto* indices=source_mesh.indices.data()+i;
+                  bool inside=true;
                   for(unsigned k=0;k<3;++k){
-                    const auto index=source_mesh.indices[i+k];
-                    if(!shaded_ready_[index]){
+                    const auto index=indices[k];
+                    if(projection_[index]==Projection::Unseen){
                     const auto& src=source_[m][index];
                     f32 p[3],normal[3];mat4_transform_point(matrix,src.position,p);mat4_transform_normal(normal_transform,src.normal,normal);
                     auto& v=shaded_[index];v=shade(src,normal,mesh,p,origin,camera,lighting,&prepared_lights_);
@@ -387,11 +403,18 @@ public:
                             v.v=v.v*material.uv_scale[1]+material.uv_offset[1];
                         }
                     }
-                    v.x=p[0];v.y=p[1];v.z=p[2];shaded_ready_[index]=true;
+                    v.x=p[0];v.y=p[1];v.z=p[2];
+                    projection_[index]=project_inside_vertex(camera,basis,v,screen_[index])?
+                        Projection::Inside:Projection::Clip;
                     }
-                    triangle[k]=shaded_[index];
+                    inside&=projection_[index]==Projection::Inside;
                   }
-                  project_triangle(camera,basis,triangle,vertices);
+                  if(inside){
+                      for(unsigned k=0;k<3;++k)vertices.push_back(screen_[indices[k]]);
+                  }else{
+                      const Vertex triangle[]{shaded_[indices[0]],shaded_[indices[1]],shaded_[indices[2]]};
+                      project_triangle(camera,basis,triangle,vertices);
+                  }
                 }
             }
             projected_ready_[m]=true;
@@ -496,19 +519,24 @@ private:
     unsigned draw_selector_at(RenderEngine& render,const Camera& camera,f32 x,f32 y,f32 radial_offset){
         const f32 angle=menu_phase_angle(motion_state_.selector_phase,scene_.menu_motion.angle_unit),c=std::cos(angle),s=std::sin(angle);
         unsigned issued=0;
-        for(std::size_t m=0;m<scene_.meshes.size();++m)if(selector_joint_[scene_.mesh_joint[m]]){
-            const auto& mesh=scene_.meshes[m];std::vector<Vertex> vertices;const f32 origin[3]={0,0,0};
-            for(u32 index:mesh.indices){const auto& src=source_[m][index];
-                auto v=shade(src,src.normal,mesh,src.position,origin,camera,scene_.lighting);
-                f32 px=src.position[0],py=src.position[1];if(radial_offset!=0){const f32 radius=std::hypot(px,py),factor=(radius+radial_offset)/radius;px*=factor;py*=factor;}
-                v.x=x+c*px-s*py;v.y=y-s*px-c*py;v.z=1;
-                vertices.push_back(v);
-            }
-            render.state()=state_for(mesh);render.state().depth_test=false;render.state().depth_write=false;render.state().cull_backface=false;render.state().cull_frontface=false;
-            const auto base=render.append_vertices(vertices.data(),vertices.size());
-            if(render.draw(Primitive::Triangles,base,static_cast<u32>(vertices.size())))++issued;
-        }
+        for(std::size_t m=0;m<scene_.meshes.size();++m)if(selector_joint_[scene_.mesh_joint[m]])
+            issued+=draw_screen_mesh(render,camera,m,x,y,c,s,radial_offset,1,1,1);
         return issued;
+    }
+    unsigned draw_screen_mesh(RenderEngine& render,const Camera& camera,std::size_t m,f32 x,f32 y,
+                              f32 c,f32 s,f32 radial_offset,f32 sx,f32 sy,f32 alpha)const{
+        const auto& mesh=scene_.meshes[m];std::vector<Vertex> vertices;const f32 origin[3]={0,0,0};
+        vertices.reserve(mesh.indices.size());
+        for(u32 index:mesh.indices){const auto& src=source_[m][index];
+            auto v=shade(src,src.normal,mesh,src.position,origin,camera,scene_.lighting);
+            f32 px=src.position[0]*sx,py=src.position[1]*sy;
+            if(radial_offset!=0){const f32 radius=std::hypot(px,py),factor=(radius+radial_offset)/radius;px*=factor;py*=factor;}
+            v.x=x+c*px-s*py;v.y=y-s*px-c*py;v.z=1;v.a=u8(v.a*alpha+.5f);
+            vertices.push_back(v);
+        }
+        render.state()=state_for(mesh);render.state().depth_test=false;render.state().depth_write=false;render.state().cull_backface=false;render.state().cull_frontface=false;
+        const auto base=render.append_vertices(vertices.data(),vertices.size());
+        return render.draw(Primitive::Triangles,base,static_cast<u32>(vertices.size()))?1:0;
     }
     Mat4 facing(u32 j,u32 mode,const Camera::Basis& b,const Camera& camera) const {
         const auto& w=world_[j];Mat4 result;
@@ -563,7 +591,9 @@ private:
     std::vector<std::array<f32,3>> evaluated_origins_;
     std::vector<std::vector<HsdVertex>> source_{};
     std::vector<Bounds3> bounds_;
-    std::vector<Vertex> shaded_;std::vector<bool> shaded_ready_;
+    enum class Projection:u8 {Unseen,Inside,Clip};
+    std::vector<Vertex> shaded_,screen_;
+    std::vector<Projection> projection_;
     lighting_detail::PreparedLightView prepared_lights_;
     std::vector<Mat4> world_{};std::vector<bool> hidden_{};std::vector<u32> handles_{};
     bool loaded_=false,active_pose_=false,cull_=true,depth_=true,alpha_=true,show_markers_=false;

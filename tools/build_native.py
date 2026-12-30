@@ -1,4 +1,4 @@
-"""Direct native compiler/test runner for systems without CMake; max two jobs."""
+"""Direct native compiler/test runner for systems without CMake."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -24,10 +24,13 @@ def main():
     parser.add_argument("--headers", action="store_true")
     parser.add_argument("--tests", default="", help="comma-separated names, or all (CPU tests)")
     parser.add_argument("--output", type=Path, default=ROOT / "build/direct")
-    parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--jobs", type=int, default=2,
+                        help="maximum concurrent build/test jobs (default: 2)")
     parser.add_argument("--opt", choices=("0", "1", "2"), default="1")
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     if not (args.host or args.headers or args.tests or args.practice_replay):
         parser.error("choose --host, --headers, --tests or --practice-replay")
     output = args.output.resolve()
@@ -45,7 +48,7 @@ def main():
                 (args.host, "gf_native", "platform/pc/native_main.cpp", False),
                 (args.practice_replay, "gred_practice_replay", "tests/host/gred_practice_replay.cpp", True)):
             if enabled:
-                jobs.append((name, [*compiler, *flags, "-pthread", str(ROOT / path), *platform_sources,
+                jobs.append((name, [*compiler, *flags, "-ffp-contract=off", "-pthread", str(ROOT / path), *platform_sources,
                                     "-o", str(output / name), *platform], execute))
     if args.headers:
         headers = sorted((ROOT / "engine").rglob("*.hpp"))

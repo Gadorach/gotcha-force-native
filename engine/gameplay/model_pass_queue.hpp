@@ -12,7 +12,10 @@ public:
     //Separate fresh global-operand entry. It cannot import or reset a populated
     //queue, and does not assert an active camera or a caller's native frame.
     bool load_global(const ModelPassQueueProfile& p){if(attempted_||!model_pass_queue_profile_valid(p))return false;attempted_=source_mode_=ready_=true;profile_=p;return true;}
-    bool begin(u32 frame){if(!ready_||frame!=frame_+1||frame>8192){ready_=false;return false;}frame_=frame;items_.clear();for(auto& h:heads_)h.clear();return true;}
+    bool begin(u32 frame){
+        if(!ready_||!frame||frame!=frame_+1||(!source_mode_&&frame>8192)){ready_=false;return false;}
+        frame_=frame;items_.clear();for(auto& h:heads_)h.clear();return true;
+    }
     bool register_model(u32 model,u8 mask,bool active){
         if(!ready_||!frame_||!model||items_.size()>=4096||(mask&0x80)){ready_=false;return false;}
         for(const auto& item:items_)if(item.model==model){ready_=false;return false;}

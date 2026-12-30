@@ -6,10 +6,11 @@
 #include <cmath>
 #include <limits>
 #include "engine/input/input_map.hpp"
+#include "engine/gameplay/battle_clock.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
 namespace gf {
 struct BattleTestConfig {
-    unsigned tick_rate=60,shot_interval=12,projectile_life=120,target_health=3,ally_mask=8;
+    unsigned tick_rate=kBattleTicksPerSecond,shot_interval=12,projectile_life=120,target_health=3,ally_mask=8;
     f32 arena_half=15,actor_radius=0.6f,target_radius=0.8f,projectile_radius=0.15f,move_per_tick=0.12f,shot_per_tick=0.9f;
     f32 camera_distance=6,camera_height=3.5f,camera_fov=55; // diagnostic offsets, not recovered camera tuning
     BattlePoint spawn{0,6};std::array<BattlePoint,4> targets={BattlePoint{0,-6},BattlePoint{-4,-2},BattlePoint{5,-4},BattlePoint{-5,4}};

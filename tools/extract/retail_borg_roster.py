@@ -70,6 +70,7 @@ from tools.analyze.retail_movement_operands import ACTOR_BYTES, movement_operand
 from tools.analyze.retail_ground_pace import cruise_pace_candidate, ground_pace_candidate
 from tools.analyze.retail_projectile_origins import origin_candidates, origin_tables, preview_origin_markers, release_index
 from tools.analyze import retail_projectile_continuation as projectile_continuation
+from tools.analyze import retail_rifle_action as rifle_action
 from tools.analyze import retail_projectile_contact_tail as projectile_contact_tail
 from tools.analyze import retail_sasuke_air_point_policy as sasuke_air_point_policy
 from tools.analyze import retail_p125_air_point_policy as p125_air_point_policy
@@ -81,6 +82,7 @@ from tools.analyze import retail_ko_force_cost as ko_force_cost
 from tools.analyze import retail_time_bomber_reserve as time_bomber_reserve
 from tools.analyze import retail_projectile_speed_ramp as projectile_speed_ramp
 from tools.analyze import retail_ninja_bomb_test as ninja_bomb
+from tools.analyze import retail_ninja_presentation
 
 from tools.extract.pzz import PzzArchive
 from tools.extract.borg_movement_sfx import BANK as COMMON_MOVEMENT_BANK
@@ -391,6 +393,245 @@ def source_parts(dol, model, spec, joints):
                         "record": records[defaults[kind]], "group_records": records})
     return {"raw_rows": rows, "raw_default_selectors": defaults, "default_candidates": choices,
              "runtime_visibility_resolved": False}
+
+
+def ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, *, airborne):
+    from tools.analyze.gred_animation_controller import decode_program, signed_table
+    from tools.analyze.hsd_anim import FObj, Reader, fobjdesc_chain, load_container
+    from tools.analyze.lane_descriptors import descriptor_lanes
+
+    profiles = (role_mapping or {}).get("profiles", ())
+    if ({p["config"] for p in profiles} != {"802D3DC8", "802D3EE0"} or
+            any(p["movement_type"] or p["program_and_descriptor_roots"] !=
+                ["802BDE80", "802BC080", "802BD780", "802BAE60"] for p in profiles)
+            or sha256(record).hexdigest() != "bd5c6a7611df76737868e6d34580ff4e8dc464e288d23340c753e3f45cfec6c5"
+            or sha256(motion).hexdigest() != "965b57fb4994a6274c3c5e0d7f77fc67eabb9326617db84f5a08f6f4de9ae284"):
+        raise ValueError("Ninja ground dash needs the qualified normal record, classes and bank")
+    program, _, descriptor, _ = (int(value, 16) for value in profiles[0]["program_and_descriptor_roots"])
+    programs = signed_table(dol.read, signed_table(dol.read, program, 16)[0])
+    descriptors = signed_table(dol.read, signed_table(dol.read, descriptor, 16)[0])
+    offsets = {(group, choice): offset for group, choice, offset in clips}
+    declared = dict(line.split(b"=", 1) for line in gameplay.splitlines() if b"=" in line and not line.startswith(b"#"))
+    rows = []
+    for i, (direction, clip, field, wait) in enumerate((
+            ("forward", 2, 0xF0, 10), ("left", 4, 0x100, 6), ("back", 3, 0x110, 10), ("right", 5, 0x100, 6))):
+        entry, change, minimum, hold = struct.unpack_from(">4f", record, field)
+        if (entry, change, minimum, hold) != (30., 0., 30., 4.):
+            raise ValueError("Sasuke active dash operands changed")
+        desc = 28 + i
+        commands = decode_program(dol.read, programs[27 + i])
+        if commands["status"] != "terminal_wait" or [row["raw"] for row in commands["commands"]] != [
+                f"0100{desc:02x}0000000000", "02ff000000000000", "0300000000000020",
+                f"0002{wait:04x}", "0301000000000020", "0001ffff"]:
+            raise ValueError("Sasuke dash release cue changed")
+        lanes = descriptor_lanes(dol.read, descriptors[desc], 3)
+        if lanes["root_selector"] != -1 or [(r["group"], r["index"], r["flags"]) for r in lanes["lanes"]] != [(0, clip, 1)] * 2:
+            raise ValueError("Sasuke dash clip binding changed")
+        at = offsets[0, clip]
+        container = load_container(motion[at:at + word(motion, at)], f"Sasuke dash {direction}")
+        reader = Reader(container)
+        root = container["tables"]["publics"][0]["offset"]
+        obj = reader.fields[root + 8]
+        end = reader.f32(obj + 4)
+        tracks = fobjdesc_chain(reader, reader.fields[obj + 8], cap=4)
+        if (end != 30 or reader.u32(obj) != 0 or not tracks
+                or [track["type"] for track in tracks] != [5, 6, 7]
+                or any(track["startframe"] or track["offs"] + 0x10 not in reader.fields for track in tracks)):
+            raise ValueError("Sasuke dash root tracks changed")
+        samplers = [FObj(reader, track) for track in tracks]
+        for sampler in samplers:
+            sampler.float_time = True
+        cue = wait + 1  # the wait tests the old frame, then advances at the cue
+        previous, settle = None, []
+        for frame in range(int(end) + 1):
+            for sampler in samplers:
+                sampler.step(int(frame != 0))
+            position = tuple(struct.unpack(">f", struct.pack(">f", sampler.value))[0] for sampler in samplers)
+            if frame > cue:
+                settle.append(format(math.dist(previous, position), ".9g"))
+            previous = position
+        key = "dash" if direction == "forward" else f"dash-{direction}"
+        expected_clip = f"0:{clip}"
+        if key.encode() in declared:
+            if declared[key.encode()] != expected_clip.encode():
+                raise ValueError("Sasuke dash timing needs the matching gameplay clip")
+        elif direction == "forward":
+            raise ValueError("Sasuke dash timing needs the declared forward clip")
+        else:
+            rows.append(f"{key}={expected_clip}")
+        rows.append(f"ground-dash-timing={direction}|{cue}|{int(hold)}|{','.join(settle)}")
+    if not airborne:
+        return rows
+    if dol.read(programs[11], 8) != bytes.fromhex("01000b0104000000"):
+        raise ValueError("Sasuke active air-dash program changed")
+    lanes = descriptor_lanes(dol.read, descriptors[11], 3)
+    if [(r["group"], r["index"], r["flags"], r["loop_start"]) for r in lanes["lanes"]] != [(0, 23, 5, 5)] * 2:
+        raise ValueError("Sasuke active air-dash clip or loop changed")
+    if (record[0x58:0x68] != bytes.fromhex("41f00000 be3851ec 00000000 41f00000")
+            or record[0x70:0x74] != bytes.fromhex("be4ccccd")):
+        raise ValueError("Sasuke active air-dash operands changed")
+    speed, change, _, countdown = struct.unpack_from(">4f", record, 0x58)
+    gravity, = struct.unpack_from(">f", record, 0x70)
+    if b"air-dash" not in declared:
+        rows.append("air-dash=0:23|0")
+    elif declared[b"air-dash"] != b"0:23|0":
+        raise ValueError("Sasuke active air dash needs the matching gameplay clip")
+    # Entry plus the subsequent countdown visits, including the last move.
+    loop = lanes["lanes"][1]["loop_start"]
+    rows.append(f"air-dash-drive={int(countdown)+1}|{speed:.9g}|{-change:.9g}|{-gravity:.9g}|{loop}")
+    if dol.read(programs[10], 8) != bytes.fromhex("01000a0102000000"):
+        raise ValueError("Sasuke air-dash wind-up program changed")
+    lanes = descriptor_lanes(dol.read, descriptors[10], 3)
+    if [(r["group"], r["index"], r["flags"]) for r in lanes["lanes"]] != [(0, 14, 1)] * 2:
+        raise ValueError("Sasuke air-dash wind-up clip changed")
+    turn_counts = struct.unpack(">5H", dol.read(0x802D3DC8 + 0xC0, 10))
+    if (turn_counts != (11, 13, 15, 17, 19)
+            or struct.unpack(">5H", dol.read(0x802D3EE0 + 0xC0, 10)) != turn_counts
+            or dol.read(0x80437534, 4) != bytes.fromhex("3f000000")):
+        raise ValueError("Sasuke air-dash wind-up operands changed")
+    carry, = struct.unpack(">f", dol.read(0x80437534, 4))
+    rows.append(f"air-dash-windup=0:14|{carry:.9g}|" + "|".join(str(count >> 1) for count in turn_counts))
+    # The lower lane keeps the same explicit collider mode through recovery.
+    # Store the unit-scale distance; runtime scales it once per movement visit.
+    for choice in (10, 11, 12):
+        if dol.read(programs[choice] + 16, 12) != bytes.fromhex("03000000000000c0 0800000c"):
+            raise ValueError("Sasuke air-dash height or control flags changed")
+    if (dol.read(programs[12], 16) != bytes.fromhex("01000d0104000000 02ff000000000000")
+            or dol.read(programs[12] + 28, 4) != bytes.fromhex("0001ffff")):
+        raise ValueError("Sasuke air-dash recovery program changed")
+    lanes = descriptor_lanes(dol.read, descriptors[13], 3)
+    if (lanes["root_selector"] != -1 or
+            [(r["group"], r["index"], r["flags"], r["loop_start"]) for r in lanes["lanes"]] != [(0, 25, 1, 0)] * 2):
+        raise ValueError("Sasuke air-dash recovery clip changed")
+    # The recovery root has no AObj. Resolve the slot before checking the
+    # clocks on the animated joints (archive order differs from slot order).
+    timing, = clip_timing(motion, [(0, 25, offsets[0, 25])])
+    if (timing.get("authored_end_frames") != [5.] or timing.get("animated_joint_count") != 19
+            or timing.get("strict_metadata_refusals")):
+        raise ValueError("Sasuke air-dash recovery timing changed")
+    end, = timing["authored_end_frames"]
+    steer, = struct.unpack_from(">f", record, 0x54)
+    fall, = struct.unpack_from(">f", record, 0x6C)
+    retention, = struct.unpack(">f", dol.read(0x80437524, 4))
+    step, = struct.unpack(">f", dol.read(0x8043714C, 4))
+    if (steer, fall, step) != (5., -1., 5.) or dol.read(0x80437524, 4) != bytes.fromhex("3f7d70a4"):
+        raise ValueError("Sasuke air-dash recovery operands changed")
+    rows.append(f"air-dash-recovery=0:25|{int(end)}|{retention:.9g}|{-fall:.9g}|{steer:.9g}")
+    rows.append(f"air-dash-floor-offset={step * (dol.read(programs[12] + 27, 1)[0] - 1):.9g}")
+    for choice, desc, clip in ((4, 3, 7), (6, 4, 8), (8, 5, 9), (13, 14, 24)):
+        lanes = descriptor_lanes(dol.read, descriptors[desc], 3)
+        if (dol.read(programs[choice], 3) != bytes((1, 0, desc)) or (0, clip) not in offsets
+                or lanes["root_selector"] != -1 or [(r["group"], r["index"], r["flags"])
+                for r in lanes["lanes"]] != [(0, clip, 1)] * 2):
+            raise ValueError("Sasuke ground jump, landing or momentum fall binding changed")
+    if declared.get(b"air") != b"0:24" or b"takeoff-clip" in declared or b"landing-clip" in declared:
+        raise ValueError("Sasuke needs the qualified post-dash air clip and unclaimed jump clips")
+    rows.extend(("ground-jump-clips=0:7|0:8", "landing-clip=0:9"))
+    return rows
+
+
+def battle_camera_and_drive(dol, installer, model, actor, motion, clips, role_mapping, gameplay, timing, pace):
+    from tools.analyze.retail_ground_walk import walk_rows, walk_stick_row
+    records = [{"record_sha256": sha256(actor[offset:offset+ACTOR_BYTES]).hexdigest()}
+               for offset in range(0, len(actor), ACTOR_BYTES)]
+    binding = actor_record_binding(dol, installer, model, records, ACTOR_BYTES)
+    if binding["status"] != "one-static-slot-0-record":
+        return b""
+    offset = binding["selected_record"] * ACTOR_BYTES
+    values = struct.unpack_from(">14f", actor, offset + 0xB8)
+    height, minimum, maximum = values[0], values[2], values[3]
+    upper, lower, air_upper, air_lower = values[6], values[7], values[10], values[11]
+    lines = []
+    if (1 <= height <= 4000 and 10 <= minimum <= maximum <= 20000
+            and -1 <= lower <= upper <= 1 and -1 <= air_lower <= air_upper <= 1):
+        camera = (height, minimum, maximum, lower, upper, air_lower, air_upper)
+        lines.append("camera-follow=" + "|".join(format(value, ".9g") for value in camera))
+    record = actor[offset:offset + ACTOR_BYTES]
+    from tools.analyze.retail_target_hud import ranges
+    if target_ranges := ranges(record):
+        lines.append(target_ranges)
+    if pace and pace["record"] == binding["selected_record"] and pace["record_sha256"] == sha256(record).hexdigest():
+        if walk := walk_rows(dol, record, clips, timing, role_mapping, gameplay):
+            lines.extend(walk)
+            lines.append(walk_stick_row(dol))
+    if model in (0, 0x000A):
+        lines.append("ground-drive=10|12|30")
+        lines.extend(ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, airborne=model == 0x000A))
+    if model == 0x000A:
+        # Ordinary held takeoff (row 6) followed by fall and stick steering
+        # (row 7). Native input admission and floor contact stay shared.
+        rise_visits = actor[offset + 0x3D]
+        nominal, = struct.unpack_from(">f", actor, offset + 0x48)
+        steer, = struct.unpack_from(">f", actor, offset + 0x54)
+        if ((rise_visits, nominal, steer) != (11, 25., 5.)
+                or actor[offset + 0x68:offset + 0x70] != bytes.fromhex("bdcccccd bf800000")):
+            raise ValueError("Sasuke ground-jump operands disagree with the verified normal record")
+        rise, fall = struct.unpack_from(">2f", actor, offset + 0x68)
+        launch = nominal - rise * rise_visits
+        lines.append(f"ground-jump={launch:.9g}|{rise_visits}|{-rise:.9g}|{-fall:.9g}|{steer:.9g}")
+    return "".join(line + "\n" for line in lines).encode("ascii")
+
+
+def bind_battle_idle(gameplay, movement, receipt):
+    """Replace only the provisional stop-as-idle binding accepted by brake_rows."""
+    parts = movement.splitlines()
+    tail = any(row.startswith(b"walk-brake=") for row in parts)
+    separate = any(row.startswith(b"walk-brake-clip=") for row in parts)
+    if not (tail or separate):
+        return gameplay
+    previous = b"idle=0:1" if tail else b"idle=0:21"
+    rows = gameplay.splitlines()
+    if (tail == separate or receipt is None or [r for r in rows if r.startswith(b"idle=")] != [previous]
+            or rows.count(b"body-record=0") != 1 or rows.count(b"variant=normal") != 1):
+        raise ValueError("braking needs one matching normal preview idle")
+    rows[rows.index(previous)] = b"idle=0:0"
+    # The measured offset belonged to the preview walk pose. Leave the
+    # authored translations of the actual idle intact, including hover.
+    offsets = [r for r in rows if r.startswith(b"pose-ground-offset=")]
+    if offsets:
+        measured = receipt.get("pose_ground_offset", {})
+        if (not tail or measured.get("retail_behaviour_verified") is not False or
+                offsets != [f"pose-ground-offset={measured.get('units')}".encode("ascii")]):
+            raise ValueError("unrelated pose correction on braking idle")
+        rows.remove(offsets[0])
+        del receipt["pose_ground_offset"]
+    receipt["ground_idle"] = {"clip": "0:0", "program": "0:0", "stop_program": "0:31",
+                              "post_completion_selector_scheduling_verified": False}
+    return b"\n".join(rows)+b"\n"
+
+
+def battle_dependent_parts(dol, gameplay, parts, joints):
+    """Mount the normal fixed rows from the qualified axis/average cohorts."""
+    rows = [row for row in parts["raw_rows"] if row[2] in (2, 3, 4)]
+    if b"\nbody-record=0\n" not in gameplay or not any(row[2] in (3, 4) for row in rows):
+        return b""
+    used = set()
+    for line in gameplay.decode("ascii").splitlines():
+        key, _, value = line.partition("=")
+        fields = value.split("|")
+        if key in ("body-mount", "part-hierarchy"):
+            used.add(int(fields[0]))
+        elif key == "part-record":
+            used.add(int(fields[2]))
+        elif key == "part-swap":
+            used.add(int(fields[4]))
+    lines = []
+    for record, bone, handler, operand in rows:
+        if record in used:
+            continue
+        if not record or bone >= len(joints) or (handler != 2 and joints[bone]["child_next_parent"][2] >= len(joints)):
+            raise ValueError("dependent part needs its normal logical joint and parent")
+        name = f"dependent-{record}"
+        lines.append(f"part-record={name}|{bone}|{record}")
+        if handler == 3:
+            lines.append(f"part-basis={name}|parent-aligned")
+        if handler == 4:
+            weights = struct.unpack(">2f", dol.read(0x804336D8 + 8*operand, 8))
+            if weights != (.5, .5):
+                raise ValueError("unqualified dependent-part blend weights")
+            lines.append(f"part-basis={name}|parent-average")
+        used.add(record)
+    return "".join(line + "\n" for line in lines).encode("ascii")
 
 
 def lane_event_index(actions, linker):
@@ -910,11 +1151,11 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             dragon_impact_pcm=None, worm_source=None, basic_melee=False, action_pcm=None, contact_roles=None,
             contact_power_test=False,contact_ladders=None,contact_tiers=None,contact_tier_reset_test=False,
              contact_audio=None,contact_visuals=None,contact_indices=None,contact_floor=None,contact_pause=False,
-               continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,
+               continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,rifle_source=None,
                    sasuke_air_source=None,p125_air_source=None,blue_striker_boost_source=None,cruise_boost_cohort_source=None,
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
-                  bomber_placements=None):
+                  bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1279,6 +1520,9 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             gameplay=projectile_continuation.bind_cohort(row.model,member_digest,gameplay,battle_receipt,continuation_source)
         if speed_ramp_source is not None:
             gameplay=projectile_speed_ramp.bind(row.model,member_digest,gameplay,battle_receipt,speed_ramp_source)
+        if rifle_source is not None and row.model in rifle_source:
+            gameplay=rifle_action.bind(row.model,member_index,member_digest,actor,gameplay,battle_receipt,
+                                       clips,timing,rifle_source)
         if contact_tail_source is not None:
             gameplay=projectile_contact_tail.bind(row.model,member_digest,gameplay,battle_receipt,contact_tail_source)
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
@@ -1462,10 +1706,6 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                               "retail_trigger_verified": False})
             if bound:
                 battle_receipt["authored_action_sounds"] = bound
-    if ninja_bomb_pilot:
-        files["gameplay.txt"]=ninja_bomb.bind(
-            row.model,member_index,member_digest,files["gameplay.txt"],battle_receipt,ninja_bomb_source,
-            motion=motion,clips=clips,timing=timing,joints=joints,level=level[0])
     if placement_pilot:
         # Standalone policy: don't attach the separate preview's action,
         # melee/shot effects, combo damage modifiers, or authored audio.
@@ -1481,6 +1721,32 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             clips=clips,timing=timing,source=placement_source,scope=scope)
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest+="gameplay=gameplay.txt\n"
+    if "gameplay.txt" in files:
+        movement_rows = battle_camera_and_drive(
+            dol, installer, row.model, actor, motion, clips, role_mapping, files["gameplay.txt"], timing, pace)
+        files["gameplay.txt"] = bind_battle_idle(files["gameplay.txt"], movement_rows, battle_receipt) + movement_rows
+        files["gameplay.txt"] += battle_dependent_parts(dol, files["gameplay.txt"], parts, joints)
+    if ninja_bomb_pilot:
+        files["gameplay.txt"]=ninja_bomb.bind(
+            row.model,member_index,member_digest,files["gameplay.txt"],battle_receipt,ninja_bomb_source,
+            motion=motion,clips=clips,timing=timing,joints=joints,level=level[0])
+    if shot_pilot and row.model in ninja_bomb.PILOTS:
+        retail_ninja_presentation.bind(dol, row.model, member_index, member_digest, files, battle_receipt,
+                                       role_mapping["profiles"], parts, clips, timing, joints, dragon_impact_art)
+    if cpu_scan_radius is not None and "gameplay.txt" in files:
+        files["gameplay.txt"] += f"cpu-scan-radius={cpu_scan_radius:.9g}\n".encode("ascii")
+        if cpu_pursuit:
+            declaration = files["gameplay.txt"]
+            binding = operands["class_installer_binding"]
+            classes = {p["movement_type"] for p in role_mapping["profiles"]}
+            if (b"\nmovement=grounded-v1|" in declaration and binding["status"] == "one-static-slot-0-record"
+                    and len(classes) == 1 and classes <= {0, 1, 2, 4, 5}
+                    and not any(key in declaration for key in (b"\ncruise-boost=", b"\nfly-toggle=", b"\npowered-flight="))):
+                speed, = struct.unpack_from(">f", actor, binding["selected_record"] * ACTOR_BYTES + 0x2C)
+                if .4 <= speed <= 32:
+                    axes = "xz" if classes == {2} else "xyz"
+                    arrival, amplitude = cpu_pursuit
+                    files["gameplay.txt"] += f"cpu-pursuit={axes}|{arrival:g}|{speed:.9g}|{amplitude:g}\n".encode("ascii")
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1621,12 +1887,12 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
              dragon_impact_audio=False,basic_melee=False,contact_scale_test=False,contact_power_test=False,
              contact_ladder_test=False,contact_tier_test=False,contact_tier_reset_test=False,contact_audio_decoder=None,
               contact_art_test=False,contact_index_test=False,contact_floor_test=False,contact_pause_test=False,
-               projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,
+               projectile_continuation_test=False,projectile_speed_ramp_test=False,ninja_bomb_test=False,rifle_action_test=False,
                    projectile_contact_tail_test=False,sasuke_air_points_test=False,p125_air_points_test=False,blue_striker_boost_test=False,
                    cruise_boost_cohort_test=False,conditional_cruise_boost_test=False,ground_drop_limit_test=False,
                    ground_drop_short_ledge_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
-                  remote_bomber_placement_test=False,remote_bomber_x_close_test=False):
+                  remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -1640,6 +1906,14 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--source-pace requires --role-clips")
     if basic_shot and not (source_pace and action_clips):
         raise ValueError("--basic-shot-test requires --source-pace and --action-clips")
+    if cpu_scan_test and not basic_shot:
+        raise ValueError("--cpu-scan-test requires --basic-shot-test")
+    if cpu_pursuit_test and not cpu_scan_test:
+        raise ValueError("--cpu-pursuit-test requires --cpu-scan-test")
+    if rifle_action_test and not basic_shot:
+        raise ValueError("--rifle-action-test requires --basic-shot-test")
+    if rifle_action_test and projectile_speed_ramp_test:
+        raise ValueError("--rifle-action-test cannot combine with the scaled --projectile-speed-ramp-test")
     if projectile_continuation_test and not basic_shot:
         raise ValueError("--projectile-continuation-test requires --basic-shot-test")
     if projectile_speed_ramp_test and not basic_shot:
@@ -1730,7 +2004,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     contact_indices = damage_contact_indices.recover(dol) if contact_index_test else None
     contact_floor = damage_amount_model.recover_finalizer(dol) if contact_floor_test else None
     contact_pause = contact_pose_pause.recover(dol) if contact_pause_test else None
-    continuation_source=projectile_continuation.qualify_cohort(dol) if projectile_continuation_test else None
+    rifle_source=rifle_action.qualify(dol) if rifle_action_test else None
+    continuation_source=projectile_continuation.qualify_cohort(dol) if projectile_continuation_test or rifle_action_test else None
     speed_ramp_source=projectile_speed_ramp.qualify(dol) if projectile_speed_ramp_test else None
     contact_tail_source=projectile_contact_tail.qualify(dol) if projectile_contact_tail_test else None
     sasuke_air_source=sasuke_air_point_policy.qualify(dol) if sasuke_air_points_test else None
@@ -1761,6 +2036,24 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             verify_archive(stream)
         archive = RetailArchive(stream)
         shared_files, shared_index = archive.shared_assets()
+        from tools.analyze import retail_target_hud
+        hud_files = retail_target_hud.extract(dol, archive)
+        shared_files.update(hud_files)
+        shared_index["target_hud"] = {path: sha256(data).hexdigest() for path, data in hud_files.items()}
+        cpu_scan_radius=cpu_pursuit=None
+        if cpu_scan_test:
+            limit, = struct.unpack(">f", dol.read(0x80436E88, 4))
+            if limit != 400000000.:
+                raise ValueError("CPU target scan distance limit changed")
+            cpu_scan_radius=math.sqrt(limit)
+            shared_index["cpu_scan_test"]={"radius":cpu_scan_radius,"scope":"XYZ ranking of native eligible rivals"}
+            if cpu_pursuit_test:
+                cpu_pursuit=tuple(struct.unpack(">f", dol.read(at, 4))[0] for at in (0x80436E30, 0x80436E60))
+                octants = list(dol.read(0x80433928, 8))
+                if cpu_pursuit != (200., 54.) or octants != [2, 10, 8, 9, 1, 5, 4, 6]:
+                    raise ValueError("CPU arrival or steering operand changed")
+                shared_index["cpu_pursuit_test"]={"arrival":200,"amplitude":54,"octants":octants,"threshold":30,
+                    "scope":"native clear approach with a rival position as the goal; no original node or RNG selection"}
         if contact_power_test:
             shared_index["contact_power_test"] = "uniform positive HP base of qualified direct contact rows"
         if contact_roles is not None:
@@ -1786,6 +2079,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                 f"gg4e08:{m:04x}": proof for m, proof in continuation_source.items()}
         if speed_ramp_source is not None:
             shared_index["projectile_speed_ramp_test"]={**speed_ramp_source,"borg":"gg4e08:0600"}
+        if rifle_source is not None:
+            shared_index["rifle_action_test"]={f"gg4e08:{m:04x}": proof for m,proof in rifle_source.items()}
         if contact_tail_source is not None:
             shared_index["projectile_contact_tail_test"]={f"gg4e08:{m:04x}": proof
                                                          for m, proof in contact_tail_source.items()}
@@ -1985,7 +2280,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                             contact_audio=contact_audio,contact_visuals=contact_visuals,
                                             contact_indices=contact_indices,contact_floor=contact_floor,
                                              contact_pause=contact_pause is not None,
-                                             continuation_source=continuation_source,speed_ramp_source=speed_ramp_source,
+                                             continuation_source=continuation_source,speed_ramp_source=speed_ramp_source,rifle_source=rifle_source,
                                               ninja_bomb_source=ninja_bomb_source,contact_tail_source=contact_tail_source,
                                                 sasuke_air_source=sasuke_air_source,p125_air_source=p125_air_source,
                                                  blue_striker_boost_source=blue_striker_boost_source,
@@ -1994,13 +2289,17 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                                  ground_drop_source=ground_drop_source,
                                                 ko_force_source=ko_force_source,
                                                  time_bomber_reserve_source=time_bomber_reserve_source,
-                                                 bomber_placements=bomber_placements)
+                                                  bomber_placements=bomber_placements,cpu_scan_radius=cpu_scan_radius,
+                                                  cpu_pursuit=cpu_pursuit)
             if contact_tail_source is not None and row.model in contact_tail_source and (
                     "projectile_contact_tail_test" not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"type-0 contact-tail route did not enter its authored shot package: {row.id}")
             if continuation_source is not None and row.model in continuation_source and (
                     "projectile_continuation_test" not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"p076 continuation route did not enter its authored shot package: {row.id}")
+            if rifle_source is not None and row.model in rifle_source and (
+                    "rifle_action_test" not in summary.get("basic_shot_battle_test", {})):
+                raise ValueError(f"missing grounded rifle action: {row.id}")
             if p125_air_source is not None and row.model in p125_air_source and (
                     p125_air_point_policy.KEY not in summary.get("basic_shot_battle_test", {})):
                 raise ValueError(f"p125 air-point route did not enter its authored shot package: {row.id}")
@@ -2195,10 +2494,16 @@ def main():
                          help="add a normal-only authored B-shot Battle Test to the qualified cohort")
     parser.add_argument("--projectile-continuation-test", action="store_true",
                           help="opt exact normal p076 single and paired B shots into receiver continuation; requires --basic-shot-test")
+    parser.add_argument("--rifle-action-test", action="store_true",
+                        help="grounded p076 ranged B with receiver continuation and stand-in upper VM; requires --basic-shot-test")
     parser.add_argument("--projectile-speed-ramp-test", action="store_true",
                         help="opt Machine Red's authored ordinary B shot into a scaled speed ramp; requires --basic-shot-test")
     parser.add_argument("--projectile-contact-tail-test", action="store_true",
                           help="hold the slot for three updates on reviewed single type-0 B shots; requires --basic-shot-test")
+    parser.add_argument("--cpu-scan-test", action="store_true",
+                        help="bind the recovered XYZ rival scan for roster CPUs; requires --basic-shot-test")
+    parser.add_argument("--cpu-pursuit-test", action="store_true",
+                        help="bind direct goal steering on qualified ground profiles; requires --cpu-scan-test")
     parser.add_argument("--sasuke-air-points-test", action="store_true",
                           help="use separate jump points with dash seed and delayed reset for normal Sasuke; requires --basic-shot-test")
     parser.add_argument("--p125-air-points-test", action="store_true",
@@ -2266,10 +2571,13 @@ def main():
                                           contact_art_test=args.contact_art_test,contact_index_test=args.contact_index_test,
                                            contact_floor_test=args.contact_floor_test,contact_pause_test=args.contact_pause_test,
                                            projectile_continuation_test=args.projectile_continuation_test,
+                                           rifle_action_test=args.rifle_action_test,
                                             projectile_speed_ramp_test=args.projectile_speed_ramp_test,
                                              ninja_bomb_test=args.ninja_bomb_test,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
+                                               cpu_scan_test=args.cpu_scan_test,
+                                               cpu_pursuit_test=args.cpu_pursuit_test,
                                                p125_air_points_test=args.p125_air_points_test,
                                                 blue_striker_boost_test=args.blue_striker_boost_test,
                                                 cruise_boost_cohort_test=args.cruise_boost_cohort_test,

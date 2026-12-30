@@ -1,0 +1,250 @@
+"""Follow converted fighters through continuous shared and split Workshop battles."""
+from argparse import ArgumentParser
+from collections import Counter
+from pathlib import Path
+import re
+from shutil import copy2, copytree
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+from tools.extract.demo_borgs import prepare
+from tools.extract.portable_stage_example import prepare_stage
+
+
+def play(native, root, opengl):
+    args = [native, "--battle-borg", "gg4e08:000a", "--borg-variant", "normal",
+            "--against-borg", "example:flight-stick", "--against-variant", "normal",
+            "--roster-borg", "0", "example:flight-stick", "--battle-stage", "example:workshop",
+            "--stage-spawns", "dash", "target", "standby", "--demo-package-battle",
+            "--continuous-battle-demo", "--trace-package-battle", "--exercise-battle-mobility",
+            "--split-battle", "--size", "640", "449", "--frames", "150", "--no-audio"]
+    if opengl:
+        args.extend(["--capture-frame", "115", "--screenshot", "recovery.ppm"])
+    else:
+        args.append("--headless")
+    result = run(args, cwd=root, capture_output=True, text=True, timeout=60)
+    log = result.stderr + result.stdout
+    assert not result.returncode and "actors=3 restarts=0" in log, log[-3000:]
+    samples = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in log.splitlines() if "borg-motion:" in line]
+    assert [int(s["tick"]) for s in samples] == list(range(1, 151))
+    assert all(s["generation"] == "1" and s["round"] == "0" for s in samples)
+    for first, count, phase in ((78, 7, "windup"), (85, 31, "drive"), (116, 7, "recovery")):
+        for visit in range(count):
+            s = samples[first - 1 + visit]
+            assert s["phase"] == phase and int(s["visit"]) == visit and float(s["offset"]) == 55, s
+    assert abs(float(samples[114]["y"]) - float(samples[84]["y"]) + 93) < .001
+    speed = 24.6
+    for s in samples[115:123]:
+        speed *= .99
+        assert abs(float(s["speed"]) - speed) < .001, s
+    assert samples[122]["phase"] == "fall" and float(samples[122]["offset"]) == 0
+    pending, = [i for i, s in enumerate(samples) if s["pending"] == "1"]
+    assert pending == 128 and samples[pending]["phase"] == "fall" and samples[pending + 1]["phase"] == "landing"
+    assert samples[-1]["phase"] == "ground"
+    if opengl:
+        assert "screenshot recovery.ppm (640x449) frame=115" in log
+        header, _, pixels = (root / "recovery.ppm").read_bytes().partition(b"\n255\n")
+        assert header == b"P6\n640 449" and len(pixels) == 640 * 449 * 3
+        # Only P1 has the blue jump counter. Its label belongs to the top view.
+        def contains_color(y0, y1, color):
+            return any(pixels[p:p+3] == color for y in range(y0, y1)
+                       for p in range(3 * (640 * y + 24), 3 * (640 * y + 120), 3))
+        assert contains_color(180, 224, bytes((137, 205, 246)))
+        assert not contains_color(224, 449, bytes((137, 205, 246)))
+    return samples, [line for line in log.splitlines() if "borg-api:" in line or "borg-roster-state:" in line]
+
+
+def cpu_battle(native, root, model, opengl, frames, restart_capture=None):
+    args = [native, "--battle-borg", "example:flight-stick", "--borg-variant", "normal",
+            "--against-borg", "example:flight-stick", "--against-variant", "normal",
+            "--roster-borg", "0", f"gg4e08:{model}", "--battle-stage", "example:workshop",
+            "--stage-spawns", "standby", "target", "dash", "--demo-package-battle",
+            "--trace-package-battle", "--split-battle",
+            "--size", "640", "449", "--frames", str(frames), "--no-audio"]
+    if restart_capture is None:
+        args.append("--continuous-battle-demo")
+    else:
+        args.extend(["--capture-frame", str(frames - 1), "--screenshot", restart_capture])
+    if not opengl:
+        args.append("--headless")
+    result = run(args, cwd=root, capture_output=True, text=True, timeout=60)
+    log = result.stderr + result.stdout
+    restarts = int(restart_capture is not None and frames > 85)
+    assert not result.returncode and f"frames={frames} actors=3 restarts={restarts}" in log, (model, log[-3000:])
+    return log
+
+
+def restart_pixels(native, root):
+    images = []
+    for frame, rnd, tick in ((0, 0, 1), (85, 1, 0), (86, 1, 1)):
+        capture = root / f"restart-{frame}.ppm"
+        log = cpu_battle(native, root, "0107", True, frame + 1, capture)
+        assert f"borg-roster-round: round={rnd} tick={tick} " in log
+        header, _, pixels = capture.read_bytes().partition(b"\n255\n")
+        assert header == b"P6\n640 449" and len(pixels) == 640 * 449 * 3
+        images.append(pixels)
+    assert images[0] == images[2], "Remote Bomber split image changed on restart"
+    assert images[0] != images[1], "tick zero control failed to distinguish the first motion sample"
+
+
+def cpu_trace(native, root, model, opengl, finish=False):
+    log = cpu_battle(native, root, model, opengl, 100 if finish else 430)
+    commands = [line for line in log.splitlines() if "borg-cpu:" in line]
+    ticks = [int(re.search(r"tick=(\d+)", line)[1]) for line in commands]
+    assert ticks == list(range(1, 85 if finish else 431)), (model, ticks[-5:])
+    assert "actor=2 generation=1 target=1 target-generation=1" in commands[0]
+    if model in ("0001", "0107"):
+        assert "stick=0,-43 jump=0 dash=0 pressed=0" in commands[0]
+        assert "direction=00080000" in commands[0]
+    starts = re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=\S+ event=start ", log)
+    hits = re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=\S+ event=hit .* recipient=1 ", log)
+    expected = {"0001": (58, 67), "0000": (1, 22), "000a": (1, 22), "0107": (40, 49)}
+    assert len(starts) >= 2 and len(hits) >= 2 and (int(starts[0]), int(hits[0])) == expected[model]
+    for tick in starts:
+        assert "pressed=1 " in commands[int(tick) - 1], (model, tick)
+    if finish:
+        # Only the socket pose changed. The paid releases are still six
+        # visits after admission; the second and third flights are shorter.
+        assert starts == ["1", "31", "61"]
+        assert re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=basic-shot event=socket-launch frame=6 "
+                          r"object=\d+ recipient=255 value=7\b", log) == ["7", "37", "67"]
+        assert hits == ["22", "54", "84"]
+        assert "borg-roster-ko: round=0 tick=84 actor=1" in log
+        assert "borg-roster-round: round=0 tick=84 result=team0 alive=0x5" in log
+        assert "borg-roster-state: round=0 tick=84 actor=1 hp=0 " in log
+    return [line for line in log.splitlines() if any(tag in line for tag in
+            ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
+
+
+def sweep(native, root, roster):
+    totals = Counter()
+    for profile in sorted(roster.glob("gg4e08-*/gameplay.txt")):
+        model = profile.parent.name.removeprefix("gg4e08-")
+        assert re.fullmatch("[0-9a-f]{4}", model), model
+        # Only the current opponent and the two standing fixtures need
+        # discovery. Avoid scanning a growing package tree at every launch.
+        with TemporaryDirectory(prefix="cpu-", dir=root / "borgs") as current:
+            if model != "000a":
+                copytree(profile.parent, current, dirs_exist_ok=True)
+            log = cpu_battle(native, root, model, False, 150)
+        ticks = re.findall(r"borg-cpu: round=0 tick=(\d+) actor=2 ", log)
+        assert list(map(int, ticks)) == list(range(1, 151)), model
+        events = Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=2 move=\S+ event=(\w+) ", log))
+        totals["profiles"] += 1
+        totals["commands"] += len(ticks)
+        for kind in ("start", "emit", "hit"):
+            totals[kind] += bool(events[kind])
+        totals["repeat"] += events["start"] > 1
+    assert totals["profiles"] == 198, totals
+    print("Workshop CPU sweep:", dict(totals))
+
+
+def team_match(native, root, opengl):
+    # The three CPUs have ordinary movement, ammo and action constraints.
+    # Leave the result on screen for six frames to catch post-KO updates.
+    args = [native, "--battle-roster", "workshop-solo.roster", "--no-audio",
+            "--frames", "1517", "--demo-package-battle", "--continuous-battle-demo",
+            "--trace-package-battle", "--size", "640", "448"]
+    if not opengl:
+        args.append("--headless")
+    result = run(args, cwd=root, capture_output=True, text=True, timeout=150)
+    log = result.stderr + result.stdout
+    assert not result.returncode and "frames=1517 actors=4 restarts=0" in log, log[-3000:]
+    assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == [("703", "2"), ("1511", "0")]
+    assert "borg-roster-round: round=0 tick=1511 result=team1 alive=0xa" in log
+    assert re.findall(r"borg-roster-state: round=0 tick=1511 actor=(\d+) hp=(\d+)", log) == [
+        ("0", "0"), ("1", "150"), ("2", "0"), ("3", "16")]
+    assert len(re.findall(r"borg-api: round=0 .* event=hit ", log)) == 72
+    return [line for line in log.splitlines() if any(tag in line for tag in
+            ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
+
+
+def split_hud(native, root):
+    roster = root / "workshop-split.roster"
+    roster.write_text((root / "workshop-solo.roster").read_text().replace("locals=1", "locals=2"), encoding="ascii")
+    result = run([native, "--battle-roster", roster, "--split-battle", "--no-audio", "--frames", "117",
+                  "--demo-package-battle", "--continuous-battle-demo", "--size", "960", "672",
+                  "--capture-frame", "116", "--screenshot", "split.ppm"],
+                 cwd=root, capture_output=True, text=True, timeout=60)
+    assert not result.returncode, result.stderr[-3000:]
+    header, _, pixels = (root / "split.ppm").read_bytes().partition(b"\n255\n")
+    assert header == b"P6\n960 672" and len(pixels) == 960 * 672 * 3
+
+    def matches(x, y, width, height, rgb):
+        color = bytes(rgb)
+        return sum(pixels[p:p+3] == color for row in range(y, y + height)
+                   for p in range(3 * (960 * row + x), 3 * (960 * row + x + width), 3))
+
+    # The central label fits above the head, between the two team panels.
+    assert matches(445, 20, 70, 26, (255, 205, 90)) > 20
+    assert matches(820, 630, 140, 42, (137, 205, 246)) > 20
+    assert not matches(480, 630, 140, 42, (137, 205, 246))
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("air_points_roster", type=Path)
+    parser.add_argument("--opengl", action="store_true")
+    parser.add_argument("--cpu-pursuit", action="store_true",
+                        help="also check a roster extracted with the scan, pursuit and basic melee options")
+    parser.add_argument("--sweep", action="store_true", help="run 150 headless ticks per scan-enabled profile")
+    args = parser.parse_args()
+    native = args.native.resolve(strict=True)
+    with TemporaryDirectory(prefix="gf-motion-") as temp:
+        # Keep one executable revision throughout the multi-process sweep.
+        if args.sweep:
+            native = Path(copy2(native, temp)).resolve(strict=True)
+        root = Path(temp) / "content"
+        prepare(root)
+        stage = prepare_stage(root)
+        with (stage / "stage.manifest").open("a", encoding="ascii") as stream:
+            stream.write("spawn=dash|0|0|-800\nspawn=target|0|0|-1400\nspawn=standby|-1000|0|-1200\n")
+        copytree(args.air_points_roster / "gg4e08-000a", root / "borgs/sasuke")
+        (root / "borgs/flight-stick/gameplay.txt").write_text(
+            "GFBORG-GAMEPLAY 1\nvariant=normal\nhealth=500\nrig-prefix=body.prefix\n"
+            "pose-profile=body.pose\nidle=0:0\nmovement=stationary-v1\n", encoding="ascii")
+        reference = play(native, root, False)
+        if args.opengl:
+            assert play(native, root, True) == reference, "OpenGL changed the motion or gameplay trace"
+        print("Sasuke: 150 continuous visits, air dash, recovery, fall and landing passed")
+        if args.sweep:
+            sweep(native, root, args.air_points_roster)
+        if args.cpu_pursuit:
+            for model in ("0001", "0000", "000a", "0107"):
+                if model != "000a":
+                    copytree(args.air_points_roster / f"gg4e08-{model}", root / "borgs" / model)
+                commands = cpu_trace(native, root, model, False)
+                if model in ("0000", "000a"):
+                    rows = (args.air_points_roster / f"gg4e08-{model}/gameplay.txt").read_text().splitlines()
+                    assert "ground-walk=10|9.5|9|8.5|8|12|0.0399999991|11|19|clear" in rows
+                    assert "walk-cycle=0|25" in rows and "ground-drive=10|12|30" in rows
+                    assert "walk-stop=10|120" in rows and "walk-stick=30" in rows
+                    assert sum(line.startswith("ground-dash-timing=") for line in rows) == 4
+                if args.opengl:
+                    assert cpu_trace(native, root, model, True) == commands, model
+                print(f"{model}: 430 CPU commands, repeated action acceptance and hits passed")
+            if args.opengl:
+                restart_pixels(native, root)
+                print("Remote Bomber: both split views match pixel for pixel after restart")
+            target = root / "borgs/flight-stick/gameplay.txt"
+            target.write_text(target.read_text().replace("health=500", "health=21"), encoding="ascii")
+            result = cpu_trace(native, root, "000a", False, finish=True)
+            if args.opengl:
+                assert cpu_trace(native, root, "000a", True, finish=True) == result
+            print("Sasuke CPU: three hits, KO and stable round result passed")
+            copytree(args.air_points_roster / "gg4e08-0208", root / "borgs/0208")
+            (root / "workshop-solo.roster").write_text(
+                "GFROSTER 1\nlocals=1\nstage=example:workshop\n"
+                "fighter=0|gg4e08:000a|normal|standby\nfighter=1|gg4e08:0000|normal|target\n"
+                "fighter=0|gg4e08:0208|normal|dash\nfighter=1|gg4e08:0107|normal|east-rear\n",
+                encoding="ascii")
+            match = team_match(native, root, False)
+            if args.opengl:
+                assert team_match(native, root, True) == match
+                split_hud(native, root)
+            print("Four converted fighters: 1511 ticks, 72 hits, two KOs and team result passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -5,6 +5,328 @@
 #include "engine/gameplay/native_battle_mvp_borg.hpp"
 namespace {unsigned checks=0;void check(bool ok,const char* why){++checks;if(!ok){std::fprintf(stderr,"MVP Borg animation: %s\n",why);std::abort();}}
 std::vector<gf::u8> read(const std::string& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+void ninja_walk_poses(const std::string& root){
+    using namespace gf;
+    for(const std::string id:{"0000","000a"}){
+        const auto path=root+"/gg4e08-"+id+"/";
+        auto rules=read(path+"gameplay.txt");
+        auto profile=std::make_shared<BorgGameplayProfile>();
+        std::string error;
+        check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),profile.get(),&error)&&
+              profile->moves[0].walk_aim&&profile->ground_walk&&profile->walk_stop&&profile->part_slots.size()==3,
+              "converted Ninja throw profile");
+        const auto& move=profile->moves[0];
+        check(!borg_part_active_swap(0,&move,8)&&borg_part_active_swap(0,&move,9)&&
+              borg_part_active_swap(0,&move,9)->record==3&&!borg_part_active_swap(1,&move,9),"old-frame hand cue");
+        const auto& dagger=profile->part_slots[2];
+        const auto* sheath=borg_part_active_swap(2,&move,9);
+        check(!borg_part_active_swap(2,&move,8)&&dagger.bone==7&&dagger.record==11&&dagger.pose&&
+              dagger.pose->offset==std::array<f32,3>{-8,-3.2f,6.2f}&&dagger.basis==BorgPartBasis::BoneZyx&&
+              sheath&&sheath->record==11&&sheath->bone==13&&sheath->pose&&
+              sheath->pose->offset==std::array<f32,3>{-31.52f,-1.73f,-13.2f}&&
+              sheath->pose->degrees==std::array<f32,3>{-90,0,90}&&!borg_part_active_swap(2,nullptr,9),
+              "same dagger follows hand, mode-one mount, and immediate return on interruption");
+        auto base=path+"visual/body.";
+        auto model=read(base+"hsd"),prefix=read(base+"prefix"),pose=read(base+"pose"),motions=read(base+"motions");
+        NativeBattleMvpBorg throwing,walking;
+        auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
+        auto load=[&](auto& body,const auto& p){
+            return body.load_package(p,view(model),view(prefix),view(pose),view(motions),&error);
+        };
+        auto bad=std::make_shared<BorgGameplayProfile>(*profile);
+        bad->moves[0].walk_aim->clips[1]={0,1};
+        check(!load(throwing,bad),"direction clips need matching clocks");
+        check(load(throwing,profile)&&load(walking,profile),"both throw banks load");
+        model.clear();prefix.clear();pose.clear();motions.clear();
+        BattleMvpActor actor;
+        actor.facing=actor.aim_facing={0,1};
+        bool upper_changed=false,stationary_lower=false;
+        std::optional<BorgGroundBlend> returning;
+        s16 heading=0;
+        BattleMvpVec planted{};
+        for(unsigned tick=0;tick<180;++tick){
+            if(tick==1||tick==28||tick==111||tick==155){
+                const s16 body=heading;
+                if(tick==111)heading=16384;
+                if(tick==155)heading=-16384;
+                actor.walk_idle.reset();
+                check(actor.walk.emplace().request(*profile->ground_walk,body,heading),"walk or restart");
+            }else if(tick==25||tick==82||tick==136){
+                actor.walk.reset();actor.walk_idle=BorgGroundBlend{10,0};
+            }else if(actor.walk){
+                check(actor.walk->advance(*profile->ground_walk,heading),"walking during throw");
+                source_heading_xz(actor.walk->turn.body72,&actor.facing.x,&actor.facing.z);
+                actor.aim_facing=actor.facing;
+                actor.position[heading?0:2]+=(heading<0?-1:1)*actor.walk->speed;
+            }else if(actor.walk_idle)++actor.walk_idle->visits;
+            auto action=actor;
+            const unsigned start=tick>=132?132:tick>=107?107:tick>=92?92:tick>=48?48:20;
+            const bool moving=start!=92&&start!=107;
+            if(tick>=start&&tick<start+10){
+                action.package_move=0;action.package_frame=u16(tick-start);action.package_action_born=start;
+                if(moving)action.walk_aim=s16((start==20?-1:1)*std::min(16384,2048*int(tick-start)));
+            }else if(moving&&tick>=start+10){
+                const BorgGroundBlend& lower=actor.walk?static_cast<const BorgGroundBlend&>(*actor.walk):*actor.walk_idle;
+                if(tick==start+10)returning=BorgGroundBlend{16,0};
+                if(returning){
+                    borg_ground_return_extend(*returning,lower);
+                    if(tick!=start+10&&++returning->visits>=returning->duration)returning.reset();
+                    action.walk_return=returning;
+                }
+            }
+            const auto& spec=*profile->projectiles[0].socket;
+            BattleMvpVec point{},socket{};
+            if(tick)check(throwing.package_socket(action,tick,action.package_move,action.package_frame,spec,nullptr,&socket),
+                          "pending throw socket");
+            check(throwing.update(action,tick,&error)&&walking.update(actor,tick,&error),"paired real pose");
+            if(tick)check(throwing.bone_point(spec.bone,spec.local,&point)&&point==socket&&
+                          throwing.update(action,tick,&error)&&throwing.bone_point(spec.bone,spec.local,&point)&&point==socket,
+                          "preview, published socket and same-tick redraw agree");
+            for(unsigned joint=0;joint<20;++joint){
+                BattleMvpVec a{},b{};
+                for(const BattleMvpVec offset:{BattleMvpVec{},BattleMvpVec{1,0,0},BattleMvpVec{0,0,1}}){
+                    check(throwing.bone_point(joint,offset,&a)&&walking.bone_point(joint,offset,&b),"paired joint");
+                    if(joint<2||joint>=13){
+                        if(tick<92||tick>=126)check(a==b,"moving throw must retain every lower transform");
+                        else if(tick<102)stationary_lower|=a!=b;
+                    }else if((tick>=74&&tick<92)||(tick>=126&&tick<132)||tick>=174)
+                        check(a==b,"return converges to live walk");
+                    else if(action.walk_aim)upper_changed|=a!=b;
+                }
+            }
+            if(tick==54||tick==58||tick==66||tick==70){
+                BattleMvpVec foot{};
+                check(throwing.bone_point(tick<60?19:16,{},&foot),"planted foot");
+                if(tick==54||tick==66)planted=foot;
+                else check(std::abs(foot[2]-planted[2])<1,"planted foot travels under one unit during 48 units of walking");
+            }
+            if(std::getenv("GF_TRACE_FEET")){
+                BattleMvpVec left{},right{};
+                check(throwing.bone_point(16,{},&left)&&throwing.bone_point(19,{},&right),"foot trace");
+                std::printf("%s %u root xz %.3f %.3f feet xyz %.3f %.3f %.3f %.3f %.3f %.3f\n",id.c_str(),tick,
+                            actor.position[0],actor.position[2],left[0],left[1],left[2],right[0],right[1],right[2]);
+            }
+        }
+        check(upper_changed&&stationary_lower,"moving upper and stationary lower actually animate");
+        throwing.reset_control_test_pose();
+        BattleMvpVec stale{};
+        check(!throwing.bone_point(7,{},&stale)&&throwing.update(BattleMvpActor{},0,&error),"restart clears frozen poses");
+    }
+    std::puts("Both Ninja banks: directional throws, feet, return, hand cue, release sockets and restart passed");
+}
+void timed_walk_poses(const std::string& root){
+    using namespace gf;
+    for(const std::string id:{"0b00","0b01","0b02","0b03","0b04","0b05","0b06","0b07",
+                              "0a00","0a01","0a03","0a04","0a05","0a06","0a08","0a09","0a0a"}){
+        const std::string package=root+"/gg4e08-"+id+"/";
+        const bool tail=id[1]=='b';
+        const unsigned joints=id=="0a01"?23:(id=="0a04"||id=="0a08"||id=="0a09")?29:28;
+        auto rules=read(package+"gameplay.txt");
+        auto profile=std::make_shared<BorgGameplayProfile>();
+        std::string error;
+        check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),profile.get(),&error)&&
+              profile->ground_walk&&profile->walk_cycle&&profile->walk_stop&&profile->walk_brake&&
+              profile->walk_brake->separate.has_value()!=tail&&profile->locomotion[0]==BorgBattleClip{0,0}&&
+              !profile->pose_ground_offset&&profile->idle_wrap_end_exclusive&&
+              (!tail||(profile->walk_cycle->reselect_after==99&&profile->walk_cycle->end==140)),"extracted walk");
+        const auto& brake=*profile->walk_brake;
+        const auto& cycle=*profile->walk_cycle;
+        const auto& idle=*profile->walk_stop;
+        const auto base=package+"visual/body.";
+        auto model=read(base+"hsd"),prefix=read(base+"prefix"),pose=read(base+"pose"),motions=read(base+"motions");
+        auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
+        NativeBattleMvpBorg live,direct;
+        auto reference=std::make_shared<BorgGameplayProfile>(*profile);
+        reference->walk_cycle.reset();
+        reference->ground_walk.reset();
+        reference->walk_stick_radius=0;
+        reference->walk_stop.reset();
+        reference->walk_brake.reset();
+        if(!tail){
+            auto invalid=std::make_shared<BorgGameplayProfile>(*profile);
+            ++invalid->walk_brake->separate->end;
+            check(!live.load_package(invalid,view(model),view(prefix),view(pose),view(motions),&error),
+                  "wrong separate brake end refused");
+            reference->locomotion[2]=brake.separate->clip;
+        }
+        check(live.load_package(profile,view(model),view(prefix),view(pose),view(motions),&error)&&
+              direct.load_package(reference,view(model),view(prefix),view(pose),view(motions),&error),"timed walk bank");
+        BattleMvpActor actor,control;
+        check(live.update(actor,0,&error)&&actor.walk.emplace().request(*profile->ground_walk,0,0),"timed walk inlet");
+        control.movement_speed=profile->ground_walk->travel;
+        const unsigned length=tail?205:35;
+        for(unsigned n=0;n<length;++n){
+            if(n)check(actor.walk->advance(*profile->ground_walk,0),"timed walk advance");
+            check(live.update(actor,n+1,&error),"timed walk sample");
+            const unsigned frame=(n-unsigned(n>=11))%100;
+            if(!frame)direct.reset_control_test_pose();
+            check(direct.update(control,frame,&error),"timed walk reference");
+            if(n>=11)for(unsigned joint=0;joint<joints;++joint){
+                BattleMvpVec actual{},expected{};
+                check(live.bone_point(joint,{2,3,4},&actual)&&direct.bone_point(joint,{2,3,4},&expected)&&
+                      actual==expected,"timed walk must bypass samples 100-140 and reselect without blending");
+            }
+        }
+        actor.walk.reset();
+        auto& state=actor.walk_brake.emplace();
+        state.speed=12;state.duration=10;
+        unsigned tick=length+1;
+        const auto publish=[&]{
+            const BorgBattleSocket spec{7,{2,3,4},false};
+            BattleMvpVec socket{},bone{};
+            check(live.package_socket(actor,tick,actor.package_move,0,spec,nullptr,&socket)&&
+                  live.update(actor,tick,&error)&&live.bone_point(7,spec.local,&bone)&&bone==socket,
+                  "brake and idle sockets follow the displayed transition");
+            ++tick;
+        };
+        const auto compare=[&](unsigned frame,bool blending){
+            publish();
+            check(direct.update(control,frame,&error),"brake reference sample");
+            bool differs=false;
+            for(unsigned joint=0;joint<joints;++joint){
+                BattleMvpVec actual{},expected{};
+                check(live.bone_point(joint,{2,3,4},&actual)&&direct.bone_point(joint,{2,3,4},&expected),"brake joints");
+                differs|=actual!=expected;
+            }
+            if(!blending)check(!differs,"post-blend pose agrees at every joint");
+            return differs;
+        };
+        control.grounded=tail;
+        direct.reset_control_test_pose();
+        check(direct.update(control,0,&error),"seed brake reference clock");
+        const unsigned end=tail?140:brake.separate->end;
+        const unsigned finish=tail?42:end+63;
+        bool blended=false;
+        for(unsigned n=0;n<=finish;++n){
+            if(n)state.advance(brake,cycle,idle);
+            check(state.done==(n==finish),"stop completion");
+            if(!tail&&n>=end+2){
+                control.grounded=true;control.movement_speed=0;
+                const unsigned elapsed=std::min(60u,n-end-2);
+                if(!elapsed)direct.reset_control_test_pose();
+                compare(elapsed-unsigned(elapsed>=10),elapsed<10);
+            }else blended|=compare(std::min(end,(tail?100:0)+n-unsigned(n>=10)),n<10);
+        }
+        check(blended,"brake blends from walking");
+        actor.walk_brake.reset();
+        control.grounded=true;control.movement_speed=0;
+        blended=false;
+        for(unsigned n=0;n<idle.end+12u;++n){
+            actor.walk_idle=BorgGroundBlend{10,n};
+            const unsigned frame=(n-unsigned(n>=10))%idle.end;
+            if(!frame)direct.reset_control_test_pose();
+            blended|=compare(frame,n<10);
+        }
+        check(blended,"new idle blends from the terminal pose");
+        actor.walk_idle.reset();
+        check(actor.walk.emplace().request(*profile->ground_walk,0,0),"short walk");
+        publish();
+        actor.walk.reset();
+        actor.walk_brake.emplace().duration=10;
+        publish();
+        actor.walk_brake.reset();
+        check(actor.walk.emplace().request(*profile->ground_walk,0,0),"interrupt brake");
+        publish();
+    }
+    std::puts("17 walk, brake and idle banks: all joints, socket transitions and interruptions passed");
+}
+void jump_poses(gf::ByteView model,gf::ByteView prefix,gf::ByteView pose,gf::ByteView motions){
+    using namespace gf;
+    auto profile=std::make_shared<BorgGameplayProfile>();
+    std::string error;
+    const std::string rows="GFBORG-GAMEPLAY 1\nvariant=normal\nmovement=grounded-v1|5|13|15\n"
+        "health=180\nrig-prefix=body.prefix\npose-profile=body.pose\n"
+        "idle=0:0\nwalk=0:1\nair=0:24\ndash=0:2\n"
+        "ground-jump=26.1|11|0.1|1|5\nground-jump-clips=0:7|0:8\nlanding-clip=0:9\n"
+        "air-dash=0:23|0\nair-dash-drive=31|30|0.18|0.2|5\n"
+        "air-dash-recovery=0:25|5|0.99|1|5\nair-dash-floor-offset=55\n"
+        "move=slash|b|10|grounded|12|0:0\nmelee=slash|6|8|88|38|52|44|12\n";
+    if(!borg_read_gameplay_profile(rows,profile.get(),&error))check(false,error.c_str());
+    NativeBattleMvpBorg live;
+    if(!live.load_package(profile,model,prefix,pose,motions,&error))check(false,error.c_str());
+    BattleMvpActor actor;actor.grounded=false;actor.position={20,150,75};actor.facing={1,0};
+    unsigned tick=1;
+    const auto compare=[&](u8 clip,unsigned visits){
+        // Play the selected clip on an independent ordinary air clock.
+        auto direct=std::make_shared<BorgGameplayProfile>(*profile);
+        direct->locomotion[2]={0,clip};
+        NativeBattleMvpBorg reference;
+        if(!reference.load_package(direct,model,prefix,pose,motions,&error))check(false,error.c_str());
+        BattleMvpActor control;control.grounded=false;control.position=actor.position;control.facing=actor.facing;
+        for(unsigned frame=0;frame<visits;++frame,++tick){
+            if(actor.package_air_dash_recovery)actor.package_air_dash_recovery->frame=frame;
+            check(live.update(actor,tick,&error)&&reference.update(control,frame,&error),"jump pose publication");
+            for(unsigned bone=0;bone<20;++bone){
+                BattleMvpVec actual{},expected{};
+                check(live.bone_point(bone,{2,3,4},&actual)&&reference.bone_point(bone,{2,3,4},&expected)&&
+                      actual==expected,"jump role and independent clip transform agree");
+            }
+        }
+    };
+    actor.package_ground_jump=true;actor.takeoff_ticks=11;compare(7,11);
+    actor.takeoff_ticks=0;compare(8,12);
+    actor.package_ground_jump=false;actor.package_floor_offset=55;
+    actor.package_air_dash_recovery=BattleMvpAirDashRecovery{24.6f,0};
+    compare(25,7); // frame 5 and the final wait use the same end sample
+    actor.package_floor_offset=0;actor.package_air_dash_recovery->falling=true;compare(24,7);
+    actor.clear_package_air_dash();actor.grounded=true;actor.landing_ticks=6;compare(9,6);
+    auto walking=std::make_shared<BorgGameplayProfile>(*profile);
+    walking->ground_walk=BorgBattleGroundWalk{{10,9.5f,9,8.5f,8},12,.04f,11,19,true};
+    walking->walk_cycle=BorgBattleWalkCycle{0,26};
+    check(!live.load_package(walking,model,prefix,pose,motions,&error),"walk cycle refuses a mismatched clip end");
+    walking->walk_cycle->end=25;
+    walking->walk_stop=BorgBattleWalkStop{10,119};
+    check(!live.load_package(walking,model,prefix,pose,motions,&error),"stop refuses a mismatched idle end");
+    walking->walk_stop->end=120;
+    check(live.load_package(walking,model,prefix,pose,motions,&error),"bind walk cycle to exact bank");
+    actor={};
+    check(live.update(actor,0,&error),"walk inlet pose");
+    check(actor.walk.emplace().request(*walking->ground_walk,0,0),"walk transition");
+    NativeBattleMvpBorg direct;
+    check(direct.load_package(profile,model,prefix,pose,motions,&error),"reference clip");
+    BattleMvpActor control;control.movement_speed=12;
+    for(unsigned n=0;n<80;++n){
+        if(n)check(actor.walk->advance(*walking->ground_walk,0),"walk visit");
+        const auto frame=(n-unsigned(n>=11))%25;
+        const BorgBattleSocket spec{7,{2,3,4},false};
+        BattleMvpVec socket{},axis{},bone{},origin{},z{};
+        check(live.package_socket(actor,n+1,actor.package_move,0,spec,nullptr,&socket,&axis)&&
+              live.update(actor,n+1,&error)&&live.bone_point(7,spec.local,&bone)&&bone==socket,
+              "socket and display use the same transition and loop");
+        check(live.bone_point(0,{},&origin)&&live.bone_point(0,{0,0,1},&z),"sample root direction");
+        for(unsigned k=0;k<3;++k)check(std::abs(axis[k]-(z[k]-origin[k]))<.0001f,"root axis excludes translation");
+        check(!live.package_socket(actor,n+1,actor.package_move,0,spec,nullptr,&socket,&axis),
+              "published visit cannot be reused as a pending release");
+        if(!frame)direct.reset_control_test_pose();
+        check(direct.update(control,frame,&error),"direct walk clip sample");
+        if(n>=11)for(unsigned joint=0;joint<20;++joint){
+            BattleMvpVec actual{},expected{};
+            check(live.bone_point(joint,{2,3,4},&actual)&&direct.bone_point(joint,{2,3,4},&expected)&&
+                  actual==expected,"post-blend walk matches each clip joint across wrap");
+        }
+    }
+    actor.walk.reset();
+    control.movement_speed=0;
+    bool blended=false;
+    for(unsigned n=0;n<130;++n){
+        actor.walk_idle=BorgGroundBlend{10,n};
+        const unsigned frame=(n-unsigned(n>=10))%120;
+        const BorgBattleSocket spec{7,{2,3,4},false};
+        BattleMvpVec socket{},bone{};
+        check(live.package_socket(actor,n+81,actor.package_move,0,spec,nullptr,&socket)&&
+              live.update(actor,n+81,&error)&&live.bone_point(7,spec.local,&bone)&&bone==socket,
+              "stop socket follows the frozen walk pose and idle clock");
+        if(!frame)direct.reset_control_test_pose();
+        check(direct.update(control,frame,&error),"direct idle sample");
+        for(unsigned joint=0;joint<20;++joint){
+            BattleMvpVec actual{},expected{};
+            check(live.bone_point(joint,{2,3,4},&actual)&&direct.bone_point(joint,{2,3,4},&expected),"stop joints");
+            if(n<10)blended|=actual!=expected;
+            else check(actual==expected,"idle continues from the stop across end-exclusive wrap");
+        }
+    }
+    check(blended,"stop does not snap straight to idle");
+}
 void pose_followup(gf::ByteView model,gf::ByteView prefix,gf::ByteView pose,gf::ByteView motions){
     using namespace gf;
     const std::string common="GFBORG-GAMEPLAY 1\nvariant=normal\nmovement=grounded-v1|8|13|15\n"
@@ -80,6 +402,8 @@ void pose_followup(gf::ByteView model,gf::ByteView prefix,gf::ByteView pose,gf::
 }
 int main(){
     using namespace gf;NativeBattleMvpBorg borg;BattleMvpVec point{},low{},high{};std::string error;BattleMvpActor actor;actor.model=0x615;
+    if(const auto* root=std::getenv("GF_WALK_ROSTER"))timed_walk_poses(root);
+    if(const auto* root=std::getenv("GF_NINJA_ROSTER"))ninja_walk_poses(root);
     check(!borg.update(actor,0,&error)&&!borg.bone_point(0,{},&point)&&!borg.bounds(&low,&high),"no prepared/missing model can supply a live pose");
     check(!borg.load(0,{}, {}, {}, {},&error),"unsupported model identity refuses");
     check(!borg.load(0x615,{}, {}, {}, {},&error),"missing normal model data refuses");
@@ -89,7 +413,10 @@ int main(){
         auto model=read(base+".hsd");if(model.empty())continue;
         auto prefix=read(base+".prefix"),pose=read(base+".pose"),motions=read(base+".motions");
         auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
-        if(pair.second==10)pose_followup(view(model),view(prefix),view(pose),view(motions));
+        if(pair.second==10){
+            pose_followup(view(model),view(prefix),view(pose),view(motions));
+            jump_poses(view(model),view(prefix),view(pose),view(motions));
+        }
         check(borg.load(pair.second,view(model),view(prefix),view(pose),view(motions),&error),"real normal model and nonnull locomotion clips load");
         NativeBattleMvpBorg reference;
         if(pair.second==0x615)check(reference.load(pair.second,view(model),view(prefix),view(pose),view(motions),&error),"reference normal G-Red pose loads");

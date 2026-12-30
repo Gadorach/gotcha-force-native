@@ -25,20 +25,30 @@ EVIDENCE = {
 POSE_BANKS = (0x802BDE80, 0x802BC080, 0x802BD780, 0x802BAE60)
 X_SLOT = (4, 0, 274144)
 NATIVE_TIMING = {"release_tick": 12, "move_ticks": 28, "refill_ticks": 180, "flight_ticks": 120, "area_queries": 16}
-ROWS = (
-    "# Authored ordinary grounded X; the source phase counter is not a native frame.",
-    f"stock=bomb-stock|5|{NATIVE_TIMING['refill_ticks']}",
-    f"projectile=ninja-bomb|orb|1|40|0|0.3|0|10|{NATIVE_TIMING['flight_ticks']}|10|stop-on-stage",
-    "origin=ninja-bomb|11|55|0|0|fixed",
-    "look=ninja-bomb|18|232|146|43",
-    "ballistic-aim=ninja-bomb|0.8",
-    "ballistic-gravity-refit=ninja-bomb|4|0|7.5|0.15",
-    f"impact-area=ninja-bomb|impact|3.1|31|387.5|{NATIVE_TIMING['area_queries']}|20",
-    "impact-area-shapes=ninja-bomb|shared",
-    f"move=ninja-bomb|x|20|grounded|{NATIVE_TIMING['move_ticks']}|4:0",
-    "entry-stock=ninja-bomb|bomb-stock|1",
-    f"release=ninja-bomb|{NATIVE_TIMING['release_tick']}|bomb-stock|1|ninja-bomb",
-)
+# Signed-off Normal Ninja ground admission is visit 0, phase setup is 1,
+# and the 21st phase-one visit consumes the generated cue. Native actions
+# likewise publish frame zero on admission. Completion is the visit-48 edge.
+KEY_ZERO_TIMING = {**NATIVE_TIMING, "release_tick": 22, "move_ticks": 48, "refill_ticks": 300}
+
+
+def gameplay_rows(model):
+    key_zero = PILOTS[model][4] == 0
+    timing = KEY_ZERO_TIMING if key_zero else NATIVE_TIMING
+    return (
+        "# Ordinary grounded X: unit-rate cue converted to a native action marker."
+        if key_zero else "# Authored ordinary grounded X; the source phase counter is not a native frame.",
+        f"stock=bomb-stock|5|{timing['refill_ticks']}",
+        f"projectile=ninja-bomb|orb|1|40|0|0.3|0|10|{timing['flight_ticks']}|10|stop-on-stage",
+        "origin=ninja-bomb|11|55|0|0|fixed",
+        "look=ninja-bomb|18|232|146|43",
+        "ballistic-aim=ninja-bomb|0.8",
+        "ballistic-gravity-refit=ninja-bomb|4|0|7.5|0.15",
+        f"impact-area=ninja-bomb|impact|3.1|31|387.5|{timing['area_queries']}|20",
+        "impact-area-shapes=ninja-bomb|shared",
+        f"move=ninja-bomb|x|20|grounded|{timing['move_ticks']}|4:0",
+        *(() if key_zero else ("entry-stock=ninja-bomb|bomb-stock|1",)),
+        f"release=ninja-bomb|{timing['release_tick']}|bomb-stock|1|ninja-bomb",
+    )
 
 
 def qualify(image, evidence_dir=None):
@@ -62,6 +72,11 @@ def qualify(image, evidence_dir=None):
             raise ValueError(f"Ninja bomb {label} missing an exact pilot")
     if ActionLinker(image, {}, ()).action_entry_descriptor(POSE_BANKS, 4, 0) != (4, 0, 4, 0):
         raise ValueError("Ninja bomb P4:0 descriptor disagrees")
+    normal = next(r for r in reports["x-cue"]["pilots"] if r["borg"] == "gg4e08:0000")
+    for name, refill in (("paid", 300), ("carrier-pool-empty", 300), ("stock-empty", 0)):
+        case = next(r for r in normal["cases"] if r["case"] == name and not r["declared_actor_flag_5e0_bit_0x40"])
+        if case["positive_cue_first_visit"] + 1 != KEY_ZERO_TIMING["release_tick"] or case["refill_clock"] != refill:
+            raise ValueError("Normal Ninja grounded cue or debit timing disagrees")
     for model, (_, _, _, _, key, site) in PILOTS.items():
         row = image.read(0x802D6D68+56*key, 56, "data")
         if (row[2:4] != b"\x0b\x01" or struct.unpack_from(">4f", row, 4) != (55, 0, 0, 40)
@@ -106,7 +121,8 @@ def bind(model, member, digest, gameplay, receipt, evidence, *, motion, clips, t
     receipt["ninja_bomb_test"] = {
         **evidence, "source_factory_family": "type-15", "source_factory_key": key, "source_release_site": site,
         "source_stock_channel": 2, "source_cost": 1, "pose": "4:0", "pose_policy": "single authored full-body lane",
-        "native_timing": NATIVE_TIMING, "body_record": 0, "native_base_damage": [10, 20],
-        "source_timing_converted": False, "launch_audio_bound": False,
+        "native_timing": KEY_ZERO_TIMING if key == 0 else NATIVE_TIMING,
+        "body_record": 0, "native_base_damage": [10, 20],
+        "source_timing_converted": key == 0, "launch_audio_bound": False,
     }
-    return gameplay+("\n".join(ROWS)+"\n").encode("ascii")
+    return gameplay+("\n".join(gameplay_rows(model))+"\n").encode("ascii")

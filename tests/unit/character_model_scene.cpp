@@ -247,6 +247,33 @@ int main(){
           highlight_scene.asset().scene.meshes[0].vertices[0].uv[0]==0,
           "moving the view and adding host fill do not bind an HSD texgen light or mutate the asset");
     camera=original_view;
+    check(highlight_scene.load_record_zero(view(highlight_source),view(prefix),view(profile),&error,
+                                          gf::HsdStaticMaterialPolicy::ImmutableHighlight)&&
+          highlight_scene.set_world_pose(world,state,&error)&&highlight_scene.upload_textures(uv_render)>0,
+          "declared battle highlight binds the evaluated body");
+    check(draw_highlight(2)==2&&highlight_uv_is(.5f+.5f/std::sqrt(2.f),0),
+          "battle highlight uses the view-space normal and light");
+    uv_render.clear_scene_lighting();
+    check(draw_highlight(3)==2&&highlight_uv_is(.5f,.5f),"light removal invalidates the same pose and camera");
+    light.lights.front().flags|=32;
+    light.lights.push_back({4});
+    light.lights.push_back({13,{255,255,255,0},{-1139.28528f,4763.06445f,-1977.07910f}});
+    check(uv_render.set_scene_lighting(light)&&draw_highlight(4)==2&&highlight_uv_is(.5f-.0964201f,0),
+          "ST42 skips hidden and ambient lights and replaces unbound coordinates");
+    const auto check_row=[&](gf::Camera view,std::array<float,3> expected){
+        gf::Camera::Basis basis;
+        if(!view.basis(&basis))return false;
+        const auto prepared=gf::ViewHighlight::prepare(&light,basis);
+        for(unsigned k=0;k<3;++k)if(std::abs(prepared.row[k]-expected[k])>1e-6f)return false;
+        return prepared.lit;
+    };
+    check(check_row(camera,{-.0964201f,.4031083f,.2796550f}),"Remote Bomber identity highlight row");
+    auto quarter=camera;quarter.eye[0]=10;quarter.eye[2]=0;
+    check(check_row(quarter,{.1494479f,.3600412f,.3131064f}),"Remote Bomber quarter-turn highlight row");
+    camera=other_view;
+    check(draw_highlight(5)==2&&!highlight_uv_is(.5f-.0964201f,0),"second view recalculates the same body");
+    camera=original_view;
+    check(draw_highlight(6)==2&&highlight_uv_is(.5f-.0964201f,0),"first view restores the highlight independently");
     uv_render.shutdown();
     auto unsupported=highlight_source;
     character_model_fixture::scalar(unsupported,32+0x51c,2);

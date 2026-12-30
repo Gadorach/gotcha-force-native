@@ -3,6 +3,10 @@
 **206/206 normal Borgs have authored-playable packages. 0/206 are
 verified as complete retail recoveries; 206 remain at that bar.**
 
+For open function IDs and the distinction between missing recovery and
+native integration, see the [moveset handoff](borg-moveset-recovery-handoff.md)
+and [per-function list](api-map/gg4e08-moveset-gaps.tsv).
+
 The [generated tracker](api-map/gg4e08-recovery-coverage.json) joins the
 [Borg API map](borg-api-map.md), the bounded normal installers and
 selected published replays. Each normal Borg has a row for its authored

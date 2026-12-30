@@ -3,6 +3,7 @@
 #include "platform/pc/sdl_platform.hpp"
 #include "platform/pc/keyboard_layout.hpp"
 
+#define SDL_MAIN_HANDLED
 #include <SDL.h>
 
 #include <chrono>
@@ -201,8 +202,8 @@ public:
             if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) state.buttons |= kButtonDpadDown;
             if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) state.buttons |= kButtonDpadLeft;
             if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) state.buttons |= kButtonDpadRight;
-            state.axis[0] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
-            state.axis[1] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+            merge_controller_stick(state,SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTX),
+                                   SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTY));
             state.axis[2] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
             state.axis[3] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
             state.axis[4] = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
@@ -490,6 +491,7 @@ Platform::~Platform() {
 }
 
 Backends Platform::create(const WindowConfig& config, IRenderBackend* renderer, std::string* error) {
+    SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
         if (error) *error = std::string("SDL_Init: ") + SDL_GetError();
         return {};

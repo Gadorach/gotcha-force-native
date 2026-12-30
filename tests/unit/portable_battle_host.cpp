@@ -176,6 +176,121 @@ void roster_control_and_camera_cases(){
     }
 }
 
+void roster_cpu_scan_cases(){
+    const auto inert=definition("stationary-v1","health=500\n");
+    const std::string body="health=500\nwalk=0:1\nair=0:2\ndash=0:3\n"
+        "projectile=shot|beam|1|60|0|0|0|8|30|19|ignore-floor\n"
+        "move=fire|b|10|any|4|0:4\nrelease=fire|2|none|0|shot\n";
+    const auto hunter=definition("grounded-v1|8|13|14",body+"cpu-scan-radius=300\n");
+    const auto elevated=definition("grounded-v1|0.4|11|0.4",body+"cruise-boost=500|18|4|2|7|4\n");
+    BattleMvpConfig config;config.declared_actors=4;config.teams_declared=true;
+    config.teams={0,0,1,1};config.packages={elevated,inert,hunter,inert};
+    config.spawn={BattlePoint{0,120},BattlePoint{0,-300},BattlePoint{0,0},BattlePoint{100,0}};
+    NativeBattleMvp world;PortableRosterAi cpu;
+    check(world.start(config)&&world.target_of(2)==0&&world.roster_cpu_target(2)==1&&world.aim_target_of(2)==1,
+          "XYZ scan skips a high rival and a nearby ally and includes the radius boundary");
+    const auto first=cpu.input(world,2);
+    check(first.attack.pressed==BorgBattleInputs::b&&cpu.input(world,2).attack==first.attack&&
+          world.roster_cpu_target(0)==255,"only a CPU can request the scan and a repeated sample is stable");
+    config.spawn[1].z=-301;
+    check(world.start(config)&&world.roster_cpu_target(2)==255&&cpu.input(world,2).attack==BorgBattleInputs{},
+          "no rival in the scan radius produces no attack");
+    config.packages[0]=inert;config.spawn[0].z=220;config.spawn[1].z=-220;
+    check(world.start(config)&&world.roster_cpu_target(2)==1,"later occupied seat wins equal XYZ distance");
+    config.spawn[0].z=200;
+    check(world.start(config)&&world.roster_cpu_target(2)==0,"new round changes the same tick's target");
+    const auto next=cpu.input(world,2);
+    check(next.movement.stick_x==-first.movement.stick_x&&next.movement.stick_x!=0,
+          "restart discards the old steering command even without a caller reset");
+    std::array<GamePadState,kBattleMvpMaxActors> pads{};
+    std::array<BorgBattleInputs,kBattleMvpMaxActors> inputs{};
+    pads[2]=next.movement;inputs[2]=next.attack;
+    check(world.step_roster(pads,inputs,false)&&world.package_action(2).move==0&&world.aim_target_of(2)==0,
+          "scan feeds ordinary action acceptance and aim");
+    config.packages[0]=definition("grounded-v1|8|13|14",body);
+    config.spawn[0].z=300;config.spawn[1].z=-500;
+    check(world.start(config),"rival can cross the edge of a live scan");
+    const auto firing=cpu.input(world,2);
+    pads={};inputs={};pads[0].dpad_down=true;inputs[2]=firing.attack;
+    check(firing.attack.held==BorgBattleInputs::b&&world.step_roster(pads,inputs,false)&&
+          world.roster_cpu_target(2)==255,"moving target leaves the radius during a held input");
+    const auto lost=cpu.input(world,2);
+    check(lost.attack.released==BorgBattleInputs::b&&!lost.attack.held&&!lost.attack.pressed&&
+          cpu.input(world,2).attack==lost.attack,"loss produces a stable release on this visit");
+    inputs[2]=lost.attack;
+    check(world.step_roster(pads,inputs,false)&&cpu.input(world,2).attack==BorgBattleInputs{},
+          "release does not repeat on the next visit");
+    BorgGameplayProfile invalid;
+    for(const auto* rules:{"cpu-scan-radius=0\n","cpu-scan-radius=20001\n","cpu-scan-radius=10\ncpu-scan-radius=12\n",
+             "cpu-pursuit=xyz|200|12|54\n","cpu-scan-radius=100\ncpu-pursuit=xyz|200|12|54\n",
+             "cpu-scan-radius=300\ncpu-pursuit=xz|200|0|54\n","cpu-scan-radius=300\ncpu-pursuit=xy|200|12|54\n"})
+        check(!borg_read_gameplay_profile("GFBORG-GAMEPLAY 1\nvariant=normal\nmovement=grounded-v1|8|13|14\n"
+              "rig-prefix=body.prefix\npose-profile=body.pose\nidle=0:0\n"+body+rules,&invalid,nullptr),
+              "invalid CPU scan or pursuit accepted");
+}
+
+void roster_cpu_pursuit_cases(){
+    PortableCpuGoal goal;
+    const BorgBattleCpuPursuit xyz{false,3,8,54},xz{true,3,8,54};
+    goal.refresh({},1,{0,4,0},0,xyz);
+    check(goal.expires==90&&goal.arrived({},xz)&&!goal.arrived({},xyz)&&goal.arrived({0,1,0},xyz),
+          "inclusive arrival distinguishes vertical separation from planar distance");
+    goal.refresh({},1,{0,807,0},10,xyz);
+    goal.refresh({},1,{2000,0,0},20,xz);
+    check(goal.expires==220,"timer uses previous XYZ distance, truncates before doubling even on a planar arrival");
+    goal.refresh({},1,{300,0,300},30,xyz);
+    check(goal.expires==390,"long previous goal clamps to 360 visits");
+    PortableCpuSteering steer;
+    check(goal.steer({},xyz,{},steer)&&steer.x==30&&steer.y==-30&&steer.direction==6,"scaled diagonal stick is truncated");
+    NativeBorgMovementFrame rotated;
+    check(native_borg_movement_frame({1,0},&rotated)&&goal.steer({},xyz,rotated,steer)&&
+          steer.x==30&&steer.y==30&&steer.direction==10,"camera-relative stick keeps world travel on a rotated basis");
+    check(!goal.steer(goal.position,xyz,{},steer),"coincident goal does not introduce a heading");
+    check(steer.sample(0,29)&&!steer.direction&&steer.sample(0,30)&&steer.direction==8&&
+          steer.sample(-18,-24)&&steer.direction==5,"radial cutoff includes equality on both axes");
+    goal.refresh({},1,{0,10,0},40,xyz);
+    check(goal.steer({150,10,300},xyz,{},steer)&&steer.x==-19&&steer.y==38&&steer.direction==9,
+          "original Ninja approach selects held up-left from the signed sample");
+    GamePadState pad;pad.stick_y=38;
+    steer.walk(pad);
+    check(!pad.stick_x&&!pad.stick_y&&pad.dpad_left&&pad.dpad_up&&!pad.dpad_right&&!pad.dpad_down,
+          "held bits alone feed locomotion");
+
+    const auto dummy=definition("stationary-v1","health=500\n");
+    const auto hunter=definition("grounded-v1|8|13|14","health=500\nwalk=0:1\nair=0:2\ndash=0:3\n"
+        "move=slash|b|10|grounded|14|0:4\nrange=slash|150\nmelee=slash|4|7|95|24|60|30|19\n"
+        "cpu-scan-radius=20000\ncpu-pursuit=xyz|200|8|54\n");
+    BattleMvpConfig config;config.declared_actors=3;config.teams_declared=true;
+    config.teams={0,0,1};config.packages={dummy,dummy,hunter};
+    config.spawn={BattlePoint{0,450},BattlePoint{0,-800},BattlePoint{0,0}};
+    NativeBattleMvp world;PortableRosterAi ai;
+    check(world.start(config),"ground pursuit starts");
+    const auto opening=ai.input(world,2);
+    check(opening.steering&&opening.steering->y==-43&&opening.movement.dpad_down&&!opening.movement.l&&
+          !opening.attack.pressed,"clear approach uses scaled steering before close combat");
+    unsigned starts=0;
+    for(unsigned i=0;i<210;++i){
+        const auto command=ai.input(world,2);
+        std::array<GamePadState,3> pads{};pads[2]=command.movement;
+        std::array<BorgBattleInputs,3> inputs{};inputs[2]=command.attack;
+        check(world.step_roster(pads,inputs,false),"pursuit through native controller");
+        if(command.attack.pressed){
+            check(world.package_action(2).move==0,"close strike accepted through ordinary inputs");
+            ++starts;
+        }
+    }
+    check(starts>=2&&world.actors()[0].health<500,"pursuit reaches contact, attacks and starts a subsequent action");
+    config.spawn[0].z=-450;
+    check(world.start(config)&&ai.input(world,2).movement.dpad_up,"restart discards former pursuit destination");
+    config.packages[0]=hunter;config.spawn[0].z=450;config.spawn[1].z=-451;
+    check(world.start(config)&&ai.input(world,2).movement.dpad_down,"nearer rival sets initial goal");
+    std::array<GamePadState,3> moving{};moving[0].dpad_down=true;
+    const std::array<BorgBattleInputs,3> idle{};
+    for(unsigned visit=0;visit<3;++visit)check(world.step_roster(moving,idle,false),"rival changes distance");
+    check(world.roster_cpu_target(2)==1&&ai.input(world,2).movement.dpad_up,
+          "a changed rival replaces the old goal before expiry");
+}
+
 void roster_cpu_attack_cases(){
     constexpr auto movement="grounded-v1|8|13|15";
     const std::string common="health=1000\nwalk=0:1\nair=0:2\ndash=0:3\n";
@@ -1715,6 +1830,8 @@ int main(int argc,char** argv){
     saved_force_cases();
     duel_cases();
     roster_control_and_camera_cases();
+    roster_cpu_scan_cases();
+    roster_cpu_pursuit_cases();
     roster_cpu_attack_cases();
     roster_cpu_height_cases();
     roster_cpu_height_rival_cases();

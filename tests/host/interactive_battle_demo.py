@@ -18,6 +18,11 @@ def check(root, *, opengl=False, equipped=False, trailing=False, knight_expansio
         cmd=[str(root/script),*args]
         if not opengl:
             cmd.append("--headless")
+        elif script=="show-attacks.sh" and "--no-audio" in args:
+            # The part counts below require a draw for every scripted sample.
+            if "--frames" not in args:
+                cmd.extend(["--frames","150"])
+            cmd.append("--benchmark-battle")
         got=subprocess.run(cmd,cwd=root,capture_output=True,text=True,timeout=35)
         if got.returncode:
             raise ValueError(got.stderr)

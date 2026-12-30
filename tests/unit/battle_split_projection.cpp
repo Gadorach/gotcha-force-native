@@ -22,6 +22,27 @@ int main(){
         check(bottom.project(point,&x,&y,&scale)&&std::abs(x-b[i].x)<.001f&&std::abs(y-b[i].y)<.001f&&std::abs(scale-.1f)<.00001f,"point and clipped triangle share aspect/origin");
     }
     check(std::abs(a[0].x)<.001f&&std::abs(a[1].x-640)<.001f&&std::abs(a[2].y)<.001f&&std::abs(b[0].y-448)<.001f,"source viewport edges");
+    for(const auto& camera:{top,bottom}){
+        Camera::Basis view;
+        check(camera.basis(&view),"indexed projection view");
+        Vertex triangle[3]{world[0],world[1],world[2]};
+        for(auto& v:triangle){
+            v.x*=.75f;v.y*=.75f;v.light[1]=37;v.specular[2]=23;v.r=9;v.u=.375f;
+        }
+        std::vector<Vertex> reference;
+        project_triangle(camera,view,triangle,reference);
+        check(reference.size()==3,"whole triangle inside");
+        Vertex v;
+        for(unsigned i=0;i<3;++i){
+            const auto& r=reference[i];
+            check(project_inside_vertex(camera,view,triangle[i],v)&&v.x==r.x&&v.y==r.y&&v.z==r.z&&
+                  v.inv_w==r.inv_w&&v.u==r.u&&v.r==r.r&&v.light[1]==r.light[1]&&v.specular[2]==r.specular[2],
+                  "cached corner equals clipped reference");
+        }
+        for(const auto& point:std::array<Vertex,6>{{{0,0,-1},{0,0,-50000},{-2*horizontal,0,-depth},
+            {2*horizontal,0,-depth},{0,-2*vertical,-depth},{0,2*vertical,-depth}}})
+            check(!project_inside_vertex(camera,view,point,v),"outside corner requires clipping");
+    }
     for(auto& v:world)v.x=horizontal*1.02f;
     a.clear();project_triangle(top,world,a);check(a.empty(),"explicit aspect clips geometry that pixel-ratio frustum would admit");
     const auto key=top.cache_key();check(!battle_split_projection(profile,2,&top,&error)&&top.cache_key()==key,"unknown viewport refuses without mutation");

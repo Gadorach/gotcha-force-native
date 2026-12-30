@@ -7,7 +7,7 @@ from shutil import copytree
 from subprocess import run
 from tempfile import TemporaryDirectory
 
-from tools.analyze.retail_ninja_bomb_test import EVIDENCE, PILOTS, ROWS
+from tools.analyze.retail_ninja_bomb_test import EVIDENCE, PILOTS, gameplay_rows
 from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
@@ -17,7 +17,6 @@ def verify_profiles(baseline, opt_in):
     after = {p.parent.name for p in opt_in.glob("gg4e08-*/source-index.json")}
     changed, expected = set(), {f"gg4e08-{model:04x}" for model in PILOTS}
     assert len(before) == 206 and before == after, (len(before), len(after))
-    addition = ("\n".join(ROWS)+"\n").encode("ascii")
     for name in sorted(before):
         old, new = baseline/name, opt_in/name
         b, a = old/"gameplay.txt", new/"gameplay.txt"
@@ -25,15 +24,35 @@ def verify_profiles(baseline, opt_in):
         if not a.is_file() or b.read_bytes() == a.read_bytes():
             continue
         changed.add(name)
-        assert name in expected and a.read_bytes() == b.read_bytes()+addition, name
+        assert name in expected, name
+        model = int(name[-4:], 16)
+        addition = ("\n".join(gameplay_rows(model))+"\n").encode("ascii")
+        addition = addition.replace(b"look=ninja-bomb|18|232|146|43\n", b"projectile-yaw-record=ninja-bomb|14|200|6144\n")
+        addition += b"pose-both=ninja-bomb|6\n"
+        addition += b"impact-record-bank=visual/impact.hsd\n"
+        layers = [row for row in a.read_bytes().splitlines() if row.startswith(b"area-visual-key=")]
+        assert len(layers) == 20 and layers[14:] == [
+            b"area-visual-key=ninja-bomb|22|material-zero|16|1.25|1.25|1.25|1",
+            b"area-visual-key=ninja-bomb|18|static|0|1|1|1|1",
+            b"area-visual-key=ninja-bomb|18|static|1|2|1|2|1",
+            b"area-visual-key=ninja-bomb|18|static|10|2.5|1|2.5|0",
+            b"area-visual-key=ninja-bomb|23|static|17|1.25|1.25|1.25|1",
+            b"area-visual-key=ninja-bomb|23|static|47|1.5625|1.5625|1.5625|0"]
+        addition += b"\n".join(layers)+b"\n"
+        # Both installations share the qualified throw and hand bindings.
+        original = b.read_bytes()
+        at = original.index(b"\npart-record=hand-a|7|1\n")+1
+        assert a.read_bytes() == original[:at]+addition+original[at:], name
         data = json.loads((new/"source-index.json").read_bytes())
         proof = data["basic_shot_battle_test"]["ninja_bomb_test"]
         assert data["selectable_variants"] == ["normal"] and not proof["retail_behavior_verified"], name
         assert proof["source_factory_key"] == PILOTS[int(name[-4:], 16)][4], name
+        assert (proof["projectile_record"], proof["scale_percent"], proof["spin_y"]) == (14, 200, 6144)
         assert proof["source_evidence"] == {f"docs/api-map/gg4e08-bomb-{key}.json": digest
                                             for key, digest in EVIDENCE.items()}, name
         old_assets = json.loads((old/"source-index.json").read_bytes())["asset_sha256"]
-        ignored = {"gameplay.txt", "catalog.txt"}
+        assert (new/"visual/impact.hsd").read_bytes() == (opt_in/"effects/common-single.hsd").read_bytes()
+        ignored = {"gameplay.txt", "catalog.txt", "visual/impact.hsd"}
         assert {k: v for k, v in old_assets.items() if k not in ignored} == {
             k: v for k, v in data["asset_sha256"].items() if k not in ignored}, name
     assert changed == expected, changed
@@ -91,7 +110,8 @@ def smoke(native, baseline, opt_in, opengl=False):
             debit, = one("debit")
             sampled, = one("socket-launch")
             area, = one("impact-hazard-placed")
-            assert debit[2] == sampled[2] == 12 and debit[5] == 4 and sampled[5] == 11 and area[3] != sampled[3], bomb
+            assert debit[2] == sampled[2] == (22 if model == 0 else 12), bomb
+            assert debit[5] == 4 and sampled[5] == 11 and area[3] != sampled[3], bomb
             if wall:
                 stage, = one("stage-impact")
                 assert stage[1] == area[1] and stage[3] == sampled[3] and stage[5] == 2 and not one("hit"), bomb

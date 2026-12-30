@@ -10,15 +10,24 @@ struct CharacterMovementInputState {
     bool operator==(const CharacterMovementInputState&)const=default;
 };
 struct CharacterMovementInputSample {s16 stick_x=0,stick_y=0;u32 held5b4=0,flags5e0=0;}; //source signed8 axes; positiveY up
-inline bool character_movement_stick_nibble(const CharacterMovementInputProfile& p,s16 x,s16 y,u8 threshold,u8* out){
+inline bool character_movement_stick_octant(s16 x,s16 y,u8 threshold,u8* out){
     if(!out||x< -128||x>127||y< -128||y>127||!threshold||threshold>127)return false;
-    *out=0;
+    *out=8; // outside the eight direction indices: neutral
     if(s32(x)*x+s32(y)*y<s32(threshold)*threshold)return true;
     s16 angle=0;
     //8B73C loads Y into f1 and X into f2 before452A0. Reuse the shared
     //bounded host heading model; do not swap source X/Y or invent another atan.
     if(!source_heading_s16(f32(y),f32(x),&angle))return false;
-    *out=p.octants[((u32(std::bit_cast<u16>(angle))+0x1000u)>>13)&7u];return true;
+    *out=u8(source_heading_sector(angle,0));return true;
+}
+inline bool character_movement_stick_nibble(const std::array<u8,8>& octants,s16 x,s16 y,u8 threshold,u8* out){
+    u8 index;
+    if(!out||!character_movement_stick_octant(x,y,threshold,&index))return false;
+    *out=index<8?octants[index]:0;
+    return true;
+}
+inline bool character_movement_stick_nibble(const CharacterMovementInputProfile& p,s16 x,s16 y,u8 threshold,u8* out){
+    return character_movement_stick_nibble(p.octants,x,y,threshold,out);
 }
 inline bool character_movement_input_state_valid(const CharacterMovementInputState& s){
     if((s.previous_held&~0x000f0100u)||(s.flick_flags&~11u)||s.initial_window>127||s.release_window>127||s.sustain_window>127)return false;

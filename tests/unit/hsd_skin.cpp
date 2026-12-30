@@ -53,6 +53,11 @@ int main(){
     check(!gf::hsd_skin_sample(asset,pose,&result,&error)&&result.world_vertices.empty(),"missing required inverse bind refuses atomically");asset=original;
     auto nonfinite=pose;nonfinite[1].m[0]=NAN;check(!gf::hsd_skin_sample(asset,nonfinite,&result,&error)&&result.world_vertices.empty(),"nonfinite pose refuses before publishing geometry");
     auto singular=pose;singular[0].at(0,0)=0;check(!gf::hsd_skin_sample(asset,singular,&result,&error),"singular full-weight palette refuses, no copied-normal fallback");
+    for(auto& vertex:asset.scene.meshes[0].vertices)vertex.matrix_index=3;
+    check(gf::hsd_skin_sample(asset,singular,&result,&error),"unreferenced singular palette needs no normal transform");
+    asset=original;
+    asset.scene.meshes[0].vertices[0].matrix_index=6;
+    check(!gf::hsd_skin_sample(asset,pose,&result,&error),"unused palette capacity is not a declared matrix");asset=original;
     asset.scene.meshes[0].vertices[0].matrix_index=1;check(!gf::hsd_skin_sample(asset,pose,&result,&error),"non-multiple-of-three GX row selector refuses");asset=original;
     asset.scene.meshes[0].vertices[0].matrix_index=30;check(!gf::hsd_skin_sample(asset,pose,&result,&error),"unknown vertex palette slot refuses");asset=original;
     asset.meshes[0].palettes[1].influences[0].weight=0.1f;check(!gf::hsd_skin_sample(asset,pose,&result,&error),"non-unit weights aren't silently normalized");asset=original;

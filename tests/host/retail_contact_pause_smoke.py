@@ -47,8 +47,8 @@ def main():
                    "--battle-mvp-assets", stage, "--no-audio"]
             if len(bodies) == 2:
                 cmd.extend(("--package-battle-distance", "90"))
-            if not args.opengl:
-                cmd.append("--headless")
+            # Inspect every held pose, including those a late display can skip.
+            cmd.append("--benchmark-battle" if args.opengl else "--headless")
             active = run(cmd, cwd=root, capture_output=True, text=True, timeout=60)
             profile.write_text(text.replace(marker, ""))
             control = run(cmd, cwd=root, capture_output=True, text=True, timeout=60)

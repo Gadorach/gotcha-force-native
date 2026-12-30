@@ -134,7 +134,7 @@ def _is_fobjdesc(reader, off):
         return False
     if start is None or not (0.0 <= start <= 1.0e5):
         return False
-    if data in (0, 0xFFFFFFFF):
+    if data == 0xFFFFFFFF or (data == 0 and reader.fields.get(off + 0x10) != 0):
         return False
     return reader.has(data, min(length, MAX_FOBJ_BYTES))
 

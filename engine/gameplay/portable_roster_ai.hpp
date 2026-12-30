@@ -1,41 +1,129 @@
 #pragma once
 
 #include "engine/gameplay/battle_partition_route.hpp"
+#include "engine/gameplay/character_movement_input.hpp"
 #include "engine/gameplay/native_battle_mvp.hpp"
 
 namespace gf {
+
+// 470 produces both signed axes and held direction bits. Walking consumes
+// the bits; adding the stick again would skew diagonal travel.
+struct PortableCpuSteering {
+    s8 x=0,y=0; // source Y up
+    u8 direction=0;
+    bool sample(s16 horizontal,s16 vertical){
+        constexpr std::array<u8,8> octants{2,10,8,9,1,5,4,6};
+        if(!character_movement_stick_nibble(octants,horizontal,vertical,30,&direction))return false;
+        x=s8(horizontal);y=s8(vertical);return true;
+    }
+    void walk(GamePadState& pad)const{
+        pad.stick_x=pad.stick_y=0;
+        pad.dpad_left=direction&1;pad.dpad_right=direction&2;
+        pad.dpad_down=direction&4;pad.dpad_up=direction&8;
+    }
+};
+
+// The roster supplies a rival position in place of a navigation node.
+// The timer uses the old goal even when the new one is much farther away.
+struct PortableCpuGoal {
+    BattleMvpVec position{};
+    u64 expires=0;
+    u8 target=255;
+
+    static f32 distance(const BattleMvpVec& a,const BattleMvpVec& b,bool planar){
+        const f32 x=a[0]-b[0],y=planar?0.f:a[1]-b[1],z=a[2]-b[2];
+        return std::sqrt(std::fma(x,x,y*y)+z*z);
+    }
+    bool arrived(const BattleMvpVec& actor,const BorgBattleCpuPursuit& policy)const{
+        return distance(actor,position,policy.planar)<=policy.arrival;
+    }
+    void refresh(const BattleMvpVec& actor,u8 rival,const BattleMvpVec& next,u32 tick,
+                 const BorgBattleCpuPursuit& policy){
+        // 80024824 stores the truncated count in a halfword before doubling.
+        const f32 span=target==255?0.f:distance(actor,position,false);
+        const u16 visits=u16(u32(span/policy.timer_speed));
+        expires=u64(tick)+std::clamp<unsigned>(u16(2u*visits),90,360);
+        position=next;
+        target=rival;
+    }
+    // 80024900's continuous heading mode with scaled 80024D1C output.
+    bool steer(const BattleMvpVec& actor,const BorgBattleCpuPursuit& policy,
+               const NativeBorgMovementFrame& basis,PortableCpuSteering& command)const{
+        const f32 dx=position[0]-actor[0],dz=position[2]-actor[2];
+        s16 heading=0;
+        CharacterMovementHeadingFrame frame;
+        if((!dx&&!dz)||!source_heading_s16(dx,dz,&heading)||
+           !native_borg_source_heading_frame(basis,{0,1},&frame))return false;
+        f32 x,z;
+        source_heading_xz(source_heading_wrap(s32(heading)-frame.camera5b0),&x,&z);
+        return command.sample(s16(x*policy.amplitude*.8f),s16(-z*policy.amplitude*.8f));
+    }
+};
 
 struct PortableRosterInput {
     GamePadState movement;
     BorgBattleInputs attack;
     u8 aim_target=255;
+    std::optional<PortableCpuSteering> steering{};
 };
 
 // Standalone roster CPU: produces ordinary pad and action inputs, never starts
 // a move, spends stock, or accepts a hit. Reset with the admitted round.
 class PortableRosterAi {
 public:
-    void reset(){slots_={};}
+    void reset(){slots_={};round_.reset();generations_={};}
 
     PortableRosterInput input(const NativeBattleMvp& world,unsigned slot,const IBattleMvpTerrain* terrain=nullptr){
         const unsigned first_cpu=world.config().roster_local_players;
         if(slot<first_cpu||slot>=world.actor_count()||!world.ready()||world.paused()||
-           world.result()!=BattleMvpResult::Fighting||!world.actors()[slot].health)return {};
-        const auto nearest=world.target_of(slot);
+           world.result()!=BattleMvpResult::Fighting||!world.actor_participating(slot))return {};
+        if(!world.owns_motion_scope(round_)){
+            reset();
+            round_=world.presentation_scope();
+        }
+        // A replacement may occupy the same seat and tick as a cached
+        // command. Discard routes to the old incarnation, but keep unrelated
+        // actors' held buttons and attack timers.
+        for(unsigned i=0;i<world.actor_count();++i){
+            const auto generation=world.actor_generation(i);
+            if(generations_[i]==generation)continue;
+            generations_[i]=generation;
+            if(i>=first_cpu)slots_[i-first_cpu]={};
+            for(auto& other:slots_){
+                if(other.goal.target==i)other.goal={};
+                if(other.route_target==i){other.route_target=255;other.route.count=0;other.burst_leg=BurstLeg::None;}
+                if(other.chase_target==i)other.chase_target=255;
+                if(other.output.aim_target==i||other.sampled_target==i){
+                    other.burst_leg=BurstLeg::None;
+                    other.output={};
+                    other.sampled=unsampled;
+                }
+            }
+        }
+        const auto nearest=world.roster_cpu_target(slot);
         const auto& profile=world.config().packages[slot];
-        if(nearest==255||!profile||profile->movement==BorgBattleMovement::NormalGRed)return {};
+        if(!profile||profile->movement==BorgBattleMovement::NormalGRed)return {};
 
         const unsigned cpu=slot-first_cpu;
         auto& state=slots_[cpu];
         const auto tick=world.tick();
-        if(state.sampled==tick)return state.output;
+        if(state.sampled==tick&&state.sampled_target==nearest)return state.output;
+        if(state.sampled_target!=nearest)state.burst_leg=BurstLeg::None;
+        state.sampled_target=nearest;
+        if(nearest==255){
+            state.goal={};state.burst_leg=BurstLeg::None;
+            state.route_target=state.chase_target=255;
+            state.sampled=tick;state.output={};
+            state.output.attack.released=std::exchange(state.button,u8(0));
+            return state.output;
+        }
         const bool previous_boost=state.sampled!=unsampled&&state.output.movement.b;
         const bool previous_dash=state.sampled!=unsampled&&state.output.movement.l;
         const auto opening=cpu==0?0u:30u-5u*cpu; // spread opening attacks by CPU order
-        if(state.sampled==unsampled)state.next_start=opening;
+        if(state.sampled==unsampled&&!state.next_start)state.next_start=opening;
         state.sampled=tick;
         state.output={world.roster_ai_pad(slot),{}};
-        auto& [pad,attack,aim]=state.output;
+        auto& [pad,attack,aim,steering]=state.output;
         pad.a=pad.b=false; // no legacy fire bit or periodic jump in this mode
 
         const auto& self=world.actors()[slot];
@@ -53,6 +141,7 @@ public:
         }
         state.burst_leg=BurstLeg::None;
         u8 field_rival=255;
+        const bool alternate_aim=world.config().local_aim_cycle&&!profile->cpu_scan_radius;
         const bool field_planning=world.config().local_aim_cycle&&self.grounded&&profile->movement==BorgBattleMovement::Grounded;
         const auto escape_field=[&](){
             const auto* field=hostile_damage_field(world,slot,state.evade_field);
@@ -113,6 +202,8 @@ public:
             std::array<const BorgBattleMove*,2> presses{},charges{};
             for(const auto& move:profile->moves){
                 if(!has_entry_stock(move)||!fits_context(move)||(move.entry_range&&distance>move.entry_range))continue;
+                if(move.turning_volley&&std::hypot(distance,world.actors()[rival].position[1]-self.position[1])
+                   <=move.turning_volley->close_range)continue;
                 // Select the top entry before probing later debits. Don't
                 // bypass a shadowing press or an empty ungated priority move.
                 const auto button=unsigned(move.button);
@@ -159,7 +250,7 @@ public:
             // The padded body route and the authored melee line are
             // separate. Don't abandon a visible rival already in reach.
             if(detour)close_strike=ready_attack(nearest,true);
-            if(world.config().local_aim_cycle&&!close_strike){
+            if(alternate_aim&&!close_strike){
                 const bool height_limited=std::none_of(profile->moves.begin(),profile->moves.end(),[](const auto& move){
                     return supported(move)&&!borg_battle_direct_melee(move)&&!simple_field_height(move);
                 });
@@ -196,7 +287,7 @@ public:
                     f32 best=std::numeric_limits<f32>::infinity();
                     for(u8 i=0;i<world.actor_count();++i){
                         const auto& other=world.actors()[i];
-                        if(i==nearest||!other.health||other.team==self.team)continue;
+                        if(i==nearest||!world.actor_participating(i)||other.team==self.team)continue;
                         const auto p=point(i);
                         const f32 dx=p.x-start.x,dz=p.z-start.z,d=dx*dx+dz*dz;
                         if(d<=best&&clear(i)&&can_reach(i,false)){best=d;target=i;}
@@ -219,7 +310,7 @@ public:
                     }else if(detour){
                         const auto routable=[&](unsigned rival){
                             const auto& other=world.actors()[rival];
-                            return other.health&&other.team!=self.team&&can_reach(rival,false);
+                             return world.actor_participating(rival)&&other.team!=self.team&&can_reach(rival,false);
                         };
                         const auto cached=state.route_target;
                         if(cached>=world.actor_count()||(!routable(cached)&&(state.route.count||cached!=nearest))||
@@ -250,10 +341,10 @@ public:
         // A short-range fighter can get stuck tailing the nearest runner.
         // Only native stage rosters can supply the one-tick rival hint.
         if(!detour&&target==nearest&&melee_only&&self.grounded&&profile->movement==BorgBattleMovement::Grounded&&
-           world.config().local_aim_cycle&&terrain&&!terrain->body_partitions().empty()){
+           alternate_aim&&terrain&&!terrain->body_partitions().empty()){
             const auto alternate=[&](unsigned i){
                 const auto& other=world.actors()[i];
-                return i!=nearest&&other.health&&other.team!=self.team&&other.grounded&&
+                return i!=nearest&&world.actor_participating(i)&&other.team!=self.team&&other.grounded&&
                     std::hypot(other.velocity.x,other.velocity.z)<=profile->walk*.5f&&
                     battle_partition_route_clear(*terrain,start,point(i),radius)&&
                     std::any_of(profile->moves.begin(),profile->moves.end(),[&](const auto& move){
@@ -300,6 +391,9 @@ public:
         const f32 facing=self.facing.x*toward.x+self.facing.z*toward.z;
 
         const auto& enemy=world.actors()[target];
+        const auto burst_travel=ground_dash_travel_bound(*profile,world.config().dash_duration);
+        const bool timed_dash=std::any_of(profile->ground_dash.begin(),profile->ground_dash.end(),
+                                         [](const auto& timing){return timing.has_value();});
         const auto height_now=[&](const BorgBattleMelee& shape){
             return height_overlaps(shape,enemy.position[1]);
         };
@@ -308,11 +402,10 @@ public:
             return !terrain||battle_partition_route_clear(*terrain,start,end,radius+4.f);
         };
         const auto dash_fits=[&](BattlePoint displacement,f32 span,f32 reserve){
-            const auto burst=profile->dash*world.config().dash_duration;
-            return can_dash&&span>burst+reserve&&clear_burst({displacement.x/span,displacement.z/span},burst);
+            return can_dash&&span>burst_travel+reserve&&clear_burst({displacement.x/span,displacement.z/span},burst_travel);
         };
         const auto chase_dash_fits=[&](f32 reserve){
-            if(!can_dash||previous_dash||!melee_only||!world.config().local_aim_cycle||!terrain||
+            if(timed_dash||!can_dash||previous_dash||!melee_only||!world.config().local_aim_cycle||!terrain||
                distance<=reach||facing<.8f||!enemy.grounded||enemy.dash_ticks||enemy.hit_flash)return false;
             const f32 away=toward.x*enemy.velocity.x+toward.z*enemy.velocity.z;
             if(away<=profile->walk+.5f||away>=profile->dash)return false;
@@ -344,7 +437,7 @@ public:
         const auto steer_around_ally=[&](BattlePoint direction,f32 room){
             if(profile->movement!=BorgBattleMovement::Grounded||!self.grounded||
                self.dash_ticks||self.hit_flash||state.button||action.move!=BorgBattleActionState::none)return false;
-            const auto burst=pad.l?profile->dash*world.config().dash_duration:0.f;
+            const auto burst=pad.l?burst_travel:0.f;
             const auto lookahead=std::min(room,std::max(3*radius,burst));
             if(const auto side=pass_ally(world,slot,start,direction,lookahead,terrain)){
                 pad.l=false;
@@ -407,7 +500,7 @@ public:
                     if(!steer_around_ally({step.x/span,step.z/span},span)&&!pad.l&&!pad.b){
                         const auto dash_ticks=world.config().dash_duration;
                         const f32 heading=(self.facing.x*step.x+self.facing.z*step.z)/span;
-                        const bool extend_dash=can_dash&&!previous_dash&&heading>=.8f&&
+                         const bool extend_dash=!timed_dash&&can_dash&&!previous_dash&&heading>=.8f&&
                             profile->dash*dash_ticks>span&&span>=4*profile->walk*dash_ticks;
                         const bool extend_boost=!previous_boost&&!self.package_boosting&&boost_travel()>span;
                         const auto visits=extend_boost?profile->cruise->minimum:dash_ticks;
@@ -422,7 +515,36 @@ public:
                 }
             }
         }else if(!keep_route_probe){state.route_target=255;state.route.count=0;}
-        if(!detour&&short_range){
+        bool pursuing=false;
+        if(const auto& policy=profile->cpu_pursuit;policy&&!detour&&!candidate&&self.grounded&&
+           !self.dash_ticks&&!self.hit_flash&&!state.button&&action.move==BorgBattleActionState::none&&
+           PortableCpuGoal::distance(self.position,enemy.position,policy->planar)>policy->arrival&&
+           (!terrain||battle_partition_route_clear(*terrain,start,goal,radius))){
+            auto& destination=state.goal;
+            const auto clear=[&]{
+                return !terrain||battle_partition_route_clear(*terrain,start,
+                    {destination.position[0],destination.position[2]},radius);
+            };
+            if(destination.target!=target||tick>=destination.expires||destination.arrived(self.position,*policy)||!clear())
+                destination.refresh(self.position,target,enemy.position,tick,*policy);
+            PortableCpuSteering command;
+            if(destination.steer(self.position,*policy,{},command)){
+                pursuing=true;
+                pad.l=false;
+                const BattlePoint to{destination.position[0],destination.position[2]};
+                GamePadState requested;
+                command.walk(requested);
+                const auto heading=native_borg_move_direction(f32(requested.dpad_right)-f32(requested.dpad_left),
+                    f32(requested.dpad_down)-f32(requested.dpad_up),{});
+                const auto room=std::hypot(to.x-start.x,to.z-start.z);
+                if(!clear_burst(heading,std::min(room,profile->walk*2)))pursuing=false;
+                else if(!steer_around_ally(heading,room)){
+                    steering=command;
+                    command.walk(pad);
+                }
+            }
+        }
+        if(!detour&&!pursuing&&short_range){
             const auto stop=std::max(2*radius+4,reach*.77f);
             const f32 pace=profile->cruise?1.f:
                 distance>stop||facing<.8f?std::clamp((distance-stop)/70.f,.35f,1.f):0.f;
@@ -475,11 +597,15 @@ private:
         BurstLeg burst_leg=BurstLeg::None;
         bool release_window=false;
         PortableRosterInput output{};
+        u8 sampled_target=255;
+        PortableCpuGoal goal{};
         BattlePoint route_goal{};
         BattlePartitionRoute route{};
         unsigned waypoint=0;
     };
     std::array<Slot,kBattleMvpMaxActors-1> slots_{};
+    std::weak_ptr<const NativeBorgMotionScope> round_;
+    std::array<u32,kBattleMvpMaxActors> generations_{};
 
     static bool body_blocks_leg(BattlePoint from,BattlePoint step,const BattleMvpActor& body,f32 radius,f32* fraction){
         const BattlePoint p{body.position[0],body.position[2]};
@@ -507,6 +633,19 @@ private:
         const f32 planar=r*r-dy*dy;
         return planar>0?std::sqrt(planar)+cfg.actor_radius*.5f:0.f;
     }
+    static f32 ground_dash_travel_bound(const BorgGameplayProfile& profile,unsigned fallback_ticks){
+        const f32 speed=profile.ground_drive?profile.ground_drive->dash:profile.dash;
+        f32 bound=0;
+        for(const auto& timing:profile.ground_dash){
+            f32 travel=speed*fallback_ticks;
+            if(timing){
+                travel=speed*(timing->cue+timing->hold);
+                for(const auto settle_speed:timing->settle)travel+=settle_speed;
+            }
+            bound=std::max(bound,travel);
+        }
+        return bound;
+    }
     static const BattleMvpField* field_on_approach(const NativeBattleMvp& world,unsigned owner,unsigned rival,
                                                    f32 strike_range,const IBattleMvpTerrain& terrain){
         const auto& cfg=world.config();
@@ -516,7 +655,7 @@ private:
         const auto distance=std::hypot(to.x-from.x,to.z-from.z);
         if(distance<=strike_range||!battle_partition_route_clear(terrain,from,to,cfg.actor_radius))return nullptr;
         const auto span=std::min(distance-strike_range,
-            std::max(2*cfg.actor_radius,cfg.packages[owner]->dash*cfg.dash_duration));
+            std::max(2*cfg.actor_radius,ground_dash_travel_bound(*cfg.packages[owner],cfg.dash_duration)));
         const BattlePoint step{(to.x-from.x)*span/distance,(to.z-from.z)*span/distance};
         const BattleMvpField* first=nullptr;
         f32 nearest=1.f;
@@ -558,11 +697,11 @@ private:
             // An alternate is only an aim hint on stages that admit one.
             // Keep the old wait when reaching any rival would enter the
             // observed core, or when a direct grounded strike is unknown.
-            if(terrain&&!terrain->body_partitions().empty()){
+            if(!cfg.packages[owner]->cpu_scan_radius&&terrain&&!terrain->body_partitions().empty()){
                 f32 best=std::numeric_limits<f32>::infinity();
                 for(u8 i=0;i<world.actor_count();++i){
                     const auto& other=actors[i];
-                    if(!other.health||other.team==self.team||!other.grounded)continue;
+                    if(!world.actor_participating(i)||other.team==self.team||!other.grounded)continue;
                     const BattlePoint to{other.position[0],other.position[2]};
                     const auto distance=std::hypot(to.x-start.x,to.z-start.z);
                     if(distance>=best||crosses(to)||!battle_partition_route_clear(*terrain,start,to,cfg.actor_radius))continue;

@@ -246,7 +246,9 @@ int main() {
 
         // Every covered character must produce geometry (space excepted).
         const std::string covered =
-            " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:!?/-'()%+";
+            " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:!?/-'()%+[]#;";
+        check(run(text,"[#];",0,0,style).vertices==51*gf::TextRenderer::kVerticesPerQuad,
+              "battle meters and controls have distinct punctuation");
         for (char c : covered) {
             if (c == ' ') {
                 check(gf::TextRenderer::covers(c), "space is a real glyph");

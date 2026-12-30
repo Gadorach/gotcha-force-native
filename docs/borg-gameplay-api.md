@@ -154,13 +154,16 @@ approach. This changes their aim, not which body an attack actually
 hits. They do not plan around fighters or floor hazards.
 The planner does not reproduce retail tactics or tap combos.
 
-Both local players move relative to the same resizable camera. It fits
+By default, both local players move relative to the same resizable camera. It fits
 each living fighter's posed body and collision proxy without rotating
 when an aim target changes. Aim labels sit above the visible body.
 Health and KO status are grouped by team; very small windows show
 surviving fighters per team instead.
 Authored obstacle fades in this shared view account for both living
 local players, not just the player in the first slot.
+For two opposing locals, `--split-battle` with either roster launch form puts
+each player's camera, movement basis, aim label and obstacle fade in its own
+half of the window.
 
 The roster HUD shows ammo for each living local player. These are live
 stock-pool counts, not a count of remaining attacks. B/X means that
@@ -189,6 +192,11 @@ opponent. Restarting clears both selections. Cycling does not turn the
 body, retarget a committed launch or an in-flight shot, or override
 physical contact. If co-op players aim at the same fighter, both
 labels are shown above it.
+
+Roster controls appear on pause. With `--split-battle`, each player sees
+their own target, ammo and movement meters. Both team health panels and
+the result are visible in each half. The default shared view shows both
+local players' resources.
 
 Explicit rosters require native package movement. Use the standalone arena
 (`--battle-mvp-assets`) or an [authored stage](portable-content-v1.md#stages).
@@ -265,9 +273,11 @@ deformation. Omit the field to keep legacy archive-wide validation. The
 field cannot override the exact G-Red binder.
 Optional `body-material=immutable-highlight` admits exactly the reviewed
 immutable highlight stage (`flags=0x00030082`, `src=4`, identity texture
-matrix, weight one, no TEV). Those meshes sample the original GX
-`STQ=(1,1,0)` path at UV `(0.5,0.5)`; the draw code is shared with the
-inspection preview. It does not admit other mode-2 stages, generated
+matrix, weight one, no TEV). In battle, the shared draw path generates
+highlight coordinates from the transformed normal, current camera and
+eligible scene light. A light-list change invalidates the cached draw
+even at the same pose. Inspection and the no-light control use the constant
+`STQ=(1,1,0)` path at UV `(0.5,0.5)`. This does not admit other mode-2 stages, generated
 coordinates outside that signature, or the general preview relaxation.
 Optional `idle-loop=authored-bit` and `walk-loop=authored-bit` admit
 their respective clips when every animated joint carries only the supported
@@ -338,6 +348,164 @@ These are exact local clips and must pass the strict loader. The air start
 is an in-clip presentation offset, not a source-scheduled launch. Declare
 `air-dash=none` to refuse airborne bursts while leaving ground dash enabled.
 Omitting the new keys preserves older authored profiles.
+`ground-drive=entry|walk|dash` supplies ground-only speeds for an ordinary
+grounded controller with dash enabled. Without `ground-walk`, walking applies the entry speed on
+the first admitted visit and the sustained speed thereafter; a ground dash
+keeps its entry direction. This key does not change action clocks.
+
+`ground-walk=front|diagonal-front|side|diagonal-back|back|travel|steer|front-turn|back-turn|stop`
+binds ordinary grounded turn and travel. The five entry speeds are
+0–25 units per update; sustained travel is 0.4–25. Steering gain is
+greater than zero and at most one. The two integer turn counts satisfy
+`1 <= front-turn <= back-turn <= 120`. If `ground-drive` is also present,
+its entry and walk speeds must equal `front` and `travel`.
+
+The request chooses a sector from the signed yaw difference and moves
+zero units. During the turn the fighter travels along the initial input
+heading at the selected speed. Even a straight request spends its first
+moving update at entry speed. Subsequent travel steers the body by a
+truncated fraction of the remaining angle. `clear` stops on release,
+`damp` uses a declared brake program and `native` keeps the provisional
+brake. Dash, jump, strafe and interruption
+end this walk. Collision and action priority remain native.
+
+`walk-stick=radius` requires `ground-walk` and accepts an integer from
+1 through 127. For P1 and a second local player with a movement frame,
+a signed stick sample for ordinary walking is
+neutral when `x*x + y*y < radius*radius`. Equality counts as movement.
+The engine rounds an admitted direction to the nearest of eight headings
+before applying camera yaw. A nonzero D-pad direction takes precedence.
+The desktop adapter uses routed axes as provisional post-clamp units.
+While WASD is held, keyboard movement owns both left-stick axes; release
+restores the controller sample. World-space peer commands bypass this gate.
+Omitting the row preserves continuous steering. CPU commands, strafing,
+airborne control and dash direction use their existing inputs.
+
+`walk-cycle=loop-start|end` requires `ground-walk` and a walk clip with
+that exact integral end. `0 <= loop-start <= 255` and
+`loop-start < end <= 8192`. The mode-2 blend takes the interpolated turn
+duration. The target advances from zero, repeats the preceding sample
+when blending ends and wraps to `loop-start` at the exclusive end.
+`walk-reselect=last-sample|clip-end` is an alternative to `walk-cycle`
+for a nonlooping walk with a frame wait and an instant restart. Both
+require `ground-walk`. The wait checks the prior frame, so sample
+`last-sample` appears before the next update selects sample zero.
+Only the first selection blends. The maximum turn duration must fit
+within `last-sample`, which must be below the exact clip end (at most
+8192). For example, `99|140` plays samples 0–99 of a 140-frame clip.
+
+`walk-stop=blend|idle-end` requires a walk clock and `clear` or `damp`. It blends
+the last accepted walk or brake pose into the idle clip over 1–120 updates,
+then continues the same idle cursor with loop start zero. Its exclusive
+end must match the bound idle clip (1–8192). This only changes idle
+playback entered from a walk. Both transitions use the same local
+pose for pending sockets and display. Omitting a clock keeps the native
+pose policy for that transition.
+
+`damp` requires `walk-stop`, `idle-wrap=end-exclusive` and exactly one
+of the following declarations. Release retains the travel heading and
+speed for one displacement. Subsequent unit-time updates advance the
+program, clear speed on terminal completion, multiply by `retention`
+(strictly between zero and one) and move. The two forms are:
+
+- `walk-brake=start|blend|retention` plays the tail of `walk-reselect`,
+  starting one sample after the last walking sample. `start + blend`
+  must precede the clip end. Completion tests the previous end sample.
+- `walk-brake-clip=group:choice|end|blend|idle-wait|retention` requires
+  `walk-cycle`. Play the separate clip from zero through its exact end
+  (at most 8192), then blend to idle using `walk-stop`. The terminal wait
+  tests elapsed idle updates, including the repeat at blend completion.
+  The wait must exceed the idle blend and precede the idle end.
+
+Both brake blends take 1–120 updates and must finish before the clip
+ends. The native scheduler provisionally requests idle on the next
+uninterrupted neutral visit after completion.
+
+`ground-dash-timing=direction|cue|hold|speeds` optionally replaces the
+fixed ground-dash clock for `forward`, `back`, `left`, or `right`. It
+requires `ground-drive` and the matching dash clip. The clip advances
+from frame zero to `cue`, then holds that frame while driving. Release
+can enter the settle after the cue; the release update still drives.
+Holding expires after `hold` updates counted from the cue. `speeds` is
+a comma-separated list of settle speeds in world units per update, one
+per following clip frame.
+The dash cannot exceed 60 updates or run past its clip. Solid contact
+and ledges still use native collision and can end the dash early.
+
+`ground-jump=launch|rise-visits|rise-gravity|fall-gravity|fall-steer`
+supplies an ordinary grounded jump's entry speed, light-gravity duration,
+two positive gravity magnitudes, and camera-relative fall steering speed.
+The durations are in battle updates; speeds and gravity are in world
+units per update and per update squared, respectively. Dash and airborne
+relaunch exit this trajectory; the native controller still owns input
+admission, the point count, and floor contact. Profiles without this key
+keep the existing native jump.
+
+`ground-jump-clips=rise|fall` binds two clips to that trajectory. Each
+starts at frame zero on entry and holds its end sample. It requires
+`ground-jump` and an animated body and conflicts with `takeoff-clip`.
+`landing-clip` remains a separate role. Air relaunch uses the ordinary air
+clip. The recovered flat-floor path requests landing on contact and enters
+it on the next update if the actor is still on that plane.
+
+`air-dash-drive=visits|speed|planar-loss|gravity|loop-start` optionally
+sets the active burst for a grounded-movement profile with a bound
+`air-dash` clip. The entry clears vertical velocity and travels at
+`speed`. The burst subtracts `planar-loss` and `gravity` each update;
+`visits` includes the entry. The clip resumes at `loop-start` when it
+reaches its end. An admitted jump takes priority over the dash.
+Touchdown, collision and relaunch can end the burst early. The native
+dash admission and air-point rules still apply.
+
+`air-dash-windup=clip|carry|forward|forward-diagonal|side|back-diagonal|back`
+optionally precedes `air-dash-drive`. Entry plays the clip at frame zero,
+scales incoming planar and vertical velocity by `carry`, and does not
+move. Subsequent updates keep the reduced planar travel, apply the
+air-dash gravity, and turn toward the direction chosen at entry. The
+five values count these updates in 45-degree sectors from forward to
+backward. The active burst follows on the next update. An earlier floor
+or body contact or accepted relaunch can end the wind-up.
+
+`air-dash-recovery=clip|end|retention|gravity|steer` requires `air-dash-drive`.
+The integral end (1–120) must equal the loaded clip end. Recovery retains
+the final active speed, multiplies it by `retention` (0–1) each update and
+adds independent stick travel (0–16). Gravity is positive (0.01–8).
+The previous-sample completion check holds the terminal pose one more
+visit. Fall switches to `air` and continues the same motion until landing
+or cancellation. A blocked path stops the carried horizontal speed.
+
+`air-dash-floor-offset=height` requires recovery. The engine scales this
+0–100 unit height with the actor during wind-up, drive and recovery.
+The collider and follow-camera anchor use the shift; local bones retain
+their own authored translations. On a qualified flat floor the root
+can snap to `floor - height` without a landing request until the final
+drive update. Recovery may request landing immediately. Fall clears the
+offset. Other terrain uses native contact.
+
+`cpu-scan-radius=radius` opts a roster CPU into nearest eligible rival
+selection by squared XYZ distance, including the radius boundary (1–20000).
+The later seat wins a tie. Human aim cycling and planar body queries stay
+independent. Omit it to retain the authored CPU selection policy.
+
+`cpu-pursuit=axes|arrival|timer-speed|amplitude` adds a clear ground
+approach to the scan. `axes` is `xyz` or `xz`; arrival is inclusive
+(1 through scan radius). The timer uses the **previous** XYZ goal distance
+divided by `timer-speed` (0.4–32), truncated, doubled as a 16-bit count
+and clamped to 90–360 updates. An unseeded goal gets 90. Steering scales
+the signed stick components by 0.8 before truncation (amplitude 40–127).
+At a radial magnitude of 30 or higher, the resulting octant supplies
+the pad direction for walking. The scaled axes are retained for tracing;
+they do not attenuate the walking speed a second time.
+This option excludes cruise, powered flight and flight toggles. The
+current native goal is a snapshot of the rival position. Native routing,
+ally avoidance, close combat and action admission still apply.
+
+`camera-follow=height|min|max|lower|upper|air-lower|air-upper` supplies the
+actor anchor height, radius bounds and opponent projection bands for the
+follow camera. Heights and radii are world units; bands are projected
+vertical offsets. The camera follows the published actor root and uses a
+native target proxy. Shared roster framing continues to use posed bounds.
+
 For `grounded-v1` with `cruise-boost`, `body-motion=static-cruise` explicitly
 binds a static rig. Such a package declares no motion bank or locomotion clips,
 and uses `none` in each move's pose field. The usual move markers, collision
@@ -448,6 +616,35 @@ release=arc-twin|6|arc-stock|1|arc
   and other actors continue. This pilot is for moves with a single
   release marker and no co-scheduled mechanics, not a retail VM
   instruction or a native frame inferred from a source visit.
+- `turning-volley=move|close range|turn step|aim budget|rearm|repeat aim budget|wind-up clip|blend|wind-up end|shot end|terminal wait|repeat blend`
+  binds a grounded press to one paid marker and optionally one distinct
+  `release-followup`. Both shots require `continue-once-per-actor`.
+  A tracked point at or inside the close range excludes this action.
+  Entry probes the channel for feedback (`entry-stock-empty`) and can
+  start empty. Each cue attempts a one-unit debit before any allocations.
+  The pool refills on depletion. Entry stock gates, hold repeats,
+  release aim gates and alternate pose clocks are incompatible.
+
+  The heading uses signed 16-bit turns per visit. Entry turns once.
+  While waiting, a failed turn spends aim time; a successful turn skips
+  subtraction. A pending upper event freezes the VM step only. The
+  post-update event must still be nonzero to pay, even on timeout.
+  Once released, a fresh button press can buffer a successor. A positive
+  rearm timer decrements without servicing the buffer until the next
+  visit. An eligible repeat probes stock before cancellation and requests
+  the shot prefix directly. An airborne successor is unsupported.
+
+  Entry and grounded repeat install the pending rival and its actor
+  generation. Switching targets mid-shot changes the pending selection.
+  Losing membership or replacing the occupant invalidates the installed
+  target. The next repeat can acquire the new rival.
+
+  The unit-step VM stand-in uses `blend + wind-up end` for the marker
+  and adds `shot end + terminal wait` for the initial duration. A repeat
+  publishes its cue on request, then holds the shot cursor through the
+  repeat blend. The profile loader checks both centre clip end frames.
+  See the [rifle comparison](live-b-p076-checkpoint.md#native-grounded-rifle-test)
+  for the bounds on targeting, animation and cancellation.
 - `projectile=id|visual|count|planar speed|initial Y speed|gravity|spread
   radians|radius|lifetime ticks|damage|floor policy`. `visual` (`bullet` or
   `beam`) selects only the shared test rendering. `ignore-floor` skips the
@@ -459,7 +656,8 @@ release=arc-twin|6|arc-stock|1|arc
   The bounded duel aims horizontally at the other actor from a native
   root-relative muzzle proxy; initial Y speed comes from the projectile.
   The hit still needs
-  actual swept contact. A volley uses simultaneous, all-or-none allocation.
+  actual swept contact. The `count` within a projectile uses simultaneous,
+  all-or-none allocation. A paid follow-up makes a separate allocation.
 - `origin=projectile|bone|local X|local Y|local Z|fixed` binds a logical
   rig bone and a local emission offset. It is sampled on the accepted
   action frame at the accepted simulation root, not from a previous draw.
@@ -503,9 +701,26 @@ release=arc-twin|6|arc-stock|1|arc
   radius. In addition to `bullet` and `beam`, `shuriken` renders a
   spinning four-blade energy shape. `pose-start=move|frame` starts the
   action's visual clip at an authored frame without changing its marker
-  clock. G-Red and Sasuke use recovered key-7 local offsets; Sasuke
-  uses the recovered upper `3:0` throw entry at frame 7. The port's
-  launch timing, aiming and rendered stars are not exact retail playback.
+  clock. The release socket uses the same pose as the body. Changing the
+  pose can therefore move the launch point and change time to impact.
+- `pose-walk-aim=move|positive|centre|negative|upper blend|lower blend|return blend|turn|limit`
+  selects three `group:choice` clips with the same end as the move clip.
+  Requires `walk-cycle`. When a walk is active at admission, the upper
+  lane mixes the centre and signed side clips. The lower lane keeps its
+  own walking, stopping or restarting sample. The upper target stays at
+  `pose-start` during entry. From rest, the move clip supplies the upper
+  sample and the lower lane advances from zero during its own blend.
+  A moving throw can return to the live walk or stop clip, extending the
+  return if the lower transition has more time left. `turn` is 1–16384
+  binary angle units per visit; `limit` is 16384–32767. Beyond that
+  limit the native move uses its ordinary clip. Original successor
+  scheduling remains open. See the [Ninja example](sasuke-air-points-checkpoint.md#grounded-throws).
+- `pose-both=move|blend` holds the action's start sample during entry
+  on both lanes, then advances both together. Both pose policies require
+  a grounded animated move on a two-lane rig with one upper root. They
+  exclude each other, follow-ups, authored loop windows and turning
+  volleys. Blend durations are 1–255 visits; entry blends must be
+  shorter than the move. The native action clock still owns the markers.
 - `pose-loop-window=move|authored-bit` accepts the uniform authored loop
   flag for one explicitly named action on a grounded record-zero body.
   Its native sample window must fit within the exact clip: it never wraps
@@ -521,6 +736,10 @@ release=arc-twin|6|arc-stock|1|arc
   validation. No missing-clip substitution, loop, or blend is implied.
   This changes presentation only: the move, hitbox, activation, and
   damage clocks are unchanged.
+- `target-ranges=outer|melee` supplies two inclusive XYZ thresholds
+  (0–40000 world units) for the optional opponent HUD. Melee uses the
+  owner's current scale, with one quarter of the excess above 1. The
+  display has no authority over attack selection, hit tests or damage.
 - `projectile-record=projectile|record|scale percent` replaces an `orb`'s
   procedural appearance with a static drawable record from the owning
   package's model archive. Record indices are 1–31 and scale is 1–400%.
@@ -530,6 +749,25 @@ release=arc-twin|6|arc-stock|1|arc
   aim or simulation. Missing, empty or unsupported records refuse package
   binding rather than falling back to an orb. The record carries no
   scripted effects, animation clock or Dragon-specific behavior.
+- `projectile-spin-record=projectile|record|scale percent|Y step` binds
+  a straight `shuriken` to a model record with the same index and scale
+  limits. The nonzero signed 16-bit step uses 65536 units per revolution.
+  The velocity sets the orientation, then the record rotates around local
+  Y, starting with one step on allocation. Split views and additional
+  draws use the same simulation tick. Requires `ignore-floor`; refuses
+  gravity, guidance, speed ramps, placement, trails, procedural looks
+  and separate projectile animation.
+- `projectile-yaw-record=projectile|record|scale percent|Y step` starts
+  from the launch heading and advances around world Y. Gravity does not
+  pitch the model. The first step is visible on the allocation tick.
+- `area-visual-key=projectile|record|static/material-zero|age|x|y|z|alpha`
+  supplies up to 16 ordered scale and opacity samples per layer of an
+  impact area. Up to three records from `impact-record-bank` share one
+  cosmetic lifetime. Ages are 0–119, scales 0.001–4 and alpha 0–1.
+  Interpolation is linear between keys. Each layer is hidden outside
+  its own inclusive interval. `material-zero` binds the zero selector.
+  Successful placement starts the effect. The last key determines its
+  lifetime independently of damage queries.
 - `projectile-record-trail=projectile|record|count|interval|scale percent`
   optionally draws another exact static record behind a `projectile-record`
   shot. It retains 1–5 previous positions on the projectile, sampled
@@ -592,7 +830,7 @@ release=arc-twin|6|arc-stock|1|arc
   inclusive window of the accepted action's frame clock. Outside the
   window (including on interruption), the slot uses its default again.
   `0` hides the slot; it does not select the body. Records are in the
-  package model file and use shared model validation. Up to four slots
+  package model file and use shared model validation. Up to six slots
   and twelve prepared records are supported (material instances count
   separately per slot); a move can override each slot once. The slot
   follows rendered pose, including decorative motion, without
@@ -610,6 +848,10 @@ release=arc-twin|6|arc-stock|1|arc
   inheriting bone rotation or scale. The default uses the bone basis.
   `part-basis=slot|bone-zyx` keeps the bone basis but changes the local
   rotation order to `Rz * Ry * Rx`.
+  `part-basis=slot|parent-aligned` uses the parent X axis, joint Y
+  (or joint Z on degeneracy), and parent scale at the joint's origin.
+  `part-basis=slot|parent-average` uses the mean of the parent's and
+  joint's bases at the joint's origin. Both require a logical parent.
 - `trailing-chain=bone|bone|bone[...]` gives a grounded record-zero body
   a native secondary-motion chain. It must name a terminal rig branch
   in parent-to-child order (3–8 distinct non-root bones, no side branches).
@@ -685,6 +927,8 @@ release=arc-twin|6|arc-stock|1|arc
   step per new presented simulation tick, not per draw. A hidden slot
   or reset starts turning from neutral next time. Skipped updates
   are not replayed; this is presentation, not a gameplay clock.
+- `part-turn-start=slot|x|y|z` supplies initial signed 16-bit angles
+  for `part-turn`. Each nonzero initial angle requires a step on that axis.
 - `part-material=record|clip|first frame|last frame|loop` opts a used
   part record into its published material clip. `once` holds the last
   sample instead of looping. The inclusive window has 2–240 samples.
@@ -1242,9 +1486,21 @@ explicit rise combinations are refused. The existing default is
 unchanged. The [original rifle replay](retail-code-atlas.md#type-2-carriers-across-the-roster)
 informs the order, not the authored units or clock. The separate
 [Machine Red Workshop ramp test](retail-roster-extraction.md#machine-red-projectile-speed-ramp-test)
-is the only retail-derived opt-in. It preserves the authored
-launch speed and scales the verified proportions rather than
-replacing the launch or lifetime.
+preserves the authored launch speed and scales the verified proportions.
+
+`projectile-spatial-ramp=projectile|gain|cap` selects a different clock
+for a direct `turning-volley` shot with a `target-height` socket,
+`ignore-floor` and actor continuation. The speed in `projectile` is now
+the XYZ magnitude. The opening segment covers one unit without consuming
+the active timer. Each active visit normalizes velocity, uses the stored
+scalar for the displacement and increases the scalar for the next visit.
+Gain is `0.01..20`; the cap must exceed launch speed and be at most 160.
+Spread, explicit rise, gravity, guidance, body-heading launch, placement,
+accuracy effects and a second ramp are refused. Native pull fields take
+over velocity on deflection. An absent or coincident target uses the
+normalized Z column of resident matrix 0 from the socket's release pose.
+The pending rival, tracked centre, collision sweep and retirement remain
+native stand-ins.
 
 ### Ballistic aim and gravity refit
 

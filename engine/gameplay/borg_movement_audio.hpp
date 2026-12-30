@@ -5,7 +5,8 @@
 #include "engine/gameplay/native_battle_mvp.hpp"
 
 namespace gf {
-inline constexpr unsigned kBorgMovementAudioFrames=800;
+static_assert(kBorgMovementSampleRate%NativeBattleMvp::tick_rate==0);
+inline constexpr unsigned kBorgMovementAudioFrames=kBorgMovementSampleRate/NativeBattleMvp::tick_rate;
 using BorgMovementSoundBank=std::array<std::vector<s16>,4>;
 using BorgLaunchSoundBank=std::array<std::vector<s16>,kBorgBattleAttacks>;
 using BorgImpactSoundBank=std::array<std::vector<s16>,kBorgBattleAttacks>;

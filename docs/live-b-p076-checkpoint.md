@@ -54,6 +54,70 @@ O1 module produced byte-identical receipts. The p125 live B
 receipt regenerated unchanged. Python unit discovery:
 **1,303 passed, 146 skipped**.
 
+## Native grounded rifle test
+
+The [extraction option](retail-roster-extraction.md#grounded-rifle-action-test)
+binds the four exact normal rows to the shared Borg scheduler. No model
+ID enters native action selection. A Machine Red example:
+
+```text
+stock=shot-stock|5|300
+projectile=shot|bullet|1|80|0|0|0|12|300|8|ignore-floor
+projectile-spatial-ramp=shot|0.5|160
+move=basic-shot|b|10|grounded|41|3:11
+turning-volley=basic-shot|1200|3072|30|8|20|3:0|5|11|5|20|4
+release=basic-shot|16|shot-stock|1|shot
+```
+
+The omitted socket and contact rows are required. The close control
+excludes the ranged action. `8006A104` installs the row before the
+stock probe. `3414/800C95D8` starts the turn and the 30-step aim clock.
+`3415/800C96C0` temporarily uses zero VM step for an existing event,
+restores the step for the turn and reads the updated event before
+release. `3424/800C9F40` sets the 20-step repeat aim budget and
+eight-step rearm clock before attempting one debit. Each requested
+shot gets its own allocation attempt and contact identity.
+
+`3416/800C97BC` buffers fresh B before VM advancement and checks a
+ready repeat before ordinary cancellation. On the ground it requests
+`2:1` with duration/mode `(4,1)` or authored defaults for a negative
+event. The directional opcode consumes duration only. The prefix
+writes the cue immediately, including during a blend. With entry at
+`+0` and settled aim, the native initial debit is `+16`. A press at
+`+17` produces the request at `+25` and the next debit at `+26`.
+The [synthetic VM comparison](../tests/unit/turning_volley_clock.cpp)
+checks the adapter's cue, centre cursor and completion every visit:
+`+41` for one shot, `+55` with that repeat. Only the initial payment
+has a matching scheduled original control here.
+
+`8006A104` installs the target and `8006BF80` refreshes it on repeat.
+The native actor tracks the installed seat, generation and membership
+separately from pending aim. Cycling to a different rival during a
+shot leaves the first bearing intact. `8006660C` and `8006EC84` gate
+aim and launch. For these zero-offset, bearing-255 shots an absent or
+coincident target uses resident matrix 0's Z column from the same pose
+as the muzzle. Native seat bits and participation stand in for the
+original class-zero records.
+
+`80083E64` and `800C3D2C` normalize the launch direction, place the
+carrier one unit from the socket and initialize the active timer to
+300. `800C4540` and `800C4088` use the current speed before adding
+0.5 and clamping. The single shots start at 80 and cap at 160;
+both Mars carriers start at 50 and cap at 120. The [key-21 witness](api-map/gg4e08-rifle-speed.json)
+covers the original cap. The live p076 observations cover each key's
+initial speed and increments before exit. The native tests use a long
+unobstructed sweep to exercise both caps independently.
+
+**Stand-ins and exclusions:** unit-step centre poses omit directional
+mixing and the complete actor VM. Pending rival selection, target centre,
+movement, jump cancellation, interruption and cleanup are
+provisional. The shot uses the unguided path; anchor updates, original
+shape pools, exit tails and descriptor custody remain unsupported.
+Workshop uses native collision, damage and presentation. Neither the
+original contact visits nor its pixels have been matched. Close B
+melee, airborne successor selection, X and alternate forms remain
+outside this test.
+
 ## Reproduce
 
 Build [`retail_dual_scene_entry_fixture.cpp`](../tests/host/retail_dual_scene_entry_fixture.cpp)

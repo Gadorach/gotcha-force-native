@@ -1148,9 +1148,8 @@ inline bool hsd_load(ByteView archive, HsdScene* out, std::string* error,HsdStat
                     for(unsigned axis=0;axis<3&&identity;++axis)
                         identity=be_f32(reader.block,tex+0x10+axis*4)==0&&be_f32(reader.block,tex+0x1c+axis*4)==1&&be_f32(reader.block,tex+0x28+axis*4)==0;
                     mesh.identity_texture_srt=identity;
-                    // Inspection-only mode 2: a single immutable highlight
-                    // stage. The body evaluator must explicitly use the
-                    // branch without a source HSD light binding.
+                    // One immutable mode-2 stage. Only the evaluated battle
+                    // body binds the active view's light to its generated UVs.
                     const bool inspect_highlight=(material_policy==HsdStaticMaterialPolicy::BodyInspection||
                         material_policy==HsdStaticMaterialPolicy::ImmutableHighlight)&&
                         flags_tex==0x00030082&&src==4&&identity&&texture!=kHsdNoTexture&&texture_weight==1&&

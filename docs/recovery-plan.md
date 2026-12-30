@@ -1,7 +1,11 @@
 # Gotcha Force native port: recovery and delivery plan
 
-**Baseline:** `08cd0f5`, GG4E08 (NTSC-U), Linux reference host. This is the
-current work plan. The [retail atlas](retail-code-atlas.md) and older recovery
+**Baseline:** `08cd0f5`, GG4E08 (NTSC-U), Linux reference host.
+For current battle priorities, use the [battle implementation plan](battle-implementation-plan.md),
+[moveset recovery requests](borg-moveset-recovery-handoff.md) and
+[AI and presentation handoff](battle-recovery-handoff.md). The first
+shared attack request is normal selector `1393 / 80069DD0`.
+The [retail atlas](retail-code-atlas.md) and older recovery
 notes are evidence and history; their original “next steps” are not a priority
 queue. The [architecture](architecture-directions.md) and
 [content contracts](portable-content-v1.md) govern shipped code.

@@ -22,7 +22,7 @@ inline constexpr unsigned kBorgBattleEmitters=4;
 inline constexpr unsigned kBorgBattleAnchorSets=2,kBorgBattleAnchors=8;
 inline constexpr unsigned kBorgBattleMovementFx=8;
 inline constexpr unsigned kBorgBattlePartAnimations=8;
-inline constexpr unsigned kBorgBattlePartSlots=4;
+inline constexpr unsigned kBorgBattlePartSlots=6;
 inline constexpr unsigned kBorgBattlePartRecords=12;
 inline constexpr unsigned kBorgDamageMatchupRows=20;
 inline constexpr unsigned kBorgDamageLadderCells=32;
@@ -49,7 +49,11 @@ inline bool borg_placement_launch_valid(const BorgBattlePlacementLaunch& launch)
                     [](f32 v){return std::isfinite(v)&&std::abs(v)<=500.f;});
 }
 struct BorgProjectileLook {u16 size=0;std::array<u8,3> rgb{};};
-struct BorgProjectileRecordLook {u16 record=0,scale_percent=100;};
+struct BorgProjectileRecordLook {
+    u16 record=0,scale_percent=100;
+    s16 spin_y=0; // signed binary angle per simulation visit
+    bool launch_yaw=false; // start at the owner's heading instead of the velocity basis
+};
 inline constexpr unsigned kBorgProjectileTrailSamples=5;
 struct BorgProjectileRecordTrail {u16 record=0,scale_percent=100;u8 count=0,interval=0;};
 struct BorgProjectileAnimation {f32 spin=0;u16 pulse_period=0;u8 pulse_percent=0;};
@@ -88,11 +92,42 @@ struct BorgImpactPattern {
 };
 struct BorgImpactTrail : BorgImpactPattern {u16 mark_size=0,mark_ticks=0;};
 struct BorgImpactHazard : BorgImpactPattern {u16 hit_radius=0,height=0,ticks=0,damage=0,first_query=0;};
+struct BorgAreaVisualKey {
+    u16 age=0;
+    std::array<f32,3> scale{};
+    f32 alpha=1;
+};
+struct BorgAreaVisualLayer {
+    u16 record=0;
+    bool material_zero=false;
+    std::vector<BorgAreaVisualKey> keys;
+};
+inline constexpr unsigned kBorgAreaLayers=3;
+inline constexpr u16 borg_area_visual_binding(u8 projectile,unsigned layer){
+    return u16(0x8000u+kBorgAreaLayers*projectile+layer);
+}
+inline std::optional<BorgAreaVisualKey> borg_area_visual_sample(const BorgAreaVisualLayer& layer,u16 age){
+    const auto& keys=layer.keys;
+    if(keys.empty()||age<keys.front().age||age>keys.back().age)return {};
+    auto hi=std::lower_bound(keys.begin(),keys.end(),age,[](const auto& key,u16 t){return key.age<t;});
+    if(hi->age==age)return *hi;
+    const auto& lo=*(hi-1);
+    const auto interpolate=[&](f32 a,f32 b){return a+(b-a)*f32(age-lo.age)/f32(hi->age-lo.age);};
+    BorgAreaVisualKey result{age,{},interpolate(lo.alpha,hi->alpha)};
+    for(unsigned i=0;i<3;++i)result.scale[i]=interpolate(lo.scale[i],hi->scale[i]);
+    return result;
+}
 struct BorgImpactArea {
     BorgBlastTrigger trigger=BorgBlastTrigger::Stage;
     f32 initial_radius=0,gain=0,cap=0;
     u16 queries=0,damage=0;
     bool shared_shape=false;
+    std::vector<BorgAreaVisualLayer> layers{};
+    u16 visual_ticks()const{
+        u16 ticks=0;
+        for(const auto& layer:layers)if(!layer.keys.empty())ticks=std::max(ticks,u16(1+layer.keys.back().age));
+        return ticks;
+    }
 };
 enum class BorgPlacementAreaTrigger:u8 {Expiry,Command,AreaDestroyed,CommandOrAreaDestroyed};
 inline std::optional<BorgPlacementAreaTrigger> borg_placement_area_trigger(std::string_view name){
@@ -190,7 +225,10 @@ struct BorgPlacementTerminalArea {
     std::optional<BorgPlacementAreaAmount> ordered_amount{};
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
-struct BorgProjectileSpeedRamp {f32 gain=0,cap=0;};
+struct BorgProjectileSpeedRamp {
+    f32 gain=0,cap=0;
+    bool spatial=false; // unit launch step, then an independent XYZ speed scalar
+};
 struct BorgSizeCarrier {
     f32 max_speed=0,gain=0,turn_degrees=0,stop_clearance=0;
     u8 refresh_period=0,return_visits=0;
@@ -375,6 +413,17 @@ struct BorgBattleRelease {
 };
 struct BorgBattleEntryStock {u8 stock=255,minimum=0;};
 struct BorgReleaseAimGate {u16 frame=0,timeout=0;f32 half_angle=0;};
+// Grounded, unit-step, direct volley. The close branch belongs to a
+// separate move. The upper lane supplies the cue, never the button edge.
+struct BorgTurningVolley {
+    f32 close_range=0;
+    u16 turn_step=0,aim_budget=0,rearm=0,repeat_budget=0;
+    BorgBattleClip windup;
+    u16 blend=0,windup_end=0,shot_end=0,terminal_wait=0,repeat_blend=0;
+    unsigned cue()const{return unsigned(blend)+windup_end;}
+    unsigned completion()const{return cue()+shot_end+terminal_wait;}
+    unsigned windup_frame(unsigned frame)const{return frame<blend?0:frame-blend+1;}
+};
 struct BorgBattleDetonation {u16 frame=0;u8 projectile=0;bool landed_only=false,first_eligible=false;};
 struct BorgBattleHeldFire {
     u8 stock=255,cost=0,projectile=0;
@@ -448,12 +497,13 @@ struct BorgBattlePartSpin {u8 bone=0,axis=0;u16 period=0;bool reverse=false;};
 struct BorgBattlePartMotion {u8 bone=0;BorgBattleClip clip;u16 first=0,count=0;};
 struct BorgBattlePartScroll {u8 bone=0,axis=0;u16 period=0;bool reverse=false;};
 struct BorgBattlePartPose {std::array<f32,3> offset{},degrees{};};
-enum class BorgPartBasis:u8 {Bone,WorldZyx,BoneZyx};
+enum class BorgPartBasis:u8 {Bone,WorldZyx,BoneZyx,ParentAligned,ParentAverage};
 struct BorgBattlePartSlot {
     std::string id;u8 bone=0;u16 record=0;std::optional<BorgBattlePartPose> pose;
     std::array<u16,3> turn_step{}; // binary angle units per visible pose update; zero snaps
     BorgPartBasis basis=BorgPartBasis::Bone;
     std::optional<BorgBattlePartSpin> mount_spin; // only axis, period and direction are used
+    std::array<s16,3> turn_start{};
 };
 struct BorgBattlePartSwap {
     u8 slot=0;u16 first=0,last=0,record=0;
@@ -492,6 +542,10 @@ struct BorgContactPoseHold {u8 ticks=0;bool both_bodies=false;};
 inline constexpr u8 borg_contact_impact_slot(unsigned move,unsigned team,unsigned layer){
     return u8(kBorgBattleAttacks+(move*2+team)*kBorgContactImpactLayers+layer);
 }
+struct BorgWalkAimPose {
+    std::array<BorgBattleClip,3> clips{}; // positive, centre, negative
+    u16 upper_blend=0,lower_blend=0,return_blend=0,turn=0,limit=0;
+};
 struct BorgBattleMove {
     std::string id;std::string action_sound; // authored per-move sound; empty plays nothing
     BorgBattleButton button=BorgBattleButton::B;BorgBattleContext context=BorgBattleContext::Any;
@@ -499,6 +553,8 @@ struct BorgBattleMove {
     bool static_pose=false;
     bool free_release=false;
     u16 pose_start=0;
+    std::optional<BorgWalkAimPose> walk_aim;
+    u16 both_blend=0;
     bool pose_authored_loop_window=false;
     std::optional<BorgBattlePoseFollowup> pose_followup{};
     std::optional<u16> aim_lock;
@@ -506,6 +562,7 @@ struct BorgBattleMove {
     std::optional<BorgBattleEntryStock> entry_stock{};
     u16 placement_cooldown=0; // fresh grounded input gate, not a release delay
     std::optional<BorgReleaseAimGate> release_gate{};
+    std::optional<BorgTurningVolley> turning_volley{};
     BorgBattleActivation activation=BorgBattleActivation::Press;
     u16 minimum_hold=0,maximum_hold=0,tap_window=0;
     u8 hold_cycles=0; // maximum total cycles including entry, zero means no repeat
@@ -573,6 +630,108 @@ inline bool borg_area_reaction_recovery_valid(const BorgAreaReactionRecovery& p)
     // end visit. Same-frame idle and ground pose markers are allowed.
     return recovery.first<p.idle_frame&&p.idle_frame<=p.ground_frame&&p.ground_frame+2u<=recovery.last;
 }
+struct BorgBattleCameraFollow {
+    f32 height=0,minimum=0,maximum=0;
+    std::array<f32,2> lower{},upper{}; // grounded, airborne
+    bool valid()const{
+        if(!(height>=1&&height<=4000&&minimum>=10&&minimum<=maximum&&maximum<=20000))return false;
+        for(unsigned i=0;i<2;++i)
+            if(!(lower[i]>=-1&&lower[i]<=upper[i]&&upper[i]<=1))return false;
+        return true;
+    }
+};
+struct BorgBattleCpuPursuit {
+    bool planar=false;
+    f32 arrival=0,timer_speed=0;
+    u16 amplitude=0;
+    bool valid()const{
+        return arrival>=1&&arrival<=20000&&timer_speed>=.4f&&timer_speed<=32&&amplitude>=40&&amplitude<=127;
+    }
+};
+struct BorgBattleGroundDrive {
+    f32 entry=0,walk=0,dash=0;
+    bool valid()const{return entry>=.4f&&entry<=walk&&walk<=16&&dash>=walk&&dash<=32;}
+};
+struct BorgBattleGroundWalk {
+    std::array<f32,5> entry{};
+    f32 travel=0,steer=0;
+    u16 front=0,back=0;
+    bool clear_on_stop=false,damp_on_stop=false;
+    bool valid()const{
+        return std::all_of(entry.begin(),entry.end(),[](f32 v){return v>=0&&v<=25;})&&
+            travel>=.4f&&travel<=25&&steer>0&&steer<=1&&front&&front<=back&&back<=120&&
+            !(clear_on_stop&&damp_on_stop);
+    }
+};
+struct BorgBattleWalkCycle {
+    u16 loop=0,end=0,reselect_after=0;
+    bool valid()const{
+        return loop<=255&&loop<end&&end<=8192&&
+            (!reselect_after||(!loop&&reselect_after<end));
+    }
+};
+struct BorgBattleWalkStop {
+    u16 blend=0,end=0;
+    bool valid()const{return blend&&blend<=120&&end&&end<=8192;}
+};
+struct BorgBattleWalkBrake {
+    u16 start=0,blend=0;
+    f32 retention=0;
+    // A separate nonlooping clip can continue into a timed idle wait.
+    struct Separate {BorgBattleClip clip;u16 end=0,idle_wait=0;};
+    std::optional<Separate> separate{};
+    bool valid(const BorgBattleWalkCycle& cycle,const BorgBattleWalkStop& idle)const{
+        if(!blend||blend>120||!(retention>0&&retention<1))return false;
+        if(separate)return !cycle.reselect_after&&!start&&separate->clip.group<16&&separate->clip.choice<128&&
+            blend<separate->end&&separate->end<=8192&&idle.blend<separate->idle_wait&&separate->idle_wait<idle.end;
+        return cycle.reselect_after&&start==cycle.reselect_after+1&&start+blend<cycle.end;
+    }
+};
+struct BorgBattleGroundDash {
+    u16 cue=0,hold=0;
+    std::vector<f32> settle;
+    unsigned end_frame()const{return cue+unsigned(settle.size());}
+    unsigned duration()const{return end_frame()+hold;}
+    bool valid()const{
+        return cue>0&&hold>0&&!settle.empty()&&settle.size()<=60&&duration()<=60&&
+            std::all_of(settle.begin(),settle.end(),[](f32 speed){return speed>=0&&speed<=32;});
+    }
+};
+struct BorgBattleGroundJump {
+    f32 launch=0,rise_gravity=0,fall_gravity=0,fall_steer=0;
+    u16 rise_visits=0;
+    bool valid()const{
+        return launch>=2&&launch<=40&&rise_visits>=1&&rise_visits<=60&&
+            rise_gravity>=.01f&&rise_gravity<=4&&rise_gravity*rise_visits<launch&&
+            fall_gravity>=.01f&&fall_gravity<=8&&fall_steer>=0&&fall_steer<=16;
+    }
+};
+struct BorgBattleAirDashDrive {
+    u16 visits=0,loop_start=0;
+    f32 speed=0,planar_loss=0,gravity=0;
+    bool valid()const{
+        return visits>=1&&visits<=60&&loop_start<=600&&speed>=.4f&&speed<=32&&
+            planar_loss>=0&&planar_loss<=4&&planar_loss*(visits-1)<speed&&gravity>=.01f&&gravity<=8;
+    }
+};
+struct BorgBattleAirDashWindup {
+    BorgBattleClip clip{};
+    f32 carry=0;
+    std::array<u16,5> turn_updates{};
+    bool valid()const{
+        return clip.group<16&&clip.choice<128&&carry>=0&&carry<=1&&
+            std::all_of(turn_updates.begin(),turn_updates.end(),[](u16 visits){return visits>=1&&visits<=59;});
+    }
+};
+struct BorgBattleAirDashRecovery {
+    BorgBattleClip clip{};
+    u16 end_frame=0;
+    f32 retention=0,gravity=0,steer=0;
+    bool valid()const{
+        return clip.group<16&&clip.choice<128&&end_frame>=1&&end_frame<=120&&
+            retention>=0&&retention<=1&&gravity>=.01f&&gravity<=8&&steer>=0&&steer<=16;
+    }
+};
 struct BorgGameplayProfile {
     std::string variant,rig_prefix,pose_profile;
     u16 damage_model=0; // optional damage-row id; does not change the motion model
@@ -592,6 +751,23 @@ struct BorgGameplayProfile {
     std::optional<BorgAreaReactionRecovery> area_reaction_recovery;
     std::string impact_record_bank;
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
+    std::optional<BorgBattleCameraFollow> camera_follow;
+    std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
+    std::optional<f32> cpu_scan_radius;
+    std::optional<BorgBattleCpuPursuit> cpu_pursuit;
+    std::optional<BorgBattleGroundDrive> ground_drive;
+    std::optional<BorgBattleGroundWalk> ground_walk;
+    u8 walk_stick_radius=0; // zero keeps continuous native steering
+    std::optional<BorgBattleWalkCycle> walk_cycle;
+    std::optional<BorgBattleWalkStop> walk_stop;
+    std::optional<BorgBattleWalkBrake> walk_brake;
+    std::array<std::optional<BorgBattleGroundDash>,4> ground_dash; // forward, back, left, right
+    std::optional<BorgBattleGroundJump> ground_jump;
+    std::optional<std::array<BorgBattleClip,2>> ground_jump_clips;
+    std::optional<BorgBattleAirDashDrive> air_dash_drive;
+    std::optional<BorgBattleAirDashWindup> air_dash_windup;
+    std::optional<BorgBattleAirDashRecovery> air_dash_recovery;
+    std::optional<f32> air_dash_floor_offset;
     bool record_zero_body=false;
     bool body_immutable_highlight=false;
     bool body_diffuse_overwrite_pair=false;
@@ -974,6 +1150,36 @@ template<class Rows> unsigned index(const Rows& rows,std::string_view id){
 }
 inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     const auto clip=[](BorgBattleClip c){return c.group<16&&c.choice<128;};
+    if(p.cpu_scan_radius&&(p.movement==BorgBattleMovement::NormalGRed||
+       !(*p.cpu_scan_radius>=1&&*p.cpu_scan_radius<=20000)))return false;
+    if(p.cpu_pursuit&&(!p.cpu_scan_radius||!p.cpu_pursuit->valid()||p.cpu_pursuit->arrival>*p.cpu_scan_radius||
+       p.movement!=BorgBattleMovement::Grounded||p.cruise||p.fly_toggle||p.flight_ticks))return false;
+    if(p.camera_follow&&!p.camera_follow->valid())return false;
+    if(p.target_ranges)for(f32 range:*p.target_ranges)if(!(range>=0&&range<=40000))return false;
+    if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
+                        p.cruise||p.fly_toggle||p.dash_disabled))return false;
+    if(const auto& w=p.ground_walk;w&&(!w->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
+       p.cruise||p.flight_ticks||(p.ground_drive&&
+       (p.ground_drive->entry!=w->entry[0]||p.ground_drive->walk!=w->travel))))return false;
+    if(p.walk_stick_radius&&(!p.ground_walk||p.walk_stick_radius>127))return false;
+    if(p.walk_cycle&&(!p.ground_walk||!p.walk_cycle->valid()||
+       (p.walk_cycle->reselect_after&&p.ground_walk->back>p.walk_cycle->reselect_after)))return false;
+    if(bool(p.walk_brake)!=bool(p.ground_walk&&p.ground_walk->damp_on_stop))return false;
+    if(p.walk_brake&&(!p.walk_cycle||!p.walk_stop||!p.idle_wrap_end_exclusive||
+       !p.walk_brake->valid(*p.walk_cycle,*p.walk_stop)))return false;
+    if(p.walk_stop&&(!p.walk_cycle||(!p.ground_walk->clear_on_stop&&!p.walk_brake)||!p.walk_stop->valid()))return false;
+    for(unsigned i=0;i<p.ground_dash.size();++i)
+        if(const auto& dash=p.ground_dash[i];dash&&(!p.ground_drive||!dash->valid()||p.static_body()||
+                                                   (i&&!p.directional_dash[i-1])))return false;
+    if(p.ground_jump&&(!p.ground_jump->valid()||p.movement!=BorgBattleMovement::Grounded||
+                        p.cruise||p.fly_toggle||p.flight_ticks))return false;
+    if(p.air_dash_drive&&(!p.air_dash_drive->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
+                          !p.air_dash_clip||p.air_dash_disabled||p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks))return false;
+    if(p.air_dash_windup&&(!p.air_dash_drive||!p.air_dash_windup->valid()))return false;
+    if(p.ground_jump_clips&&(!p.ground_jump||p.takeoff_clip||p.static_body()||
+       !clip((*p.ground_jump_clips)[0])||!clip((*p.ground_jump_clips)[1])))return false;
+    if(p.air_dash_recovery&&(!p.air_dash_drive||!p.air_dash_recovery->valid()))return false;
+    if(p.air_dash_floor_offset&&(!p.air_dash_recovery||!(*p.air_dash_floor_offset>=0&&*p.air_dash_floor_offset<=100)))return false;
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
     if(p.area_receivers.size()>kBorgAreaReceivers||(!p.area_receivers.empty()&&
        (p.variant!="normal"||p.movement==BorgBattleMovement::NormalGRed||
@@ -1088,7 +1294,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        !q->damage||q->damage>10000))return false;
     if(p.movement==BorgBattleMovement::Stationary&&(!p.stocks.empty()||!p.projectiles.empty()))return false;
     const bool needs_impact_bank=std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
-        return a.impact_record||a.size_recipient_effect;
+        return a.impact_record||a.size_recipient_effect||(a.impact_area&&!a.impact_area->layers.empty());
     })||
         std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return !m.contact_impacts[0].empty()||!m.contact_impacts[1].empty();});
     if(needs_impact_bank?!borg_package_asset_path_valid(p.impact_record_bank):!p.impact_record_bank.empty())
@@ -1127,7 +1333,10 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.guidance||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
-           !finite(ramp->gain,.01f,20.f)||!finite(ramp->cap,1.f,140.f)||ramp->cap<=a.speed))
+           !finite(ramp->gain,.01f,20.f)||!finite(ramp->cap,1.f,ramp->spatial?160.f:140.f)||ramp->cap<=a.speed||
+           (ramp->spatial&&(!a.socket||!a.socket->aim_height||!a.continue_after_actor_hit||
+              a.placement_hp||a.hits_placements||a.spread||a.launch_body_heading||a.accuracy_sensitive||
+              a.floor!=BorgProjectileFloor::Ignore))))
             return false;
         if(const auto& aim=a.ballistic_aim;aim){
             if(a.count!=1||a.sustained||a.guidance||a.speed_ramp||a.rise||a.spread||
@@ -1145,9 +1354,32 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                 !r->record||r->record>=256||!r->scale_percent||r->scale_percent>400||!r->ticks||r->ticks>120||
                 r->end_scale>400||(r->end_scale&&r->ticks<2)))return false;
         if(!a.launch_sound.empty()&&!borg_package_asset_path_valid(a.launch_sound))return false;
-        if(a.record_look&&(!a.record_look->record||a.record_look->record>=32||!a.record_look->scale_percent||
-                          a.record_look->scale_percent>400||a.visual!=BorgAttackVisual::Orb||a.look||a.animation||a.sustained))
-            return false;
+        if(const auto& r=a.record_look;r){
+            if(!r->record||r->record>=32||!r->scale_percent||r->scale_percent>400||a.look||a.animation||a.sustained)
+                return false;
+            if(r->launch_yaw&&!r->spin_y)return false;
+            if(r->spin_y){
+                if(a.record_trail||a.placement_hp)return false;
+                if(r->launch_yaw){
+                    if(a.visual!=BorgAttackVisual::Orb||!a.ballistic_aim)return false;
+                }else if(a.visual!=BorgAttackVisual::Shuriken||a.gravity||a.guidance||
+                         a.floor!=BorgProjectileFloor::Ignore||a.speed_ramp)return false;
+            }else if(a.visual!=BorgAttackVisual::Orb)return false;
+        }
+        if(const auto& area=a.impact_area;area){
+            if(area->layers.size()>kBorgAreaLayers)return false;
+            for(unsigned i=0;i<area->layers.size();++i){
+                const auto& layer=area->layers[i];
+                if(!layer.record||layer.record>=256||layer.keys.empty()||layer.keys.size()>16)return false;
+                for(unsigned j=0;j<i;++j)if(area->layers[j].record==layer.record)return false;
+                int last=-1;
+                for(const auto& key:layer.keys){
+                    if(key.age<=last||key.age>=120||!finite(key.alpha,0,1)||(layer.material_zero&&key.alpha!=1))return false;
+                    for(auto scale:key.scale)if(!finite(scale,.001f,4))return false;
+                    last=key.age;
+                }
+            }
+        }
         if(const auto& t=a.record_trail;t&&(!a.record_look||!t->record||t->record>=32||!t->scale_percent||
             t->scale_percent>400||!t->count||t->count>kBorgProjectileTrailSamples||!t->interval||t->interval>30))
             return false;
@@ -1276,8 +1508,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(unsigned i=0;i<p.part_slots.size();++i){
         const auto& part=p.part_slots[i];
         if(!borg_gameplay_detail::id(part.id)||part.bone>=32||part.record>255||!part_pose_valid(part.pose)||
-           unsigned(part.basis)>unsigned(BorgPartBasis::BoneZyx))return false;
-        for(auto step:part.turn_step)if(step>8192)return false;
+           unsigned(part.basis)>unsigned(BorgPartBasis::ParentAverage))return false;
+        for(unsigned axis=0;axis<3;++axis)
+            if(part.turn_step[axis]>8192||(part.turn_start[axis]&&!part.turn_step[axis]))return false;
         if(part.mount_spin&&(!part.record||part.mount_spin->axis>2||part.mount_spin->period<2||part.mount_spin->period>240))
             return false;
         for(unsigned j=0;j<i;++j)if(p.part_slots[j].id==part.id)return false;
@@ -1313,6 +1546,17 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !m.part_spins.empty()||!m.part_scrolls.empty()||!m.part_swaps.empty())))return false;
         if(p.cruise_entry&&(!m.static_pose||m.context!=BorgBattleContext::Airborne))return false;
         if(p.static_grounded_body&&m.context!=BorgBattleContext::Grounded)return false;
+        if(m.walk_aim||m.both_blend){
+            if(m.static_pose||m.pose_followup||m.pose_authored_loop_window||m.turning_volley||
+               m.context!=BorgBattleContext::Grounded||p.movement!=BorgBattleMovement::Grounded||
+               p.cruise||m.both_blend>255||m.both_blend>=m.duration)return false;
+            if(const auto& a=m.walk_aim;a){
+                if(m.both_blend||!p.walk_cycle||!a->upper_blend||a->upper_blend>255||a->upper_blend>=m.duration||
+                   !a->lower_blend||a->lower_blend>255||a->lower_blend>=m.duration||!a->return_blend||a->return_blend>255||
+                   !a->turn||a->turn>16384||a->limit<16384||a->limit>32767||
+                   !std::all_of(a->clips.begin(),a->clips.end(),clip))return false;
+            }
+        }
         // A pose-free move may keep ordinary locomotion only as a plain paid
         // projectile, or as a field-only action: the placed field is the
         // visible executable marker and the body keeps its locomotion pose.
@@ -1338,6 +1582,27 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            m.detonation||!m.anchors.empty()||!m.emitters.empty()||m.releases.size()!=1||
            m.releases[0].frame!=g->frame||!g->timeout||g->timeout>120||
            !finite(g->half_angle,.01f,1.5707964f)))return false;
+        if(const auto& v=m.turning_volley){
+            if(p.movement!=BorgBattleMovement::Grounded||m.context!=BorgBattleContext::Grounded||
+               m.activation!=BorgBattleActivation::Press||m.static_pose||m.pose_start||m.pose_followup||
+               m.pose_authored_loop_window||m.entry_range||m.entry_stock||m.hold_cycles||m.release_gate||
+               m.placement_cooldown||m.aim_lock||m.guard||m.charge||m.free_release||
+               m.releases.size()!=1||!borg_battle_direct_releases(p,m)||
+               !finite(v->close_range,1,20000)||!v->turn_step||v->turn_step>32767||
+               !v->aim_budget||v->aim_budget>120||!v->repeat_budget||v->repeat_budget>120||
+               !v->rearm||v->rearm>=v->terminal_wait||!clip(v->windup)||!v->blend||v->blend>60||
+               !v->windup_end||!v->shot_end||m.duration!=v->completion()||
+               !v->repeat_blend||v->repeat_blend>60)return false;
+            const auto& r=m.releases.front();
+            if(r.frame!=v->cue()||r.stock>=p.stocks.size()||r.cost!=1||r.count>1||r.return_pair||
+               p.stocks[r.stock].add_on_debit||!p.stocks[r.stock].refill_ticks||
+               (r.count&&r.followups[0]==r.projectile))return false;
+            for(unsigned k=0;k<=r.count;++k){
+                const auto& shot=p.projectiles[k?r.followups[0]:r.projectile];
+                if(!shot.continue_after_actor_hit||!borg_scoped_actor_contact_valid(shot)||shot.placement_hp||shot.hits_placements||
+                   shot.actor_contact_return_visits||shot.ballistic_aim||shot.launch_body_heading)return false;
+            }
+        }
         const bool multi=m.activation==BorgBattleActivation::Tap||m.activation==BorgBattleActivation::DoubleTap;
         if(m.duration<2||m.duration>600||(m.releases.empty()&&!m.melee&&!m.held_fire&&!m.detonation&&!m.guard&&!m.power_field&&
            !m.slow_field&&!m.field&&m.emitters.empty()&&m.anchors.empty())||
@@ -1488,6 +1753,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         for(const auto& r:m.releases){
             if(r.frame<=prior||r.frame>=m.duration||!borg_battle_release_valid(p,r))return false;
             const auto& primary=p.projectiles[r.projectile];
+            if(primary.speed_ramp&&primary.speed_ramp->spatial&&!m.turning_volley)return false;
             // Two ordinary direct shots may share a paid marker, but each
             // must opt into its own contact history. This is not a return
             // pair and does not widen the stop-and-hold policy.
@@ -1527,6 +1793,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                     p.projectiles[extra].hits_placements)
                     return false;
                 if(continuing_pair)scoped_contact_released[extra]=true;
+                if(p.projectiles[extra].speed_ramp&&p.projectiles[extra].speed_ramp->spatial&&!m.turning_volley)return false;
             }
             if(m.aim_lock&&p.projectiles[r.projectile].guidance)return false;
             if(const auto& shot=p.projectiles[r.projectile];shot.sustained&&
@@ -1565,6 +1832,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct EntryStockRef {unsigned line;std::string move,stock;u16 minimum;};
     struct PlacementCooldownRef {unsigned line;std::string move;u16 ticks;};
     struct ReleaseGateRef {unsigned line;std::string move;BorgReleaseAimGate spec;};
+    struct VolleyRef {unsigned line;std::string move;BorgTurningVolley spec;};
     struct AdditionalReleaseRef {unsigned line;std::string move,projectile;u16 frame=0;bool legacy=false;};
     struct ReleasePairRef {unsigned line;std::string move;u16 frame=0;};
     struct HitRef {unsigned line;std::string projectile;bool pull=false;u16 amount=0,ticks=0;};
@@ -1596,6 +1864,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct ImpactRecordGrowthRef {unsigned line;std::string projectile;u16 end;};
     struct ImpactSoundRef {unsigned line;std::string projectile;BorgImpactSound spec;};
     struct PoseStartRef {unsigned line;std::string move;u16 frame;};
+    struct WalkAimRef {unsigned line;std::string move;BorgWalkAimPose spec;};
     struct ContactPowerRef {unsigned line;std::string move;u16 base;};
     struct ContactTierRef {unsigned line;std::string move;BorgContactTier tier;};
     struct ContactTierWearRef {unsigned line;std::string move;u8 wear;};
@@ -1653,6 +1922,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<EntryStockRef> entry_stocks;
     std::vector<PlacementCooldownRef> placement_cooldowns;
     std::vector<ReleaseGateRef> release_gates;
+    std::vector<VolleyRef> volleys;
     std::vector<std::pair<unsigned,std::string>> add_on_debit_stocks;
     std::vector<AdditionalReleaseRef> additional_releases;
     std::vector<ReleasePairRef> release_pairs;
@@ -1723,6 +1993,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<ImpactRecordGrowthRef> impact_record_growth;
     std::vector<ImpactSoundRef> impact_sounds;
     std::vector<PoseStartRef> starts;
+    std::vector<PoseStartRef> both_blends;
+    std::vector<WalkAimRef> walk_aims;
     std::vector<ContactPowerRef> contact_powers;
     std::vector<std::pair<unsigned,std::string>> contact_minimum_hp;
     std::vector<ContactTierRef> contact_tiers;
@@ -1746,6 +2018,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<ImpactHazardRef> impact_hazards;
     std::vector<ImpactAreaRef> impact_areas;
     std::vector<std::pair<unsigned,std::string>> impact_area_shapes;
+    struct AreaKeyRef {unsigned line;std::string projectile;u16 record;bool material_zero;BorgAreaVisualKey key;};
+    std::vector<AreaKeyRef> area_keys;
     std::vector<ImpactTimingRef> impact_timings;
     std::vector<std::pair<unsigned,std::string>> impact_world_space;
     std::vector<SmokeRef> smoke;
@@ -1779,6 +2053,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PartSwapRef> swaps;
     std::vector<PartPoseRef> part_poses;
     std::vector<PartTurnRef> part_turns;
+    struct TurnStartRef {unsigned line;std::string slot;std::array<s16,3> start;};
+    std::vector<TurnStartRef> turn_starts;
     std::vector<PartBasisRef> part_bases;
     std::vector<MountSpinRef> mount_spins;
     std::vector<PartBoneRef> part_bones;
@@ -2149,6 +2425,146 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             for(unsigned i=0;i<4;++i)
                 if(!scalar(a[i],.01f,2.f,&next.damage_chain[i]))return fail("invalid damage chain value");
             next.damage_chain_count=4;
+        }else if(key=="cpu-scan-radius"){
+            f32 radius;
+            if(next.cpu_scan_radius||!scalar(value,1,20000,&radius))return fail("invalid or duplicate CPU scan radius");
+            next.cpu_scan_radius=radius;
+        }else if(key=="cpu-pursuit"){
+            std::array<std::string_view,4> a;
+            BorgBattleCpuPursuit pursuit;
+            if(next.cpu_pursuit||!split_fields(value,&a)||(a[0]!="xz"&&a[0]!="xyz")||
+               !scalar(a[1],1,20000,&pursuit.arrival)||!scalar(a[2],.4f,32,&pursuit.timer_speed)||
+               !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
+            pursuit.planar=a[0]=="xz";
+            next.cpu_pursuit=pursuit;
+        }else if(key=="target-ranges"){
+            std::array<std::string_view,2> fields;std::array<f32,2> ranges;
+            if(next.target_ranges||!split_fields(value,&fields)||!scalar(fields[0],0,40000,&ranges[0])||
+               !scalar(fields[1],0,40000,&ranges[1]))return fail("invalid or duplicate target ranges");
+            next.target_ranges=ranges;
+        }else if(key=="camera-follow"){
+            std::array<std::string_view,7> a;
+            BorgBattleCameraFollow camera;
+            if(next.camera_follow||!split_fields(value,&a)||!scalar(a[0],1,4000,&camera.height)||
+               !scalar(a[1],10,20000,&camera.minimum)||!scalar(a[2],10,20000,&camera.maximum)||
+               !scalar(a[3],-1,1,&camera.lower[0])||!scalar(a[4],-1,1,&camera.upper[0])||
+               !scalar(a[5],-1,1,&camera.lower[1])||!scalar(a[6],-1,1,&camera.upper[1])||!camera.valid())
+                return fail("invalid or duplicate camera follow");
+            next.camera_follow=camera;
+        }else if(key=="ground-walk"){
+            std::array<std::string_view,10> a;
+            BorgBattleGroundWalk walk;
+            if(next.ground_walk||!split_fields(value,&a)||!scalar(a[5],.4f,25,&walk.travel)||
+               !scalar(a[6],0,1,&walk.steer)||!number(a[7],1,120,&walk.front)||!number(a[8],1,120,&walk.back)||
+               (a[9]!="clear"&&a[9]!="native"&&a[9]!="damp"))return fail("invalid or duplicate ground walk");
+            for(unsigned i=0;i<5;++i)if(!scalar(a[i],0,25,&walk.entry[i]))return fail("invalid ground walk sector");
+            walk.clear_on_stop=a[9]=="clear";
+            walk.damp_on_stop=a[9]=="damp";
+            next.ground_walk=walk;
+        }else if(key=="walk-stick"){
+            u16 radius;
+            if(next.walk_stick_radius||!number(value,1,127,&radius))
+                return fail("invalid or duplicate walk stick radius");
+            next.walk_stick_radius=u8(radius);
+        }else if(key=="walk-cycle"||key=="walk-reselect"){
+            std::array<std::string_view,2> a;
+            BorgBattleWalkCycle cycle;
+            if(next.walk_cycle||!split_fields(value,&a)||
+               !(key=="walk-cycle"?number(a[0],0,255,&cycle.loop):number(a[0],1,8191,&cycle.reselect_after))||
+               !number(a[1],1,8192,&cycle.end)||!cycle.valid())return fail("invalid or duplicate walk cycle");
+            next.walk_cycle=cycle;
+        }else if(key=="walk-brake-clip"){
+            std::array<std::string_view,5> a;
+            BorgBattleWalkBrake brake;
+            auto& part=brake.separate.emplace();
+            if(next.walk_brake||!split_fields(value,&a)||!clip(a[0],&part.clip)||!number(a[1],1,8192,&part.end)||
+               !number(a[2],1,120,&brake.blend)||!number(a[3],1,8191,&part.idle_wait)||
+               !scalar(a[4],0,1,&brake.retention))return fail("invalid or duplicate walk brake clip");
+            next.walk_brake=brake;
+        }else if(key=="walk-brake"){
+            std::array<std::string_view,3> a;
+            BorgBattleWalkBrake brake;
+            if(next.walk_brake||!split_fields(value,&a)||!number(a[0],1,8191,&brake.start)||
+               !number(a[1],1,120,&brake.blend)||!scalar(a[2],0,1,&brake.retention))
+                return fail("invalid or duplicate walk brake");
+            next.walk_brake=brake;
+        }else if(key=="walk-stop"){
+            std::array<std::string_view,2> a;
+            BorgBattleWalkStop stop;
+            if(next.walk_stop||!split_fields(value,&a)||!number(a[0],1,120,&stop.blend)||
+               !number(a[1],1,8192,&stop.end))return fail("invalid or duplicate walk stop");
+            next.walk_stop=stop;
+        }else if(key=="ground-drive"){
+            std::array<std::string_view,3> a;
+            BorgBattleGroundDrive drive;
+            if(next.ground_drive||!split_fields(value,&a)||!scalar(a[0],.4f,16,&drive.entry)||
+               !scalar(a[1],drive.entry,16,&drive.walk)||!scalar(a[2],drive.walk,32,&drive.dash))
+                return fail("invalid or duplicate ground drive");
+            next.ground_drive=drive;
+        }else if(key=="ground-dash-timing"){
+            constexpr std::array<std::string_view,4> directions{"forward","back","left","right"};
+            std::array<std::string_view,4> a;
+            BorgBattleGroundDash dash;
+            if(!split_fields(value,&a)||!number(a[1],1,59,&dash.cue)||!number(a[2],1,59,&dash.hold))
+                return fail("invalid ground dash timing");
+            const auto direction=std::find(directions.begin(),directions.end(),a[0]);
+            if(direction==directions.end())return fail("invalid ground dash direction");
+            auto& slot=next.ground_dash[direction-directions.begin()];
+            if(slot)return fail("duplicate ground dash timing");
+            auto speeds=a[3];
+            for(;;){
+                const auto comma=speeds.find(',');
+                f32 speed=0;
+                if(dash.duration()>=60||!scalar(speeds.substr(0,comma),0,32,&speed))
+                    return fail("invalid ground dash settle speed");
+                dash.settle.push_back(speed);
+                if(comma==speeds.npos)break;
+                speeds.remove_prefix(comma+1);
+            }
+            slot=std::move(dash);
+        }else if(key=="ground-jump"){
+            std::array<std::string_view,5> a;
+            BorgBattleGroundJump jump;
+            if(next.ground_jump||!split_fields(value,&a)||!scalar(a[0],2,40,&jump.launch)||
+               !number(a[1],1,60,&jump.rise_visits)||!scalar(a[2],.01f,4,&jump.rise_gravity)||
+               !scalar(a[3],.01f,8,&jump.fall_gravity)||!scalar(a[4],0,16,&jump.fall_steer)||!jump.valid())
+                return fail("invalid or duplicate ground jump");
+            next.ground_jump=jump;
+        }else if(key=="ground-jump-clips"){
+            std::array<std::string_view,2> a;
+            std::array<BorgBattleClip,2> clips;
+            if(next.ground_jump_clips||!split_fields(value,&a)||!clip(a[0],&clips[0])||!clip(a[1],&clips[1]))
+                return fail("invalid or duplicate ground jump clips");
+            next.ground_jump_clips=clips;
+        }else if(key=="air-dash-drive"){
+            std::array<std::string_view,5> a;
+            BorgBattleAirDashDrive dash;
+            if(next.air_dash_drive||!split_fields(value,&a)||!number(a[0],1,60,&dash.visits)||
+               !scalar(a[1],.4f,32,&dash.speed)||!scalar(a[2],0,4,&dash.planar_loss)||
+               !scalar(a[3],.01f,8,&dash.gravity)||!number(a[4],0,600,&dash.loop_start)||!dash.valid())
+                return fail("invalid or duplicate air dash drive");
+            next.air_dash_drive=dash;
+        }else if(key=="air-dash-windup"){
+            std::array<std::string_view,7> a;
+            BorgBattleAirDashWindup windup;
+            if(next.air_dash_windup||!split_fields(value,&a)||!clip(a[0],&windup.clip)||!scalar(a[1],0,1,&windup.carry))
+                return fail("invalid or duplicate air dash windup");
+            for(unsigned i=0;i<windup.turn_updates.size();++i)
+                if(!number(a[i+2],1,59,&windup.turn_updates[i]))return fail("invalid air dash windup turn updates");
+            next.air_dash_windup=windup;
+        }else if(key=="air-dash-recovery"){
+            std::array<std::string_view,5> a;
+            BorgBattleAirDashRecovery recovery;
+            if(next.air_dash_recovery||!split_fields(value,&a)||!clip(a[0],&recovery.clip)||
+               !number(a[1],1,120,&recovery.end_frame)||!scalar(a[2],0,1,&recovery.retention)||
+               !scalar(a[3],.01f,8,&recovery.gravity)||!scalar(a[4],0,16,&recovery.steer))
+                return fail("invalid or duplicate air dash recovery");
+            next.air_dash_recovery=recovery;
+        }else if(key=="air-dash-floor-offset"){
+            f32 offset;
+            if(next.air_dash_floor_offset||!scalar(value,0,100,&offset))
+                return fail("invalid or duplicate air dash floor offset");
+            next.air_dash_floor_offset=offset;
         }else if(key=="movement"){
             if(has_movement)return fail("duplicate movement");
             has_movement=true;
@@ -2417,6 +2833,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             spec.trigger=a[1]=="actor"?BorgBlastTrigger::Actor:a[1]=="floor"?BorgBlastTrigger::Floor:
                          a[1]=="stage"?BorgBlastTrigger::Stage:BorgBlastTrigger::Impact;
             impact_areas.push_back({line,std::string(a[0]),spec});
+        }else if(key=="area-visual-key"){
+            std::array<std::string_view,8> a;BorgAreaVisualKey sample;u16 record=0;
+            if(area_keys.size()>=kBorgBattleAttacks*kBorgAreaLayers*16||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,255,&record)||(a[2]!="static"&&a[2]!="material-zero")||
+               !number(a[3],0,119,&sample.age)||!scalar(a[7],0,1,&sample.alpha))return fail("invalid area visual key");
+            for(unsigned axis=0;axis<3;++axis)
+                if(!scalar(a[4+axis],.001f,4,&sample.scale[axis]))return fail("invalid area visual scale");
+            area_keys.push_back({line,std::string(a[0]),record,a[2]=="material-zero",sample});
         }else if(key=="impact-area-shapes"){
             std::array<std::string_view,2> a;
             if(impact_area_shapes.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="shared")
@@ -2629,10 +3053,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid placement-launch yaw");
             spec.point_bone=u8(point);spec.direction_bone=u8(direction);spec.yaw=s16(yaw);
             placement_launches.push_back({line,std::string(a[0]),spec,key=="placement-launch-even"});
-        }else if(key=="projectile-speed-ramp"){
+        }else if(key=="projectile-speed-ramp"||key=="projectile-spatial-ramp"){
             std::array<std::string_view,3> a;BorgProjectileSpeedRamp ramp;
+            ramp.spatial=key=="projectile-spatial-ramp";
             if(speed_ramps.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
-               !scalar(a[1],.01f,20.f,&ramp.gain)||!scalar(a[2],1.f,140.f,&ramp.cap))
+               !scalar(a[1],.01f,20.f,&ramp.gain)||!scalar(a[2],1.f,ramp.spatial?160.f:140.f,&ramp.cap))
                 return fail("invalid projectile-speed-ramp");
             speed_ramps.push_back({line,std::string(a[0]),ramp});
         }else if(key=="ballistic-aim"){
@@ -2783,10 +3208,18 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             mount_spins.push_back({line,std::string(a[0]),spin});
         }else if(key=="part-basis"){
             std::array<std::string_view,2> a;
-            if(part_bases.size()>=kBorgBattlePartSlots||!split_fields(value,&a)||!id(a[0])||
-               (a[1]!="world-zyx"&&a[1]!="bone-zyx"))
+            constexpr std::array bases{"bone","world-zyx","bone-zyx","parent-aligned","parent-average"};
+            if(part_bases.size()>=kBorgBattlePartSlots||!split_fields(value,&a)||!id(a[0]))
                 return fail("invalid part-basis");
-            part_bases.push_back({line,std::string(a[0]),a[1]=="world-zyx"?BorgPartBasis::WorldZyx:BorgPartBasis::BoneZyx});
+            const auto basis=std::find(bases.begin()+1,bases.end(),a[1]);
+            if(basis==bases.end())return fail("invalid part-basis");
+            part_bases.push_back({line,std::string(a[0]),BorgPartBasis(basis-bases.begin())});
+        }else if(key=="part-turn-start"){
+            std::array<std::string_view,4> a;std::array<s16,3> start{};
+            if(turn_starts.size()>=kBorgBattlePartSlots||!split_fields(value,&a)||!id(a[0]))return fail("invalid turn start");
+            for(unsigned i=0;i<3;++i)if(!signed_half(a[i+1],&start[i]))return fail("invalid turn start angle");
+            if(start==std::array<s16,3>{})return fail("redundant turn start");
+            turn_starts.push_back({line,std::string(a[0]),start});
         }else if(key=="part-turn"){
             std::array<std::string_view,4> a;std::array<u16,3> step{};
             if(part_turns.size()>=kBorgBattlePartSlots||!split_fields(value,&a)||!id(a[0]))return fail("invalid part-turn slot");
@@ -2883,6 +3316,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid projectile record trail");
             spec.count=u8(count);spec.interval=u8(interval);
             record_trails.push_back({line,std::string(a[0]),spec});
+        }else if(key=="projectile-spin-record"||key=="projectile-yaw-record"){
+            std::array<std::string_view,4> a;BorgProjectileRecordLook spec;
+            spec.launch_yaw=key=="projectile-yaw-record";
+            if(record_looks.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,31,&spec.record)||!number(a[2],1,400,&spec.scale_percent)||
+               !signed_half(a[3],&spec.spin_y)||!spec.spin_y)return fail("invalid spinning projectile record");
+            record_looks.push_back({line,std::string(a[0]),spec});
         }else if(key=="projectile-record"){
             std::array<std::string_view,3> a;BorgProjectileRecordLook spec;
             if(record_looks.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
@@ -2965,6 +3405,19 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(aim_locks.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||!number(a[1],0,599,&frame))
                 return fail("invalid aim-lock marker");
             aim_locks.push_back({line,std::string(a[0]),frame});
+        }else if(key=="pose-walk-aim"){
+            std::array<std::string_view,9> a;BorgWalkAimPose spec;
+            if(walk_aims.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !clip(a[1],&spec.clips[0])||!clip(a[2],&spec.clips[1])||!clip(a[3],&spec.clips[2])||
+               !number(a[4],1,255,&spec.upper_blend)||!number(a[5],1,255,&spec.lower_blend)||
+               !number(a[6],1,255,&spec.return_blend)||!number(a[7],1,16384,&spec.turn)||
+               !number(a[8],16384,32767,&spec.limit))return fail("invalid walking aim pose");
+            walk_aims.push_back({line,std::string(a[0]),spec});
+        }else if(key=="pose-both"){
+            std::array<std::string_view,2> a;u16 duration=0;
+            if(both_blends.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,255,&duration))return fail("invalid two-lane pose");
+            both_blends.push_back({line,std::string(a[0]),duration});
         }else if(key=="pose-start"){
             std::array<std::string_view,2> a;u16 frame=0;
             if(starts.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||!number(a[1],1,600,&frame))
@@ -3079,6 +3532,17 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(detonations.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||!number(a[1],1,599,&frame)||
                !id(a[2])||(a[3]!="any"&&a[3]!="landed"))return fail("invalid detonation marker or selector");
             detonations.push_back({line,std::string(a[0]),std::string(a[2]),frame,a[3]=="landed"});
+        }else if(key=="turning-volley"){
+            std::array<std::string_view,12> a;BorgTurningVolley v;
+            if(volleys.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !scalar(a[1],1,20000,&v.close_range)||!number(a[2],1,32767,&v.turn_step)||
+               !number(a[3],1,120,&v.aim_budget)||!number(a[4],1,599,&v.rearm)||
+               !number(a[5],1,120,&v.repeat_budget)||!clip(a[6],&v.windup)||
+               !number(a[7],1,60,&v.blend)||!number(a[8],1,599,&v.windup_end)||
+               !number(a[9],1,599,&v.shot_end)||!number(a[10],1,599,&v.terminal_wait)||
+               !number(a[11],1,60,&v.repeat_blend))
+                return fail("invalid turning-volley");
+            volleys.push_back({line,std::string(a[0]),v});
         }else if(key=="release-aim-gate"){
             std::array<std::string_view,4> a;BorgReleaseAimGate g;
             if(release_gates.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -3286,6 +3750,19 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             return fail("unknown projectile or duplicate impact area");
         next.projectiles[pi].impact_area=r.spec;
     }
+    for(const auto& r:area_keys){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].impact_area)return fail("area visual needs an impact area");
+        auto& layers=next.projectiles[pi].impact_area->layers;
+        auto it=std::find_if(layers.begin(),layers.end(),[&](const auto& layer){return layer.record==r.record;});
+        if(it==layers.end()){
+            if(layers.size()>=kBorgAreaLayers)return fail("too many area layers");
+            layers.push_back({r.record,r.material_zero,{}});it=layers.end()-1;
+        }
+        if(it->material_zero!=r.material_zero||it->keys.size()>=16||(!it->keys.empty()&&r.key.age<=it->keys.back().age))
+            return fail("conflicting or unordered area visual keys");
+        it->keys.push_back(r.key);
+    }
     for(const auto& [at,carrier]:impact_area_shapes){
         line=at;const auto pi=index(next.projectiles,carrier);
         if(pi==next.projectiles.size()||!next.projectiles[pi].impact_area||next.projectiles[pi].impact_area->shared_shape)
@@ -3490,6 +3967,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(r.spec.ticks>shot.lifetime)return fail("guidance window exceeds projectile lifetime");
         shot.guidance=r.spec;
     }
+    for(const auto& r:walk_aims){
+        line=r.line;const auto mi=index(next.moves,r.move);
+        if(mi==next.moves.size()||next.moves[mi].walk_aim)return fail("unknown move or duplicate walking aim pose");
+        next.moves[mi].walk_aim=r.spec;
+    }
+    for(const auto& r:both_blends){
+        line=r.line;const auto mi=index(next.moves,r.move);
+        if(mi==next.moves.size()||next.moves[mi].both_blend)return fail("unknown move or duplicate two-lane pose");
+        next.moves[mi].both_blend=r.frame;
+    }
     for(const auto& r:starts){
         line=r.line;const auto mi=index(next.moves,r.move);
         if(mi==next.moves.size()||next.moves[mi].pose_start)return fail("unknown move or duplicate pose start");
@@ -3608,6 +4095,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             return fail("unknown or duplicate part-turn slot");
         next.part_slots[si].turn_step=r.step;
     }
+    for(const auto& r:turn_starts){
+        line=r.line;const auto si=index(next.part_slots,r.slot);
+        if(si==next.part_slots.size()||next.part_slots[si].turn_start!=std::array<s16,3>{})
+            return fail("unknown or duplicate turn start");
+        next.part_slots[si].turn_start=r.start;
+    }
     for(const auto& r:part_bases){
         line=r.line;const auto si=index(next.part_slots,r.slot);
         if(si==next.part_slots.size()||next.part_slots[si].basis!=BorgPartBasis::Bone)
@@ -3681,6 +4174,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||next.moves[mi].placement_cooldown)
             return fail("placement-cooldown needs one declared move");
         next.moves[mi].placement_cooldown=r.ticks;
+    }
+    for(const auto& r:volleys){
+        line=r.line;const auto mi=index(next.moves,r.move);
+        if(mi==next.moves.size()||next.moves[mi].turning_volley)return fail("turning-volley needs one declared move");
+        next.moves[mi].turning_volley=r.spec;
     }
     for(const auto& r:release_gates){
         line=r.line;const auto mi=index(next.moves,r.move);

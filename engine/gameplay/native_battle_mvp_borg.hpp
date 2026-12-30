@@ -5,6 +5,7 @@
 #include "engine/gameplay/native_battle_mvp.hpp"
 #include "engine/gameplay/native_borg_motion_map.hpp"
 #include "engine/gameplay/character_model_scene.hpp"
+#include "engine/gameplay/character_motion_direction.hpp"
 #include "engine/gameplay/attachment_model_scene.hpp"
 #include "engine/gameplay/animated_model_scene.hpp"
 #include <map>
@@ -208,6 +209,16 @@ public:
                 if(!load_package_clip(profile->locomotion[i],&package_locomotion_[i],error,
                        ((i==0&&profile->idle_authored_loop)||(i==1&&profile->walk_authored_loop))?
                             HsdBoneMotionLoadMode::NativeLocomotionLoop:HsdBoneMotionLoadMode::Strict))return false;
+            if(profile->walk_cycle&&package_locomotion_[1].end_frame!=f32(profile->walk_cycle->end))
+                return fail("Borg gameplay: walk cycle must match the bound walk clip end");
+            if(profile->walk_stop&&package_locomotion_[0].end_frame!=f32(profile->walk_stop->end))
+                return fail("Borg gameplay: walk stop must match the bound idle clip end");
+            if(profile->walk_brake&&profile->walk_brake->separate){
+                const auto& part=*profile->walk_brake->separate;
+                if(!load_package_clip(part.clip,&package_brake_,error))return false;
+                if(package_brake_.end_frame!=f32(part.end))
+                    return fail("Borg gameplay: walk brake must match the separate clip end");
+            }
             if(profile->idle_wrap_end_exclusive){
                 const f32 end=package_locomotion_[0].end_frame;
                 if(!std::isfinite(end)||end<1||end!=std::floor(end))
@@ -230,8 +241,25 @@ public:
             }
             for(unsigned i=0;i<profile->directional_dash.size();++i)
                 if(const auto& clip=profile->directional_dash[i];clip&&!load_package_clip(*clip,&package_locomotion_[4+i],error))return false;
+            for(unsigned i=0;i<profile->ground_dash.size();++i)
+                if(const auto& timing=profile->ground_dash[i];timing&&timing->end_frame()>package_locomotion_[3+i].end_frame)
+                    return fail("Borg gameplay: ground dash timing exceeds the exact clip");
             if(profile->air_dash_clip&&(!load_package_clip(*profile->air_dash_clip,&package_locomotion_[7],error)||
                package_locomotion_[7].end_frame<f32(profile->air_dash_start)))return fail("Borg gameplay: air dash clip or start refused");
+            if(const auto& drive=profile->air_dash_drive;drive&&
+               (drive->loop_start>=package_locomotion_[7].end_frame||profile->air_dash_start>=package_locomotion_[7].end_frame))
+                return fail("Borg gameplay: air dash loop needs frames inside the exact clip");
+            if(const auto& windup=profile->air_dash_windup;windup&&!load_package_clip(windup->clip,&package_locomotion_[10],error))
+                return false;
+            if(const auto& recovery=profile->air_dash_recovery;recovery){
+                if(!load_package_clip(recovery->clip,&package_locomotion_[11],error))return false;
+                if(package_locomotion_[11].end_frame!=recovery->end_frame)
+                    return fail("Borg gameplay: air dash recovery needs the exact clip end");
+            }
+            if(const auto& clips=profile->ground_jump_clips;clips){
+                for(unsigned i=0;i<clips->size();++i)
+                    if(!load_package_clip((*clips)[i],&package_locomotion_[12+i],error))return false;
+            }
             if((profile->takeoff_clip&&!load_package_clip(*profile->takeoff_clip,&package_locomotion_[8],error))||
                (profile->landing_clip&&!load_package_clip(*profile->landing_clip,&package_locomotion_[9],error)))return false;
             if(const auto& recovery=profile->area_reaction_recovery;recovery)
@@ -305,13 +333,17 @@ public:
                 if(!parts.ready()&&!(prepared?parts.load_prepared(animations,error):parts.load(hsd,error)))return false;
                 return under_budget()&&part_records_[record].load_shared(parts,record,error);
             };
+            const auto& bones=scene_.rig().binding.bones;
+            const auto mount_bound=[&](const BorgBattlePartSlot& slot,u8 bone){
+                return bone<bones.size()&&(slot.basis<BorgPartBasis::ParentAligned||bones[bone].parent<bones.size());
+            };
             for(u8 i=0;i<profile->part_slots.size();++i){
                 const auto& slot=profile->part_slots[i];
-                if(slot.bone>=scene_.rig().binding.bones.size()||!bind(i,slot.record))
+                if(!mount_bound(slot,slot.bone)||!bind(i,slot.record))
                     return fail("Borg gameplay: unbound bone or unavailable rigid part-record for "+slot.id);
             }
             for(const auto& move:profile->moves)for(const auto& swap:move.part_swaps){
-                if(swap.bone&&*swap.bone>=scene_.rig().binding.bones.size())
+                if(swap.bone&&!mount_bound(profile->part_slots[swap.slot],*swap.bone))
                     return fail("Borg gameplay: unbound part-swap bone for "+move.id);
                 if(!bind(swap.slot,swap.record))return fail("Borg gameplay: unavailable part-swap record or material clip for "+move.id);
             }
@@ -323,11 +355,27 @@ public:
             // An action with the authored loop bit samples one bounded
             // window; unlike locomotion it never wraps on the native clock.
             const auto action_mode=move.pose_authored_loop_window?HsdBoneMotionLoadMode::NativeActionLoopWindow:HsdBoneMotionLoadMode::Strict;
-            const auto required_end=move.pose_start+(move.pose_followup?unsigned(move.pose_followup->frame-1):
-                move.pose_authored_loop_window?unsigned(move.duration-1):move.last_marker());
+            const unsigned freeze=move.walk_aim?move.walk_aim->upper_blend:move.both_blend;
+            const auto required_end=move.turning_volley?unsigned(move.turning_volley->shot_end):
+                move.pose_start+(move.pose_followup?unsigned(move.pose_followup->frame-1):
+                move.pose_authored_loop_window?unsigned(move.duration-1):move.last_marker()-std::min(move.last_marker(),freeze));
             if(!move.static_pose&&(!load_package_clip(move.clip,&package_moves_[i],error,action_mode)||
                package_moves_[i].end_frame<f32(required_end)))
-                return fail("Borg gameplay: unavailable action clip or active frame outside clip for "+move.id);
+                 return fail("Borg gameplay: unavailable action clip or active frame outside clip for "+move.id);
+            if(freeze){
+                const auto& rig=scene_.rig();
+                if(rig.lane_mask!=3||rig.cuts[1]==rig.cuts[2]||rig.cuts[2]!=rig.binding.bones.size()||torso_==kHsdNoBone)
+                    return fail("Borg gameplay: split action requires two bound lanes and one upper root");
+                if(move.walk_aim)for(unsigned j=0;j<3;++j){
+                    auto& clip=package_aim_clips_[i][j];
+                    if(!load_package_clip(move.walk_aim->clips[j],&clip,error)||clip.end_frame!=package_moves_[i].end_frame)
+                        return fail("Borg gameplay: walking aim clip or end frame mismatch");
+                }
+            }
+            if(const auto& v=move.turning_volley;v&&
+               (!load_package_clip(v->windup,&package_followups_[i],error)||
+                package_followups_[i].end_frame!=v->windup_end||package_moves_[i].end_frame!=v->shot_end))
+                return fail("Borg gameplay: turning-volley clip clocks disagree for "+move.id);
             if(const auto& follow=move.pose_followup;follow&&
                (!load_package_clip(follow->clip,&package_followups_[i],error)||
                 package_followups_[i].end_frame<f32(follow->start+move.duration-1-follow->frame)))
@@ -527,7 +575,7 @@ public:
     void reset_control_test_pose(){
         presentation_ready_=false;source_pose_active_=false;package_pose_held_=false;source_frame_scope_.reset();
         active_parts_={};mount_turns_={};trailing_chain_={};
-        retained_area_={};retained_local_={};
+        retained_area_={};retained_local_={};walk_from_={};stop_from_={};action_from_={};
         prepared_look_={};published_look_={};
         ground_inlet_=ground_velocity_=0;
         last_tick_=std::numeric_limits<u32>::max();
@@ -553,7 +601,7 @@ public:
         if(!character_pose_initial_frame(scene_.rig(),root,&frame,error))return false;
         if(actor.package_move!=BorgBattleActionState::none){
             overlay=*local;local=&overlay;
-            if(!apply_package_action(actor,&overlay,&frame,error))return false;
+            if(!apply_package_action(actor,tick,&overlay,&frame,error))return false;
         }
         if(!character_pose_direct_world(scene_.rig(),*local,frame,&world,error)||
            !present_package_pose(actor,tick,*local,frame,world,error))return false;
@@ -603,23 +651,11 @@ public:
         return MenuScene::upload_texture_group_owned(render,lease,scenes);
     }
     unsigned draw(RenderEngine& render,const Camera& camera,unsigned* parts_issued=nullptr,unsigned* body_issued=nullptr){
-        if(!ready_||!presentation_ready_||(source_pose_active_&&source_frame_scope_.expired()))return 0;
+        if(!drawable())return 0;
         const auto count=scene_.draw(render,camera);
         if(body_issued)*body_issued+=count;
         unsigned parts=0;
-        for(unsigned i=0;i<active_parts_.size();++i)if(active_parts_[i].record){
-            if(const auto entry=static_parts_.find(active_parts_[i].record);entry!=static_parts_.end()){
-                if(entry->second.set_root_world(active_parts_[i].transform.world,nullptr))parts+=entry->second.draw(render,camera);
-                continue;
-            }
-            if(const auto animated=animated_parts_.find({u8(i),active_parts_[i].record});animated!=animated_parts_.end()){
-                parts+=animated->second.scene.draw(render,camera);continue;
-            }
-            auto& part=part_records_.at(active_parts_[i].record);
-            // A record may be shared by several slots. Publish the slot's
-            // own transform immediately before issuing its draw.
-            if(part.set_world_static(active_parts_[i].transform,nullptr))parts+=part.draw(render,camera);
-        }
+        for(unsigned i=0;i<active_parts_.size();++i)if(active_parts_[i].record)parts+=draw_part(render,camera,i);
         if(parts_issued)*parts_issued+=parts;
         return count+parts;
     }
@@ -628,10 +664,15 @@ public:
         mat4_transform_point(world_.matrices[bone],offset.data(),out->data());return true;
     }
     bool package_socket(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,const BorgBattleSocket& spec,
-                        const CharacterLocalPose* accepted_movement,BattleMvpVec* out)const{
+                         const CharacterLocalPose* accepted_movement,BattleMvpVec* out,BattleMvpVec* resident_z=nullptr)const{
         CharacterWorldPose world;
         if(!out||spec.bone>=scene_.rig().binding.bones.size()||
            !sample_release_world(actor,tick,move,frame,accepted_movement,&world))return false;
+        if(resident_z){
+            if(world.matrices.empty()||!character_pose_detail::matrix(world.matrices[0]))return false;
+            const auto& root=world.matrices[0];
+            *resident_z={root.at(0,2),root.at(1,2),root.at(2,2)};
+        }
         mat4_transform_point(world.matrices[spec.bone],spec.local.data(),out->data());return true;
     }
     bool bounds(BattleMvpVec* low,BattleMvpVec* high)const{
@@ -643,13 +684,27 @@ public:
     bool package_pose_held()const{return presentation_ready_&&package_pose_held_;}
 private:
     friend class NativeBattleMvpView;
+    bool drawable()const{
+        return ready_&&presentation_ready_&&(!source_pose_active_||!source_frame_scope_.expired());
+    }
+    unsigned draw_part(RenderEngine& render,const Camera& camera,unsigned i){
+        const auto& slot=active_parts_[i];
+        if(const auto entry=static_parts_.find(slot.record);entry!=static_parts_.end())
+            return entry->second.set_root_world(slot.transform.world,nullptr)?entry->second.draw(render,camera):0;
+        if(const auto animated=animated_parts_.find({u8(i),slot.record});animated!=animated_parts_.end())
+            return animated->second.scene.draw(render,camera);
+        // Multiple slots can share this record. Publish the transform for
+        // the queued instance immediately before its own draw.
+        auto& part=part_records_.at(slot.record);
+        return part.set_world_static(slot.transform,nullptr)?part.draw(render,camera):0;
+    }
     bool sample_release_world(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                                const CharacterLocalPose* accepted_movement,CharacterWorldPose* out,
                                const IBattleMvpTerrain* terrain=nullptr,bool area_flight=false)const{
         if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
            bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
         auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
-        candidate.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
+        candidate.upper_body_yaw=actor.walk_aim?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
         else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr))return false;
@@ -754,19 +809,62 @@ private:
         frame.extra_angles[torso_][1]=pose_angle(actor.reaction_yaw);
         if(actor.reaction_pitch)frame.extra_angles[torso_][0]=pose_angle(actor.reaction_pitch);
     }
-    bool apply_package_action(const BattleMvpActor& actor,CharacterLocalPose* local,CharacterPoseFrame* frame,std::string* error)const{
-        if(actor.package_move==BorgBattleActionState::none)return true;
+    bool apply_package_action(const BattleMvpActor& actor,u32 tick,CharacterLocalPose* local,CharacterPoseFrame* frame,std::string* error)const{
+        const auto& rig=scene_.rig();
+        // The release query runs before publication. It must see the same
+        // frozen inlet as the subsequent draw, including a same-tick redraw.
+        const auto blend=[&](unsigned lane,const BorgGroundBlend& phase){
+            if(!phase.previous_weight())return true;
+            const auto& from=!phase.visits&&last_tick_!=tick?displayed_:action_from_;
+            return from.bones.size()==local->bones.size()&&
+                character_pose_detail::blend_lane(rig,lane,phase.previous_weight(),from.bones,local->bones);
+        };
+        if(actor.package_move==BorgBattleActionState::none)
+            return !actor.walk_return||blend(0,*actor.walk_return);
         if(!package_profile_||actor.package_move>=package_profile_->moves.size())return false;
         const auto& move=package_profile_->moves[actor.package_move];
         if(move.static_pose)return true;
+        if(move.walk_aim||move.both_blend){
+            const auto sample_lane=[&](unsigned lane,const HsdBoneMotionClip& clip,u32 at,CharacterLocalPose& target){
+                HsdBoneMotionSample sample;
+                return sample_package_clip(clip,std::min(u32(clip.end_frame),at),&sample,error)&&
+                       character_pose_detail::sample(rig,sample)&&
+                       character_pose_detail::assign_lane(rig,lane,sample,false,target.bones);
+            };
+            const auto& base=package_moves_[actor.package_move];
+            const auto& aim=move.walk_aim;
+            const BorgGroundBlend upper{aim?aim->upper_blend:move.both_blend,actor.package_frame};
+            // Modes 1 and 6 hold the target frame until the blend completes.
+            const u32 at=move.pose_start+upper.visits-std::min<u32>(upper.visits,upper.duration);
+            if(aim&&actor.walk_aim){
+                const auto direction=character_motion_direction({0,0,0,0,1,2},*actor.walk_aim);
+                const auto& clips=package_aim_clips_[actor.package_move];
+                CharacterLocalPose other=*local;
+                if(!sample_lane(0,clips[1],at,*local)||!sample_lane(0,clips[direction.side.index],at,other))return false;
+                // 80049210 uses side first during the transition. Follow
+                // playback uses centre first, with the same signed steering.
+                auto weight=direction.side_weight;
+                if(upper.previous_weight()){std::swap(*local,other);weight=1.f-weight;}
+                if(!character_pose_detail::blend_lane(rig,0,weight,other.bones,local->bones))return false;
+            }else if(!sample_lane(0,base,at,*local))return false;
+            if(!blend(0,upper))return false;
+            if(move.both_blend)return sample_lane(1,base,at,*local)&&blend(1,upper);
+            if(actor.walk_aim||actor.walk||!actor.grounded||actor.dash_ticks)return true;
+            // Separate stationary lower request: mode 2 starts at zero.
+            const BorgGroundBlend lower{aim->lower_blend,actor.package_frame};
+            return sample_lane(1,base,lower.elapsed_samples(),*local)&&blend(1,lower);
+        }
         const auto& follow=move.pose_followup;
         const bool continued=follow&&actor.package_frame>=follow->frame;
-        const auto& clip=(continued?package_followups_:package_moves_)[actor.package_move];
-        const u32 sample_frame=continued?u32(follow->start)+actor.package_frame-follow->frame:
+        const auto& volley=move.turning_volley;
+        const bool windup=volley&&actor.package_frame<volley->cue();
+        const auto& clip=(continued||windup?package_followups_:package_moves_)[actor.package_move];
+        const u32 sample_frame=windup?volley->windup_frame(actor.package_frame):
+            volley?(actor.package_volley_blending?0:actor.package_frame-volley->cue()+1):
+            continued?u32(follow->start)+actor.package_frame-follow->frame:
             u32(move.pose_start)+actor.package_frame;
         HsdBoneMotionSample sample;
         if(!sample_package_clip(clip,std::min(u32(clip.end_frame),sample_frame),&sample,error))return false;
-        const auto& rig=scene_.rig();
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
         CharacterLocalPose attack;
         if(!character_pose_sample(rig,lanes,&attack,error))return false;
@@ -777,6 +875,9 @@ private:
     unsigned package_locomotion_role(const BattleMvpActor& actor)const{
         // The explicit cruise entry plays once per spawn; boost and B never restart it.
         if(package_profile_->cruise_entry)return 2;
+        if(actor.package_air_dash_windup)return 10;
+        if(actor.package_air_dash_recovery)return actor.package_air_dash_recovery->falling?2:11;
+        if(actor.package_ground_jump&&package_profile_->ground_jump_clips)return actor.takeoff_ticks?12:13;
         if(actor.dash_ticks){
             if(actor.dash_airborne)return package_profile_->air_dash_clip?7:3;
             const unsigned direction=unsigned(actor.dash_motion);
@@ -784,9 +885,11 @@ private:
         }
         if(actor.takeoff_ticks&&!actor.grounded&&package_profile_->takeoff_clip)return 8;
         if(actor.landing_ticks&&actor.grounded&&package_profile_->landing_clip)return 9;
+        if((actor.walk||actor.walk_brake)&&actor.grounded&&package_profile_->ground_walk)return 1;
         return actor.dash_ticks||actor.package_boosting?3:!actor.grounded?2:actor.movement_speed>.05f?1:0;
     }
     u32 package_clock(const BattleMvpActor& actor,u32 tick)const{
+        if(actor.walk&&package_locomotion_role(actor)==1)return actor.walk->visits;
         if(!tick&&actor.package_opening_idle_frame&&package_locomotion_role(actor)==0)
             return *actor.package_opening_idle_frame;
         if(last_tick_==std::numeric_limits<u32>::max()||tick<last_tick_||package_locomotion_role(actor)!=base_)return 0;
@@ -811,14 +914,47 @@ private:
         const auto& clip=package_locomotion_[role];const u32 length=role==0?package_idle_period():u32(clip.end_frame)+1;
         HsdBoneMotionSample sample;
         const unsigned start=role==7?package_profile_->air_dash_start:0;
-        if(!sample_package_clip(clip,role<2?clock%length:std::min(clock+start,length-1),&sample,error))return false;
+        auto frame=actor.package_dash_frame?u32(*actor.package_dash_frame):
+            role<2?clock%length:std::min(clock+start,length-1);
+        const auto* walk=role==1&&actor.walk&&package_profile_->walk_cycle?&*actor.walk:nullptr;
+        if(walk)frame=walk->frame(*package_profile_->walk_cycle);
+        const auto* brake=role==1&&actor.walk_brake&&package_profile_->walk_brake?&*actor.walk_brake:nullptr;
+        if(brake)frame=brake->sample(*package_profile_->walk_brake,*package_profile_->walk_cycle);
+        const auto* idle=role==0&&actor.walk_idle&&package_profile_->walk_stop?&*actor.walk_idle:nullptr;
+        if(idle)frame=idle->frame({0,package_profile_->walk_stop->end});
+        if(role==7&&actor.package_air_dash_speed){
+            const u32 loop=package_profile_->air_dash_drive->loop_start,end=length-1;
+            frame=start+actor.dash_duration-actor.dash_ticks;
+            if(frame>=end)frame=loop+(frame-end)%(end-loop);
+        }
+        if(role==10)frame=std::min<u32>(actor.dash_duration-actor.dash_ticks,length-1);
+        if(role==11)frame=std::min<u32>(actor.package_air_dash_recovery->frame,length-1);
+        const auto& target=brake&&package_profile_->walk_brake->separate?
+            (brake->idle_wait?package_locomotion_[0]:package_brake_):clip;
+        if(!sample_package_clip(target,frame,&sample,error))return false;
         if(const auto& scale=package_profile_->idle_joint_translation_scale;role==0&&scale&&
            !character_pose_scale_joint_translation(sample,scale->joint,scale->factor)){
             if(error)*error="Borg gameplay: idle joint translation sample refused";
             return false;
         }
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
-        return character_pose_sample(scene_.rig(),lanes,out,error);
+        const auto& rig=scene_.rig();
+        if(!character_pose_sample(rig,lanes,out,error))return false;
+        const BorgGroundBlend* blend=walk?walk:idle;
+        if(brake)blend=brake;
+        if(blend&&blend->previous_weight()>0){
+            // Freeze the last accepted local pose across the transition.
+            // Release and presentation both read this inlet without advancing it.
+            const auto& from=walk?walk_from_:stop_from_;
+            if(from.bones.size()!=out->bones.size())return false;
+            // Mode 5 samples the current lower clip and frame for the upper
+            // target. Only the lower lane uses the old walk/stop inlet;
+            // apply_package_action blends the upper from the outgoing throw.
+            for(unsigned lane=actor.walk_return?1:0;lane<2;++lane)
+                if((rig.lane_mask&(1u<<lane))&&!character_pose_detail::blend_lane(
+                   rig,lane,blend->previous_weight(),from.bones,out->bones))return false;
+        }
+        return true;
     }
     bool sample_body_local(const BattleMvpActor& actor,u32 tick,u32 clock,
                             const std::optional<BattleAreaPoseLease>& retention,CharacterLocalPose* out,
@@ -863,7 +999,7 @@ private:
                              bool retained=false,const std::array<s16,2>* display_look=nullptr,bool area_flight=false)const{
         const auto root=mat4_multiply(mat4_translation(actor.position.data()),mat4_rotation_y(std::atan2(actor.facing.x,actor.facing.z)));
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
-           (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,&local,frame,error)))return false;
+           (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,tick,&local,frame,error)))return false;
         apply_reaction_angles(actor,*frame);
         if(const auto& look=package_profile_->pose_look;look){
             if(!display_look&&(!prepared_look_||prepared_look_->tick!=tick)){
@@ -974,16 +1110,29 @@ private:
             const auto* placement=borg_part_pose(slot,swap);
             const BorgBattlePartPose identity;
             if(!placement)placement=&identity;
-            auto degrees=mount_turns_[i].sample(placement->degrees,slot.turn_step,tick);
+            auto degrees=mount_turns_[i].sample(placement->degrees,slot.turn_step,tick,slot.turn_start);
             if(const auto& spin=slot.mount_spin;spin){
                 const f32 advance=f32(tick%spin->period)*360.f/f32(spin->period);
                 degrees[spin->axis]=std::remainder(degrees[spin->axis]+(spin->reverse?-advance:advance),360.f);
             }
             AttachmentBoneTransform transform;
             const auto bone=borg_part_bone(slot,swap);
+            std::span<const Mat4> mount_bones=pose.matrices;
+            u8 mount_bone=bone;
+            Mat4 parent_mount;
+            if(slot.basis>=BorgPartBasis::ParentAligned){
+                const auto parent=scene_.rig().binding.bones[bone].parent;
+                if(!attachment_parent_mount_basis(pose.matrices[parent],pose.matrices[bone],
+                                                   slot.basis==BorgPartBasis::ParentAverage,&parent_mount)){
+                    if(error)*error="Borg gameplay: degenerate dependent-part basis";
+                    return false;
+                }
+                mount_bones={&parent_mount,1};
+                mount_bone=0;
+            }
             if(!(slot.basis==BorgPartBasis::WorldZyx?
                    attachment_world_axes_mount_transform(pose.matrices,bone,placement->offset,degrees,&transform,error):
-                   attachment_mount_transform(pose.matrices,bone,placement->offset,degrees,&transform,error,
+                   attachment_mount_transform(mount_bones,mount_bone,placement->offset,degrees,&transform,error,
                                               slot.basis==BorgPartBasis::BoneZyx)))return false;
             auto& active=active_parts_[i];
             const bool enter=active.record!=record||tick<active.tick;
@@ -1065,6 +1214,17 @@ private:
         else if(!retained){
             retained_local_=local;retained_area_=retention;
         }
+        if(package_profile_->walk_cycle&&!actor.walk)walk_from_=local;
+        if(package_profile_->walk_stop&&actor.walk)stop_from_=local;
+        if(const auto& state=actor.walk_brake;state&&package_profile_->walk_brake){
+            const auto& brake=*package_profile_->walk_brake;
+            if(state->done||(!state->idle_wait&&brake.separate&&
+               state->sample(brake,*package_profile_->walk_cycle)==brake.separate->end))stop_from_=local;
+        }
+        if(last_tick_!=tick&&((actor.walk_return&&!actor.walk_return->visits)||
+           (!actor.package_frame&&actor.package_move<package_profile_->moves.size()&&
+            (package_profile_->moves[actor.package_move].walk_aim||package_profile_->moves[actor.package_move].both_blend))))
+            action_from_=displayed_;
         if(!hold)displayed_=std::move(local);
         package_pose_held_=hold;
         published_look_=look;
@@ -1105,13 +1265,15 @@ private:
     std::weak_ptr<const NativeBorgSourcePoseScope> source_frame_scope_;
     bool package_pose_held_=false;
     std::optional<BattleAreaPoseLease> retained_area_;
-    CharacterLocalPose retained_local_;
+    CharacterLocalPose retained_local_,walk_from_,stop_from_,action_from_;
     std::optional<BorgPoseLookPublication> prepared_look_,published_look_;
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
-    std::array<HsdBoneMotionClip,10> package_locomotion_;
+    std::array<HsdBoneMotionClip,14> package_locomotion_;
+    HsdBoneMotionClip package_brake_;
     std::array<HsdBoneMotionClip,3> package_recovery_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_moves_;
+    std::array<std::array<HsdBoneMotionClip,3>,kBorgBattleMoves> package_aim_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_followups_;
     std::array<std::vector<HsdBoneMotionClip>,kBorgBattleMoves> package_parts_;
     struct PresentPart {u16 record=0;AttachmentBoneTransform transform;u32 born=0,tick=0;};

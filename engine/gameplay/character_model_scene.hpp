@@ -122,7 +122,7 @@ private:
                    BodyScope scope=BodyScope::Archive,std::span<const CharacterPreviewMount> mounts={},
                    HsdStaticMaterialPolicy material=HsdStaticMaterialPolicy::Legacy){
         loaded_=ready_=draw_prepared_=repair_walk_normals_=false;geometry_={};skin_={};rig_={};binding_.reset();zero_reflection_meshes_.clear();
-        mounted_joints_.clear();mesh_bones_.clear();
+        mounted_joints_.clear();mesh_bones_.clear();lit_highlight_=false;
         auto fail=[&](const char* why){return failure(error,why);};
         if(!character_preview_mounts_valid(mounts))return fail("invalid static mounts");
         const bool body_preview=scope==BodyScope::Inspection;
@@ -169,6 +169,7 @@ private:
                 const bool body_highlight=mesh.texture_coordinate_mode==2&&
                     (body_preview||material==HsdStaticMaterialPolicy::ImmutableHighlight);
                 if((!reflection&&!body_highlight)||mesh.texture==kHsdNoTexture)return fail("unsupported generated coordinates");
+                if(body_highlight&&!body_preview)lit_highlight_=true;
                 for(const auto& vertex:mesh.vertices){
                     if(mesh.texture_matrix_mask&1){if(vertex.texture_matrix_indices[0]!=vertex.matrix_index+30)return fail("generated UV matrix/position palette mismatch");}
                     else if(vertex.matrix_index!=0)return fail("nonuniform generated UV palette without vertex selector");
@@ -336,17 +337,16 @@ public:
         if(!ready_)return 0;
         Camera::Basis basis;if(!camera.basis(&basis))return 0;
         const auto key=camera.cache_key();
-        // Several world passes visit the same evaluated actor. Reflection and
-        // identity-geometry publication depend on pose/view, not pass number.
-        if(!draw_prepared_||key!=draw_camera_){
+        const auto highlight=ViewHighlight::prepare(lit_highlight_?render.scene_lighting():nullptr,basis);
+        // A view may revisit the same pose with a different light list.
+        if(!draw_prepared_||key!=draw_camera_||highlight!=draw_highlight_){
             draw_prepared_=false;auto vertices=geometry_.world_vertices;
             for(unsigned m=0;m<vertices.size();++m)if(skin_.scene.meshes[m].generated_uv_required){
                 const auto& mesh=skin_.scene.meshes[m];
                 if(mesh.texture_coordinate_mode==2){
-                    // Body inspection does not bind a source HSD light list.
-                    // GG4E08 8023EE44 loads STQ=(1,1,0) from 803ABD24.
-                    // GX halves S and T for Q=0, independent of the input.
-                    for(auto& vertex:vertices[m])vertex.uv[0]=vertex.uv[1]=.5f;
+                    for(auto& vertex:vertices[m])if(!highlight.coordinates(vertex.normal,basis,vertex.uv)){
+                        failure(nullptr,"invalid highlight normal");return 0;
+                    }
                 }else if(repair_walk_normals_){
                     if(!character_walk_reflection_uv(mesh,vertices[m],basis)){
                         failure(nullptr,"invalid provisional walk reflection geometry");return 0;
@@ -366,7 +366,7 @@ public:
                 }
             }
             if(!scene_.set_pretransformed_geometry_with_origins(vertices,visibility_,origins_)){failure(nullptr,"evaluated identity-geometry binding");return 0;}
-            draw_camera_=key;draw_prepared_=true;
+            draw_camera_=key;draw_highlight_=highlight;draw_prepared_=true;
         }
         error_.clear();return scene_.draw(render,camera);
     }
@@ -409,6 +409,8 @@ private:
     std::vector<std::array<f32,3>> origins_;
     bool loaded_=false,ready_=false;std::string error_;
     bool draw_prepared_=false,repair_walk_normals_=false;std::array<u32,17> draw_camera_{};
+    bool lit_highlight_=false;
+    ViewHighlight draw_highlight_{};
     std::vector<unsigned> zero_reflection_meshes_;
     std::shared_ptr<const CharacterModelBinding> binding_;
 };

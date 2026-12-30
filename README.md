@@ -59,8 +59,11 @@ scripts, presentation, and fonts.
   entry projection; rising entries and relaunch landings remain refused.
 - **No original-battle or full-game compatibility claim.**
 
-The [recovery and delivery plan](docs/recovery-plan.md) records the current
-baseline, evidence standards, and remaining work. The
+The [battle implementation plan](docs/battle-implementation-plan.md) covers
+presentation, gameplay, CPU opponents and match completion. Its
+[recovery handoff](docs/battle-recovery-handoff.md) tracks Borg rendering
+and AI recovery and the remaining tests. The [recovery and delivery plan](docs/recovery-plan.md)
+records the project baseline and evidence standards. The
 [native G-Red/Sasuke MVP](docs/native-battle-mvp.md) is a playable baseline;
 the next priority is bringing verified shared mechanics into the portable
 roster without changing authored defaults. The detailed
@@ -232,26 +235,74 @@ Two recovery records carry the reasoning rather than the data:
 
 ## Build
 
-Requires a C++20 compiler. The desktop executable additionally needs `pkg-config`,
-SDL2 and desktop OpenGL development packages.
+Requires a C++20 compiler. The desktop executable needs SDL2 and desktop OpenGL
+development packages. On Linux, CMake finds SDL2 through `pkg-config`. On Windows,
+point `SDL2_DIR` at an installed SDL2 CMake package and use
+`-DBUILD_TESTING=OFF` for the desktop executable.
 
 ```sh
 cmake -S . -B build/native -DGF_BUILD_DESKTOP=ON
 cmake --build build/native -j2
-ctest --test-dir build/native --output-on-failure
+ctest --test-dir build/native --output-on-failure --parallel 2
 ```
+
+For GNU/Clang single-configuration desktop builds without a build type,
+CMake enables `-O2` on the host and SDL/OpenGL targets. Debug and
+sanitizer builds keep their own optimization settings. The desktop
+targets disable implicit floating-point contraction; explicit fused
+operations remain enabled.
 
 Without CMake, the included direct build runner uses the same native sources:
 
 ```sh
-python3 tools/build_native.py --host
+python3 tools/build_native.py --host --opt 2
 python3 tools/build_native.py --tests backends,hsd_record_animation,force_inventory
 build/direct/gf_native --headless --frames 3
 ```
 
+For a Battle Test roster with two opposing local players, add `--split-battle`
+to `gf_native --battle-roster FILE` to give each player a camera and viewport.
+Pause to see each player's controls. For repeatable captures, combine
+`--demo-package-battle --continuous-battle-demo` to skip the scripted restart.
+`--capture-frame 115 --screenshot recovery.ppm` selects the zero-based frame
+even in a longer `--frames` run. Without an explicit index, a fixed-length
+run captures its final frame. See the [Workshop motion test](docs/sasuke-air-points-checkpoint.md#continuous-workshop-run).
+
+Visible battles and combat demos use a [60 Hz simulation clock](docs/battle-implementation-plan.md#battle-timing).
+`--seconds 5 --trace-package-battle` reports the rendered frame count,
+the current round tick and any ticks discarded after a stall. In scripted
+combat `--frames` and `--capture-frame` count input samples, including a
+restart or pause. In live play they count rendered frames.
+
+For offline tests, `--headless` runs without pacing. To **measure renderer
+throughput** with one draw per scripted input, explicitly add
+`--demo-package-battle --continuous-battle-demo --benchmark-battle --frames 180 --no-audio`.
+This accelerated mode can play faster than real time.
+
 Tests using original data skip their optional source-data portion when it is
 absent; generated test fixtures are separate from original game assets.
-Hardware/display-dependent tests are opt-in. Compilation is limited to two jobs.
+Hardware/display-dependent tests are opt-in. Two jobs is the starting point
+for an unaudited host. For a measured multicore host, increase CMake's
+`--parallel` setting and CTest's `--parallel` setting separately. For the
+direct runner, use `--jobs N` to set the maximum number of concurrent
+compile-and-test tasks; it defaults to two.
+
+On the Ryzen 9 7900X WSL2 host (24 logical CPUs, 24.42 GiB RAM visible to
+Linux), use twelve jobs for the build and twelve for the test suite:
+
+```sh
+cmake --build build/native --parallel 12
+ctest --test-dir build/native --output-on-failure --parallel 12
+```
+
+A clean build of 24 representative GCC 15.2.0 targets took 17 seconds with
+twelve jobs versus 19–20 seconds with eight after raising the WSL2 memory cap.
+The original two-job benchmark took 47 seconds. The full headless suite took
+29 seconds with twelve jobs versus 192 seconds serially. Both test runs passed
+672 cases and skipped one optional installed-content test, which passed
+separately with its asset directory.
+The fresh full headless build at twelve jobs completed in 181 seconds;
+the following twelve-job test run took 37 seconds with the same results.
 
 ## Solo Borg control test
 
@@ -276,14 +327,29 @@ native solo steering setting, not an original no-target controller claim.
 
 ## Interactive combat demo
 
-With a locally extracted playable roster and prepared Battle Test stage:
+With a locally extracted playable roster under `ROSTER_ROOT/borgs` and
+a prepared Battle Test stage, use a fresh destination:
 
 ```sh
 python3 -B -m tools.extract.interactive_battle_demo ROSTER_ROOT \
   build/direct/gf_native local/content/native-battle-mvp-v1 local/interactive-battle \
-  --practice local/content/source-gred-ground-v9
-local/interactive-battle/play.sh
+  --source-ground-assets local/content/source-gred-ground-v9
+GF_DEMO_BORG=gg4e08:000a local/interactive-battle/play.sh
 ```
+
+The grid directory lets stage-sensitive projectiles use ST42. Both launchers
+keep the absolute path after changing directories. To use the authored practice
+moves for G-Red and Sasuke, replace `--source-ground-assets` with `--practice`.
+Normal Ninja is `gg4e08:0000`. Run `local/interactive-battle/show-attacks.sh gg4e08:0000`
+for a scripted demonstration. [Regenerate the roster and the install](docs/retail-roster-extraction.md#interactive-ninja-comparison)
+to pick up new movement rules; rebuilding the executable alone leaves old
+packages unchanged.
+
+For a 120-frame stop and restart check, run
+`local/interactive-battle/show-attacks.sh gg4e08:000a --exercise-walk-stop --frames 120 --no-audio`.
+The `borg-walk` trace distinguishes fighter velocity, model position,
+pose blending and camera movement. WASD takes priority over a connected
+controller's left stick while held.
 
 Click the top-left dropdown to switch between installed playable Borgs.
 Use **Prev/Next** or the mouse wheel to page. **Flight Stick** and **Jump

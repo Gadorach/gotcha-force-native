@@ -35,6 +35,10 @@ class Capture final:public IRenderBackend {
 public:
     unsigned normal_wall=0,faded_wall=0,normal_rock=0,faded_rock=0;u8 opacity=0,rock_opacity=0;
     unsigned ink_draws=0;u8 ink_alpha=0;
+    std::array<unsigned,2> split_draws{};
+    struct MarkDraw {unsigned half;u32 colour;f32 x,y;u8 alpha;std::size_t index;};
+    std::vector<MarkDraw> marks;
+    std::array<std::vector<unsigned>,2> opaque_owners{};
     std::vector<std::array<unsigned,9>> submissions;
     bool initialize(const RenderConfig&,IWindowBackend*,std::string*) override{return true;}
     void shutdown() override{}
@@ -48,13 +52,38 @@ public:
         return true;
     }
     bool upload_matrix(u32,const f32*) override{return true;}
-    void begin_frame(const FrameDesc&) override{normal_wall=faded_wall=normal_rock=faded_rock=ink_draws=0;opacity=rock_opacity=ink_alpha=0;submissions.clear();}
+    void begin_frame(const FrameDesc&) override{normal_wall=faded_wall=normal_rock=faded_rock=ink_draws=0;opacity=rock_opacity=ink_alpha=0;submissions.clear();split_draws={};opaque_owners={};marks.clear();}
     void submit(const DrawCall& call) override{
+        if(call.viewport!=RenderViewport{}){
+            const unsigned half=call.viewport.y!=0;
+            check(call.viewport==RenderViewport{0,half?240u:0u,640,half?241u:240u,640,481},
+                  "both halves cover the odd-height canvas without overlap");
+            ++split_draws[half];
+        }
         const auto start=std::size_t(call.vertex_first),count=std::size_t(call.vertex_count);
         check(start<=vertices_.size()&&count<=vertices_.size()-start,"submitted vertex range");
         if(!count)return;
         const auto first=vertices_.begin()+start,last=first+count;
         const auto alpha=first->a;
+        if(call.texture>=31000&&call.texture<32000){
+            check(call.blend&&call.texture_colour_lerp&&!call.depth_test&&!call.depth_write,"foreground target material");
+            marks.push_back({unsigned(call.viewport.y!=0),call.texture_high_colour,first->x,first->y,alpha,submissions.size()});
+        }
+        if(call.texture>=32000&&call.texture<33000)
+            check(call.blend&&!call.depth_test&&!call.depth_write&&!call.texture_colour_lerp&&count==72,
+                  "name strip uses its own palette above the world");
+        if(call.viewport!=RenderViewport{}&&!call.blend&&call.depth_test&&call.depth_write){
+            const unsigned rgb=(unsigned(first->r)<<16)|(unsigned(first->g)<<8)|first->b;
+            auto& owners=opaque_owners[call.viewport.y!=0];
+            const unsigned owner=rgb==0x4ba6a3?2:rgb==0xd55848?1:rgb==0x314255?3:0;
+            if(owner&&(owners.empty()||owners.back()!=owner))owners.push_back(owner);
+            // Workshop has no archive rig. Even a face turned away from
+            // the directional light receives material ambient * 180/255.
+            if(owner)for(auto it=first;it!=last;++it){
+                check(it->light[0]>=it->r*180/255&&it->light[1]>=it->g*180/255&&
+                      it->light[2]>=it->b*180/255,"fallback ambient reaches both fighters and floor");
+            }
+        }
         if(ink_texture_&&call.texture==ink_texture_){
             check(call.blend&&!call.depth_test&&!call.depth_write&&count==6,"ink is a textured UI quad only");
             ++ink_draws;ink_alpha=alpha;
@@ -85,6 +114,50 @@ private:
 };
 }
 int main(int argc,char** argv){
+    {
+        BattleTargetMark mark;mark.point={300,400,0};
+        const auto sample=[&](f32 range,f32 scale,f32 timer,u16 flags){
+            battle_target_mark_state(mark,{}, {500,range},scale,timer,flags);
+        };
+        sample(499,1,0,0);
+        check(!mark.melee&&mark.in_range&&!mark.protected_target,"XYZ distance, inclusive outer ring");
+        sample(500,1,.01f,0);
+        check(mark.melee&&!mark.in_range&&mark.protected_target,"exact melee threshold and positive timer");
+        sample(400,2,0,2);
+        check(mark.melee&&mark.protected_target,"enlarged reach and protection flag");
+        sample(900,.5f,0,1);
+        check(!mark.melee&&!mark.protected_target,"reduced reach and unrelated flag");
+        Camera camera;camera.viewport_width=1920;camera.viewport_height=1080;
+        check(BattleTargetHud::pixel_scale(camera,false)==2.25f,"widescreen keeps square HUD units");
+        camera.viewport_height=540;
+        check(BattleTargetHud::pixel_scale(camera,true)==2.25f,"horizontal split retains the same pixel aspect");
+    }
+    {
+        BattleMvpProjectile shot{};
+        shot.velocity={0,0,32};shot.position={11,12,13};shot.born_tick=50;
+        BorgProjectileRecordLook look{15,100,-4096};
+        Mat4 first,other;
+        const auto sample=[&](u32 at,Mat4* out){
+            return NativeBattleMvpView::spinning_record_world(shot,at,look,out);
+        };
+        check(!sample(49,&first)&&sample(50,&first)&&std::abs(first.at(0,2)+.38268343f)<1e-6f&&
+              std::abs(first.at(0,0)-.92387953f)<1e-6f&&first.at(1,1)==1&&
+              first.at(0,3)==11&&first.at(1,3)==12&&first.at(2,3)==13,"first spin on allocation, local Y");
+        const auto same=[&]{return std::equal(std::begin(first.m),std::end(first.m),std::begin(other.m));};
+        check(sample(50,&other)&&same()&&sample(51,&other)&&!same()&&
+              sample(66,&other)&&same(),"repeat views, visit advance and 16-visit wrap");
+        shot.velocity={32,0,0};look.scale_percent=200;
+        check(sample(65,&other)&&other.at(0,2)==2&&other.at(1,1)==2&&other.at(2,0)==-2,
+              "velocity basis before local spin and scale");
+        shot.velocity={0,32,0};check(sample(65,&other)&&other.at(1,2)==2,"vertical fallback");
+        shot.velocity={};check(!sample(65,&other),"degenerate flight refuses");
+        look={14,200,6144,true};shot.record_launch_yaw=10240;
+        check(sample(50,&first)&&std::abs(first.at(0,2)-2)<1e-6f&&first.at(1,1)==2&&first.at(1,3)==12,
+              "upright launch yaw includes first active visit");
+        shot.velocity={2,-7,1};
+        check(sample(50,&other)&&same()&&sample(51,&other)&&!same()&&other.at(1,1)==2&&
+              sample(82,&other)&&same(),"yaw ignores gravity, wraps, and repeats under redraw");
+    }
     check(argc==2,"generated stage root argument required");
     const std::string root=argv[1];ReadOnlyFiles files;Capture backend;RenderEngine render(backend);
     std::string error;
@@ -105,10 +178,53 @@ int main(int argc,char** argv){
         assets[i]={view(0),view(1),view(2),view(3)};
     }
     NativeBattleMvp world;NativeBattleMvpView scene;
+    const auto* hud_root=std::getenv("GF_TARGET_HUD");
+    const bool names=hud_root&&files.exists(std::string(hud_root)+"/badges.gfh");
+    const auto bind_hud=[&](NativeBattleMvpView& view,bool split){
+        if(!hud_root)return;
+        std::vector<u8> data;
+        check(files.read(std::string(hud_root)+(split?"/split.gfh":"/single.gfh"),data),"cockpit fixture");
+        const ByteView hud{data.data(),data.size()};
+        BattleTargetHud probe;
+        check(!probe.load(hud,!split,render,&error)&&!probe.load({hud.data,23},split,render,&error),"wrong layout or size refuses");
+        check(probe.load(hud,split,render,&error),"load isolated target fixture");
+        Camera camera;camera.eye[2]=1000;camera.far_plane=3000;camera.target[2]=0;
+        camera.viewport_width=640;camera.viewport_height=split?240:480;
+        BattleTargetMark mark;mark.seat=1;mark.point={0,0,0};
+        BattleTargetHud::Projection projected;
+        check(probe.project(camera,mark,&projected)&&projected.x==320&&projected.y==camera.viewport_height*.5f,
+              "camera centre maps to the viewport centre");
+        mark.point[2]=1100;
+        check(!probe.project(camera,mark,&projected),"behind camera cannot mirror a ring");
+        mark.point={100000,0,0};
+        check(!probe.project(camera,mark,&projected),"fully offscreen ring skipped");
+        mark.point={0,0,0};
+        battle_target_mark_state(mark,{0,0,500},{5500,800},1,1,0);
+        auto sample=[&](u32 tick){
+            render.begin_frame({tick,0,0,0});render.reset_arena();
+            check(probe.project(camera,mark,&projected)&&probe.draw_ring(render,camera,mark,tick,projected)==2&&
+                  render.end_frame()&&backend.marks.size()==2,"close ring and spikes");
+            check(backend.marks[0].colour==0xffea0000&&backend.marks[1].colour==0xffea0000,
+                  "protected colour selector on both meshes");
+            return backend.marks;
+        };
+        const auto initial=sample(0),half=sample(4),wrap=sample(8),turn=sample(64);
+        check(initial[1].alpha==255&&(half[1].alpha==127||half[1].alpha==128)&&wrap[1].alpha==255&&
+              initial[0].x!=half[0].x&&initial[0].x==turn[0].x&&initial[0].y==turn[0].y,
+              "eight-visit spike pulse and 64-visit rotation");
+        std::vector<u8> labels;
+        if(names){
+            check(files.read(std::string(hud_root)+"/badges.gfh",labels),"name fixture");
+            check(!view.bind_target_hud(hud,render,&error,{labels.data(),31}),"truncated name bank refuses");
+        }
+        const auto ok=view.bind_target_hud(hud,render,&error,{labels.data(),labels.size()});
+        check(ok,error.c_str());
+    };
     const std::array<std::shared_ptr<const BorgGameplayProfile>,2> packages{
         config.packages[0],config.packages[1]};
     const bool loaded=scene.load_packages(files,root+"/arena-wall",render,packages,assets,&error);
     check(loaded,error.c_str());
+    bind_hud(scene,false);
     check(world.start(config,&scene),"battle placement");
     check(scene.update(world,&error),"first pose publication");
     Camera blocked,clear;
@@ -130,6 +246,17 @@ int main(int argc,char** argv){
         check(count!=0,error.c_str());
     };
     draw(0,blocked);
+    if(hud_root){
+        check(backend.marks.size()==1,"occluded target draws exactly one ring");
+        const auto mark=backend.marks[0];
+        check(mark.colour==0xff2c0000&&mark.index&&mark.index+3<backend.submissions.size()&&
+              backend.submissions[mark.index+1][5]==255&&backend.submissions[mark.index+2][6]==255,
+              "vulnerable selector, then red backing and green HP fill");
+        if(names)check(backend.submissions[mark.index+3][4]==32002,"CPU name uses the CPU glyph strip");
+        draw(0,blocked);
+        check(backend.marks.size()==1&&mark.x==backend.marks[0].x&&mark.y==backend.marks[0].y,
+              "same tick redraw keeps spin");
+    }
     if(backend.faded_wall!=1||backend.opacity!=127)backend.describe();
     check(backend.faded_wall==1&&!backend.normal_wall&&backend.opacity==127&&scene.stage_view_alpha(0)==.5f,
           "blocked viewport submits black untextured blended wall");
@@ -145,6 +272,14 @@ int main(int argc,char** argv){
     check(backend.faded_wall==1&&!backend.normal_wall&&backend.opacity==127&&scene.stage_view_alpha(1)==1.f&&
           backend.normal_rock==1&&!backend.faded_rock&&scene.stage_view_alpha(1,4)==.6f,
           "repeated same-tick draw neither advances nor leaks opacity");
+    check(world.start(config,&scene)&&scene.update(world,&error)&&!scene.stage_view_alpha(0)&&
+          !scene.stage_view_alpha(1,4),"same-tick restart clears both obstacle histories");
+    draw(1,blocked);
+    draw(0,clear);
+    check(backend.normal_wall==1&&backend.faded_rock==1&&scene.stage_view_alpha(1)==.5f&&
+          scene.stage_view_alpha(0)==1.f,"reversed draw order preserves independent views after restart");
+    check(world.start(config,&scene)&&scene.update(world,&error),"restore starting cameras");
+    draw(0,blocked);
     check(world.step({},false,&scene)&&scene.update(world,&error),"next simulation tick");
     draw(0,blocked);
     check(backend.faded_wall==1&&backend.opacity<127,"next tick advances only the blocked view");
@@ -166,6 +301,71 @@ int main(int argc,char** argv){
     draw(0,blocked);check(backend.ink_draws==1&&backend.ink_alpha<225,"alpha falls on the next simulation visit");
     for(unsigned i=0;i<24;++i)check(world.step({},false,&scene)&&scene.update(world,&error),"ink expiry");
     draw(0,blocked);check(!world.ink_overlay(0)&&!backend.ink_draws,"expired ink leaves no overlay");
+    scene.set_split_battle(true);
+    check(scene.update(world,&error),"publish split cameras after a layout change");
+    const auto first=scene.combat_camera(world,0,640,240),second=scene.combat_camera(world,1,640,241);
+    check(first&&second&&first->fov_y_degrees==41&&second->fov_y_degrees==41&&
+          first->target[2]!=second->target[2],"split cameras own different anchors");
+    render.begin_frame({world.tick(),0,0,0});render.reset_arena();
+    check(scene.draw_battle(render,world,640,481,&error,false,nullptr)>0&&
+          render.viewport()==RenderViewport{}&&render.end_frame(),"split draws and restores the full canvas");
+    check(backend.split_draws[0]&&backend.split_draws[1]&&scene.package_body_draws(0)&&
+          scene.package_body_draws(1),"both halves receive world and HUD submissions");
+    for(const auto& owners:backend.opaque_owners){
+        if(owners!=std::vector<unsigned>{2,1,3})backend.describe();
+        check(owners==std::vector<unsigned>{2,1,3},"opaque queue submits the later actor, earlier actor and stage in each view");
+    }
+    check(scene.combat_camera(world,0,640,240)->cache_key()==first->cache_key(),"drawing does not step the camera");
+    const auto catch_up=[&](bool draw_each_tick){
+        check(world.start(config,&scene)&&scene.update(world,&error),"reset split fade comparison");
+        for(unsigned tick=1;tick<=6;++tick){
+            check(world.step({},false,&scene)&&scene.update(world,&error),"advance intermediate split pose");
+            if(!draw_each_tick&&tick<6){
+                check(scene.advance_battle_fades(world,640,481,false,&error),"advance both fades without a draw");
+                continue;
+            }
+            render.begin_frame({world.tick(),0,0,0});render.reset_arena();
+            check(scene.draw_battle(render,world,640,481,&error,false,nullptr)&&render.end_frame(),"draw split sample");
+        }
+        return std::array{scene.stage_view_alpha(0),scene.stage_view_alpha(1),
+                          scene.stage_view_alpha(0,4),scene.stage_view_alpha(1,4)};
+    };
+    const auto every=catch_up(true);
+    check(every==catch_up(false),"skipping intermediate draws preserves per-view alpha");
+    config.declared_actors=3;config.local_aim_cycle=true;config.teams_declared=true;
+    config.teams={0,1,1};config.packages[2]=packages[1];
+    config.spawn={BattlePoint{0,200},BattlePoint{0,-100},BattlePoint{500,200}};
+    const std::array roster{packages[0],packages[1],packages[1]};
+    const std::array bodies{assets[0],assets[1],assets[1]};
+    NativeBattleMvpView locked;
+    check(locked.load_packages(files,root+"/arena-wall",render,roster,bodies,&error),"lock-on roster loads");
+    locked.set_split_battle(true);
+    bind_hud(locked,true);
+    check(world.start(config,&locked)&&!scene.combat_camera(world,0,640,240)&&locked.update(world,&error),
+          "restart discards the previous round's camera");
+    const auto actor_heading=world.actors()[0].facing;
+    const std::array<GamePadState,3> neutral{};
+    const std::array<BorgBattleInputs,3> actions{};
+    for(unsigned tick=0;tick<16;++tick){
+        check(world.step_roster(neutral,actions,false,&locked,{},nullptr,nullptr,nullptr,{},
+                                {nullptr,u8(tick==0),{}})&&!locked.combat_camera(world,0,640,240)&&
+              locked.update(world,&error),"lock-on publishes only the current simulation tick");
+    }
+    const auto a=locked.combat_camera(world,0,640,240),b=locked.combat_camera(world,1,640,241);
+    check(world.target_of(0)==1&&world.aim_target_of(0)==2&&a&&b&&
+          NativeBattleMvpView::movement_frame(*a).forward.x>.8f&&
+          std::abs(NativeBattleMvpView::movement_frame(*b).forward.x)<.01f&&world.actors()[0].facing==actor_heading,
+           "P1 camera follows the selected rival without rotating P1's body or P2's camera");
+    if(hud_root){
+        render.begin_frame({world.tick(),0,0,0});render.reset_arena();
+        check(locked.draw_battle(render,world,640,481,&error,true,nullptr)&&render.end_frame(),"draw selected rivals");
+        check(backend.marks.size()==2&&!backend.marks[0].half&&backend.marks[1].half,"one reticle per camera");
+        if(names)for(const auto& mark:backend.marks){
+            const auto target=world.aim_target_of(mark.half);
+            check(backend.submissions.at(mark.index+3)[4]==32000u+std::min(2u,unsigned(target)),
+                  "target switch selects the proper player or CPU name");
+        }
+    }
     render.shutdown();
-    std::puts("stage viewport render: opacity, geometry, and collision isolation PASS");
+    std::puts("stage viewport render: split publication, opacity, geometry, and collision isolation PASS");
 }

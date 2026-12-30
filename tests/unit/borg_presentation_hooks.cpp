@@ -122,6 +122,8 @@ movement-effect=air|air-jump|puff|0|0|0|0|62|16
 movement-sound=landing|audio/land.pcm
 )";
     const auto p=parse(setup);
+    check(parse(std::string(setup)+"part-turn-start=badge|-13654|0|0\n")->part_slots[0].turn_start[0]==-13654,
+          "mount can turn from a signed initial angle");
     const auto body=parse(std::string(setup)+"body-record=0\nbody-mount=2|1|-15|0|7\nanimated-translation-percent=50\n");
     check(body->animated_translation_percent==50&&body->body_mounts.size()==1&&
           body->body_mounts[0].offset==std::array<s16,3>{-15,0,7},"body recipe opts in to static assembly and a keyed translation scale");
@@ -162,6 +164,8 @@ movement-sound=landing|audio/land.pcm
                         "part-pose=badge|0|0|0|0|0|0","part-pose=missing|0|0|0|0|0|0",
                         "part-swap-pose=missing|badge|0|0|0|0|0|0","part-pose=other|0|0|0|0|0|181",
                         "part-turn=badge|2|0|0","part-turn=missing|546|0|0","part-turn=other|8193|0|0","part-turn=other|0|0|0",
+                        "part-turn-start=badge|0|0|1","part-turn-start=badge|0|0|0","part-turn-start=missing|-10|0|0",
+                        "part-turn-start=badge|-1|0|0\npart-turn-start=badge|-1|0|0",
                          "part-swap-bone=throw|badge|0","part-swap-bone=throw|other|3","part-swap-bone=throw|badge|32",
                          "part-basis=missing|world-zyx","part-basis=badge|world-xyz","part-basis=badge|world-zyx\npart-basis=badge|world-zyx",
                          "part-mount-spin=missing|y|32|forward","part-mount-spin=badge|y|1|reverse",

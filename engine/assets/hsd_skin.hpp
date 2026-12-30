@@ -28,12 +28,20 @@ inline bool read_matrix(const hsd_detail::Reader& r,u32 at,Mat4* out){
     if(!matrix_valid(next))return false;
     *out=next;return true;
 }
-inline bool normal(const Mat4& m,const f32 in[3],f32 out[3]){
-    f64 c[3][3];for(unsigned r=0;r<3;++r)for(unsigned s=0;s<3;++s){const unsigned r1=(r+1)%3,r2=(r+2)%3,s1=(s+1)%3,s2=(s+2)%3;
+struct NormalTransform { f64 c[3][3],sign;bool ready=false; };
+inline bool normal(const Mat4& m,NormalTransform& transform,const f32 in[3],f32 out[3]){
+    auto& c=transform.c;
+    // Compute once per referenced palette entry. Unused singular entries
+    // have never been a reason to reject an otherwise valid mesh.
+    if(!transform.ready){
+      for(unsigned r=0;r<3;++r)for(unsigned s=0;s<3;++s){const unsigned r1=(r+1)%3,r2=(r+2)%3,s1=(s+1)%3,s2=(s+2)%3;
         c[r][s]=f64(m.at(r1,s1))*m.at(r2,s2)-f64(m.at(r1,s2))*m.at(r2,s1);}
-    const f64 det=f64(m.at(0,0))*c[0][0]+f64(m.at(0,1))*c[0][1]+f64(m.at(0,2))*c[0][2];
-    if(!std::isfinite(det)||std::abs(det)<1e-12)return false;
-    f64 n[3];for(unsigned i=0;i<3;++i)n[i]=(c[i][0]*in[0]+c[i][1]*in[1]+c[i][2]*in[2])*(det<0?-1:1);
+      const f64 det=f64(m.at(0,0))*c[0][0]+f64(m.at(0,1))*c[0][1]+f64(m.at(0,2))*c[0][2];
+      if(!std::isfinite(det)||std::abs(det)<1e-12)return false;
+      transform.sign=det<0?-1:1;
+      transform.ready=true;
+    }
+    f64 n[3];for(unsigned i=0;i<3;++i)n[i]=(c[i][0]*in[0]+c[i][1]*in[1]+c[i][2]*in[2])*transform.sign;
     const f64 length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);if(!std::isfinite(length))return false;
     for(unsigned i=0;i<3;++i)out[i]=length>0?f32(n[i]/length):0;
     return true;
@@ -126,7 +134,10 @@ inline bool hsd_skin_sample(const HsdSkinAsset& asset,std::span<const Mat4> worl
            (skin.kind==HsdSkinKind::Rigid&&skin.palettes.size()!=1)||(skin.kind==HsdSkinKind::Shared&&skin.palettes.size()!=2))return fail("mesh skin kind/slot domain");
         if(skin.kind==HsdSkinKind::Envelope&&(m>=asset.scene.mesh_joint.size()||asset.scene.mesh_joint[m]>=asset.scene.joints.size()||!(asset.scene.joints[asset.scene.mesh_joint[m]].flags&2)))return fail("non-root envelope correction not supported");
         if(skin.palettes.empty()||skin.palettes.size()>hsd_skin_detail::kMaxSlots)return fail("palette budget");
-        std::vector<Mat4> matrices;for(const auto& palette:skin.palettes){
+        std::array<Mat4,hsd_skin_detail::kMaxSlots> matrices;
+        std::array<hsd_skin_detail::NormalTransform,hsd_skin_detail::kMaxSlots> normals;
+        unsigned slots=0;
+        for(const auto& palette:skin.palettes){
             if(palette.influences.empty()||palette.influences.size()>hsd_skin_detail::kMaxInfluences)return fail("influence budget");
             bindings+=palette.influences.size();if(bindings>hsd_skin_detail::kMaxBindings)return fail("global influence-work budget");
             if(skin.kind!=HsdSkinKind::Envelope&&(palette.influences.size()!=1||palette.influences[0].weight!=1))return fail("rigid/shared palette must name one joint");
@@ -143,15 +154,15 @@ inline bool hsd_skin_sample(const HsdSkinAsset& asset,std::span<const Mat4> worl
                 for(const auto& influence:palette.influences){const auto& bind=asset.joints[influence.joint];if(!bind.has_inverse||!hsd_skin_detail::matrix_valid(bind.inverse))return fail("missing/invalid inverse bind");
                     const auto bone=mat4_multiply(world[influence.joint],bind.inverse);for(unsigned i=0;i<12;++i)matrix.m[i]+=bone.m[i]*influence.weight;}}
             if(!hsd_skin_detail::matrix_valid(matrix))return fail("computed palette matrix domain");
-            matrices.push_back(matrix);
+            matrices[slots++]=matrix;
         }
         const auto& source=asset.scene.meshes[m].vertices;total+=source.size();if(total>hsd_skin_detail::kMaxVertices)return fail("vertex budget");
         auto& target=next.world_vertices[m];target=source;
-        for(unsigned v=0;v<source.size();++v){const auto raw=source[v].matrix_index;if(raw%3||raw/3>=matrices.size())return fail("vertex palette index");
-            for(auto index:source[v].texture_matrix_indices)if(index!=60&&(index<30||index>=60||(index-30)%3||unsigned((index-30)/3)>=matrices.size()))return fail("texture palette index");
+        for(unsigned v=0;v<source.size();++v){const auto raw=source[v].matrix_index;if(raw%3||unsigned(raw/3)>=slots)return fail("vertex palette index");
+            for(auto index:source[v].texture_matrix_indices)if(index!=60&&(index<30||index>=60||(index-30)%3||unsigned((index-30)/3)>=slots))return fail("texture palette index");
             for(unsigned k=0;k<3;++k)if(!std::isfinite(source[v].position[k])||!std::isfinite(source[v].normal[k])||std::abs(source[v].position[k])>1e7f||std::abs(source[v].normal[k])>1e7f)return fail("vertex domain");
             const auto& matrix=matrices[raw/3];mat4_transform_point(matrix,source[v].position,target[v].position);
-            if(!hsd_skin_detail::normal(matrix,source[v].normal,target[v].normal))return fail("singular/nonfinite normal matrix");
+            if(!hsd_skin_detail::normal(matrix,normals[raw/3],source[v].normal,target[v].normal))return fail("singular/nonfinite normal matrix");
             for(f32 x:target[v].position)if(!std::isfinite(x)||std::abs(x)>1e7f)return fail("deformed position budget");}
     }
     *out=std::move(next);return true;

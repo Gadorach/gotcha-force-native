@@ -12,6 +12,10 @@ def check(root, opengl, samurai=False, gatling=False, complete_samurai=False, ni
         cmd=[str(root/script),*args,"--no-audio"]
         if not opengl:
             cmd.append("--headless")
+        elif script=="show-attacks.sh":
+            if "--frames" not in args:
+                cmd.extend(["--frames","150"])
+            cmd.append("--benchmark-battle")
         got=subprocess.run(cmd,cwd=root,text=True,capture_output=True,timeout=35)
         if got.returncode!=expected:
             raise ValueError(got.stderr)

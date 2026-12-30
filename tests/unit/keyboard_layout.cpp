@@ -39,5 +39,14 @@ int main() {
               second.axis[0] == 0,
           "dpad and axis are independent");
     pc::map_keyboard_pad(player_two, nullptr);
+    RawInputState combined;
+    pc::KeyboardPad forward;
+    forward.axis_up=true;
+    pc::map_keyboard_pad(forward,&combined);
+    pc::merge_controller_stick(combined,9000,0);
+    check(!combined.axis[0]&&combined.axis[1]==-20000,"keyboard movement owns both axes");
+    combined={};
+    pc::merge_controller_stick(combined,9000,0);
+    check(combined.axis[0]==9000&&!combined.axis[1],"release restores current controller axes");
     std::puts("Keyboard layout: two pads map as declared PASS");
 }

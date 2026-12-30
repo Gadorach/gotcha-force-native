@@ -61,6 +61,17 @@ def main():
             if b"180 150" not in header or any(top.count(bytes(rgb)) < 6 for rgb in
                                                ((255, 175, 83), (108, 178, 255))):
                 raise ValueError("small viewport did not show both team counters")
+            split = root / "split-views.ppm"
+            result = launch(*extras, "--split-battle", "--size", "640", "449", "--frames", "14", "--screenshot", split)
+            if result.returncode:
+                raise ValueError(f"split roster viewport failed:\n{result.stderr[-2500:]}")
+            header, _, pixels = split.read_bytes().partition(b"\n255\n")
+            if header != b"P6\n640 449" or len(pixels) != 640 * 449 * 3:
+                raise ValueError("split-screen readback must capture the whole drawable")
+            at = 640 * 224 * 3
+            for view in (pixels[:at], pixels[at:]):
+                if any(view.count(bytes(rgb)) < 6 for rgb in ((255, 175, 83), (108, 178, 255))):
+                    raise ValueError("both teams' health colors must appear in each viewport")
 
         borrowed = launch("--roster-borg", "0", "gg4e08:0615")
         if not borrowed.returncode or "explicit rosters require native package movement" not in borrowed.stderr:

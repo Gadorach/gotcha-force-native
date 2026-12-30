@@ -19,7 +19,7 @@ class PortableFontExampleTests(unittest.TestCase):
             width, height = map(int, next(row for row in rows if row.startswith("size="))[5:].split("|"))
             alpha = files["ui.a8"]
             self.assertEqual(len(alpha), width * height)
-            for code in (ord("A"), ord("a"), ord("é"), ord("界"), 0xFFFD):
+            for code in map(ord, "Aaé界�[]#;"):
                 row = next(row for row in rows if row.startswith(f"glyph=U+{code:04X}|"))
                 x, y, w, h = map(int, row.split("|")[1:5])
                 self.assertTrue(any(alpha[dy * width + dx] for dy in range(y, y + h) for dx in range(x, x + w)))

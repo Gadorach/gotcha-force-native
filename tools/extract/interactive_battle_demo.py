@@ -7,25 +7,89 @@ import re
 import shlex
 
 from tools.extract.demo_borgs import prepare as generate_sticks
-from tools.extract.portable_borg_preview import CUSTOM_NAMES, prepare as generate_example
+from tools.analyze.retail_code_atlas import read_bounded
+from tools.extract.portable_borg_preview import ART, CUSTOM_NAMES, prepare as generate_example
 from tools.extract import battle_fly_presets, battle_recovery_presets
+
+
+# Ordered ground-only rows from the qualified normal extraction. The complete
+# gameplay file varies with opt-in attacks, CPU rules and sound bindings.
+PRACTICE_GROUND_SHA256 = "02f7b7f43ed3a6d93ae24284e612c49d4a7b6a5db98b10135f4276b313dfe417"
+LEGACY_GROUND_SHA256 = "18b7d5edf7acd31a645b8c53bb8be337e4a459e31f24c7afc79df43a56bc4be6"
+GROUND_KEYS = (b"ground-walk=", b"walk-cycle=", b"walk-reselect=", b"walk-stop=", b"ground-drive=",
+               b"walk-brake=", b"walk-brake-clip=", b"walk-stick=",
+               b"ground-dash-timing=", b"dash-back=", b"dash-left=", b"dash-right=")
+
+
+def practice_ground_rules(source, evidence, data):
+    """Use the exact normal ground bindings with the authored practice moves."""
+    rules = read_bounded(source/"gameplay.txt", 16 << 10)
+    hashes = evidence["asset_sha256"]
+    if sha256(rules).hexdigest() != hashes.get("gameplay.txt"):
+        raise ValueError("practice movement gameplay differs from its index")
+    visual = source/"visual"
+    if source.is_symlink() or visual.is_symlink():
+        raise ValueError("linked practice package")
+    pins = ART["sasuke"][3]
+    for i, suffix in ((0, "hsd"), (1, "prefix"), (3, "motions")):
+        name = "visual/body."+suffix
+        if hashes.get(name) != pins[i] or sha256(read_bounded(source/name, 1 << 20)).hexdigest() != pins[i]:
+            raise ValueError(f"practice movement requires the exact normal {suffix}")
+    lines = rules.splitlines()
+    if not any(line.startswith(b"ground-walk=") for line in lines):
+        return data
+    def values(rows, key):
+        return [line for line in rows if line.startswith(key)]
+    target = data.splitlines()
+    if (evidence.get("id") != "gg4e08:000a" or evidence.get("variant") != 0 or
+            evidence.get("member") != 495 or evidence.get("selectable_variants") != ["normal"] or
+            any(values(rows, b"variant=") != [b"variant=normal"] for rows in (lines, target)) or
+            values(lines, b"body-record=") != [b"body-record=0"] or
+            values(target, b"body-record=") or values(target, GROUND_KEYS)):
+        raise ValueError("practice movement requires unambiguous normal profiles")
+    for key in (b"idle=", b"walk=", b"dash="):
+        bound = values(lines, key)
+        if len(bound) != 1 or bound != values(target, key):
+            raise ValueError("practice movement clip mismatch")
+    # Practice owns its own pose profile, airborne rules, FX, stock and moves.
+    ground = b"".join(line+b"\n" for line in values(lines, GROUND_KEYS))
+    if sha256(ground).hexdigest() not in (PRACTICE_GROUND_SHA256, LEGACY_GROUND_SHA256):
+        raise ValueError("unqualified practice ground bindings")
+    if "ninja_throw" in evidence.get("basic_shot_battle_test", {}):
+        from tools.analyze.retail_ninja_presentation import throw_rows
+        pose = "visual/body.pose"
+        if (hashes.get(pose) != pins[2] or sha256(read_bounded(source/pose, 4096)).hexdigest() != pins[2] or
+                values(lines, (b"part-", b"pose-start=", b"pose-walk-aim=",
+                               b"projectile-spin-record=")) != throw_rows().splitlines()):
+            raise ValueError("unqualified practice throw bindings")
+        replace = [b"look=shuriken|64|122|218|255", b"projectile-animation=shuriken|0.36|0|0",
+                   b"pose-start=shuriken-test|7"]
+        if (any(target.count(row) != 1 for row in replace+[b"move=shuriken-test|b|20|grounded|24|3:0"]) or
+                values(target, (b"part-", b"pose-walk-aim=", b"projectile-spin-record="))):
+            raise ValueError("practice throw presentation conflict")
+        data = b"".join(row+b"\n" for row in target if row not in replace)
+        data += throw_rows("shuriken-test", "shuriken", 24)
+    ranges = values(lines, b"target-ranges=")
+    if len(ranges)>1 or values(data.splitlines(), b"target-ranges="):
+        raise ValueError("ambiguous practice target ranges")
+    return data+ground+b"".join(row+b"\n" for row in ranges)
 
 
 def source_movement_rules(source, id, data, *, generated=False):
     """Bind exact indexed clips and a published native pace, never borrowed art."""
     index=source/"source-index.json"
-    if index.is_symlink() or not index.is_file():
+    if source.is_symlink() or index.is_symlink() or not index.is_file():
         raise ValueError(f"missing exact pace index for {id}")
-    with index.open("rb") as inp:
-        raw=inp.read((2<<20)+1)
-    if len(raw)>2<<20:
-        raise ValueError("pace index size")
-    evidence=json.loads(raw)
+    evidence=json.loads(read_bounded(index, 2 << 20))
+    if not isinstance(evidence,dict) or not isinstance(evidence.get("asset_sha256"),dict):
+        raise ValueError(f"invalid pace index for {id}")
     pace=evidence.get("lab_ground_pace")
+    if evidence.get("id")!=id or not generated and evidence["asset_sha256"].get("gameplay.txt")!=sha256(data).hexdigest():
+        raise ValueError(f"pace index does not match {id}")
     if b"\ncruise-boost=" in data or b"\nbody-motion=" in data:
         return data
-    if evidence["id"]!=id or not generated and evidence["asset_sha256"].get("gameplay.txt")!=sha256(data).hexdigest():
-        raise ValueError(f"pace index does not match {id}")
+    if generated:
+        data=practice_ground_rules(source,evidence,data)
     if pace:
         speed=pace["native_units_per_tick_x100"]
         if (pace["native_policy"]!="source-relative-ground-v1" or pace["operand"]!="02C" or
@@ -43,22 +107,48 @@ def source_movement_rules(source, id, data, *, generated=False):
         meta=timing.get(slots.get(pair))
         return pair if (meta and meta["aobj_timing"]=="indexed" and not meta.get("strict_metadata_refusals") and
                         meta.get("animated_joint_count") and min(meta.get("authored_end_frames") or [0])>=start) else None
+    # Role previews only fill gaps. A converted clip already has an owner.
+    bound={line.partition(b"=")[0] for line in data.splitlines()}
     additions=[]
     for key,role in (("takeoff-clip","ground-takeoff"),("landing-clip","landing")):
+        if key.encode() in bound or (key=="takeoff-clip" and b"ground-jump-clips" in bound):
+            continue
         if pair:=qualified(role):
             additions.append(f"{key}={pair[0]}:{pair[1]}")
     if b"\ndash=" in data and b"\ndash-policy=disabled\n" not in data:
         for key,role in (("dash-back","ground-dash-backward"),("dash-left","ground-dash-left"),("dash-right","ground-dash-right")):
+            if key.encode() in bound:
+                continue
             if pair:=qualified(role):
                 additions.append(f"{key}={pair[0]}:{pair[1]}")
-        starts=evidence.get("lab_air_dash_starts")
-        start=starts[1] if starts else 0
-        pair=qualified("air-dash-active",start)
-        additions.append(f"air-dash={pair[0]}:{pair[1]}|{start}" if pair else "air-dash=none")
+        if b"air-dash" not in bound:
+            starts=evidence.get("lab_air_dash_starts")
+            start=starts[1] if starts else 0
+            pair=qualified("air-dash-active",start)
+            additions.append(f"air-dash={pair[0]}:{pair[1]}|{start}" if pair else "air-dash=none")
     return data+("".join(row+"\n" for row in additions)).encode("ascii")
 
 
-def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=None, recovery_presets=False, fly_test=False):
+def projectile_stage_inputs(stage, ground, files):
+    """Check the three ST42 grids before creating a launcher that needs them."""
+    if (stage/"projectile-stage.gfsr").exists():
+        return  # Authored stages carry their own grids; the host validates them.
+    if not any(line.startswith(b"bomb-attraction=") or
+               (line.startswith(b"projectile=") and line.endswith((b"|stop-on-stage", b"|clip-on-stage")))
+               for source, relative, _, _ in files if relative.name == "gameplay.txt"
+               for line in read_bounded(source, 16 << 10).splitlines()):
+        return
+    if ground is None:
+        raise ValueError("stage projectiles need --source-ground-assets or --practice with the ST42 grids")
+    from tools.analyze.retail_st42_wall import GRIDS
+    paths = (stage/"floor.stih", ground/"secondary.stih", ground/"tertiary.stih")
+    for path, (size, digest, _) in zip(paths, GRIDS, strict=True):
+        if sha256(read_bounded(path, size)).hexdigest() != digest:
+            raise ValueError(f"mismatched ST42 grid: {path.name}")
+
+
+def prepare(roster, executable, stage, output, *, practice=None, source_ground_assets=None,
+            movement_sfx=None, recovery_presets=False, fly_test=False):
     roster, executable, stage = (Path(p).resolve(strict=True) for p in (roster,executable,stage))
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
@@ -93,8 +183,11 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
     total = 0
     if practice is not None:
         practice=Path(practice).resolve(strict=True)
+        if source_ground_assets is not None:
+            raise ValueError("--practice already supplies --source-ground-assets")
         if not {"gg4e08:0615","gg4e08:000a"}<=set(ids):
             raise ValueError("mechanics demo needs the G-Red and Sasuke slots")
+    ground = practice if source_ground_assets is None else Path(source_ground_assets).resolve(strict=True)
     overrides={"gg4e08:0615","gg4e08:000a"} if practice is not None else set()
     presets = battle_recovery_presets.plan(bank, set(ids)-overrides) if recovery_presets else {}
     if fly_test and not recovery_presets:
@@ -118,13 +211,28 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
                 files.append((path,Path("borgs")/path.relative_to(bank),size,id))
         if not (source/"gameplay.txt").is_file() or not (source/"borg.manifest").is_file():
             raise ValueError(f"{id}: missing playable package files")
+    projectile_stage_inputs(stage, ground, files)
+    hud = bank/"battle-hud"
+    if hud.is_symlink():
+        raise ValueError("linked battle HUD")
+    if hud.exists():
+        expected = {"single": "971ff27697ce48c1edb3f93bca7fcb42d197d2359b4b6adcdf9781b9a7174333",
+                    "split": "9a50fe58fab2e5075c47b9e823ff1c7b1c2d85a42efa035f66a865dbbd088d5d"}
+        if (hud/"badges.gfh").exists() or (hud/"badges.gfh").is_symlink():
+            expected["badges"] = "55ea99d5f9f8293fe07bc6f06d5986a1e667b3d9a48ea852fa7d0d9bc9f4c595"
+        for name, digest in expected.items():
+            path = hud/(name+".gfh")
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("missing or linked cockpit bank")
+            data = read_bounded(path, (1 << 20)+24)
+            if sha256(data).hexdigest() != digest:
+                raise ValueError("unexpected cockpit bank")
+            files.append((path, path.relative_to(bank), len(data), None))
     generate_sticks(output)
     generate_example("target",stage,output/"borgs/training-target")
     if practice is not None:
         generate_example("g-red",stage,output/"borgs/gg4e08-0615",practice=practice,battle_test=True,movement_sfx=movement_sfx)
         source_sasuke=bank/"gg4e08-000a"
-        if sha256((source_sasuke/"visual/body.motions").read_bytes()).digest()!=sha256((stage/"sasuke.motions").read_bytes()).digest():
-            raise ValueError("Sasuke movement bank differs from the indexed exact source")
         generate_example("sasuke",stage,output/"borgs/gg4e08-000a",battle_test=True,movement_sfx=movement_sfx,
                          gameplay_transform=lambda data:source_movement_rules(source_sasuke,"gg4e08:000a",data,generated=True))
         for name in sorted(CUSTOM_NAMES.keys()-{"target"}):
@@ -137,6 +245,8 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
             data = inp.read(size+1)
         if len(data)!=size:
             raise ValueError(f"package changed while copying: {relative}")
+        if relative.parent==Path("battle-hud") and sha256(data).hexdigest()!=expected[relative.stem]:
+            raise ValueError("cockpit bank changed while copying")
         if relative.name=="gameplay.txt":
             if id in flight and sha256(data).hexdigest()!=flight[id][0]:
                 raise ValueError(f"Fly gameplay changed while copying: {id}")
@@ -153,8 +263,8 @@ def prepare(roster, executable, stage, output, *, practice=None, movement_sfx=No
     starter = '#!/bin/sh\nset -eu\ncd -- "$(dirname -- "$0")"\n'
     command = (f'exec {shlex.quote(str(executable))} --battle-borg "$borg" --against-borg test:target '
                f'--battle-mvp-assets {shlex.quote(str(stage))}')
-    if practice is not None:
-        command+=f' --source-ground-assets {shlex.quote(str(practice))}'
+    if ground is not None:
+        command+=f' --source-ground-assets {shlex.quote(str(ground))}'
     with (output/"play.sh").open("x") as f:
         f.write(starter+f'borg=${{GF_DEMO_BORG:-{default}}}\n'+command+' --battle-picker "$@"\n')
     with (output/"show-attacks.sh").open("x") as f:
@@ -184,6 +294,7 @@ if __name__=="__main__":
     for name in ("roster","executable","stage","output"):
         parser.add_argument(name,type=Path)
     parser.add_argument("--practice",type=Path,help="add checked G-Red/Sasuke mobility profiles and authored mechanics examples")
+    parser.add_argument("--source-ground-assets",type=Path,help="ST42 projectile grids without practice profile overrides")
     parser.add_argument("--movement-sfx",type=Path,help="optional qualified flight/jump/landing PCM for G-Red and Sasuke")
     parser.add_argument("--recovery-presets",action="store_true",
                         help="add labelled authored rifle, jump-point, and drop trials for the installed rules")
@@ -193,7 +304,7 @@ if __name__=="__main__":
     try:
         if args.movement_sfx is not None and args.practice is None:
             raise ValueError("--movement-sfx requires --practice")
-        count = prepare(args.roster,args.executable,args.stage,args.output,practice=args.practice,
+        count = prepare(args.roster,args.executable,args.stage,args.output,practice=args.practice,source_ground_assets=args.source_ground_assets,
                         movement_sfx=args.movement_sfx,recovery_presets=args.recovery_presets,fly_test=args.fly_test)
     except (OSError,ValueError) as error:
         parser.exit(2,f"interactive Battle Test: {error}\n")

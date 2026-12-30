@@ -43,4 +43,10 @@ inline void map_keyboard_pad(const KeyboardPad& keys,RawInputState* pad){
     if(keys.axis_left)pad->axis[0]=-20000;
     if(keys.axis_right)pad->axis[0]=20000;
 }
+// Called on a fresh keyboard snapshot. Keep the pair together so an
+// attached controller cannot erase WASD or add drift on the other axis.
+inline void merge_controller_stick(RawInputState& pad,s16 x,s16 y){
+    if(pad.axis[0]||pad.axis[1])return;
+    pad.axis[0]=x;pad.axis[1]=y;
+}
 } // namespace gf::pc

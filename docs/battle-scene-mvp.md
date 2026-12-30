@@ -2834,16 +2834,18 @@ are implicit in continuing this implementation.
 
 ## Battle Test HUD
 
-The packaged Battle Test draws a small top-left HUD through the engine's own
-bitmap text, not recovered battle-mode artwork:
+The packaged Battle Test draws HP above two coloured gauges using the
+engine's bitmap text. Each gauge fits its half of the viewport, with a
+gap of at least 16 pixels. Narrow columns fall back to the player label.
 
 ```text
-P1 [################----] 1600/2000   P2 [####----------------] 400/2000
+P1  HP 1600/2000                                      P2  HP 400/2000
 CHARGE [##########------] 12/20
 ```
 
-- Each HP bar is 20 cells and its maximum is that actor's **own** profile
+- Each HP bar uses that actor's **own** profile maximum
   health, so a 30 HP Borg and a 2000 HP Borg each read on their own scale.
+  Extra actors outside the team layout have 20-cell text meters.
   `battle_health_cells(current, maximum, cells)` reports an empty bar for a zero
   maximum and never overfills; four checks cover full, empty, half, zero maximum
   and over-maximum.

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.analyze import retail_ninja_bomb_test as bomb
+from tools.analyze import retail_ninja_presentation as presentation
 from tools.extract.retail_borg_roster import convert
 
 
@@ -37,14 +38,16 @@ class RetailNinjaBombTest(unittest.TestCase):
             for model, key in ((0, 0), (10, 3)):
                 args = self.fixture(model)
                 bound = bomb.bind(**args)
-                self.assertEqual(bound, GAMEPLAY + ("\n".join(bomb.ROWS)+"\n").encode("ascii"))
+                self.assertEqual(bound, GAMEPLAY + ("\n".join(bomb.gameplay_rows(model))+"\n").encode("ascii"))
                 self.assertIn(b"impact-area=ninja-bomb|impact|", bound)
                 self.assertIn(b"impact-area-shapes=ninja-bomb|shared\n", bound)
-                self.assertIn(b"release=ninja-bomb|12|bomb-stock|1|ninja-bomb\n", bound)
+                marker = 22 if key == 0 else 12
+                self.assertIn(f"release=ninja-bomb|{marker}|bomb-stock|1|ninja-bomb\n".encode(), bound)
+                self.assertEqual(b"entry-stock=ninja-bomb|" in bound, key != 0)
                 proof = args["receipt"]["ninja_bomb_test"]
                 self.assertEqual((proof["source_factory_key"], proof["pose"]), (key, "4:0"))
                 self.assertFalse(proof["retail_behavior_verified"])
-                self.assertFalse(proof["source_timing_converted"])
+                self.assertEqual(proof["source_timing_converted"], key == 0)
                 with self.assertRaises(ValueError):
                     bomb.bind(**args)
         for model in (3, 12, 0x0600):
@@ -81,3 +84,45 @@ class RetailNinjaBombTest(unittest.TestCase):
             self.assertFalse(out.exists())
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, ninja_bomb_test=True)
+
+    def test_throw_checks_source_before_reading_programs(self):
+        with self.assertRaisesRegex(ValueError, "unqualified Ninja"):
+            presentation.qualify(SimpleNamespace(sha256="other"), 0, [], {}, [], [], None)
+        image = SimpleNamespace(sha256=bomb.SOURCE_SHA256, read=lambda *args: b"\0")
+        profiles = [dict(config=f"{addr:08X}", configured_lanes=3,
+                         program_and_descriptor_roots=[f"{p:08X}" for p in bomb.POSE_BANKS])
+                    for addr in presentation.CONFIGS]
+        with self.assertRaisesRegex(ValueError, "program bank"):
+            presentation.qualify(image, 0, profiles[:1], {}, [], [], None)
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            presentation.qualify(image, 10, profiles, {}, [], [], None)
+
+    def test_throw_requires_unclaimed_exact_normal_profile(self):
+        joints = [dict(index=i, descriptor_offset=4*i) for i in range(20)]
+        pose = presentation.whole_body_pose(joints)
+        assets = {"visual/body.pose": pose, "visual/body.hsd": b"body",
+                  "visual/body.prefix": b"prefix", "visual/body.motions": MOTION,
+                  "gameplay.txt": GAMEPLAY+b"walk-cycle=0|25\n"}
+        fixture = self.fixture(0)
+        def bind(files):
+            receipt = dict(fixture["receipt"], pose_policy="single authored lane")
+            presentation.bind(None, 0, fixture["member"], fixture["digest"], files, receipt, [], {}, [], [], joints)
+            return receipt
+        with patch.multiple(presentation, BODY={0: sha256(b"body").hexdigest()},
+                            PREFIX=sha256(b"prefix").hexdigest(), MOTION_SHA256=sha256(MOTION).hexdigest()), \
+                patch.object(presentation, "qualify"):
+            for key in assets:
+                changed = assets | {key: assets[key]+(b"pose-start=basic-shot|2\n" if key=="gameplay.txt" else b"!")}
+                before = changed.copy()
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    bind(changed)
+                self.assertEqual(changed, before)
+            files = assets.copy()
+            receipt = bind(files)
+            self.assertEqual(files["visual/body.pose"][8:12], bytes((3, 11, 20, 20)))
+            self.assertEqual(files["visual/body.pose"][32:72], presentation.ORDER+presentation.MIRROR)
+            self.assertEqual(files["visual/body.pose"][72:], pose[72:])
+            self.assertEqual(files["gameplay.txt"], assets["gameplay.txt"]+presentation.throw_rows())
+            self.assertFalse(receipt["ninja_throw"]["retail_behavior_verified"])
+            with self.assertRaises(ValueError):
+                bind(files)

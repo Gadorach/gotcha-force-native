@@ -15,5 +15,13 @@ int main(){
     check(!queue.load_global(profile)&&!queue.load(scene_pass_fixture::profile())&&queue.plan(&plan)&&plan.size()==9);
     check(queue.begin(2)&&queue.plan(&plan)&&plan.empty());check(!queue.register_model(1,0x34,true)&&!queue.ready());
     ModelPassQueue legacy;check(legacy.load(scene_pass_fixture::profile())&&legacy.begin(1)&&legacy.register_model(1,7,true)&&!legacy.load_global(profile)&&legacy.plan(&plan)&&plan.size()==3);
+    ModelPassQueue battle;check(battle.load_global(kModelPassQueues));
+    for(u32 frame=1;frame<=8200;++frame){
+        check(battle.begin(frame)&&battle.register_model(1,0x0f,true)&&battle.register_model(2,0x47,true)&&
+              battle.register_model(3,0x47,false)&&battle.register_model(4,0x47,true)&&battle.plan(&plan));
+        check(plan.size()==9&&plan[0].model==4&&plan[1].model==2&&plan[2].model==1&&
+              plan[6].model==1&&plan[6].queue==2&&plan[7].model==4&&plan[7].queue==5&&plan[8].model==2);
+    }
+    check(!battle.begin(8202)&&!battle.ready());
     std::printf("global model pass queues: %u checks PASS\n",checks);
 }

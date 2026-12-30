@@ -297,6 +297,17 @@ public:
     RenderState& state() { return state_; }
     const RenderState& state() const { return state_; }
 
+    RenderViewport viewport()const{return viewport_;}
+    bool set_viewport(const RenderViewport& viewport){
+        if(!frame_open_||model_pass_active_)return false;
+        if(viewport!=RenderViewport{}&&
+           (!viewport.width||!viewport.height||
+            u64(viewport.x)+viewport.width>viewport.reference_width||
+            u64(viewport.y)+viewport.height>viewport.reference_height))return false;
+        viewport_=viewport;
+        return true;
+    }
+
     // A draw is only valid if it references geometry the engine has been told
     // about. The bounds are checked here because backends differ in how they
     // report errors.
@@ -341,6 +352,7 @@ public:
         call.post_rgb_add=state_.post_rgb_add;
         call.post_rgb_multiply=state_.post_rgb_multiply;
         call.fog=state_.fog;
+        call.viewport=viewport_;
         pending_.push_back(call);
         depths_.push_back(0);
         return true;
@@ -373,6 +385,7 @@ public:
         frame_scope_=std::make_shared<bool>(true);
         pending_.clear();
         depths_.clear();model_pass_active_=model_pass_failed_=model_enqueue_=false;
+        viewport_={};
         flushed_draws_=0;frame_open_=true;frame_failed_=false;
         packet_writes_.clear();
         backend_.begin_frame(frame);
@@ -432,6 +445,7 @@ private:
     }
     IRenderBackend& backend_;
     RenderState state_{};
+    RenderViewport viewport_;
     std::vector<DrawCall> pending_;
     std::vector<f32> depths_;SceneLighting scene_lighting_;bool have_scene_lighting_=false,lighting_valid_=true;
     bool model_pass_active_=false,model_pass_failed_=false,model_enqueue_=false;u8 model_pass_=0;std::size_t model_pass_start_=0;

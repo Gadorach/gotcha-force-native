@@ -84,9 +84,10 @@ requires distance zero; `near` checks the controlled actor's distance
 to the box. Legacy versions 1 (distance) and 2 (occlusion) still bind
 only normal record 2. Neither choice reads retail collider masks.
 Every viewport/obstacle pair has independent progress, and redrawing a
-tick does not advance it. Desktop Battle Test still presents one
-viewport; this does not add split-screen. The native retail stage path
-still refuses the authored descriptor.
+tick does not advance it. In desktop Battle Test, `--split-battle`
+uses each local camera's own segment. Restart and layout changes clear
+both views' progress. The native retail stage path still refuses the
+authored descriptor.
 
 In a shared roster viewport, `occlusion` checks the eye-to-body-centre
 segment for each living local in frame. It falls back to the ordinary
@@ -101,8 +102,9 @@ recording renderer. One camera fades the wall, the other fades a
 separate decorative obstacle, and both keep the other obstacle opaque.
 The test checks actual vertex colour, alpha, blending, and depth writes,
 then checks that the next tick advances only the drawn view. It compares
-the wall's collision query before and after the draws. This tests isolation
-without adding a desktop split-screen layout.
+the wall's collision query before and after the draws. It also reverses
+the draw order after a same-tick restart and checks opaque submission
+order in both halves of a 640×481 split view.
 
 The next retail boundary is publishing the selected styled root through
 the actual running view and draw schedule, beyond the existing spawn

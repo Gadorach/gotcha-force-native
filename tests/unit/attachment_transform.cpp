@@ -9,6 +9,11 @@ bool near(float a,float b){return std::abs(a-b)<=1e-5f;}
 }
 int main(){
     using namespace gf;std::string error;std::array<Mat4,2> parents;
+    AttachmentMountTurn cutter;
+    for(u32 tick:{0,0,1,2,3,4,5,0}){
+        cutter.sample({-90,0,0},{546,0,0},tick,{-13654,0,0});
+        check(cutter.angles[0]==std::max(-16384,-13654-546*int(tick+1)),"seeded turn, redraw, clamp and restart");
+    }
     parents[1]=mat4_translation(std::array<float,3>{10,20,30}.data());
     parents[1].at(0,0)=2;parents[1].at(1,1)=3;parents[1].at(2,2)=4;
     AttachmentBoneTransformInput input;input.flags=0x41;input.bone=1;input.local_position={1,2,3};AttachmentBoneTransform out;
@@ -62,5 +67,13 @@ int main(){
     check(attachment_mount_transform(parents,1,{1,2,3},{90,0,90},&out,&error,true)&&
           out.position==std::array<float,3>{12,26,42},"bone ZYX remains anchored to the same translated point");
     for(unsigned r=0;r<3;++r)for(unsigned c=0;c<3;++c)check(near(out.world.at(r,c),expected[r][c]),"explicit bone ZYX keeps the source axis order");
+    Mat4 dependent;
+    const auto joint=mat4_multiply(mat4_translation(std::array<f32,3>{10,20,30}.data()),mat4_rotation_z(1.5707963268f));
+    check(attachment_parent_mount_basis(parents[1],joint,false,&dependent)&&
+          near(dependent.at(0,0),2)&&near(dependent.at(1,1),3)&&near(dependent.at(2,2),4),
+          "parallel joint Y falls back to joint Z and restores parent scale");
+    check(attachment_parent_mount_basis(parents[1],joint,true,&dependent)&&near(dependent.at(0,0),1)&&
+          near(dependent.at(1,0),.5f)&&dependent.at(2,3)==30,
+          "dependent average uses both bases but copies the joint translation");
     std::printf("{\"attachment_transform_checks\":%u,\"all_passed\":true,\"attachment_lifecycle_or_rendering_admitted\":false}\n",checks);
 }

@@ -1,12 +1,17 @@
 #pragma once
+#include "engine/graphics/source_basis.hpp"
 #include "engine/assets/borg_practice_profile.hpp"
 #include "engine/assets/stage_package.hpp"
 #include "engine/assets/stage_view_fade.hpp"
 #include "engine/gameplay/animated_model_scene.hpp"
 #include "engine/gameplay/battle_camera_envelope.hpp"
+#include "engine/gameplay/battle_camera_follow.hpp"
+#include "engine/gameplay/battle_split_projection.hpp"
+#include "engine/gameplay/battle_target_hud.hpp"
 #include "engine/gameplay/battle_roster_series.hpp"
 #include "engine/gameplay/borg_mobility_hud.hpp"
 #include "engine/gameplay/borg_stock_hud.hpp"
+#include "engine/gameplay/model_pass_queue.hpp"
 #include "engine/gameplay/stage_inclined_ledge.hpp"
 #include "engine/gameplay/native_battle_mvp_borg.hpp"
 #include "engine/gameplay/attachment_model_scene.hpp"
@@ -356,6 +361,117 @@ public:
         return bind_package_borgs(render,definitions,assets,error,body_textures);
     }
 private:
+    void publish_target_marks(const NativeBattleMvp& world){
+        if(!target_hud_)return;
+        for(unsigned local=0;local<marks_.size();++local){
+            auto& mark=marks_[local];
+            const auto target=world.aim_target_of(local);
+            if((local&&!world.config().local_aim_cycle)||local>=world.config().roster_local_players||
+               !world.actor_participating(target)||world.result()!=BattleMvpResult::Fighting){
+                mark={};continue;
+            }
+            const auto& actor=world.actors()[target];
+            const auto generation=world.actor_generation(target);
+            BattleTargetMark next{target,generation};
+            // Native stand-in for the targeting shape centre at +504 -> +64.
+            // Use the visible body only, excluding equipment and effect bounds.
+            BattleMvpVec low,high;
+            if(package_body_bounds(world,target,&low,&high)){
+                for(unsigned k=0;k<3;++k)next.point[k]=(low[k]+high[k])*.5f;
+            }else{
+                next.point=actor.position;
+                next.point[1]+=world.config().actor_height*.5f;
+            }
+            const auto& profile=*world.config().packages[local];
+            const auto scale=world.recipient_size(local).value_or(BattleMvpSizeSample{}).applied;
+            battle_target_mark_state(next,world.actors()[local].position,profile.target_ranges.value_or(std::array<f32,2>{}),
+                                     scale,actor.invulnerability720,actor.status272);
+            next.health=std::min(1.f,f32(actor.health)/std::max(1u,unsigned(world.maximum_health(target))));
+            // 800812A8 resets phase on a change of the melee bit only.
+            next.pulse_start=mark.melee==next.melee?mark.pulse_start:world.tick();
+            mark=next;
+        }
+    }
+    void publish_combat_cameras(const NativeBattleMvp& world){
+        using namespace battle_camera_follow_detail;
+        if(!world.owns_motion_scope(camera_round_)){
+            camera_round_=world.presentation_scope();
+            combat_cameras_={};
+            marks_={};
+            for(auto& obstacle:stage_fades_)obstacle.views={};
+        }
+        if(!world.package_battle()||world.actor_count()<2)return;
+        publish_target_marks(world);
+        for(unsigned viewer=0;viewer<combat_cameras_.size();++viewer){
+            const auto& profile=world.config().packages[viewer];
+            if(!profile||(!profile->camera_follow&&!split_battle_)||!world.actor_participating(viewer))continue;
+            auto& published=combat_cameras_[viewer];
+            const u32 generation=world.actor_generation(viewer);
+            if(published.generation==generation&&published.tick==world.tick())continue;
+            if(published.generation!=generation)
+                for(auto& obstacle:stage_fades_)obstacle.views[viewer]={};
+            const BorgBattleCameraFollow fallback_rig{120,500,650,{.02f,.02f},{.045f,.045f}};
+            const auto& rig=profile->camera_follow?*profile->camera_follow:fallback_rig;
+            if(!rig.valid())continue;
+            const auto& actor=world.actors()[viewer];
+            const auto target=world.aim_target_of(viewer);
+            const bool bound=target!=255&&world.actor_participating(target);
+            const f32 actor_scale=world.recipient_size(viewer).value_or(BattleMvpSizeSample{}).applied;
+            const f32 scale_factor=(1.f+actor_scale)*.5f;
+            const f32 radius_scale=scale_factor*(split_battle_?1.3f:1.f);
+            const f32 minimum=rig.minimum*radius_scale,maximum=rig.maximum*radius_scale;
+            // The target socket and actor width still use world-space proxies.
+            auto opponent=bound?world.actors()[target].position:actor.position;
+            opponent[1]+=world.config().actor_height*.65f;
+            const f32 pitch_width=world.config().actor_radius*2.f*actor_scale;
+            auto state=published.follow;
+            if(published.generation!=generation){
+                const auto forward=bound?native_borg_direction({actor.position[0],actor.position[2]},
+                                                               {opponent[0],opponent[2]}):actor.facing;
+                state={};
+                state.height350=rig.height*scale_factor;
+                state.target=actor.position;
+                state.target[1]+=state.height350+actor.package_floor_offset;
+                state.horizontal318={state.target[0]-minimum*forward.x,state.target[1]+minimum*source_angle_tan(1536),
+                                     state.target[2]-minimum*forward.z};
+                state.distance348=minimum;
+                if(!eye_from_orbit(state))continue;
+            }else{
+                BattleCameraTargetHeight height;
+                if(!battle_camera_target_height(rig.height,scale_factor,state.height350,state.target[1],actor.position[1],
+                                                actor.package_floor_offset,&height))
+                    continue;
+                Mat4 previous_world,previous_view;
+                Vec up;
+                if(!battle_camera_pose_detail::basis(state.eye,state.target,&up,&previous_world,&previous_view,nullptr))continue;
+                state.height350=height.height;state.target=actor.position;state.target[1]=height.target_y;
+                const auto ray=sub(state.horizontal318,state.target);
+                state.distance348=std::clamp(std::hypot(ray[0],ray[2]),minimum,maximum);
+                if(bound){
+                    const unsigned band=!actor.grounded;
+                    BattleCameraMode4Pivot pivot;
+                    const bool projected=battle_camera_mode4_pivot(
+                        {previous_view,opponent,rig.upper[band],rig.lower[band],state.distance348,0,true},&pivot);
+                    const f32 weight=std::clamp(.25f-(state.distance348-1000.f)*.000105f,.04f,.25f);
+                    // A target crossing behind the previous eye has no valid
+                    // projection; steer towards its current world position.
+                    if(!blend_opponent_orbit(state,projected?pivot.world_point:opponent,weight))continue;
+                }else if(!eye_from_orbit(state))continue;
+                f32 factor;
+                bool pitch_clamped,radius_clamped,small;
+                if(!battle_camera_correct_angles(state,opponent,pitch_width,&factor,&pitch_clamped,&small)||
+                   !battle_camera_correct_radius(state,minimum,maximum,&radius_clamped))continue;
+            }
+            f32 ground=0;
+            if(height(state.eye[0],state.eye[2],state.eye[1],&ground))state.eye[1]=std::max(state.eye[1],ground+10.f);
+            Camera camera;
+            std::copy(state.eye.begin(),state.eye.end(),camera.eye);
+            std::copy(state.target.begin(),state.target.end(),camera.target);
+            camera.fov_y_degrees=55;camera.near_plane=5;camera.far_plane=25000;
+            if(camera.basis(nullptr))published={generation,world.tick(),state,camera};
+        }
+    }
+
     static bool owned_body_scope(std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions,
                                  std::span<const BorgBattleVisualAssets> assets){
         return definitions.size()==2&&assets.size()==2&&std::all_of(definitions.begin(),definitions.end(),[](const auto& p){
@@ -377,8 +493,11 @@ private:
         projectile_records_={};
         impact_record_scenes_={};
         u32 next_projectile_texture=118000;
-        const auto bind_record=[&](AnimatedModelScene& scene,const HsdRecordAnimationBank& bank,u16 record,bool fade=false){
-            if(!scene.load_compact_static(bank,record,error)||!scene.request(0,0,error))return false;
+        const auto bind_record=[&](AnimatedModelScene& scene,const HsdRecordAnimationBank& bank,u16 record,
+                                   bool fade=false,bool material_zero=false){
+            if(material_zero){
+                if(!scene.load_compact_textures(bank,record,2,0,0,error)||!scene.request_selectors(0,0,error))return false;
+            }else if(!scene.load_compact_static(bank,record,error)||!scene.request(0,0,error))return false;
             const auto& meshes=scene.asset()->meshes;
             if(fade&&!std::all_of(meshes.begin(),meshes.end(),borg_impact_record_fade_supported)){
                 if(error)*error="Borg Battle Test: impact growth requires material-alpha blending without depth writes";
@@ -434,6 +553,17 @@ private:
                 return bind_record(entry.scene,impact_bank,record,end_scale!=0);
             };
             for(u8 j=0;j<definitions[i]->projectiles.size();++j){
+                if(const auto& area=definitions[i]->projectiles[j].impact_area;area&&!area->layers.empty()){
+                    if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
+                    for(unsigned k=0;k<area->layers.size();++k){
+                        auto& entry=impact_record_scenes_[i][borg_area_visual_binding(j,k)];
+                        entry.layer=area->layers[k];entry.ticks=area->visual_ticks();
+                        entry.layer_count=u8(area->layers.size());
+                        const auto& layer=entry.layer;
+                        const bool fade=std::any_of(layer.keys.begin(),layer.keys.end(),[](const auto& key){return key.alpha!=1;});
+                        if(!bind_record(entry.scene,impact_bank,layer.record,fade,layer.material_zero))return false;
+                    }
+                }
                 if(const auto& effect=definitions[i]->projectiles[j].impact_record;effect){
                     if(!bind_impact(j,effect->record,effect->scale_percent,effect->ticks,effect->end_scale))return false;
                 }
@@ -445,7 +575,7 @@ private:
                 const auto& look=definitions[i]->projectiles[j].record_look;
                 if(!look)continue;
                 if(!projectile_bank.records()&&!projectile_bank.load(a.model,error,true))return false;
-                auto& entry=projectile_records_[i][j];entry.scale_percent=look->scale_percent;
+                auto& entry=projectile_records_[i][j];entry.look=*look;
                 if(!bind_record(entry.scene,projectile_bank,look->record))return false;
                 if(const auto& t=definitions[i]->projectiles[j].record_trail;t){
                     entry.trail.emplace();entry.trail_scale=t->scale_percent;entry.trail_capacity=t->count;
@@ -568,7 +698,10 @@ public:
             for(unsigned i=0;i<2;++i)if(!reserve_body_hidden(i)&&world.config().packages[i]!=borgs_[i].package_profile_)
                 return refuse_owned_view_rebind(error);
         }
-        if(world.has_pose_look()&&pose_current(world))return true;
+        if(world.has_pose_look()&&pose_current(world)){
+            publish_combat_cameras(world);
+            return true;
+        }
         const bool new_bound_round=(world.has_ground_pose()||world.has_area_pose_retention()||world.has_pose_look())&&
             !world.tick()&&!world.owns_motion_scope(rendered_scope_);
         source_practice_frame_.reset();rendered_scope_.reset();
@@ -591,6 +724,7 @@ public:
         if(world.has_pose_look()&&!prepare_next_look(world,error))return false;
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         publish_fly_camera_envelopes(world);
+        publish_combat_cameras(world);
         return true;
     }
     bool pose_current(const NativeBattleMvp& world)const{
@@ -628,6 +762,7 @@ public:
         for(auto& borg:borgs_)borg.reset_control_test_pose();
         source_practice_frame_.reset();rendered_scope_.reset();
         fly_camera_round_.reset();
+        camera_round_.reset();
         movement_pulses_={};
         for(auto& obstacle:stage_fades_)obstacle.views={};
     }
@@ -642,9 +777,10 @@ public:
         return actor<borgs_.size()?borgs_[actor].render_binding():std::weak_ptr<const CharacterModelBinding>{};
     }
     bool package_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
-                        const BorgBattleSocket& spec,const CharacterLocalPose* source_local,BattleMvpVec* out)const{
+                        const BorgBattleSocket& spec,const CharacterLocalPose* source_local,BattleMvpVec* out,
+                        BattleMvpVec* resident_z=nullptr)const{
         return ready_&&owner<borgs_.size()&&!reserve_body_hidden(owner)&&
-            borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out);
+            borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out,resident_z);
     }
     bool package_placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const{
         const auto& world=query.world();
@@ -743,6 +879,7 @@ public:
         if(source_practice_&&!poses.empty())source_practice_frame_=poses[0].pose->frame_scope;
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();++source_publication_;publish_movement_fx(world);
         publish_fly_camera_envelopes(world);
+        publish_combat_cameras(world);
         return true;
     }
     // Proves publication of the exact source frame without sampling any bones.
@@ -901,11 +1038,139 @@ public:
         return movement_frame(camera_for(world,width,height));
     }
     static NativeBorgMovementFrame movement_frame_for(const NativeBattleMvp& world,unsigned actor,s32 width,s32 height){
+        if(world.actor_count()<2)return movement_frame(world,width,height);
         if(actor>=world.actor_count())actor=0;
         const u8 target=world.target_of(actor);
         const unsigned other=target==255?(actor==0?1:0):unsigned(target);
         const auto camera=camera_for_actors(world.actors()[actor],world.actors()[other],width,height);
-        NativeBorgMovementFrame frame;native_borg_movement_frame({camera.target[0]-camera.eye[0],camera.target[2]-camera.eye[2]},&frame);return frame;
+        return movement_frame(camera);
+    }
+    void set_split_battle(bool split){
+        if(split_battle_==split)return;
+        split_battle_=split;
+        target_hud_.reset();
+        camera_round_.reset();
+    }
+    bool bind_target_hud(ByteView bytes,RenderEngine& render,std::string* error,ByteView badges={}){
+        if(!ready_||target_hud_)return false;
+        auto hud=std::make_unique<BattleTargetHud>();
+        if(!hud->load(bytes,split_battle_,render,error,badges))return false;
+        target_hud_=std::move(hud);marks_={};
+        return true;
+    }
+    std::optional<Camera> combat_camera(const NativeBattleMvp& world,unsigned viewer,s32 width,s32 height)const{
+        if(!world.owns_motion_scope(camera_round_)||viewer>=combat_cameras_.size()||
+           !world.actor_participating(viewer)||combat_cameras_[viewer].tick!=world.tick()||
+           combat_cameras_[viewer].generation!=world.actor_generation(viewer)||
+           !combat_cameras_[viewer].generation)return {};
+        auto camera=combat_cameras_[viewer].camera;
+        camera.viewport_width=width;camera.viewport_height=height;
+        if(split_battle_)battle_split_lens(camera);
+        return camera;
+    }
+private:
+    Camera split_camera(const NativeBattleMvp& world,unsigned viewer,s32 width,s32 height)const{
+        if(auto camera=combat_camera(world,viewer,width,height))return *camera;
+        const auto target=world.aim_target_of(viewer);
+        auto camera=camera_for_actors(world.actors()[viewer],
+            world.actors()[target==255?1-viewer:target],width,height);
+        battle_split_lens(camera);
+        return camera;
+    }
+    // Resolve the same camera and occlusion gate on intermediate catch-up
+    // ticks. The alpha history belongs to the viewer and simulation tick.
+    std::optional<Camera> sample_view(const NativeBattleMvp& world,unsigned viewer,s32 width,s32 height,
+                                      const Camera* viewer_camera,bool roster_view,const RosterFraming& framing,
+                                      std::string* error){
+        const bool split_view=split_battle_&&viewer_camera;
+        const auto follow=roster_view||viewer_camera?std::optional<Camera>{}:combat_camera(world,viewer,width,height);
+        auto camera=viewer_camera?*viewer_camera:roster_view?framing.camera:follow?*follow:
+            source_practice_&&source_practice_close_camera_?close_practice_camera(world,width,height):
+            viewer==1?camera_for_actors(world.actors()[1],world.actors()[0],width,height):camera_for(world,width,height);
+        camera.viewport_width=width;camera.viewport_height=height;
+        if(provisional_walk_view_&&!viewer_camera&&!fit_walk_camera(camera,error))return {};
+        if(!viewer_camera&&!follow&&world.package_battle()&&world.actor_count()==2){
+            for(unsigned i=0;i<world.actor_count();++i)if(world.actor_participating(i)){
+                BattleMvpVec bottom{},top{};
+                const auto& body=borgs_[model_slot(world,i)].scene_;
+                if(!body.bounds(&bottom,&top))continue;
+                fly_camera_bounds(world,i,&bottom,&top);
+                if(!camera_dolly_to_fit_bounds(camera,bottom,top,true)){
+                    if(error)*error="native Battle Test: posed Borg bounds exceed the combat camera domain";
+                    return {};
+                }
+            }
+        }
+        const auto focus=roster_view&&!split_view?shared_roster_fade_focus(world,camera,framing.bodies):
+                                     std::array<std::optional<BattleMvpVec>,2>{};
+        for(auto& obstacle:stage_fades_){
+            const auto& spec=obstacle.profile;auto& fade=obstacle.views[viewer];
+            if(spec.gate==StageViewFadeGate::Occlusion){
+                const std::array eye{camera.eye[0],camera.eye[1],camera.eye[2]};
+                bool have_subject=false,covered=false;
+                for(const auto& point:focus)if(point){
+                    have_subject=true;
+                    if(stage_view_fade_occludes(spec,eye,*point)){covered=true;break;}
+                }
+                // A single-player view or a shared view with no local in
+                // frame keeps the ordinary camera-target fallback.
+                if(!have_subject)covered=stage_view_fade_occludes(spec,eye,{camera.target[0],camera.target[1],camera.target[2]});
+                fade.update_gate(spec,covered,world.tick());
+            }else if(roster_view&&!split_view){
+                bool near=false;
+                for(unsigned i=0;i<world.config().roster_local_players;++i)
+                    near|=world.actor_participating(i)&&stage_view_fade_near(spec,world.actors()[i].position);
+                fade.update_gate(spec,near,world.tick());
+            }else fade.update(spec,world.actors()[viewer].position,world.tick());
+        }
+        return camera;
+    }
+public:
+    bool advance_battle_fades(const NativeBattleMvp& world,s32 width,s32 height,bool roster,std::string* error){
+        if(stage_fades_.empty())return true;
+        if(!pose_current(world)||!world.ready()||world.actor_count()<2||width<=0||height<=0)return false;
+        const bool split=split_battle_&&height>=2;
+        const bool shared=roster&&world.actor_count()>2&&world.package_battle()&&!split;
+        for(unsigned viewer=0;viewer<(split?2u:1u);++viewer){
+            const s32 h=!split?height:viewer?height-height/2:height/2;
+            const auto camera=split?std::optional{split_camera(world,viewer,width,h)}:std::nullopt;
+            if(!sample_view(world,viewer,width,h,camera?&*camera:nullptr,shared,
+                            shared?roster_framing(world,width,h):RosterFraming{},error))return false;
+        }
+        return true;
+    }
+    unsigned draw_battle(RenderEngine& render,const NativeBattleMvp& world,s32 width,s32 height,
+                         std::string* error,bool roster,const BattleRosterSeries* series,const char* reserve_notice=nullptr){
+        if(!split_battle_||height<2||width<1)
+            return draw(render,world,width,height,error,false,0,nullptr,roster,series,reserve_notice);
+        if(!world.ready()||world.actor_count()<2)return 0;
+        const auto saved=render.viewport();
+        unsigned draws=0;
+        std::array<unsigned,kBattleMvpMaxActors> part_draws{},body_draws{};
+        unsigned records=0,areas=0,trails=0,impacts=0;
+        const s32 top=height/2;
+        for(unsigned viewer=0;viewer<2;++viewer){
+            const s32 view_height=viewer?height-top:top;
+            const RenderViewport viewport{0,viewer?u32(top):0,u32(width),u32(view_height),u32(width),u32(height)};
+            if(!render.set_viewport(viewport)){draws=0;break;}
+            const auto camera=split_camera(world,viewer,width,view_height);
+            const auto count=draw(render,world,width,view_height,error,false,viewer,&camera,roster,series,reserve_notice);
+            if(!count){draws=0;break;}
+            draws+=count;
+            records+=projectile_record_draws_;areas+=placement_area_draws_;
+            trails+=projectile_trail_draws_;impacts+=impact_record_draws_;
+            for(unsigned i=0;i<world.actor_count();++i){
+                part_draws[i]+=package_part_draws_[i];
+                body_draws[i]+=package_body_draws_[i];
+            }
+        }
+        render.set_viewport(saved);
+        if(draws){
+            package_part_draws_=part_draws;package_body_draws_=body_draws;
+            projectile_record_draws_=records;placement_area_draws_=areas;
+            projectile_trail_draws_=trails;impact_record_draws_=impacts;
+        }
+        return draws;
     }
     std::optional<NativeBorgMotion> provisional_motion(const NativeBattleMvp& world)const{
         if(!provisional_walk_view_||!world.ready()||rendered_tick_!=world.tick()||
@@ -944,68 +1209,73 @@ public:
         if(!roster_view||(series&&!series->owns_round(world)))series=nullptr;
         const auto round_result=series&&series->ended()?series->outcome():world.result();
         const auto framing=roster_view?roster_framing(world,width,height):RosterFraming{};
-        auto camera=viewer_camera?*viewer_camera:roster_view?framing.camera:
-            source_practice_&&source_practice_close_camera_?close_practice_camera(world,width,height):
-            viewer==1?camera_for_actors(world.actors()[1],world.actors()[0],width,height):camera_for(world,width,height);
-        camera.viewport_width=width;camera.viewport_height=height;
-        if(provisional_walk_view_&&!viewer_camera&&!fit_walk_camera(camera,error))return 0;
-        if(!viewer_camera&&world.package_battle()&&world.actor_count()==2){
-            for(unsigned i=0;i<world.actor_count();++i)if(world.actor_participating(i)){
-                BattleMvpVec bottom{},top{};
-                const auto& body=borgs_[model_slot(world,i)].scene_;
-                if(!body.bounds(&bottom,&top))continue;
-                fly_camera_bounds(world,i,&bottom,&top);
-                if(!camera_dolly_to_fit_bounds(camera,bottom,top,true)){
-                    if(error)*error="native Battle Test: posed Borg bounds exceed the combat camera domain";
-                    return 0;
-                }
-            }
-        }
+        const bool split_view=split_battle_&&viewer_camera;
+        const auto sampled=sample_view(world,viewer,width,height,viewer_camera,roster_view,framing,error);
+        if(!sampled)return 0;
+        auto camera=*sampled;
         unsigned draws=0;
         bool replace_default=false;
-        const auto focus=roster_view?shared_roster_fade_focus(world,camera,framing.bodies):
-                                     std::array<std::optional<BattleMvpVec>,2>{};
         for(auto& obstacle:stage_fades_){
             const auto& spec=obstacle.profile;auto& fade=obstacle.views[viewer];
-            if(spec.gate==StageViewFadeGate::Occlusion){
-                const std::array eye{camera.eye[0],camera.eye[1],camera.eye[2]};
-                bool have_subject=false,covered=false;
-                for(const auto& point:focus)if(point){
-                    have_subject=true;
-                    if(stage_view_fade_occludes(spec,eye,*point)){covered=true;break;}
-                }
-                // A single-player view or a shared view with no local in
-                // frame keeps the ordinary camera-target fallback.
-                if(!have_subject)covered=stage_view_fade_occludes(spec,eye,{camera.target[0],camera.target[1],camera.target[2]});
-                fade.update_gate(spec,covered,world.tick());
-            }else if(roster_view){
-                bool near=false;
-                for(unsigned i=0;i<locals;++i)
-                    near|=world.actor_participating(i)&&stage_view_fade_near(spec,world.actors()[i].position);
-                fade.update_gate(spec,near,world.tick());
-            }else fade.update(spec,world.actors()[viewer].position,world.tick());
             replace_default|=spec.normal==2;
             if(fade.alpha<1&&!obstacle.faded.replace_static_alpha(fade.alpha,error))return 0;
         }
-        const SceneLighting* old=render.scene_lighting();const bool had=old!=nullptr;const SceneLighting saved=had?*old:SceneLighting{};
-        SceneLighting light;light.declared=true;SceneLight ambient;ambient.colour[0]=ambient.colour[1]=ambient.colour[2]=180;ambient.colour[3]=255;light.lights.push_back(ambient);
-        SceneLight sun;sun.flags=5;sun.colour[0]=sun.colour[1]=sun.colour[2]=190;sun.colour[3]=255;sun.position[0]=-1;sun.position[1]=2;sun.position[2]=1;light.lights.push_back(sun);
-        if(!render.set_scene_lighting(light))return 0;
+        const auto* old=render.scene_lighting();
+        struct RestoreLighting {
+            RenderEngine& render;
+            std::optional<SceneLighting> rig;
+            ~RestoreLighting(){if(rig)render.set_scene_lighting(*rig);else render.clear_scene_lighting();}
+        } restore{render,old?std::optional{*old}:std::nullopt};
+        if(!render.set_scene_lighting(stage_lighting_))return 0;
+        // Each viewport collects fresh wrapper identities. Register stage
+        // first, then each live body and its visible slots. The queue walks
+        // newest first; the renderer sorts deferred draws within each queue.
+        enum class Kind {Stage,Obstacle,Body,Part};
+        struct Instance {Kind kind;unsigned owner,slot;};
+        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(1+kBorgBattlePartSlots)> instances;
+        unsigned count=0;
+        ModelPassQueue queue;
+        if(!queue.load_global(kModelPassQueues)||!queue.begin(1))return 0;
+        const auto enqueue=[&](Kind kind,unsigned owner,unsigned slot=0){
+            if(count>=instances.size())return false;
+            instances[count++]={kind,owner,slot};
+            const bool actor=kind==Kind::Body||kind==Kind::Part;
+            return queue.register_model(count,actor?0x47:0x0f,true);
+        };
+        if(!enqueue(Kind::Stage,0)||(!replace_default&&!enqueue(Kind::Stage,1)))return 0;
+        for(unsigned i=0;i<stage_fades_.size();++i)if(!enqueue(Kind::Obstacle,i))return 0;
+        for(unsigned i=0;i<world.actor_count();++i)if(world.actor_participating(i)){
+            const auto& borg=borgs_[model_slot(world,i)];
+            if(!borg.drawable())continue;
+            if(!enqueue(Kind::Body,i))return 0;
+            for(unsigned j=0;j<borg.active_parts_.size();++j)
+                if(borg.active_parts_[j].record&&!enqueue(Kind::Part,i,j))return 0;
+        }
+        std::vector<ModelPassVisit> visits;
+        if(!queue.plan(&visits))return 0;
         unsigned actor_draws=0;
-        for(u8 pass:{u8(1),u8(4),u8(2)}){
-            if(!render.begin_model_pass(pass))return 0;
-            draws+=stage_[0].draw(render,camera);
-            if(!replace_default)draws+=stage_[1].draw(render,camera);
-            for(auto& obstacle:stage_fades_){
-                if(obstacle.views[viewer].alpha<1)draws+=obstacle.faded.draw(render,camera);
-                else draws+=(obstacle.profile.normal==2?stage_[1]:obstacle.normal).draw(render,camera);
-            }
-            for(unsigned i=0;i<world.actor_count();++i)
-                if(world.actor_participating(i))actor_draws+=borgs_[model_slot(world,i)].draw(render,camera,&package_part_draws_[i],&package_body_draws_[i]);
+        for(std::size_t next=0;next<visits.size();){
+            const auto group=visits[next].queue;
+            if(!render.begin_model_pass(visits[next].pass))return 0;
+            do{
+                const auto& instance=instances[visits[next++].model-1];
+                const auto i=instance.owner;
+                if(instance.kind==Kind::Stage)draws+=stage_[i].draw(render,camera);
+                else if(instance.kind==Kind::Obstacle){
+                    auto& obstacle=stage_fades_[i];
+                    if(obstacle.views[viewer].alpha<1)draws+=obstacle.faded.draw(render,camera);
+                    else draws+=(obstacle.profile.normal==2?stage_[1]:obstacle.normal).draw(render,camera);
+                }else{
+                    auto& borg=borgs_[model_slot(world,i)];
+                    const bool part=instance.kind==Kind::Part;
+                    const auto issued=part?borg.draw_part(render,camera,instance.slot):borg.scene_.draw(render,camera);
+                    (part?package_part_draws_[i]:package_body_draws_[i])+=issued;
+                    actor_draws+=issued;
+                }
+            }while(next<visits.size()&&visits[next].queue==group);
             if(!render.end_model_pass()){if(error)*error="native MVP model pass failed";return 0;}
         }
         draws+=actor_draws;
-        if(had)render.set_scene_lighting(saved);else render.clear_scene_lighting();
         for(unsigned i=0;i<world.actor_count();++i){
             const auto& profile=world.config().packages[i];
             const auto& body=borgs_[model_slot(world,i)].scene_;
@@ -1074,7 +1344,13 @@ public:
                         const auto submitted=visual.trail->draw(render,camera);
                         projectile_trail_draws_+=submitted;draws+=submitted;
                     }
-                    if(!position_record(visual.scene,shot.position,visual.scale_percent)){
+                    const auto& look=visual.look;
+                    if(look.spin_y){
+                        Mat4 root;
+                        if(!spinning_record_world(shot,world.tick(),look,&root)||!visual.scene.set_root_world(root,error)){
+                            render.state()=state;return 0;
+                        }
+                    }else if(!position_record(visual.scene,shot.position,look.scale_percent)){
                         render.state()=state;
                         return 0;
                     }
@@ -1166,6 +1442,27 @@ public:
                 render.state()=state;return 0;
             }
             auto& visual=it->second;
+            if(visual.layer_count){
+                const auto age=u16(visual.ticks-effect.ticks);
+                for(unsigned layer=0;layer<visual.layer_count;++layer){
+                    const auto part=records.find(u16(effect.binding+layer));
+                    if(part==records.end()||part->second.layer_count!=visual.layer_count||effect.ticks>visual.ticks){
+                        if(error)*error="Borg Battle Test: inconsistent area effect binding";
+                        render.state()=state;return 0;
+                    }
+                    auto& entry=part->second;
+                    const auto key=borg_area_visual_sample(entry.layer,age);
+                    if(!key)continue;
+                    const auto root=mat4_multiply(mat4_translation(effect.position.data()),mat4_scale(key->scale.data()));
+                    if(!entry.scene.set_root_world(root,error)||
+                       (!entry.layer.material_zero&&!entry.scene.replace_static_alpha(key->alpha,error))){
+                        render.state()=state;return 0;
+                    }
+                    const auto submitted=entry.scene.draw(render,camera);
+                    impact_record_draws_+=submitted;draws+=submitted;
+                }
+                continue;
+            }
             const auto sample=borg_impact_record_appearance(visual.scale_percent,visual.end_scale,visual.ticks,effect.ticks);
             const f32 scale=sample.scale*effect.recipient_scale;
             const f32 xyz[]{scale,scale,scale};
@@ -1200,7 +1497,35 @@ public:
             draws+=render.draw(Primitive::Triangles,first,u32(geometry_.size()))?1:0;
             render.state().texture=0;geometry_.clear();
         }
-        if(!roster_view)for(unsigned i=0;i<2;++i){const f32 x=i?f32(width)-310:24;ScreenDraw::textured_quad(geometry_,x,24,x+286,42,0,0,0,1,1,{35,35,45,230});ScreenDraw::textured_quad(geometry_,x,24,x+286*f32(world.actor_participating(i)?world.actors()[i].health:0u)/world.maximum_health(i),42,0,0,0,1,1,i?Tint{100,170,255,255}:Tint{255,100,70,255});}
+        if(target_hud_&&world.package_battle()&&round_result==BattleMvpResult::Fighting&&pose_current(world)){
+            const unsigned humans=world.config().local_aim_cycle?locals:1;
+            std::array<BattleTargetHud::Projection,2> projections{};
+            for(unsigned local=0;local<humans;++local){
+                if(split_view&&local!=viewer)continue;
+                const auto& mark=marks_[local];
+                if(!world.actor_participating(mark.seat)||mark.seat!=world.aim_target_of(local)||
+                   mark.generation!=world.actor_generation(mark.seat))continue;
+                if(!split_view&&local&&marks_[0].seat==mark.seat)continue;
+                if(target_hud_->project(camera,mark,&projections[local]))
+                    draws+=target_hud_->draw_ring(render,camera,mark,world.tick(),projections[local]);
+            }
+            for(unsigned local=0;local<humans;++local)if(projections[local].unit){
+                const auto& mark=marks_[local];
+                draws+=target_hud_->draw_status(render,camera,mark,projections[local],humans,text_);
+            }
+        }
+        const s32 bar_width=std::clamp((width-64)/2,0,286);
+        const auto bar_x=[&](unsigned i){return i?width-24-bar_width:24;};
+        if(!roster_view&&bar_width)for(unsigned i=0;i<2;++i){
+            const f32 x=f32(bar_x(i));
+            ScreenDraw::textured_quad(geometry_,x,24,x+bar_width,42,0,0,0,1,1,{35,35,45,230});
+            const auto max_hp=world.maximum_health(i);
+            if(max_hp&&world.actor_participating(i)&&world.actors()[i].health){
+                const auto fill=bar_width*f32(std::min(max_hp,world.actors()[i].health))/max_hp;
+                ScreenDraw::textured_quad(geometry_,x,24,x+fill,42,0,0,0,1,1,
+                                          i?Tint{100,170,255,255}:Tint{255,100,70,255});
+            }
+        }
         const auto practice=practice_readout(world);
         if(practice&&width>=200&&height>=190){
             const auto meter=practice->meter;
@@ -1310,7 +1635,24 @@ public:
             if(!source_practice_start_label_.empty())status+="\n"+source_practice_start_label_;
         }
         const bool package=world.package_battle();
-        if(package){
+        if(package&&(roster_view||split_view)){
+            status.clear();
+            if(world.paused())for(unsigned local=0;local<locals;++local){
+                if(split_view&&local!=viewer)continue;
+                const auto& profile=world.config().packages[local];
+                const auto has_move=[&](BorgBattleButton button){
+                    return profile&&std::any_of(profile->moves.begin(),profile->moves.end(),
+                                                [=](const auto& move){return move.button==button;});
+                };
+                if(!status.empty())status+='\n';
+                status+=local?"P2: I J K ; MOVE  H JUMP  M DASH":"P1: WASD MOVE  SHIFT JUMP  L DASH";
+                if(has_move(BorgBattleButton::B))status+=local?"  U B":"  SPACE B";
+                if(profile&&profile->fly_toggle)status+=local?"  O FLY":"  E FLY";
+                else if(has_move(BorgBattleButton::X))status+=local?"  O X":"  E X";
+                if(world.config().local_aim_cycle)status+=local?"  . TARGET":"  Z TARGET";
+                status+=reserve_notice?"  ESC EXIT":local?"  N RESTART":"  Q RESTART";
+            }
+        }else if(package){
             const auto& profile=world.config().packages[viewer];
             const auto has_move=[&](BorgBattleButton button){
                 return profile&&std::any_of(profile->moves.begin(),profile->moves.end(),
@@ -1349,30 +1691,42 @@ public:
             }else status+="\n"+std::string(
                 round_result==BattleMvpResult::GRedWins?(roster_view?"TEAM 0 WINS":package?"PLAYER 1 WINS":"G-RED WINS"):
                 round_result==BattleMvpResult::SasukeWins?(roster_view?"TEAM 1 WINS":package?"PLAYER 2 WINS":"SASUKE WINS"):"DRAW")+
-                (reserve_notice?" - ESC TO EXIT":" - Q TO RESTART");
+                (reserve_notice?" - ESC TO EXIT":split_view&&viewer?" - N TO RESTART":" - Q TO RESTART");
         }
         else if(world.paused())status+=source_practice_?"\nPAUSED AT TICK "+std::to_string(world.tick()):"\nPAUSED";
-        if(roster_view)draws+=draw_roster_health(render,world,width,height,style,series);
+        s32 health_bottom=0;
+        if(roster_view)draws+=draw_roster_health(render,world,width,height,style,series,split_view,health_bottom);
         else if(package&&world.actor_count()>0){
-            const auto& self=world.actors()[0];
-            // A 20-cell bar per actor. The maximum comes from that actor's own
-            // profile health, so the bar cannot imply a shared scale.
+            const auto& self=world.actors()[viewer];
+            // The two main gauges already show proportional HP. Extra
+            // actors have no coloured bar, so keep their text meters.
             const auto health_bars=[&](unsigned actor){
+                const auto slot="P"+std::to_string(actor+1);
                 if(world.pending_reserve()&&world.pending_reserve()->seat==actor)
-                    return "P"+std::to_string(actor+1)+" [ENTRY PENDING]";
+                    return slot+" ENTRY PENDING";
                 const auto& a=world.actors()[actor];
                 const unsigned maximum=world.maximum_health(actor);
+                const auto hp=std::to_string(int(a.health))+"/"+std::to_string(int(maximum));
+                if(actor<2)return slot+"  HP "+hp;
                 constexpr unsigned cells=20;
                 const unsigned filled=battle_health_cells(u32(a.health),u32(maximum),cells);
                 std::string bar(cells,'-');
                 for(unsigned i=0;i<filled;++i)bar[i]='#';
-                return "P"+std::to_string(actor+1)+" ["+bar+"] "+
-                       std::to_string(int(a.health))+"/"+std::to_string(int(maximum));
+                return slot+" ["+bar+"] "+hp;
             };
             std::string hud;
             for(unsigned i=0;i<world.actor_count();++i){
-                if(i)hud+=world.actor_count()>2?"\n":"   ";
-                hud+=health_bars(i);
+                const auto label=health_bars(i);
+                if(i<2){
+                    const auto short_label="P"+std::to_string(i+1);
+                    const auto& visible=text_.measure_width(label,style)<=bar_width?label:short_label;
+                    const auto size=text_.measure_width(visible,style);
+                    if(size<=bar_width)draws+=text_.draw(render,visible,bar_x(i)+(i?bar_width-size:0),
+                                                        24-text_.line_height(style),style);
+                }else{
+                    if(!hud.empty())hud+='\n';
+                    hud+=label;
+                }
             }
             const auto gauge=battle_charge_gauge(self.package_charge_total,self.package_action_born,world.tick());
             if(gauge.total){
@@ -1380,19 +1734,22 @@ public:
                 const unsigned filled=unsigned((u32(gauge.elapsed)*cells)/gauge.total);
                 std::string bar(cells,'-');
                 for(unsigned i=0;i<filled;++i)bar[i]='#';
-                hud+="\nCHARGE ["+bar+"] "+std::to_string(int(gauge.elapsed))+"/"+std::to_string(int(gauge.total));
+                if(!hud.empty())hud+='\n';
+                hud+="CHARGE ["+bar+"] "+std::to_string(int(gauge.elapsed))+"/"+std::to_string(int(gauge.total));
             }
-            draws+=text_.draw(render,hud,24,16,style);
+            if(!hud.empty())draws+=text_.draw(render,hud,24,46,style);
         }
         if(series&&series->tick_limit()&&width>=90&&height>=48){
             const u32 seconds=(series->remaining_ticks(world)+kBattleRosterTicksPerSecond-1)/kBattleRosterTicksPerSecond;
             const auto clock="TIME "+std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
             draws+=text_.draw_centered(render,clock,width/2,width<248||height<156?16:4,style);
         }
-        if(world.config().local_aim_cycle&&round_result==BattleMvpResult::Fighting){
+        if(world.config().local_aim_cycle&&round_result==BattleMvpResult::Fighting&&
+           (!target_hud_||(!split_view&&locals==2))){
             const std::array targets{world.aim_target_of(0),locals==2?world.aim_target_of(1):u8(255)};
             const bool shared=targets[0]!=255&&targets[0]==targets[1];
             for(unsigned local=0;local<locals;++local){
+                if(split_view&&local!=viewer)continue;
                 const auto target=targets[local];
                 if(target==255)continue;
                 auto point=world.actors()[target].position;
@@ -1405,7 +1762,7 @@ public:
                 point[1]+=18;
                 f32 x=0,y=0;
                 if(!camera.project(point.data(),&x,&y,nullptr)||!(x>=0&&x<width&&y>=0&&y<height))continue;
-                auto label_style=style;label_style.scale=2;
+                auto label_style=style;if(!split_view)label_style.scale=2;
                 label_style.r=local?115:255;label_style.g=local?220:205;label_style.b=local?255:90;
                 auto shadow=label_style;shadow.r=shadow.g=shadow.b=24;
                 const auto label=local?"P2 AIM":"P1 AIM";
@@ -1413,15 +1770,58 @@ public:
                 if(width<=2*margin)continue;
                 const s32 sx=std::clamp(s32(x),margin,width-margin);
                 const s32 line=text_.line_height(label_style);
-                const s32 sy=shared?std::max(0,s32(y)-2*line)+s32(local)*line:std::max(0,s32(y)-line);
+                s32 sy=shared&&!split_view?std::max(0,s32(y)-2*line)+s32(local)*line:std::max(0,s32(y)-line);
+                if(split_view){
+                    // Keep the label above the head in the open space
+                    // between the two panels. A timer also occupies the centre.
+                    const s32 edge=16+health_column(width,true)+2;
+                    const bool centre=sx-margin>=edge&&sx+margin<=width-edge;
+                    const bool compact=health_column(width,true)<100||height<156;
+                    const s32 top=centre&&!compact?(series&&series->tick_limit()?6+line:2):health_bottom+2;
+                    sy=std::max(sy,top);
+                    if(sy+line>=height)continue;
+                }
                 draws+=text_.draw_centered(render,label,sx+1,sy+1,shadow);
                 draws+=text_.draw_centered(render,label,sx,sy,label_style);
             }
         }
-        const s32 status_y=(source_practice_||roster_view)?std::max(0,height-16-
+        if((split_view||roster_view)&&status.starts_with('\n'))status.erase(0,1);
+        if(roster_view&&round_result!=BattleMvpResult::Fighting&&!battle_mvp_result_refused(round_result)&&
+           status.find('\n')==std::string::npos){
+            auto result_style=style;
+            result_style.scale=2;
+            if(text_.measure_width(status,result_style)>width-24)result_style.scale=1;
+            auto shadow=result_style;shadow.r=shadow.g=shadow.b=24;
+            const s32 y=std::max(0,height-16-text_.line_height(result_style));
+            draws+=text_.draw_centered(render,status,width/2+1,y+1,shadow);
+            draws+=text_.draw_centered(render,status,width/2,y,result_style);
+            render.state()=state;return draws;
+        }
+        const s32 status_y=status.empty()?height:(source_practice_||roster_view)?std::max(0,height-16-
             s32(1+std::count(status.begin(),status.end(),'\n'))*text_.line_height(style)):height-80;
-        if(roster_view)draws+=draw_roster_resources(render,world,width,status_y,style);
-        draws+=text_.draw(render,status,24,status_y,style);render.state()=state;return draws;
+        if(roster_view)draws+=draw_roster_resources(render,world,width,status_y,style,split_view?viewer:locals);
+        if(!status.empty())draws+=text_.draw(render,status,24,status_y,style);
+        render.state()=state;return draws;
+    }
+    // 8006F11C enters the update immediately. 8006F448 postmultiplies
+    // the velocity frame by local Y. Repeated views never advance the angle.
+    static bool spinning_record_world(const BattleMvpProjectile& shot,u32 tick,const BorgProjectileRecordLook& look,Mat4* out){
+        if(!out||tick<shot.born_tick||!look.spin_y||!look.scale_percent)return false;
+        auto root=mat4_translation(shot.position.data());
+        // 8007DDF4 copies the owner's yaw once. 8007E200 advances it
+        // before the registered 80047AA4 matrix callback, even at birth.
+        u32 phase=(tick-shot.born_tick+1u)*u32(u16(look.spin_y));
+        if(look.launch_yaw)phase+=u16(shot.record_launch_yaw);
+        else{
+            bool built=false;
+            constexpr f32 threshold=bits_to_f32(0x2edbe6feu);
+            if(!source_basis_detail::basis(5,shot.velocity,{0,1,0},threshold,&root,&built))return false;
+            if(!built&&(!source_basis_detail::basis(5,shot.velocity,{1,0,0},threshold,&root,&built)||!built))return false;
+        }
+        const auto angle=std::bit_cast<s16>(u16(phase));
+        const f32 s=f32(look.scale_percent)*.01f,scale[]{s,s,s};
+        *out=mat4_multiply(mat4_multiply(root,mat4_scale(scale)),mat4_rotation_y(angle*bits_to_f32(0x38c90fdbu)));
+        return true;
     }
     unsigned projectile_record_draws()const{return projectile_record_draws_;}
     unsigned placement_area_draws()const{return placement_area_draws_;}
@@ -1597,7 +1997,7 @@ private:
         return focus;
     }
     unsigned draw_roster_resources(RenderEngine& render,const NativeBattleMvp& world,s32 width,s32 status_y,
-                                   const TextRenderer::Style& style){
+                                   const TextRenderer::Style& style,unsigned viewer){
         constexpr s32 margin=24,gap=16;
         const s32 column=(width-2*margin-gap)/2;
         const s32 line=text_.line_height(style);
@@ -1608,6 +2008,7 @@ private:
         if(column<100||rows<1)return 0;
         unsigned draws=0;
         for(unsigned local=0;local<world.config().roster_local_players;++local){
+            if(viewer<world.config().roster_local_players&&local!=viewer)continue;
             const auto& profile=*world.config().packages[local];
             if(!world.actors()[local].health)continue;
             const auto stock=borg_stock_hud(profile,world.package_action(local));
@@ -1615,14 +2016,19 @@ private:
             const bool show_mobility=mobility&&(rows>1||!stock.count);
             const unsigned shown=std::min(stock.count,unsigned(rows)-unsigned(show_mobility));
             if(!shown&&!show_mobility)continue;
-            const s32 x=local?margin+column+gap:margin;
+            const auto left=[&](std::string_view text){
+                if(!local)return margin;
+                if(viewer==local)return width-margin-text_.measure_width(text,style);
+                return margin+column+gap;
+            };
             s32 y=status_y-s32(shown+unsigned(show_mobility)+1)*line-8;
             auto title="P"+std::to_string(local+1)+(show_mobility?" STATUS":" AMMO");
             if(shown<stock.count)title+=" +"+std::to_string(stock.count-shown);
-            draws+=text_.draw(render,title,x,y,style);y+=line;
+            draws+=text_.draw(render,title,left(title),y,style);y+=line;
             if(show_mobility){
                 auto tint=style;tint.r=137;tint.g=205;tint.b=246;
-                draws+=text_.draw(render,borg_mobility_text(*mobility),x,y,tint);y+=line;
+                const auto label=borg_mobility_text(*mobility);
+                draws+=text_.draw(render,label,left(label),y,tint);y+=line;
             }
             for(unsigned i=0;i<shown;++i,y+=line){
                 const auto& row=stock.rows[i];
@@ -1646,18 +2052,23 @@ private:
                     if(!id.empty())text+=" "+id;
                     break;
                 }
-                draws+=text_.draw(render,text,x,y,tint);
+                draws+=text_.draw(render,text,left(text),y,tint);
             }
         }
         return draws;
     }
+    static s32 health_column(s32 width,bool split){
+        const s32 available=(width-2*16-16)/2;
+        return std::min(available,split?std::clamp(width/4,100,286):286);
+    }
     unsigned draw_roster_health(RenderEngine& render,const NativeBattleMvp& world,s32 width,s32 height,
-                                const TextRenderer::Style& style,const BattleRosterSeries* series){
+                                const TextRenderer::Style& style,const BattleRosterSeries* series,bool split,s32& bottom){
         constexpr std::array<Tint,2> colors{{{255,175,83,255},{108,178,255,255}}};
-        constexpr s32 margin=16,gap=16;
-        const s32 column=std::min(286,(width-2*margin-gap)/2);
+        constexpr s32 margin=16;
+        const s32 column=health_column(width,split);
         const s32 line=text_.line_height(style);
         const bool compact=column<100||height<156;
+        bottom=compact?(series&&series->tick_limit()?16:4)+line:0;
         const bool scored=series&&series->keeps_score();
         const unsigned local_count=world.config().roster_local_players;
         unsigned draws=0;
@@ -1709,6 +2120,7 @@ private:
                     }
                 }
             }
+            bottom=std::max(bottom,y);
         }
         if(!geometry_.empty()){
             const auto base=render.append_vertices(geometry_.data(),geometry_.size());
@@ -1881,10 +2293,12 @@ private:
         package_body_texture_receipts_={};
         source_practice_frame_.reset();rendered_scope_.reset();
         fly_camera_round_.reset();
+        camera_round_.reset();
         stage_manifest_.reset();
         retained_area_view_=false;
         pose_look_view_=false;
         ink_ready_=false;
+        target_hud_.reset();marks_={};
         stage_fades_.clear();
         projectile_records_={};
         impact_record_scenes_={};
@@ -1892,6 +2306,20 @@ private:
     }
     bool load_stage(ByteView stage,ByteView floor,RenderEngine& render,std::string* error){
         if(!floor_.load(floor,error)||!stage_bank_.load(stage,error,true))return false;
+        const auto* lights=stage_bank_.lighting();
+        if(lights&&lights->declared){
+            if(!menu_light_rig_supported(*lights)){
+                if(error)*error="native battle: unsupported stage light rig";
+                return false;
+            }
+            // The archive's initial values can be used independently of its
+            // optional light tracks, which the live battle does not evaluate.
+            stage_lighting_=*lights;
+        }else{
+            // MVP stand-in for stages without a rig. Ambient type 0 also
+            // needs the diffuse channel bit (4) to contribute RGB.
+            stage_lighting_={true,true,false,{{4,{180,180,180,255}}, {5,{190,190,190,255},{-1,2,1}}}};
+        }
         floor_hash_=character_program_model_hash(floor);
         AttachmentModelBank geometry;if(!geometry.load_prepared(stage_bank_,error))return false;
         AttachmentBoneTransform root;root.valid=true;
@@ -1922,12 +2350,21 @@ private:
     struct FlyCameraBody {u32 generation=0;BattleCameraEnvelope envelope;};
     std::array<FlyCameraBody,kBattleMvpMaxActors> fly_camera_envelopes_{};
     std::weak_ptr<const NativeBorgMotionScope> fly_camera_round_;
+    struct CombatCamera {u32 generation=0,tick=0;BattleCameraFollowState follow;Camera camera;};
+    bool split_battle_=false;
+    std::unique_ptr<BattleTargetHud> target_hud_;
+    std::array<BattleTargetMark,2> marks_{};
+    std::array<CombatCamera,2> combat_cameras_{};
+    std::weak_ptr<const NativeBorgMotionScope> camera_round_;
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,
          provisional_glide_view_=false,provisional_cruise_view_=false;
     struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail;
-                                 u16 scale_percent=100,trail_scale=100;u8 trail_capacity=0;};
+                                 BorgProjectileRecordLook look;u16 trail_scale=100;u8 trail_capacity=0;};
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
-    struct ImpactRecordDraw {AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;};
+    struct ImpactRecordDraw {
+        AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;
+        BorgAreaVisualLayer layer{};u8 layer_count=0;
+    };
     std::array<std::map<u16,ImpactRecordDraw>,kBattleMvpMaxActors> impact_record_scenes_;
     unsigned projectile_record_draws_=0;
     unsigned placement_area_draws_=0;
@@ -1992,6 +2429,7 @@ private:
     std::string source_practice_start_label_;
     std::optional<StagePackageManifest> stage_manifest_;
     StihGrid floor_;HsdRecordAnimationBank stage_bank_;std::array<AttachmentModelScene,2> stage_;std::array<NativeBattleMvpBorg,kBattleMvpMaxActors> borgs_;std::vector<Vertex> geometry_;TextRenderer text_;
+    SceneLighting stage_lighting_;
     struct StageViewObstacle {
         StageViewFadeProfile profile;
         std::array<StageViewFadeState,2> views{};

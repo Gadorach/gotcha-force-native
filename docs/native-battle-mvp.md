@@ -21,10 +21,13 @@ explicit native gameplay policy, not a claim of original behaviour.
 ## Initial assumptions
 
 `NativeBattleMvp` owns two gameplay actors and a bounded projectile pool. Its
-60 Hz movement, jump, hit sizes, damage, cooldowns, simple opponent behaviour and
+movement, jump, hit sizes, damage, cooldowns, simple opponent behaviour and
 weapon selection are provisional tuning, not recovered constants. Ground can be
 supplied through an adapter to the existing stage grid. Weapon origins can be
 supplied by the animation system; the fallback muzzle offset is provisional.
+The [60 Hz battle clock](battle-implementation-plan.md#battle-timing) uses the
+active countdown and actor coordinator as its reference. Its host catch-up
+limit is a native policy.
 The [original G-Red neutral-B audit](borg-controller-audit.md#g-red-original-neutral-b-release)
 found a fresh-edge, pose- and stock-gated beam request, not this cooldown
 shot. The audit does not replace the provisional duel policy or verify

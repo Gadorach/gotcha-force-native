@@ -54,8 +54,10 @@
 #include "engine/graphics/render_engine.hpp"
 #include "engine/graphics/scene_draw.hpp"
 #include "engine/input/input_router.hpp"
+#include "platform/pc/keyboard_layout.hpp"
 #include "engine/log.hpp"
 #include "platform/gl/gl_renderer.hpp"
+#include "platform/pc/battle_playback.hpp"
 #include "platform/pc/battle_roster_load.hpp"
 #include "engine/gameplay/battle_reserve_round.hpp"
 #include "platform/pc/borg_selected_save.hpp"
@@ -102,8 +104,9 @@ struct Options {
     bool browse_force=false;
     bool borg_controls=false,demo_borg_controls=false,lab_jump=false,lab_dash=false,lab_air_dash=false,lab_glide=false,lab_landing_audio=false,
          lab_cruise=false,lab_source_pace=false,demo_lab_picker=false;
-    bool demo_package_battle=false,demo_roster_battle=false,trace_package_battle=false,battle_picker=false,exercise_battle_mobility=false,
-         exercise_gred_touchdown=false;
+    bool benchmark_battle=false;
+    bool demo_package_battle=false,continuous_battle_demo=false,demo_roster_battle=false,trace_package_battle=false,battle_picker=false,exercise_battle_mobility=false,
+         exercise_gred_touchdown=false,exercise_walk_stop=false;
     std::string demo_battle_pick;
     std::string battle_borg,against_borg,against_variant,walk_borg;
     std::string size_duel;
@@ -112,6 +115,7 @@ struct Options {
     std::array<gf::u8,2> first_roster_teams{0,1};
     std::array<gf::BattleOpeningPose,gf::kBattleMvpMaxActors> roster_opening_pose{};
     gf::u8 roster_local_players=2;
+    bool split_battle=false;
     gf::u8 roster_rounds_to_win=0;
     gf::u16 roster_round_seconds=0;
     std::string battle_roster_file;
@@ -259,7 +263,7 @@ struct Options {
     unsigned width = 640;
     unsigned height = 480;
     std::string screenshot;   // optional PPM capture path
-    unsigned capture_frame = 0;
+    std::optional<unsigned> capture_frame;
 };
 
 bool apply_battle_roster_preset(Options& options,gf::BattleRosterPreset preset){
@@ -317,8 +321,8 @@ bool parse(int argc, char** argv, Options* options) {
         roster_file_flags_only=roster_file_flags_only&&
             (arg=="--battle-roster"||arg=="--check-battle-roster"||arg=="--headless"||arg=="--no-audio"||arg=="--frames"||
              arg=="--seconds"||arg=="--size"||arg=="--screenshot"||arg=="--capture-frame"||
-             arg=="--demo-package-battle"||arg=="--trace-package-battle"||arg=="--package-damage-indices"||
-             arg=="--package-ko-force"||arg=="--package-force-result");
+             arg=="--demo-package-battle"||arg=="--continuous-battle-demo"||arg=="--trace-package-battle"||arg=="--package-damage-indices"||
+             arg=="--package-ko-force"||arg=="--package-force-result"||arg=="--split-battle"||arg=="--benchmark-battle");
         roster_browser_flags_only=roster_browser_flags_only&&
             (arg=="--browse-battle-rosters"||arg=="--demo-roster-select"||arg=="--demo-roster-next"||arg=="--headless"||
              arg=="--demo-roster-pad"||arg=="--no-audio"||arg=="--frames"||arg=="--size"||arg=="--trace-package-battle");
@@ -438,12 +442,16 @@ bool parse(int argc, char** argv, Options* options) {
             if(spawns.size()<2)return false;
         }
         else if(arg=="--demo-package-battle")options->demo_package_battle=true;
+        else if(arg=="--benchmark-battle")options->benchmark_battle=true;
+        else if(arg=="--continuous-battle-demo")options->continuous_battle_demo=true;
         else if(arg=="--demo-roster-battle"){options->demo_roster_battle=true;options->demo_package_battle=true;}
         else if(arg=="--battle-picker")options->battle_picker=true;
         else if(arg=="--exercise-battle-mobility")options->exercise_battle_mobility=true;
+        else if(arg=="--exercise-walk-stop")options->exercise_walk_stop=true;
         else if(arg=="--exercise-gred-touchdown")options->exercise_gred_touchdown=true;
         else if(arg=="--demo-battle-pick"&&i+1<argc)options->demo_battle_pick=argv[++i];
         else if(arg=="--trace-package-battle")options->trace_package_battle=true;
+        else if(arg=="--split-battle")options->split_battle=true;
         else if(arg=="--size-duel"){
             if(++i>=argc||!options->size_duel.empty()||!*argv[i])return false;
             options->size_duel=argv[i];
@@ -906,8 +914,10 @@ bool parse(int argc, char** argv, Options* options) {
                           "       gf_native --cheat-offer-picker (metadata offers only; no ownership or save changes)\n"
                           "       gf_native --preview-borg NAMESPACE:ID [--borg-variant ID] [--preview-clip ID] [--preview-origin ID] [--headless] [--frames N]\n"
                           "       gf_native --battle-borg NAMESPACE:ID --against-borg NAMESPACE:ID [--demo-package-battle] [--demo-roster-battle] [--trace-package-battle]\n"
+                          "       Offline throughput only: --demo-package-battle --benchmark-battle --frames N --no-audio\n"
+                          "                 [--continuous-battle-demo] [--exercise-battle-mobility | --exercise-walk-stop] (demo only)\n"
                            "       [--roster-borg TEAM NAMESPACE:ID ...] (up to two CPU fighters per team)\n"
-                           "       gf_native --battle-roster FILE [--trace-package-battle] [--headless]\n"
+                           "       gf_native --battle-roster FILE [--split-battle] [--trace-package-battle] [--headless]\n"
                            "       gf_native --list-battle-rosters DIRECTORY\n"
                            "       gf_native --browse-battle-rosters DIRECTORY [--size W H] [--no-audio]\n"
                            "       gf_native --check-battle-roster FILE (validate and draw tick zero headless)\n"
@@ -982,6 +992,12 @@ bool parse(int argc, char** argv, Options* options) {
        (options->lab_glide&&options->lab_air_dash)||
        (options->lab_cruise&&(options->walk_borg.empty()||options->lab_jump||options->lab_dash)))return false;
     if(options->battle_borg.empty()!=options->against_borg.empty())return false;
+    if(options->split_battle&&((options->battle_roster_file.empty()&&options->roster_borgs.empty())||
+       options->roster_local_players!=2||
+       options->first_roster_teams[0]==options->first_roster_teams[1])){
+        std::fputs("--split-battle requires a battle roster with two opposing local players\n",stderr);
+        return false;
+    }
     if(!options->size_duel.empty()&&(!size_duel_flags_only||options->battle_borg.empty()||
        options->borg_variant!="normal"||options->against_variant!="normal"))return false;
     if(!options->roster_borgs.empty()&&(options->battle_borg.empty()||options->demo_roster_battle||
@@ -992,7 +1008,12 @@ bool parse(int argc, char** argv, Options* options) {
     if(options->package_ko_force&&(options->battle_borg.empty()||options->battle_picker||
         options->portable_story||options->portable_challenge||options->demo_roster_battle))return false;
     if(options->package_force_result&&(!options->package_ko_force||options->roster_round_seconds))return false;
-    if(options->exercise_battle_mobility&&!options->demo_package_battle)return false;
+    if((options->continuous_battle_demo||options->exercise_battle_mobility)&&!options->demo_package_battle)return false;
+    if(options->benchmark_battle&&(!options->demo_package_battle||!options->frames||options->seconds||
+       !options->no_audio||options->headless))return false;
+    if(options->exercise_walk_stop&&(!options->demo_package_battle||options->exercise_battle_mobility||
+       options->exercise_gred_touchdown||options->demo_roster_battle||!options->size_duel.empty()||
+       !options->frames||options->frames>240))return false;
     if(options->exercise_gred_touchdown&&(!options->demo_package_battle||!options->frames||options->frames>240))return false;
     if(options->battle_picker&&(options->battle_borg.empty()||options->demo_package_battle||
        !options->battle_stage.empty()||options->width<160||options->height<120||options->width>4096||options->height>4096||
@@ -1075,23 +1096,34 @@ bool parse(int argc, char** argv, Options* options) {
     return true;
 }
 
+gf::pc::BattlePlayback battle_playback(const Options& options,gf::u64 start,bool scripted){
+    using Mode=gf::pc::BattlePlayback::Mode;
+    return {start,options.headless||options.benchmark_battle?Mode::Offline:scripted?Mode::Scripted:Mode::Live,
+            options.seconds};
+}
+
+bool capture_due(const Options& options,unsigned frame){
+    if(options.screenshot.empty())return false;
+    if(options.capture_frame)return frame==*options.capture_frame;
+    return options.seconds||!options.frames||frame+1>=options.frames;
+}
+
+// A demo's frame number identifies a script sample, including reset and
+// pause samples. Always draw a requested capture and the last sample.
+bool skip_battle_draw(const gf::pc::BattlePlayback& playback,const Options& options,unsigned frame){
+    return playback.catching_up()&&(!options.frames||frame+1<options.frames)&&!capture_due(options,frame);
+}
+
 // The back buffer is undefined after SwapWindow, so a screenshot must be taken
-// between end_frame and present, on the last frame only.
+// between end_frame and present. Explicit frame indices are zero-based.
 bool capture_if_requested(gf::Context& context, const Options& options, unsigned frame) {
-    if (options.screenshot.empty()) return false;
-    if(frame<options.capture_frame)return false;
-    // Only the final frame is written: the run is deterministic, and reading a
-    // 1 MB framebuffer every frame would dominate a 30 second demo.
-    // A frame-count run captures on its last frame; the caller stops after the
-    // first successful capture on a duration run, so a 30 second demo does not
-    // pay a framebuffer read every frame.
-    if (options.seconds == 0 && options.frames != 0 && frame + 1 < options.frames) return false;
+    if(!capture_due(options,frame))return false;
     std::vector<gf::u8> rgba;
     gf::s32 captured_width = 0, captured_height = 0;
     if (gf::gl::capture_framebuffer(rgba, &captured_width, &captured_height) &&
         gf::gl::write_ppm(options.screenshot.c_str(), rgba, captured_width, captured_height)) {
-        gf::log_info(context, "host", "screenshot %s (%dx%d)", options.screenshot.c_str(),
-                     captured_width, captured_height);
+        gf::log_info(context, "host", "screenshot %s (%dx%d) frame=%u", options.screenshot.c_str(),
+                     captured_width, captured_height,frame);
         return true;
     }
     gf::log_warn(context, "host", "framebuffer capture unavailable");
@@ -1202,11 +1234,13 @@ int run_battle_test(gf::Context& context,gf::RenderEngine& render,const Options&
     if(!context.files().read(options.battle_config,bytes)||!gf::battle_test_config_load({bytes.data(),bytes.size()},&config,&error)){
         gf::log_error(context,"battle-test","loose configuration refused: %s",error.c_str());render.shutdown();return 2;}
     gf::BattleTest battle;if(!battle.configure(config)){render.shutdown();return 2;}
-    gf::BattleTestView view;gf::InputRouter router;unsigned frame=0,commands=0;gf::u64 phase=0,dropped_ticks=0;
-    bool captured=false;const auto started=context.clock().monotonic_ns();auto previous=started;
+    gf::BattleTestView view;gf::InputRouter router;unsigned frame=0,commands=0;
+    bool captured=false;const auto started=context.clock().monotonic_ns();
+    using Playback=gf::pc::BattlePlayback;
+    Playback playback(started,options.headless?Playback::Mode::Offline:Playback::Mode::Live,options.seconds,config.tick_rate);
     gf::log_info(context,"battle-test","DIAGNOSTIC: proxy art/test rules, NOT original combat; native tick-policy=%u; loose=%s; no AFS/save/network/game audio",config.tick_rate,options.battle_config.c_str());
     while(context.window().pump_events()&&!context.window().should_close()){
-        const auto now=context.clock().monotonic_ns();if(options.seconds&&now-started>=gf::u64(options.seconds)*1000000000ull)break;
+        const auto now=context.clock().monotonic_ns();
         context.input().pump();const auto& snapshot=context.input().snapshot();auto pad=router.route(snapshot,0);
         if(snapshot.quit||pad.quit_requested)break;
         const unsigned width=options.width,height=options.height;unsigned logical_w=width,logical_h=height;context.window().logical_size(&logical_w,&logical_h);
@@ -1214,11 +1248,7 @@ int run_battle_test(gf::Context& context,gf::RenderEngine& render,const Options&
         const auto py=logical_h?gf::s32(gf::s64(snapshot.pointer.y)*height/logical_h):-1;
         gf::BattlePoint aim;bool pointer=snapshot.pointer.within_window&&snapshot.pointer.left&&gf::BattleTestView::pointer_aim(battle,width,height,px,py,&aim);
         if(pointer)pad.a=true;
-        unsigned steps=1;
-        if(!options.headless){const auto elapsed=now>=previous?now-previous:0;const auto bounded=std::min<gf::u64>(elapsed,250000000);
-            phase+=bounded*config.tick_rate;const auto due=phase/1000000000ull;phase%=1000000000ull;steps=unsigned(std::min<gf::u64>(due,8));
-            dropped_ticks+=due-steps+(elapsed-bounded)*config.tick_rate/1000000000ull;}
-        previous=now;
+        const unsigned steps=playback.poll(now);
         for(unsigned i=0;i<steps;++i){auto input=pad;
             if(options.demo_battle){input={};const auto t=commands%720;input.a=t%18==3;input.z=t==1;input.x=t==719;
                 if(t>=120&&t<180)input.stick_x=90;
@@ -1228,11 +1258,11 @@ int run_battle_test(gf::Context& context,gf::RenderEngine& render,const Options&
         render.begin_frame({frame,0.035f,0.045f,0.06f});render.reset_arena();const auto draws=view.draw(render,battle,width,height);render.end_frame();
         if(!captured)captured=capture_if_requested(context,options,frame);
         render.present();context.advance_frame();++frame;
-        if(options.frames&&frame>=options.frames)break;
+        if(playback.finished()||(options.frames&&frame>=options.frames))break;
         if(!draws){gf::log_error(context,"battle-test","no diagnostic draws");render.shutdown();return 2;}
     }
     gf::log_info(context,"battle-test","frames=%u commands=%u ticks=%u shots=%u hits=%u down=%u resets=%u dropped-native-ticks=%llu; diagnostic counters, NOT game parity",
-        frame,commands,battle.tick(),battle.shots(),battle.hits(),battle.destroyed(),battle.resets(),static_cast<unsigned long long>(dropped_ticks));
+        frame,commands,battle.tick(),battle.shots(),battle.hits(),battle.destroyed(),battle.resets(),static_cast<unsigned long long>(playback.dropped()));
     render.shutdown();return 0;
 }
 
@@ -1312,7 +1342,8 @@ int run_borg_walk_controls(gf::Context& context,gf::RenderEngine& render,const O
     std::string picker_notice;
     bool picker_block_buttons=false,previous_click=false;
     gf::InputRouter router;
-    const auto started=context.clock().monotonic_ns();auto previous=started;gf::u64 phase=0;
+    const auto started=context.clock().monotonic_ns();
+    auto playback=battle_playback(options,started,options.demo_borg_controls);
     unsigned frame=0,takeoffs=0,landings=0,air_presses=0,air_dash_presses=0,dash_starts=0,resets=0,paused_frames=0;
     unsigned air_bursts=0,spent_air_presses=0;
     unsigned glide_starts=0,glide_releases=0,glide_steps=0;
@@ -1326,7 +1357,9 @@ int run_borg_walk_controls(gf::Context& context,gf::RenderEngine& render,const O
     std::array<bool,unsigned(gf::NativeBorgMotion::Count)> poses{};
     while(context.window().pump_events()&&!context.window().should_close()){
         const auto now=context.clock().monotonic_ns();
-        if(options.seconds&&now-started>=gf::u64(options.seconds)*1000000000ull)break;
+        unsigned steps=playback.poll(now);
+        if(playback.finished()&&!steps)break;
+        if(playback.waiting(steps)){context.clock().sleep_for_ns(playback.wait_ns());continue;}
         context.input().pump();const auto& snapshot=context.input().snapshot();auto pad=router.route(snapshot,0);
         if(snapshot.quit||pad.quit_requested)break;
         bool picker_pause=false;
@@ -1367,7 +1400,6 @@ int run_borg_walk_controls(gf::Context& context,gf::RenderEngine& render,const O
                 }
             }
         }
-        unsigned steps=1;
         if(options.demo_borg_controls){
             pad={};pad.a=pad.x=true; // always press the disabled attacks
             if(dash){
@@ -1385,11 +1417,7 @@ int run_borg_walk_controls(gf::Context& context,gf::RenderEngine& render,const O
             }
             pad.start=(frame>=pause_at&&frame<pause_at+3)||frame==pause_at+4;
             pad.y=frame>=restart_at&&frame<restart_at+2;
-        }else if(!options.headless){
-            phase+=(now>=previous?std::min<gf::u64>(now-previous,250000000):0)*60;
-            steps=unsigned(std::min<gf::u64>(phase/1000000000ull,8));phase%=1000000000ull;
         }
-        previous=now;
         const auto before_tick=world.tick();
         const bool restart=pad.y&&!restart_held,pause=pad.start&&!pause_held;
         restart_held=pad.y;pause_held=pad.start;
@@ -1401,7 +1429,7 @@ int run_borg_walk_controls(gf::Context& context,gf::RenderEngine& render,const O
             paused=!paused;
             if(paused&&audible)context.audio().discard_queued();
         }
-        if(paused||pause||restart||picker_pause){steps=0;phase=0;}
+        if(paused||pause||restart||picker_pause){steps=0;playback.pause(now);}
         if(picker_block_buttons){
             const bool active_b=(jump||modes.cruise)&&pad.b;
             const bool active_l=(dash||air_dash)&&(pad.l||pad.trigger_l_pressed);
@@ -1496,17 +1524,18 @@ int run_borg_walk_controls(gf::Context& context,gf::RenderEngine& render,const O
             if(world.tick()!=before_tick)return fail("paused tick advanced");
             ++paused_frames;
         }
+        const auto pose=view.provisional_motion(world);
+        if(!pose)return fail("presented movement role missing");
+        poses[unsigned(*pose)]=true;
+        if(skip_battle_draw(playback,options,frame)){++frame;continue;}
         render.begin_frame({frame,.15f,.21f,.3f});render.reset_arena();
         const auto draws=view.draw(render,world,options.width,options.height,&error);
         if(picker)picker->draw(render,options.width,picker_notice);
         render.end_frame();
         if(!draws)return fail("draw refused");
-        const auto pose=view.provisional_motion(world);
-        if(!pose)return fail("presented movement role missing");
-        poses[unsigned(*pose)]=true;
         if(!captured)captured=capture_if_requested(context,options,frame);
         render.present();context.advance_frame();++frame;
-        if(options.frames&&frame>=options.frames)break;
+        if(playback.finished()||(options.frames&&frame>=options.frames))break;
     }
     const auto saw=[&](gf::NativeBorgMotion pose){return poses[unsigned(pose)];};
     const bool walk_pose=saw(gf::NativeBorgMotion::Walk);
@@ -1584,10 +1613,13 @@ int run_borg_controls(gf::Context& context,gf::RenderEngine& render,const Option
         return true;
     };
     if(!reset(0))return fail("initial actor refused");
-    const auto started=context.clock().monotonic_ns();auto previous=started;gf::u64 phase=0;
+    const auto started=context.clock().monotonic_ns();
+    auto playback=battle_playback(options,started,options.demo_borg_controls);
     while(context.window().pump_events()&&!context.window().should_close()){
         const auto now=context.clock().monotonic_ns();
-        if(options.seconds&&now-started>=gf::u64(options.seconds)*1000000000ull)break;
+        unsigned steps=playback.poll(now);
+        if(playback.finished()&&!steps)break;
+        if(playback.waiting(steps)){context.clock().sleep_for_ns(playback.wait_ns());continue;}
         context.input().pump();const auto& snapshot=context.input().snapshot();
         auto pad=router.route(snapshot,0);auto pointer=snapshot.pointer;
         pointer.left_pressed|=pointer.left&&!pointer_held;pointer_held=pointer.left;
@@ -1615,14 +1647,8 @@ int run_borg_controls(gf::Context& context,gf::RenderEngine& render,const Option
         if(reset_actor&&!reset(next.value_or(selected)))return fail("actor switch refused");
         switches+=unsigned(changed);
         if(pause&&!reset_actor&&!stopped)paused=!paused;
-        unsigned steps=1;
-        if(!options.headless&&!options.demo_borg_controls){
-            phase+=(now>=previous?std::min<gf::u64>(now-previous,250000000):0)*60;
-            steps=unsigned(std::min<gf::u64>(phase/1000000000ull,8));phase%=1000000000ull;
-        }
-        previous=now;
         const bool running=!selector.open()&&!paused&&!stopped&&!reset_actor&&!pause;
-        if(!running){steps=0;phase=0;}
+        if(!running){steps=0;playback.pause(now);}
         // Strip combat and session buttons before either movement controller.
         pad.a=pad.x=pad.y=pad.start=false;
         if(!selected){
@@ -1650,6 +1676,7 @@ int run_borg_controls(gf::Context& context,gf::RenderEngine& render,const Option
             moved[selected]|=before!=world.actors()[0].position;
             airborne[selected]|=!world.actors()[0].grounded;
         }
+        if(skip_battle_draw(playback,options,frame)){++frame;continue;}
         const auto readout=!selected?"FLIGHT "+std::to_string(source.resource())+"/10000   SOLO / NO COMBAT":
                                    std::string("SOLO / NO COMBAT");
         render.begin_frame({frame,.15f,.21f,.3f});render.reset_arena();
@@ -1659,7 +1686,7 @@ int run_borg_controls(gf::Context& context,gf::RenderEngine& render,const Option
         if(!draws||!ui)return fail("draw failed");
         if(!captured)captured=capture_if_requested(context,options,frame);
         render.present();context.advance_frame();++frame;
-        if(options.frames&&frame>=options.frames)break;
+        if(playback.finished()||(options.frames&&frame>=options.frames))break;
     }
     gf::log_info(context,"borg-controls","frames=%u actors=%u switches=%u moved=%u/%u airborne=%u/%u shots=%u hits=%u",
                  frame,world.actor_count(),switches,unsigned(moved[0]),unsigned(moved[1]),
@@ -1844,6 +1871,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     const bool source_movement=config.packages[0]->movement==BorgBattleMovement::NormalGRed;
     const bool demo_held_b=std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
         [](const auto& move){return move.button==BorgBattleButton::B&&move.held_fire.has_value();});
+    const auto demo_volley=std::find_if(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
+        [](const auto& move){return move.button==BorgBattleButton::B&&move.turning_volley.has_value();});
     const auto charge=std::find_if(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),[](const auto& move){
         return move.button==BorgBattleButton::B&&move.activation==BorgBattleActivation::ReleaseWindow;
     });
@@ -1938,6 +1967,18 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     bool wait_for_jump_release=false;
     PortableRosterAi roster_ai;
     const bool second_human=local_roster&&config.roster_local_players==2;
+    const bool split_battle=options.split_battle;
+    view.set_split_battle(split_battle);
+    if(!hosted&&context.files().exists("battle-hud")){
+        std::string hud,badges;
+        const auto path=split_battle?"battle-hud/split.gfh":"battle-hud/single.gfh";
+        const auto names="battle-hud/badges.gfh";
+        if(!gf::pc::borg_package_scan_detail::read_local(".",path,(1u<<20)+24,&hud)||
+           (context.files().exists(names)&&!gf::pc::borg_package_scan_detail::read_local(".",names,65536,&badges))||
+           !view.bind_target_hud({reinterpret_cast<const gf::u8*>(hud.data()),hud.size()},render,&error,
+                                 {reinterpret_cast<const gf::u8*>(badges.data()),badges.size()}))
+            return fail("battle HUD binding refused");
+    }
     const bool trace_roster=explicit_roster&&options.trace_package_battle;
     const auto roster_alive=[&](){
         unsigned mask=0;
@@ -1987,8 +2028,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         // Use the identical prepared world and first draw as play, but
         // never enter the event loop or advance its simulation clock.
         render.begin_frame({0,.15f,.21f,.3f,false});render.reset_arena();
-        const auto draws=view.draw(render,world,options.width,options.height,&error,false,0,nullptr,true,
-                                   series.enabled()?&series:nullptr);
+        const auto draws=view.draw_battle(render,world,options.width,options.height,&error,true,
+                                           series.enabled()?&series:nullptr);
         const auto submitted=render.end_frame();
         if(!draws||!submitted)return fail("initial headless draw refused");
         for(unsigned i=0;i<world.actor_count();++i)if(!view.package_body_draws(i)){
@@ -2067,7 +2108,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-area-reaction-queued","placement-area-reaction-refused","placement-area-reaction-started",
         "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
           "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused","size-contact-refused",
-          "size-recipient-effect-reserved","size-recipient-effect-refused","size-recipient-effect-anchored","size-recipient-effect-returned"};
+          "size-recipient-effect-reserved","size-recipient-effect-refused","size-recipient-effect-anchored","size-recipient-effect-returned",
+          "entry-stock-empty"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2076,6 +2118,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     BattleMvpVec* out)const override{
             return view.package_socket(owner,actor,tick,move,frame,spec,
                 owner<source_local.size()?source_local[owner]:nullptr,out);
+        }
+        bool spatial_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
+                            const BorgBattleSocket& spec,BattleMvpVec* point,BattleMvpVec* root_z)const override{
+            return view.package_socket(owner,actor,tick,move,frame,spec,
+                owner<source_local.size()?source_local[owner]:nullptr,point,root_z);
         }
         bool placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const override{
             return view.package_placement_launch(query,out);
@@ -2106,7 +2153,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         [](const auto& shot){return shot.plant_on_stage!=255;});
     const bool demo_anchor_double_tap=std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
         [](const auto& move){return move.button==BorgBattleButton::X&&move.activation==BorgBattleActivation::DoubleTap;});
-    const auto start=context.clock().monotonic_ns();auto last=start;u64 phase=0;
+    const auto start=context.clock().monotonic_ns();
+    const bool scripted=options.demo_package_battle||!options.demo_battle_pick.empty();
+    auto playback=battle_playback(options,start,scripted);
+    const auto initial_frame=context.frame_index();
+    if(options.benchmark_battle)log_info(context,"battle-clock","offline throughput benchmark: accelerated scripted playback");
     unsigned frame=0,restarts=0,total_shots=0,total_hits=0,total_reactions=0;
     unsigned max_flight=0;
     bool captured=false,paused=false,first_hit=false,after_restart_hit=false,moved=false,airborne=false;
@@ -2131,22 +2182,59 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         source_blocked=true;movement_notice="MOVEMENT NOT SUPPORTED HERE - Q RESTART OR SWITCH BORG";
         gf::log_warn(context,"package-battle","G-Red movement paused at tick %u (selector %u): %s",
                      world.tick(),unsigned(source.selector()),error.c_str());
-        error.clear();action_input={};phase=0;if(audible)context.audio().discard_queued();
+        error.clear();action_input={};if(audible)context.audio().discard_queued();
+    };
+    const auto draw=[&](unsigned width,unsigned height){
+        render.begin_frame({context.frame_index()-initial_frame,.15f,.21f,.3f,selection!=nullptr||explicit_roster});render.reset_arena();
+        const auto draws=view.draw_battle(render,world,width,height,&error,explicit_roster,
+                                           series.enabled()?&series:nullptr,authored_reserve?reserve_round.notice():nullptr);
+        if(selection){
+            selection->picker.draw(render,s32(width),source_blocked?movement_notice:picker_notice);
+            if(width>=440&&height>=270&&!selection->picker.open()){
+                const auto& p=*config.packages[0];const auto& a=world.actors()[0];
+                const auto meter=borg_mobility_hud(p,a);
+                std::string mobility=source_movement?"FLIGHT "+std::to_string(source.resource())+"/10000":
+                    meter?borg_mobility_text(*meter):"";
+                std::string keys=source_movement?"ARROWS MOVE  SHIFT FLY  ALT+ARROW DASH  SPACE B":
+                    p.cruise?"ARROWS STEER  SHIFT BOOST  SPACE B":"ARROWS MOVE  SHIFT JUMP  R STRAFE  SPACE B";
+                if(!source_movement&&!p.cruise&&!p.dash_disabled)keys+="  ALT+ARROW DASH";
+                auto state=render.state();render.state()={};render.state().blend=true;render.state().blend_src=5;
+                render.state().blend_dst=6;render.state().depth_test=render.state().depth_write=render.state().cull_backface=false;
+                const Mat4 identity;render.upload_matrix(0,identity.m);
+                TextRenderer::Style style;style.scale=1;
+                if(!mobility.empty())mechanics_text.draw(render,mobility,20,s32(height)-31,style);
+                mechanics_text.draw(render,keys,20,s32(height)-20,style);
+                render.state()=state;
+            }
+        }
+        const auto submitted=render.end_frame();
+        return draws&&(!(hosted||split_battle)||submitted);
     };
     while(context.window().pump_events()&&!context.window().should_close()){
         const auto now=context.clock().monotonic_ns();
-        if(options.seconds&&now-start>=u64(options.seconds)*1000000000ull)break;
+        unsigned steps=playback.poll(now);
         unsigned width=options.width,height=options.height;
         if((selection||explicit_roster)&&!options.headless)context.window().size(&width,&height);
-        if(!width||!height){last=now;phase=0;continue;}
+        if(!width||!height){
+            if(playback.finished())break;
+            playback.suspend(now);action_input={};pending_aim_cycles=0;continue;
+        }
         context.input().pump();const auto& snapshot=context.input().snapshot();
         std::array<GamePadState,2> pads{router.route(snapshot,0),router.route(snapshot,1)};
+        if(snapshot.quit||pads[0].quit_requested)break;
+        if(playback.waiting(steps)){
+            if(playback.finished())break;
+            // Redraw the last published sample without synthesizing input,
+            // advancing startup, or consuming a capture or script index.
+            if(!frame){context.clock().sleep_for_ns(playback.wait_ns());continue;}
+            if(!draw(width,height))return fail("draw failed");
+            render.present();context.advance_frame();continue;
+        }
         if(snapshot.alt_arrow){pads[0].l=true;pads[0].stick_x=pads[0].stick_y=0;}
         const auto raw_pads=pads; // startup neutrality must not use the browser's masked confirm buttons
         const bool demo_exit=options.demo_roster_cancel&&frame==4;
         const bool menu_back=snapshot.menu_back||(demo_exit&&options.demo_roster_pad);
-        if(snapshot.quit||pads[0].quit_requested||(options.roster_browser_match&&menu_back)||
-           (demo_exit&&!options.demo_roster_pad))break;
+        if((options.roster_browser_match&&menu_back)||(demo_exit&&!options.demo_roster_pad))break;
         if(options.demo_roster_pad&&frame<3)pads[0].a=pads[0].start=true; // exercise held picker confirm
         if(wait_for_confirm){wait_for_confirm=pads[0].a;pads[0].a=false;}
         if(wait_for_start){wait_for_start=pads[0].start;pads[0].start=false;}
@@ -2209,7 +2297,23 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             }
         }
         if(hosted)pads[1]={}; // Campaign slot 1 gets only the engine AI commands.
-        if(options.demo_package_battle&&!options.size_duel.empty()){
+        RawInputState walk_sample=snapshot.pad(0);
+        if(options.exercise_walk_stop){
+            // Drive the desktop keyboard mapper and router, including a
+            // sub-threshold residual deflection, through the normal battle.
+            if(source_movement||local_roster||!config.packages[0]->walk_stop||
+               !config.packages[0]->ground_walk->clear_on_stop)return fail("walk stop script needs a clear-stop duel");
+            InputSnapshot input;
+            pc::KeyboardPad keys;
+            keys.axis_up=(frame>=2&&frame<19)||(frame>=20&&frame<24);
+            keys.dpad_up=frame>=38&&frame<52;
+            keys.axis_down=frame>=53&&frame<76;
+            keys.dpad_right=frame>=90&&frame<94;
+            pc::map_keyboard_pad(keys,&input.pad(0));
+            if(frame>=2&&frame<38)pc::merge_controller_stick(input.pad(0),0,-9000);
+            walk_sample=input.pad(0);
+            pads={};pads[0]=router.route(input,0);
+        }else if(options.demo_package_battle&&!options.size_duel.empty()){
             pads={};pads[0].x=world.tick()==11; // one paid X; no unrelated damage or restart
         }else if(options.demo_package_battle&&authored_reserve){
             // Exercise the declared seat, never a particular package ID.
@@ -2267,12 +2371,16 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             }
             // The roster demo exercises the second local player's session
             // control; the ordinary demo keeps P1 restart.
-            if(second_human)pads[1].y=frame==85;
-            else pads[0].y=frame==85;
+            if(!options.continuous_battle_demo)pads[second_human?1:0].y=frame==85;
             pads[0].dpad_right=!demo_gravity&&!demo_magnet&&!demo_fence&&frame>=2&&frame<=4;
             if(config.packages[0]->walk_pulse)pads[0].dpad_right|=frame>=10&&frame<43;
             if(demo_gravity)pads[1].a=frame==11;
             pads[0].b=frame>=56&&frame<=60;
+            if(options.continuous_battle_demo&&!options.exercise_battle_mobility&&demo_volley!=config.packages[0]->moves.end()){
+                // Exercise a fresh press during rearm, with no jump interrupt.
+                pads[0].a=frame==6||frame==7+demo_volley->turning_volley->cue()||frame==93;
+                pads[0].b=false;
+            }
             if(config.packages[0]->air_jump_points)pads[0].b|=frame==64||frame==70||frame==104;
             if(config.packages[0]->flight_ticks)pads[0].b=(frame>=51&&frame<85)||(frame>=98&&frame<134);
             if(options.exercise_battle_mobility){
@@ -2355,16 +2463,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             if(!world.set_paused(paused))return fail("pause refused");
             if(audible)context.audio().discard_queued();
         }
-        unsigned steps=1;
-        if(!options.headless&&!options.demo_package_battle){
-            phase+=std::min<u64>(now>=last?now-last:0,250000000)*60;
-            steps=unsigned(std::min<u64>(phase/1000000000ull,8));phase%=1000000000ull;
-        }
-        last=now;
         const bool ready_to_resume=authored_reserve&&reserve_round.phase()==ReservePhase::Ready;
         const bool running=!choosing&&!paused&&!source_blocked&&!reset&&!pause&&!reserve_transition&&
             !series.ended()&&(world.result()==BattleMvpResult::Fighting||ready_to_resume);
-        if(!running){action_input={};pending_aim_cycles=0;steps=0;phase=0;}
+        if(!running){action_input={};pending_aim_cycles=0;steps=0;playback.pause(now);}
         if(ready_to_resume)steps=std::min(steps,1u);
         for(auto& pad:pads)pad.a=pad.x=pad.y=pad.start=false;
         if(source_movement){
@@ -2380,7 +2482,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             const auto before=world.actors()[0].position;
             const auto prior_facing=world.actors()[0].facing;
             const auto prior_dash=world.actors()[0].dash_ticks;
-            const auto movement=explicit_roster?
+            const auto combat_camera=!explicit_roster||split_battle?view.combat_camera(world,0,width,height):std::nullopt;
+            const auto movement=combat_camera?NativeBattleMvpView::movement_frame(*combat_camera):explicit_roster&&!split_battle?
                 NativeBattleMvpView::roster_movement_frame(world):
                 NativeBattleMvpView::movement_frame(world,width,height);
             if(authored_reserve&&(ready_to_resume||reserve_round.phase()==ReservePhase::Resumed)){
@@ -2464,8 +2567,22 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     const auto ai=roster_ai.input(world,i,&view);
                     roster_pads[i]=ai.movement;roster_input[i]=ai.attack;
                     cpu_aim[i-first_cpu]=ai.aim_target;has_cpu_aim|=ai.aim_target!=255;
+                    if(options.trace_package_battle&&world.actor_participating(i)&&world.config().packages[i]&&
+                       world.config().packages[i]->cpu_scan_radius){
+                        const auto target=world.roster_cpu_target(i);
+                        gf::log_info(context,"borg-cpu","round=%u tick=%u actor=%u generation=%u target=%u target-generation=%u "
+                            "stick=%d,%d jump=%u dash=%u pressed=%u held=%u released=%u direction=%08x",
+                            restarts,world.tick()+1,i,world.actor_generation(i),unsigned(target),world.actor_generation(target),
+                            ai.steering?int(ai.steering->x):int(ai.movement.stick_x),
+                            ai.steering?-int(ai.steering->y):int(ai.movement.stick_y),unsigned(ai.movement.b),unsigned(ai.movement.l),
+                            unsigned(ai.attack.pressed),unsigned(ai.attack.held),unsigned(ai.attack.released),
+                            ai.steering?unsigned(ai.steering->direction)<<16:0u);
+                    }
                 }
-                const BattleMvpLocalRosterInput roster_controls{explicit_roster&&second_human?&movement:nullptr,pending_aim_cycles,
+                const auto peer_camera=split_battle?view.combat_camera(world,1,width,height):std::nullopt;
+                const auto peer_movement=peer_camera?NativeBattleMvpView::movement_frame(*peer_camera):split_battle?
+                    NativeBattleMvpView::movement_frame_for(world,1,width,height):movement;
+                const BattleMvpLocalRosterInput roster_controls{explicit_roster&&second_human?&peer_movement:nullptr,pending_aim_cycles,
                     has_cpu_aim?std::span<const u8>(cpu_aim).first(count-first_cpu):std::span<const u8>{}};
                 if(!world.step_roster(std::span<const GamePadState>(roster_pads).first(count),
                                       std::span<const BorgBattleInputs>(roster_input).first(count),
@@ -2478,6 +2595,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 pending_aim_cycles=0;
             }else if(!world.step(pads,false,&view,nullptr,&movement,nullptr,action_input,&origins)||!view.update(world,&error))
                 return fail("authored battle update refused");
+            if((steps||playback.catching_up())&&!view.advance_battle_fades(world,width,height,explicit_roster,&error))
+                return fail("intermediate stage fade refused");
             if(trace_roster){
                 const auto alive=roster_alive(),knocked_out=previous_roster_alive&~alive;
                 for(unsigned i=0;i<world.actor_count();++i)if(knocked_out&(1u<<i))
@@ -2511,8 +2630,36 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 previous_reaction_ticks[i]=ticks;
             }
             moved|=before!=world.actors()[0].position;airborne|=!world.actors()[0].grounded;
+            if(options.trace_package_battle&&config.packages[0]->walk_stop&&!explicit_roster){
+                const auto& a=world.actors()[0];
+                const auto& p=*config.packages[0];
+                const BorgGroundBlend* blend=a.walk?&*a.walk:a.walk_idle?&*a.walk_idle:nullptr;
+                Mat4 root;
+                if(blend&&view.package_pose_matrix(world,0,0,&root)){
+                    const auto camera=view.combat_camera(world,0,width,height);
+                    const auto sample=a.walk?a.walk->frame(*p.walk_cycle):a.walk_idle->frame({0,p.walk_stop->end});
+                    log_info(context,"borg-walk","tick=%u raw=%d,%d stick=%d,%d dpad=%d,%d state=%s visit=%u "
+                        "speed=%.5f velocity=%.5f,%.5f position=%.5f,%.5f sample=%u previous=%.6f "
+                        "root=%.5f,%.5f follow=%u eye=%.5f,%.5f",
+                        world.tick(),int(walk_sample.axis[0]),int(walk_sample.axis[1]),pads[0].stick_x,pads[0].stick_y,
+                        int(pads[0].dpad_right)-pads[0].dpad_left,int(pads[0].dpad_down)-pads[0].dpad_up,
+                        a.walk?"walk":"idle",blend->visits,a.walk?a.walk->speed:0.f,a.velocity.x,a.velocity.z,
+                        a.position[0],a.position[2],sample,blend->previous_weight(),root.at(0,3),root.at(2,3),
+                        unsigned(camera.has_value()),camera?camera->eye[0]:0.f,camera?camera->eye[2]:0.f);
+                }
+            }
             if(options.exercise_battle_mobility){
                 const auto& actor=world.actors()[0];
+                if(options.trace_package_battle){
+                    const auto& recovery=actor.package_air_dash_recovery;
+                    const char* phase=actor.package_air_dash_windup?"windup":actor.package_air_dash_speed?"drive":
+                        recovery?(recovery->falling?"fall":"recovery"):actor.grounded?(actor.landing_ticks?"landing":"ground"):"air";
+                    log_info(context,"borg-motion","round=%u tick=%u actor=0 generation=%u phase=%s visit=%u y=%.5f vy=%.5f speed=%.5f offset=%.5f pending=%u",
+                             restarts,world.tick(),world.actor_generation(0),phase,
+                             recovery&&!recovery->falling?recovery->frame:actor.dash_ticks?actor.dash_duration-actor.dash_ticks:0u,
+                             double(actor.position[1]),double(actor.vertical_speed),double(actor.movement_speed),
+                             double(actor.package_floor_offset),unsigned(actor.package_landing_pending));
+                }
                 ground_dashes+=!prior_dash&&actor.dash_ticks&&actor.grounded;
                 air_dashes+=!prior_dash&&actor.dash_ticks&&!actor.grounded;
                 peak_jumps=std::max(peak_jumps,unsigned(actor.package_air_points_used));
@@ -2598,30 +2745,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 previous_mobility[i]=mobility;
             }
         }
-        render.begin_frame({frame,.15f,.21f,.3f,selection!=nullptr||explicit_roster});render.reset_arena();
-        const auto draws=view.draw(render,world,width,height,&error,false,0,nullptr,explicit_roster,
-                                    series.enabled()?&series:nullptr,authored_reserve?reserve_round.notice():nullptr);
-        if(selection){
-            selection->picker.draw(render,s32(width),source_blocked?movement_notice:picker_notice);
-            if(width>=440&&height>=270&&!selection->picker.open()){
-                const auto& p=*config.packages[0];const auto& a=world.actors()[0];
-                const auto meter=borg_mobility_hud(p,a);
-                std::string mobility=source_movement?"FLIGHT "+std::to_string(source.resource())+"/10000":
-                    meter?borg_mobility_text(*meter):"";
-                std::string keys=source_movement?"ARROWS MOVE  SHIFT FLY  ALT+ARROW DASH  SPACE B":
-                    p.cruise?"ARROWS STEER  SHIFT BOOST  SPACE B":"ARROWS MOVE  SHIFT JUMP  R STRAFE  SPACE B";
-                if(!source_movement&&!p.cruise&&!p.dash_disabled)keys+="  ALT+ARROW DASH";
-                auto state=render.state();render.state()={};render.state().blend=true;render.state().blend_src=5;
-                render.state().blend_dst=6;render.state().depth_test=render.state().depth_write=render.state().cull_backface=false;
-                const Mat4 identity;render.upload_matrix(0,identity.m);
-                TextRenderer::Style style;style.scale=1;
-                if(!mobility.empty())mechanics_text.draw(render,mobility,20,s32(height)-31,style);
-                mechanics_text.draw(render,keys,20,s32(height)-20,style);
-                render.state()=state;
-            }
-        }
-        const auto submitted=render.end_frame();
-        if(!draws||(hosted&&!submitted))return fail("draw failed");
+        if(skip_battle_draw(playback,options,frame)){++frame;continue;}
+        if(!draw(width,height))return fail("draw failed");
         if(options.trace_package_battle&&view.projectile_record_draws())
             gf::log_info(context,"projectile-record","round=%u tick=%u draws=%u",restarts,world.tick(),view.projectile_record_draws());
         if(options.trace_package_battle&&view.placement_area_draws())
@@ -2653,8 +2778,13 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             end=portable_duel_end(world,tick_limit);
             if(end!=PortableDuelEnd::Fighting)break;
         }
-        if(options.frames&&frame>=options.frames)break;
+        if(playback.finished()||(options.frames&&frame>=options.frames))break;
     }
+    if(options.trace_package_battle||options.benchmark_battle)
+        log_info(context,"battle-clock","mode=%s hz=%u presents=%u tick=%u dropped=%llu",
+                 options.headless?"headless":options.benchmark_battle?"benchmark":scripted?"scripted":"live",
+                 NativeBattleMvp::tick_rate,context.frame_index()-initial_frame,world.tick(),
+                 static_cast<unsigned long long>(playback.dropped()));
     gf::log_info(context,"package-battle","frames=%u actors=%u restarts=%u moved=%u airborne=%u shots=%u hits=%u reactions=%u",
         frame,world.actor_count(),restarts,unsigned(moved),unsigned(airborne),total_shots+world.shots_spawned(),total_hits+world.hits(),total_reactions);
     if(trace_roster){
@@ -2706,8 +2836,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     if(options.exercise_battle_mobility)
         gf::log_info(context,"battle-mobility","strafed=%u ground-dashes=%u air-dashes=%u jump-points-used=%u boost-frames=%u peak-walk=%.2f",
             unsigned(strafed),ground_dashes,air_dashes,peak_jumps,boost_frames,double(peak_walk));
-    const bool smoke=options.demo_package_battle&&options.size_duel.empty()&&!authored_reserve&&!options.exercise_gred_touchdown&&
-                     !series.tick_limit()&&frame>=150;
+    const bool smoke=options.demo_package_battle&&options.size_duel.empty()&&!authored_reserve&&!options.exercise_gred_touchdown&&!options.exercise_walk_stop&&
+                     !options.continuous_battle_demo&&!series.tick_limit()&&frame>=150;
     if(options.exercise_gred_touchdown){
         gf::log_info(context,"gred-touchdown","attempt=%u entry=%u fresh-jump=%llu",
                      unsigned(touchdown_attempt),unsigned(touchdown_entry),static_cast<unsigned long long>(source.landing_jumps()));
@@ -3315,7 +3445,7 @@ int run_battle_mvp(gf::Context& context,gf::RenderEngine& render,const Options& 
             force.force+1,force.slot+1,static_cast<unsigned long long>(owned->saved().instance));
     }
     if(picker)view.source_practice_back(options.force_practice?gf::PracticeBackScreen::ForceBrowser:gf::PracticeBackScreen::OwnedCollection);
-    gf::InputRouter router;unsigned frame=0,commands=0;gf::u64 phase=0;bool captured=false;const auto started=context.clock().monotonic_ns();auto previous=started;
+    gf::InputRouter router;unsigned frame=0,commands=0;bool captured=false;
     gf::log_info(context,"battle-mvp","G-Red vs Sasuke: original stage/models, provisional native gameplay rules; no source-frame equivalence or audio claim");
      if(same_face_expiry)gf::log_info(context,"source-ground",
          "same-face Down continuation only on the 1 to 0 step; proven projected exit, no raised-side entry");
@@ -3675,14 +3805,16 @@ int run_battle_mvp(gf::Context& context,gf::RenderEngine& render,const Options& 
     gf::u32 landing_jump_script_tick=0,landing_dash_script_tick=0;
     gf::u32 windup_entry_push_flick_tick=0;
     for(unsigned i=0;i<2;++i){gf::BattleMvpVec low,high;if(view.actor_bounds(i,&low,&high))gf::log_info(context,"battle-mvp","actor=%u ground-y=%.1f model-y=%.1f..%.1f",i,world.actors()[i].position[1],low[1],high[1]);}
+    const auto started=context.clock().monotonic_ns();
+    auto playback=battle_playback(options,started,options.demo_battle_mvp||options.demo_locomotion||
+                                  (options.demo_source_ground&&!options.source_ground_interactive));
     while(context.window().pump_events()&&!context.window().should_close()){
         const auto now=context.clock().monotonic_ns();
-        if(options.seconds&&now-(picker?picker->session_started:started)>=gf::u64(options.seconds)*1000000000ull)break;
+        if(picker&&options.seconds&&now-picker->session_started>=gf::u64(options.seconds)*1000000000ull)break;
+        unsigned steps=playback.poll(now);
+        if(playback.finished()&&!steps)break;
+        if(playback.waiting(steps)){context.clock().sleep_for_ns(playback.wait_ns());continue;}
         context.input().pump();const auto& snapshot=context.input().snapshot();const auto pad=router.route(snapshot,0);if(snapshot.quit||pad.quit_requested)break;
-        unsigned steps=1;
-        if(!options.headless&&!((options.demo_battle_mvp||options.demo_locomotion||(options.demo_source_ground&&!options.source_ground_interactive))&&options.frames)){
-            const auto elapsed=now>=previous?std::min<gf::u64>(now-previous,250000000):0;phase+=elapsed*60;steps=unsigned(std::min<gf::u64>(phase/1000000000ull,8));phase%=1000000000ull;}
-        previous=now;
         bool practice_step=false;
         const auto tick_before_step=world.tick();
         if(practice_restartable){
@@ -3707,19 +3839,19 @@ int run_battle_mvp(gf::Context& context,gf::RenderEngine& render,const Options& 
                     gf::log_error(context,"source-ground","practice restart refused: %s",error.c_str());
                     render.shutdown();return 2;
                 }
-                practice_stopped=false;input_refused=false;steps=0;phase=0;
+                practice_stopped=false;input_refused=false;steps=0;playback.pause(now);
                 gf::log_info(context,"source-ground","practice restarted at tick=%u",world.tick());
             }else if(pause&&!practice_stopped){
                 if(!world.set_paused(!world.paused())){render.shutdown();return 2;}
-                input_refused=false;steps=0;phase=0;
+                input_refused=false;steps=0;playback.pause(now);
                 gf::log_info(context,"source-ground","practice %s at tick=%u",world.paused()?"paused":"resumed",world.tick());
             }
             if(step&&!restart&&!pause&&!practice_stopped&&world.paused()){
                 //Run the existing source transaction once, then restore pause
                 //before presenting it. No buffered input or wall-clock catch-up.
                 if(!world.set_paused(false)){render.shutdown();return 2;}
-                practice_step=true;steps=1;phase=0;
-            }else if(practice_stopped||world.paused())steps=0;
+                practice_step=true;steps=1;playback.pause(now);
+            }else if(practice_stopped||world.paused()){steps=0;playback.pause(now);}
         }
         for(unsigned i=0;i<steps;++i){
             auto input=pad;
@@ -4018,21 +4150,25 @@ int run_battle_mvp(gf::Context& context,gf::RenderEngine& render,const Options& 
                         break;
                     }
                 }
-                source_previous=controls;++commands;continue;
+                source_previous=controls;
+            }else if(!world.step({input,{}},!options.demo_locomotion,&view,nullptr,&movement)){
+                gf::log_error(context,"battle-mvp","gameplay/terrain step failed");render.shutdown();return 2;
             }
-            if(!world.step({input,{}},!options.demo_locomotion,&view,nullptr,&movement)){gf::log_error(context,"battle-mvp","gameplay/terrain step failed");render.shutdown();return 2;}++commands;
+            ++commands;
+            if(!view.pose_current(world)){
+                bool posed=false;
+                if(options.demo_source_ground&&world.actors()[0].source_ground_motion){
+                    gf::NativeBorgSourcePose pose;posed=source.pose(world,&pose)&&view.update_source(world,pose,&error);
+                }else posed=view.update(world,&error);
+                if(!posed){gf::log_error(context,"battle-mvp","animation failed: %s",error.c_str());render.shutdown();return 2;}
+            }
         }
         if(practice_step&&!practice_stopped){
             if(!world.set_paused(true)){render.shutdown();return 2;}
             if(world.tick()!=tick_before_step)
                 gf::log_info(context,"source-ground","practice stepped to tick=%u",world.tick());
         }
-        if(!practice_stopped){
-            bool posed=false;
-            if(options.demo_source_ground&&world.actors()[0].source_ground_motion){gf::NativeBorgSourcePose pose;posed=source.pose(world,&pose)&&view.update_source(world,pose,&error);}
-            else posed=view.update(world,&error);
-            if(!posed){gf::log_error(context,"battle-mvp","animation failed: %s",error.c_str());render.shutdown();return 2;}
-        }
+        if(skip_battle_draw(playback,options,frame)){++frame;continue;}
         if(options.source_vertical_jump)view.source_vertical_jump_controls(source.resource(),options.source_moving_jump,options.source_air_dash,options.source_relaunch,options.source_dash_jump,options.source_landing_interrupt,options.source_surface,options.source_steep,options.source_fall_surface,options.source_recovery_surface,options.source_windup_surface,options.source_active_surface,options.source_relaunch_surface,options.source_relaunch_entry_surface,options.source_relaunch_floor);
         render.begin_frame({frame,.15f,.21f,.3f});render.reset_arena();
         const auto draws=practice_stopped?view.draw_practice_stop(render,options.width,options.height,world.tick()):
@@ -4041,7 +4177,7 @@ int run_battle_mvp(gf::Context& context,gf::RenderEngine& render,const Options& 
         if(!draws){gf::log_error(context,"battle-mvp","draw failed: %s",error.c_str());render.shutdown();return 2;}
         if(!captured)captured=capture_if_requested(context,options,frame);
         if(picker&&captured)picker->captured=true;
-        render.present();context.advance_frame();++frame;if(options.frames&&frame>=options.frames)break;
+        render.present();context.advance_frame();++frame;if(playback.finished()||(options.frames&&frame>=options.frames))break;
     }
     gf::log_info(context,"battle-mvp","frames=%u ticks=%u projectiles-spawned=%u hits=%u health=%u/%u result=%u",frame,world.tick(),world.shots_spawned(),world.hits(),world.actors()[0].health,world.actors()[1].health,unsigned(world.result()));
     if(options.demo_source_ground)gf::log_info(context,"source-ground","accepted native tick=%u G-Red-position=%.2f/%.2f/%.2f; accepted-frames=%llu body-proxy-contacts=%llu; scoped movement, native proxy response",world.tick(),world.actors()[0].position[0],world.actors()[0].position[1],world.actors()[0].position[2],static_cast<unsigned long long>(source.accepted_frames()),static_cast<unsigned long long>(source.body_contacts()));
@@ -4303,7 +4439,8 @@ BrowserPracticeReturn run_practice_from_browser(gf::Context& context,gf::RenderE
     practice.frames=options.frames?options.frames-budget.frame:0;practice.seconds=options.seconds;
     if(!budget.captured){
         practice.screenshot=options.screenshot;
-        practice.capture_frame=options.capture_frame>budget.frame?options.capture_frame-budget.frame:0;
+        if(options.capture_frame)
+            practice.capture_frame=*options.capture_frame>budget.frame?*options.capture_frame-budget.frame:0;
     }
     // One active renderer lifecycle at a time. Both browser types rebuild
     // from their CPU snapshot; no GL handles cross this transition.

@@ -10,6 +10,31 @@
 #include "engine/core/backends.hpp"
 
 namespace gf {
+inline void project_view_position(const Camera& camera,const Camera::Basis& basis,
+                                  f32 x,f32 y,f32 z,Vertex& v){
+    const f32 inv=1.f/z,horizontal=basis.tan_half_fov*basis.aspect;
+    v.x=camera.viewport_x+(x*inv/horizontal*0.5f+0.5f)*camera.viewport_width;
+    v.y=camera.viewport_y+(0.5f-y*inv/basis.tan_half_fov*0.5f)*camera.viewport_height;
+    v.z=std::clamp(camera.near_plane*inv,0.0f,1.0f);
+    v.inv_w=inv;
+}
+
+// Cache only vertices inside every plane of an already validated view.
+// Any triangle that needs clipping still enters project_triangle in world space.
+inline bool project_inside_vertex(const Camera& camera,const Camera::Basis& basis,
+                                  const Vertex& world,Vertex& screen){
+    const f32 d[3]={world.x-basis.eye[0],world.y-basis.eye[1],world.z-basis.eye[2]};
+    auto dot=[&](const f32* axis){return d[0]*axis[0]+d[1]*axis[1]+d[2]*axis[2];};
+    const f32 z=dot(basis.forward);
+    if(!(z>=camera.near_plane&&z<=camera.far_plane))return false;
+    const f32 x=dot(basis.right),y=dot(basis.up);
+    if(!std::isfinite(x)||!std::isfinite(y)||std::abs(x)>z*(basis.tan_half_fov*basis.aspect)||
+       std::abs(y)>z*basis.tan_half_fov)return false;
+    screen=world;
+    project_view_position(camera,basis,x,y,z,screen);
+    return true;
+}
+
 // Reuse the basis already validated for this camera by a model submission. The
 // camera and basis must describe the same view; no arithmetic approximation.
 inline void project_triangle(const Camera& camera, const Camera::Basis& basis,
@@ -62,13 +87,10 @@ inline void project_triangle(const Camera& camera, const Camera::Basis& basis,
         count=n; std::swap(a,b);
     }
     auto vertex = [&](const Point& p) {
-        const f32 inv=1.0f/p.z;
         auto byte=[](f32 value){return u8(std::clamp(value,0.0f,255.0f)+0.5f);};
         Vertex v;
-        v.x=camera.viewport_x+(p.x*inv/horizontal*0.5f+0.5f)*camera.viewport_width;
-        v.y=camera.viewport_y+(0.5f-p.y*inv/basis.tan_half_fov*0.5f)*camera.viewport_height;
-        v.z=std::clamp(camera.near_plane*inv,0.0f,1.0f);
-        v.u=p.u; v.v=p.v; v.inv_w=inv;
+        project_view_position(camera,basis,p.x,p.y,p.z,v);
+        v.u=p.u; v.v=p.v;
         v.r=byte(p.r);v.g=byte(p.g);v.b=byte(p.b);v.a=byte(p.a);
         for(unsigned k=0;k<4;++k){v.light[k]=byte(p.light[k]);v.specular[k]=byte(p.specular[k]);}
         return v;

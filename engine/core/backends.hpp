@@ -163,6 +163,12 @@ inline constexpr u32 kIdentityPositionMatrix=0xffffffffu; // explicit no-palette
 // Explicit linear eye-depth fog. Disabled is canonical zero/default; nonlinear,
 // range-adjusted and orthographic source descriptors require separate admission.
 struct LinearFog {bool enabled=false;f32 start=0,end=0;std::array<u8,3> colour{};bool operator==(const LinearFog&)const=default;};
+// Draw vertices are local to this top-left-origin rectangle. A zero rectangle
+// uses the full frame and its ordinary coordinate system.
+struct RenderViewport {
+    u32 x=0,y=0,width=0,height=0,reference_width=0,reference_height=0;
+    bool operator==(const RenderViewport&)const=default;
+};
 struct DrawCall {
     Primitive primitive = Primitive::Triangles;
     u32 vertex_format = 0;      // base-code descriptor, not a GPU enum
@@ -197,6 +203,7 @@ struct DrawCall {
     std::array<u8,3> post_rgb_add{};
     std::array<u8,3> post_rgb_multiply{255,255,255};
     LinearFog fog;
+    RenderViewport viewport;
 };
 
 struct RenderConfig {

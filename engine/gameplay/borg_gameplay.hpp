@@ -3,6 +3,7 @@
 #include <span>
 #include <type_traits>
 #include "engine/assets/borg_gameplay_profile.hpp"
+#include "engine/core/source_heading.hpp"
 #include "engine/gameplay/weapon_stock_mode_zero.hpp"
 
 namespace gf {
@@ -28,7 +29,8 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     PlacementAreaReactionQueued,PlacementAreaReactionRefused,PlacementAreaReactionStarted,PlacementAreaReactionHandoff,
     PlacementAreaRecoveryPhase,PlacementAreaRecoveryPose,PlacementAreaRecoveryHandoff,
     PlacementAreaAmountRequested,PlacementAreaAmountRefused,SizeContactRefused,
-    SizeRecipientEffectReserved,SizeRecipientEffectRefused,SizeRecipientEffectAnchored,SizeRecipientEffectReturned};
+    SizeRecipientEffectReserved,SizeRecipientEffectRefused,SizeRecipientEffectAnchored,SizeRecipientEffectReturned,
+    EntryStockEmpty};
 enum class BorgSizeContactRefusal:u16 {PoseUnavailable=1,Excluded,QueueRejected};
 enum class BorgSizeRecipientEffectRefusal:u16 {PoolFull=1,PoseUnavailable};
 enum class BorgPlacementCommandRefusal:u16 {OwnerUnavailable=1,SimultaneousPress,StockFull,NoPublishedParent};
@@ -60,6 +62,46 @@ struct BorgBattleInputs {
     bool valid()const{return ((pressed|held|released)&~mask)==0&&(held&released)==0;}
     bool operator==(const BorgBattleInputs&)const=default;
 };
+// The native target adapter supplies the tracked point and turn inputs.
+// A missing target leaves the heading unchanged and sets zero error.
+struct BorgVolleyVisit {
+    std::optional<f32> distance;
+    s16 body=0;
+    std::optional<s16> desired;
+    bool cancel=false;
+    bool turn(u16 limit){
+        const s32 error=source_heading_wrap(s32(desired.value_or(body))-body);
+        body=source_heading_wrap(s32(body)+std::clamp(error,-s32(limit),s32(limit)));
+        return std::abs(error)<=limit;
+    }
+};
+struct BorgVolleyState {
+    s32 aim_left=0;
+    u16 rearm_left=0,blend_left=0;
+    s8 upper_event=0;
+    bool post_release=false,buffered=false;
+
+    void request_successor(const BorgTurningVolley& spec){
+        // 800C97BC requests the shot prefix with (duration, mode) = (4,1)
+        // or authored defaults on a negative event. Opcode 13 consumes
+        // only duration. The prefix writes +1 even while blending.
+        blend_left=upper_event<0?0:spec.repeat_blend;
+        upper_event=1;
+        buffered=post_release=false;
+    }
+
+    // 800C96C0: sample the upper event again after the VM visit. Only
+    // that visit sees zero step. Aim failure still spends a whole step.
+    template<class Vm,class Aim>
+    bool wait(const BorgTurningVolley& spec,Vm vm,Aim aim){
+        upper_event=vm(upper_event?0:1);
+        if(!aim()&&--aim_left>0)return false;
+        if(!upper_event)return false;
+        // 800C9F40 prepares both clocks even on a refused debit.
+        post_release=true;aim_left=spec.repeat_budget;rearm_left=spec.rearm;
+        return true;
+    }
+};
 struct BorgBattleActionState {
     static constexpr u8 none=255;
     u8 move=none;u16 frame=0;
@@ -71,6 +113,7 @@ struct BorgBattleActionState {
     u16 fire_gap=0;
     u16 release_wait=0;
     bool release_pending=false;
+    BorgVolleyState volley{};
     std::array<WeaponStockModeZeroState,kBorgBattleStocks> stocks{};
     void reset(const BorgGameplayProfile& p){
         *this={};
@@ -79,7 +122,7 @@ struct BorgBattleActionState {
             stocks[i]={s16(s.capacity),s16(s.capacity),s16(s.refill_ticks),0};
         }
     }
-    void cancel_action(){move=none;frame=0;cycle=0;spin={};fire_gap=release_wait=0;release_pending=false;discard_input();}
+    void cancel_action(){move=none;frame=0;cycle=0;spin={};fire_gap=release_wait=0;release_pending=false;volley={};discard_input();}
     void discard_input(){armed=0;hold_ticks={};tap_remaining={};}
     static WeaponStockRefillMode stock_mode(const BorgBattleStockDefinition& spec){
         if(spec.add_on_debit)return WeaponStockRefillMode::AddOnDebit;
@@ -100,7 +143,7 @@ struct BorgBattleActionState {
     template<class Emit,class Trace,class Pair=std::nullptr_t>
     void visit(const BorgGameplayProfile& p,const BorgBattleInputs& input,bool grounded,bool interrupted,Emit emit,Trace trace,
                std::optional<f32> entry_distance={},u8 available_anchors=0,Pair pair=nullptr,
-               std::optional<f32> aim_error={}){
+               std::optional<f32> aim_error={},BorgVolleyVisit* target=nullptr){
         for(unsigned i=0;i<p.stocks.size();++i){
             if(!p.stocks[i].refill_ticks)continue;
             auto& s=stocks[i];const auto old=s.current;
@@ -133,6 +176,8 @@ struct BorgBattleActionState {
             return context==BorgBattleContext::Any||(context==BorgBattleContext::Grounded)==grounded;
         };
         auto range_matches=[&](const BorgBattleMove& action){
+            if(const auto& v=action.turning_volley)
+                return target&&(!target->distance||*target->distance>v->close_range);
             return !action.entry_range||(entry_distance&&*entry_distance<=action.entry_range);
         };
         for(unsigned i=0;i<p.moves.size();++i){
@@ -231,6 +276,54 @@ struct BorgBattleActionState {
                 launch(release.stock,release.cost,release.projectile,
                        {release.followups.data(),release.count},release.return_pair,!release.debit_sound.empty());
             };
+            if(const auto& spec=action.turning_volley){
+                if(interrupted||!target){
+                    trace(BorgBattleEventKind::Interrupted,move,frame,0,0);cancel_action();return;
+                }
+                const auto& release=action.releases.front();
+                if(!volley.post_release){
+                    // Stand-in for the upper VM: qualified unit-step window
+                    // only. Hold the cursor on an already published cue.
+                    const auto vm=[&](unsigned step){
+                        frame=u16(frame+step);
+                        return step?s8(frame==release.frame):volley.upper_event;
+                    };
+                    const bool fresh=!volley.upper_event;
+                    const bool due=volley.wait(*spec,vm,[&]{return target->turn(spec->turn_step);});
+                    if(fresh&&frame==release.frame)trace(BorgBattleEventKind::Marker,move,frame,0,0);
+                    if(due)pay_release(release);
+                    return;
+                }
+                // 800C97BC: latch a new edge before advancing the upper
+                // lane. The visit that reaches zero cannot service it yet.
+                volley.buffered|=bool(input.pressed&BorgBattleInputs::button(action.button));
+                // Unit-step upper VM stand-in: the request and immediate
+                // prefix advance use two steps of duration+1. The first
+                // ordinary sample follows the blend's frame-zero visit.
+                if(volley.blend_left)--volley.blend_left;
+                else ++frame;
+                const bool service=!volley.rearm_left&&volley.buffered;
+                if(volley.rearm_left)--volley.rearm_left;
+                if(service){
+                    if(!stock_ready(p,release.stock,release.cost)){
+                        trace(BorgBattleEventKind::RepeatStockRefused,move,frame,0,u16(stocks[release.stock].current));
+                    }else if(grounded){
+                        // The grounded successor requests the release prefix
+                        // directly. It does not debit until the next wait.
+                        volley.request_successor(*spec);
+                        frame=release.frame;
+                        if(cycle<255)++cycle;
+                        trace(BorgBattleEventKind::Repeated,move,frame,0,cycle);
+                        trace(BorgBattleEventKind::Marker,move,frame,0,0);
+                        return;
+                    }else{
+                        // No airborne explicit-selector adapter.
+                        trace(BorgBattleEventKind::Interrupted,move,frame,0,0);cancel_action();return;
+                    }
+                }else if(!target->cancel&&frame<action.duration)return;
+                trace(BorgBattleEventKind::Completed,move,frame,0,0);
+                move=none;frame=0;cycle=0;volley={};return;
+            }
             if(release_pending){
                 if(interrupted){
                     trace(BorgBattleEventKind::Interrupted,move,frame,0,0);cancel_action();
@@ -279,6 +372,15 @@ struct BorgBattleActionState {
         }
         if(move!=none){
             const auto& chosen=p.moves[move];
+            if(const auto& v=chosen.turning_volley){
+                // 8006A104 probes AFTER installing the row. An empty
+                // channel selects feedback, never a lower priority move.
+                const auto& r=chosen.releases.front();
+                if(!stock_ready(p,r.stock,r.cost))
+                    trace(BorgBattleEventKind::EntryStockEmpty,move,0,0,u16(stocks[r.stock].current));
+                volley={s32(v->aim_budget)};
+                target->turn(v->turn_step); // entry does not spend aim time
+            }
             if(chosen.placement_cooldown){
                 // Arm on the selected fresh edge, before testing entry
                 // stock. Neither the later debit nor its refund owns this clock.

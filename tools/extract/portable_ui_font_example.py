@@ -6,7 +6,7 @@ import re
 from tools.extract.demo_borgs import write_new
 
 
-LEGACY_ASCII = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:!?/-'()%+"
+LEGACY_ASCII = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:!?/-'()%+[]#;"
 # Lowercase and example non-ASCII glyphs authored for this fixture. Each
 # pair of hex digits is one top-to-bottom row; bit zero is the leftmost dot.
 EXTRA = {
