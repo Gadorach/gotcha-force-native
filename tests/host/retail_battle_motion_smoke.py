@@ -91,27 +91,27 @@ def cpu_trace(native, root, model, opengl, finish=False):
     log = cpu_battle(native, root, model, opengl, 100 if finish else 430)
     commands = [line for line in log.splitlines() if "borg-cpu:" in line]
     ticks = [int(re.search(r"tick=(\d+)", line)[1]) for line in commands]
-    assert ticks == list(range(1, 85 if finish else 431)), (model, ticks[-5:])
+    assert ticks == list(range(1, 86 if finish else 431)), (model, ticks[-5:])
     assert "actor=2 generation=1 target=1 target-generation=1" in commands[0]
     if model in ("0001", "0107"):
         assert "stick=0,-43 jump=0 dash=0 pressed=0" in commands[0]
         assert "direction=00080000" in commands[0]
     starts = re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=\S+ event=start ", log)
     hits = re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=\S+ event=hit .* recipient=1 ", log)
-    expected = {"0001": (58, 67), "0000": (1, 22), "000a": (1, 22), "0107": (40, 49)}
+    expected = {"0001": (58, 67), "0000": (1, 21), "000a": (1, 21), "0107": (40, 49)}
     assert len(starts) >= 2 and len(hits) >= 2 and (int(starts[0]), int(hits[0])) == expected[model]
     for tick in starts:
         assert "pressed=1 " in commands[int(tick) - 1], (model, tick)
     if finish:
-        # Only the socket pose changed. The paid releases are still six
-        # visits after admission; the second and third flights are shorter.
+        # The two later moving requests re-enter stationary aim. Each
+        # request pays once at the upper cue, using the resident hand.
         assert starts == ["1", "31", "61"]
-        assert re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=basic-shot event=socket-launch frame=6 "
-                          r"object=\d+ recipient=255 value=7\b", log) == ["7", "37", "67"]
-        assert hits == ["22", "54", "84"]
-        assert "borg-roster-ko: round=0 tick=84 actor=1" in log
-        assert "borg-roster-round: round=0 tick=84 result=team0 alive=0x5" in log
-        assert "borg-roster-state: round=0 tick=84 actor=1 hp=0 " in log
+        assert re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=basic-shot event=socket-launch frame=9 "
+                          r"object=\d+ recipient=255 value=7\b", log) == ["10", "42", "72"]
+        assert hits == ["21", "55", "85"]
+        assert "borg-roster-ko: round=0 tick=85 actor=1" in log
+        assert "borg-roster-round: round=0 tick=85 result=team0 alive=0x5" in log
+        assert "borg-roster-state: round=0 tick=85 actor=1 hp=0 " in log
     return [line for line in log.splitlines() if any(tag in line for tag in
             ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
 
@@ -143,18 +143,19 @@ def team_match(native, root, opengl):
     # The three CPUs have ordinary movement, ammo and action constraints.
     # Leave the result on screen for six frames to catch post-KO updates.
     args = [native, "--battle-roster", "workshop-solo.roster", "--no-audio",
-            "--frames", "1517", "--demo-package-battle", "--continuous-battle-demo",
+            "--frames", "1033", "--demo-package-battle", "--continuous-battle-demo",
             "--trace-package-battle", "--size", "640", "448"]
     if not opengl:
         args.append("--headless")
     result = run(args, cwd=root, capture_output=True, text=True, timeout=150)
     log = result.stderr + result.stdout
-    assert not result.returncode and "frames=1517 actors=4 restarts=0" in log, log[-3000:]
-    assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == [("703", "2"), ("1511", "0")]
-    assert "borg-roster-round: round=0 tick=1511 result=team1 alive=0xa" in log
-    assert re.findall(r"borg-roster-state: round=0 tick=1511 actor=(\d+) hp=(\d+)", log) == [
-        ("0", "0"), ("1", "150"), ("2", "0"), ("3", "16")]
-    assert len(re.findall(r"borg-api: round=0 .* event=hit ", log)) == 72
+    assert not result.returncode and "frames=1033 actors=4 restarts=0" in log, log[-3000:]
+    assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == [("615", "2"), ("1027", "0")]
+    assert "borg-roster-round: round=0 tick=1027 result=team1 alive=0xa" in log
+    assert re.findall(r"borg-roster-state: round=0 tick=1027 actor=(\d+) hp=(\d+)", log) == [
+        ("0", "0"), ("1", "150"), ("2", "0"), ("3", "100")]
+    assert Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=(\d+) move=\S+ event=hit ", log)) == {
+        "1": 23, "2": 10, "3": 28}
     return [line for line in log.splitlines() if any(tag in line for tag in
             ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
 
@@ -243,7 +244,7 @@ def main():
             if args.opengl:
                 assert team_match(native, root, True) == match
                 split_hud(native, root)
-            print("Four converted fighters: 1511 ticks, 72 hits, two KOs and team result passed")
+            print("Four converted fighters: 1027 ticks, 61 hits, two KOs and team result passed")
 
 
 if __name__ == "__main__":

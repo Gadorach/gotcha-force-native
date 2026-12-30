@@ -21,10 +21,11 @@ uninterrupted reference exists.
 **Native control:** the [Workshop test](../tests/host/retail_battle_motion_smoke.py)
 also runs four converted fighters from spawn to the result. Sasuke and
 Sapphire Knight face Normal Ninja and Remote Bomber. A scripted P1 and
-three CPUs produce 72 hits, KOs at ticks 703 and 1511, and a team 1
-win with 150 and 16 HP remaining. Replacing just the Ninja throw poses
-with the previous whole-body bindings restores 65 hits and KOs at
-676 and 998. The headless and OpenGL command,
+three CPUs produce 61 hits, KOs at ticks 615 and 1027, and a team 1
+win with 150 and 100 HP remaining. The previous throw profiles produced
+72 hits and KOs at 703 and 1511 on the same executable. With the new
+cue, retained hand and 40-unit speed, the first CPU star launches on
+tick 10 and hits on 23 (previously 7 and 25). The headless and OpenGL command,
 action, KO and final-state traces agree. This fixture uses the basic shot
 and melee profiles, an authored stage and native combat rules.
 

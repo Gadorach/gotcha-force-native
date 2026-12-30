@@ -675,6 +675,24 @@ public:
         }
         mat4_transform_point(world.matrices[spec.bone],spec.local.data(),out->data());return true;
     }
+    bool throw_socket(const BattleMvpActor& actor,u32 tick,u8 move,const BorgBattleSocket& spec,BattleThrowSocket* out)const{
+        // The factory reads resident joint matrices before pose publication.
+        // Use the preceding simulation visit's live world, never a held draw
+        // or a resample with the new hand selector.
+        if(!out||!ready_||!presentation_ready_||!package_profile_||!scene_.ready()||source_pose_active_||
+           !tick||last_tick_!=tick-1||actor.model!=model_id_||actor.source_ground_motion||
+           move>=package_profile_->moves.size()||!package_profile_->moves[move].throw_aim||
+           move!=last_move_||actor.package_move!=move||actor.package_action_born!=last_action_born_||
+           actor.package_frame!=last_frame_||spec.bone>=world_.matrices.size())return false;
+        const auto& hand=world_.matrices[spec.bone];
+        if(!character_pose_detail::matrix(hand))return false;
+        mat4_transform_point(hand,spec.local.data(),out->point.data());
+        out->hand_x={hand.at(0,0),hand.at(1,0),hand.at(2,0)};
+        out->hand_z={hand.at(0,2),hand.at(1,2),hand.at(2,2)};
+        // Native actor-base Z substitutes for the caller's +114 matrix.
+        out->forward={last_facing_.x,0,last_facing_.z};
+        return true;
+    }
     bool bounds(BattleMvpVec* low,BattleMvpVec* high)const{
         if(!ready_||!presentation_ready_||(source_pose_active_&&source_frame_scope_.expired())||!low||!high||!scene_.ready())return false;
         *low={1e7f,1e7f,1e7f};*high={-1e7f,-1e7f,-1e7f};bool any=false;
@@ -704,7 +722,7 @@ private:
         if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
            bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
         auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
-        candidate.upper_body_yaw=actor.walk_aim?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
+        candidate.upper_body_yaw=actor.walk_aim||actor.package_throw?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
         else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr))return false;
@@ -1227,6 +1245,7 @@ private:
             action_from_=displayed_;
         if(!hold)displayed_=std::move(local);
         package_pose_held_=hold;
+        last_move_=actor.package_move;last_frame_=actor.package_frame;last_action_born_=actor.package_action_born;
         published_look_=look;
         if(package_profile_->ground_pose){
             // Same-tick republication uses the old inlet, not the new output.
@@ -1264,6 +1283,9 @@ private:
           provisional_glide_=false,provisional_cruise_=false,provisional_animated_cruise_=false;
     std::weak_ptr<const NativeBorgSourcePoseScope> source_frame_scope_;
     bool package_pose_held_=false;
+    u8 last_move_=BorgBattleActionState::none;
+    u16 last_frame_=0;
+    u32 last_action_born_=0;
     std::optional<BattleAreaPoseLease> retained_area_;
     CharacterLocalPose retained_local_,walk_from_,stop_from_,action_from_;
     std::optional<BorgPoseLookPublication> prepared_look_,published_look_;

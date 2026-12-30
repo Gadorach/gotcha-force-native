@@ -385,6 +385,99 @@ struct WallGround final:IBattleMvpTerrain {
         return true;
     }
 };
+void throw_cases(){
+    const std::string base=R"(GFBORG-GAMEPLAY 1
+variant=normal
+movement=grounded-v1|8|13|14
+health=250
+rig-prefix=visual/prefix
+pose-profile=visual/pose
+idle=0:0
+walk=0:1
+air=0:2
+dash=0:3
+ground-walk=10|9.5|9|8.5|8|12|0.04|11|19|clear
+walk-cycle=0|25
+stock=primary|2|90
+projectile=star|shuriken|1|40|0|0|0|8|599|9|stop-on-stage
+origin=star|7|-50|0|20|target-height
+move=throw|b|10|grounded|10|3:0
+pose-walk-aim=throw|3:6|3:5|3:7|6|4|16|2048|18432
+release=throw|9|primary|1|star
+)";
+    const std::string rule="throw-aim=throw|-x|60|4864|30\n";
+    const auto profile=parse(base+rule);
+    BorgGameplayProfile invalid;
+    for(const auto& bad:{base+rule+rule,base+rule+"guidance=star|tracking|0.1|4\n",base+rule+"aim-lock=throw|1\n",
+                         base+"throw-aim=throw|x|60|4864|30\n",base+"throw-aim=throw|-x|181|4864|30\n",
+                         base+"throw-aim=throw|-x|60|0|30\n",base+"throw-aim=throw|-x|60|4864|0\n"})
+        check(!borg_read_gameplay_profile(bad,&invalid,nullptr),"refuse ambiguous or out-of-domain throws");
+    const auto& move=profile->moves[0];
+    const auto spec=*move.throw_aim;
+    BattleThrowSocket pose{{},{0,0,-2},{0,3,0},{3,4,0}};
+    const auto fire=[&](BattleMvpVec p){return battle_throw_direction(spec,pose,p);};
+    check(fire({0,3,4})==BattleMvpVec{0,.6f,.8f}&&fire({})==BattleMvpVec{0,1,0},"XYZ aim and coincident joint Z");
+    check(fire({0,0,-1})==BattleMvpVec{1,0,0}&&battle_throw_direction(spec,pose,{})==BattleMvpVec{1,0,0},
+          "rejection and absent target flatten caller Z");
+    for(const int sign:{-1,1}){
+        auto wide=spec;wide.degrees=85;
+        const BattleMvpVec side{f32(sign)*4,0,1};
+        check(fire(side)==BattleMvpVec{1,0,0}&&battle_throw_direction(wide,pose,side)->at(2)>.24f,
+              "per-move hand cone distinguishes a 76 degree target");
+        BorgThrowState state;state.request(spec,true);
+        BorgVolleyVisit visit;visit.desired=s16(sign*18432);
+        for(int i=1;i<=8;++i)check(state.steer(spec,*move.walk_aim,visit)==(i==8)&&state.angle==sign*i*2048,
+                                    "inclusive walk limit and signed approach to quarter turn");
+        visit.desired=s16(sign*18433);
+        check(!state.steer(spec,*move.walk_aim,visit)&&state.stationary_pending&&state.remaining==23,
+              "arc exit selects stationary without spending aim time");
+    }
+    // Refusal exactly at the paid cue must not consume stock. The next
+    // visit re-enters at zero and turns the body before the replacement cue.
+    BorgBattleActionState action;action.reset(*profile);
+    BorgVolleyVisit visit;visit.walking=true;
+    unsigned launches=0;
+    for(unsigned n=0;n<=19;++n){
+        if(n==9)visit.desired=20000;
+        action.visit(*profile,{u8(!n),0,0},true,false,[&](const auto&,u8,u8){return ++launches;},
+                     [](auto...){},{},0,nullptr,{},&visit);
+        if(n==10)check(action.frame==0&&!action.throwing.angle&&visit.body==0,"stationary entry after moving refusal");
+        if(n==11)check(visit.body==4864,"stationary turn uses the actor operand");
+        check(launches==unsigned(n==19)&&action.stocks[0].current==(n==19?1:2),"only one debit after re-entry");
+    }
+    struct Hand final:IBorgBattleOrigins {
+        bool reject=false,absent=false;
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{return false;}
+        bool throw_socket(unsigned,const BattleMvpActor&,u32,u8,const BorgBattleSocket&,BattleThrowSocket* out)const override{
+            *out={{0,50,0},{0,0,reject?1.f:-1.f},{0,1,0},{1,0,0}};
+            return !absent;
+        }
+    } hand;
+    BattleMvpConfig config;config.spawn={BattlePoint{0,0},BattlePoint{0,450}};
+    config.packages={profile,parse(player)};
+    NativeBattleMvp world;
+    check(!world.start(config),"stage-dependent throw refuses missing terrain");
+    for(int scene=0;scene<6;++scene){
+        WallGround floor;floor.plane=scene==0?125:scene==1?400:1000;
+        hand.reject=scene==3;hand.absent=scene==4;
+        check(world.start(config,&floor),"throw fixture starts");
+        unsigned walls=0;
+        for(unsigned n=0;n<22;++n){
+            std::array<GamePadState,2> pads{};pads[1].dpad_right=scene==5&&n>9;
+            check(world.step(pads,false,&floor,nullptr,nullptr,nullptr,{BorgBattleInputs{u8(!n),0,0},{}},&hand),
+                  "throw fixture step");
+            for(auto& e:world.package_events())walls+=e.kind==BorgBattleEventKind::StageImpact;
+            const auto& star=world.projectiles()[0];
+            if(n==9&&scene!=4)check(star.active&&star.velocity==(scene==3?BattleMvpVec{40,0,0}:BattleMvpVec{0,0,40})&&
+                world.aim_target_of(0)==1,"forward fallback keeps selected rival");
+            if(scene==5&&n>9&&n<18)check(star.active&&star.velocity==BattleMvpVec{0,0,40},"no post-release steering");
+        }
+        if(scene==5)check(world.actors()[1].position[0]!=0,"target actually moved");
+        check(walls==unsigned(scene<=1)&&world.shots_spawned()==unsigned(scene!=4)&&
+              world.package_action(0).stocks[0].current==1,"stage wins early and tied crossings; denied socket stays paid");
+        if(scene!=5)check(world.hits()==unsigned(scene==2),"only unobstructed aimed shot lands");
+    }
+}
 void roster_walks(const char* root){
     namespace fs=std::filesystem;
     unsigned clear=0,damp=0,native=0;
@@ -3798,6 +3891,7 @@ release=toss|1|ball|1|ball
 }
 int main(){
     ground_walk();
+    throw_cases();
     if(const auto* root=std::getenv("GF_WALK_ROSTER"))roster_walks(root);
     opening_pose();
     ground_pose_profile();

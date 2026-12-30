@@ -69,6 +69,19 @@ def practice_ground_rules(source, evidence, data):
             raise ValueError("practice throw presentation conflict")
         data = b"".join(row+b"\n" for row in target if row not in replace)
         data += throw_rows("shuriken-test", "shuriken", 24)
+        if "star_flight" in evidence["basic_shot_battle_test"]:
+            source_rows = [b"projectile=shot|shuriken|1|40|0|0|0|12|599|8|stop-on-stage",
+                           b"origin=shot|7|-50|0|20|target-height", b"release=basic-shot|9|shot-stock|1|shot",
+                           b"throw-aim=basic-shot|-x|85|4864|30"]
+            star = b"projectile=shuriken|shuriken|1|42|0|0|0|8|120|9|ignore-floor"
+            release = b"release=shuriken-test|3|shuriken-stock|1|shuriken"
+            if (any(lines.count(row) != 1 for row in source_rows) or
+                    any(target.count(row) != 1 for row in (star, release, b"origin=shuriken|7|-50|0|20|target-height")) or
+                    values(target, b"throw-aim=")):
+                raise ValueError("unqualified practice star flight")
+            data = data.replace(star, b"projectile=shuriken|shuriken|1|40|0|0|0|8|599|9|stop-on-stage")
+            data = data.replace(release, b"release=shuriken-test|9|shuriken-stock|1|shuriken")
+            data += b"throw-aim=shuriken-test|-x|85|4864|30\n"
     ranges = values(lines, b"target-ranges=")
     if len(ranges)>1 or values(data.splitlines(), b"target-ranges="):
         raise ValueError("ambiguous practice target ranges")

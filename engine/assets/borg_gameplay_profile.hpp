@@ -546,6 +546,11 @@ struct BorgWalkAimPose {
     std::array<BorgBattleClip,3> clips{}; // positive, centre, negative
     u16 upper_blend=0,lower_blend=0,return_blend=0,turn=0,limit=0;
 };
+struct BorgThrowAim {
+    bool negative_x=false;
+    f32 degrees=0;
+    u16 stationary_turn=0,budget=0;
+};
 struct BorgBattleMove {
     std::string id;std::string action_sound; // authored per-move sound; empty plays nothing
     BorgBattleButton button=BorgBattleButton::B;BorgBattleContext context=BorgBattleContext::Any;
@@ -554,6 +559,7 @@ struct BorgBattleMove {
     bool free_release=false;
     u16 pose_start=0;
     std::optional<BorgWalkAimPose> walk_aim;
+    std::optional<BorgThrowAim> throw_aim;
     u16 both_blend=0;
     bool pose_authored_loop_window=false;
     std::optional<BorgBattlePoseFollowup> pose_followup{};
@@ -1362,8 +1368,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                 if(a.record_trail||a.placement_hp)return false;
                 if(r->launch_yaw){
                     if(a.visual!=BorgAttackVisual::Orb||!a.ballistic_aim)return false;
-                }else if(a.visual!=BorgAttackVisual::Shuriken||a.gravity||a.guidance||
-                         a.floor!=BorgProjectileFloor::Ignore||a.speed_ramp)return false;
+                }else if(a.visual!=BorgAttackVisual::Shuriken||a.gravity||a.guidance||a.speed_ramp||
+                         (a.floor!=BorgProjectileFloor::Ignore&&a.floor!=BorgProjectileFloor::StageRetire))return false;
             }else if(a.visual!=BorgAttackVisual::Orb)return false;
         }
         if(const auto& area=a.impact_area;area){
@@ -1577,6 +1583,19 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !p.projectiles[m.releases[0].projectile].placement_hp||
            std::count_if(p.moves.begin(),p.moves.end(),[&](const auto& other){return other.button==m.button;})!=1))
             return false;
+        if(const auto& t=m.throw_aim;t){
+            if(!m.walk_aim||!finite(t->degrees,1,180)||!t->stationary_turn||t->stationary_turn>32767||
+               !t->budget||t->budget>120||m.activation!=BorgBattleActivation::Press||m.release_gate||m.aim_lock||
+               m.held_fire||m.charge||m.guard||m.free_release||m.placement_cooldown||
+               m.releases.size()!=1||!borg_battle_direct_releases(p,m))return false;
+            const auto& r=m.releases.front();
+            const auto& shot=p.projectiles[r.projectile];
+            if(r.frame<=m.walk_aim->upper_blend||r.count||r.return_pair||!r.cost||
+               !shot.socket||!shot.socket->aim_height||shot.count!=1||shot.gravity||shot.rise||shot.spread||
+               shot.guidance||shot.speed_ramp||shot.launch_body_heading||shot.ballistic_aim||shot.accuracy_sensitive||
+               shot.floor!=BorgProjectileFloor::StageRetire||shot.placement_hp||shot.hits_placements||
+               shot.size_contact_steps||borg_has_scoped_actor_contact(shot))return false;
+        }
         if(const auto& g=m.release_gate;g&&(
            m.held_fire||m.hold_cycles||m.aim_lock||m.melee||m.guard||m.field||m.power_field||m.slow_field||
            m.detonation||!m.anchors.empty()||!m.emitters.empty()||m.releases.size()!=1||
@@ -1865,6 +1884,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct ImpactSoundRef {unsigned line;std::string projectile;BorgImpactSound spec;};
     struct PoseStartRef {unsigned line;std::string move;u16 frame;};
     struct WalkAimRef {unsigned line;std::string move;BorgWalkAimPose spec;};
+    struct ThrowAimRef {unsigned line;std::string move;BorgThrowAim spec;};
     struct ContactPowerRef {unsigned line;std::string move;u16 base;};
     struct ContactTierRef {unsigned line;std::string move;BorgContactTier tier;};
     struct ContactTierWearRef {unsigned line;std::string move;u8 wear;};
@@ -1995,6 +2015,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PoseStartRef> starts;
     std::vector<PoseStartRef> both_blends;
     std::vector<WalkAimRef> walk_aims;
+    std::vector<ThrowAimRef> throw_aims;
     std::vector<ContactPowerRef> contact_powers;
     std::vector<std::pair<unsigned,std::string>> contact_minimum_hp;
     std::vector<ContactTierRef> contact_tiers;
@@ -3413,6 +3434,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[6],1,255,&spec.return_blend)||!number(a[7],1,16384,&spec.turn)||
                !number(a[8],16384,32767,&spec.limit))return fail("invalid walking aim pose");
             walk_aims.push_back({line,std::string(a[0]),spec});
+        }else if(key=="throw-aim"){
+            std::array<std::string_view,5> a;BorgThrowAim spec;
+            if(throw_aims.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               (a[1]!="-x"&&a[1]!="+x")||!scalar(a[2],1,180,&spec.degrees)||
+               !number(a[3],1,32767,&spec.stationary_turn)||!number(a[4],1,120,&spec.budget))
+                return fail("invalid throw aim");
+            spec.negative_x=a[1]=="-x";
+            throw_aims.push_back({line,std::string(a[0]),spec});
         }else if(key=="pose-both"){
             std::array<std::string_view,2> a;u16 duration=0;
             if(both_blends.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -3971,6 +4000,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         line=r.line;const auto mi=index(next.moves,r.move);
         if(mi==next.moves.size()||next.moves[mi].walk_aim)return fail("unknown move or duplicate walking aim pose");
         next.moves[mi].walk_aim=r.spec;
+    }
+    for(const auto& r:throw_aims){
+        line=r.line;const auto mi=index(next.moves,r.move);
+        if(mi==next.moves.size()||next.moves[mi].throw_aim)return fail("unknown move or duplicate throw aim");
+        next.moves[mi].throw_aim=r.spec;
     }
     for(const auto& r:both_blends){
         line=r.line;const auto mi=index(next.moves,r.move);

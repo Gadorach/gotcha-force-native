@@ -186,6 +186,7 @@ struct BattleMvpActor {
     u8 package_move=BorgBattleActionState::none;
     u16 package_frame=0;
     bool package_volley_blending=false;
+    bool package_throw=false;
     std::optional<u16> package_opening_idle_frame{};
     u32 package_action_born=0;
     std::optional<s16> walk_aim;
@@ -221,7 +222,7 @@ inline void battle_mvp_reaction_facing(BattleMvpActor& body,BattlePoint facing){
     if(body.facing==facing)return;
     body.facing=facing;
     // Keep a live attack's aim in world space while the body turns beneath it.
-    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim)
+    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim&&!body.package_throw)
         body.upper_body_yaw=native_borg_aim_delta(body.facing,body.aim_facing);
 }
 class NativeBattleMvp;
@@ -317,6 +318,44 @@ public:
     BattleLandingProgramSample sample()const{return sample_;}
 };
 enum class BattleMvpAreaReceiverRefusal:u8 {None,NoProfile,Unavailable,InvalidPoints};
+struct BattleThrowSocket {
+    BattleMvpVec point{},hand_x{},hand_z{},forward{};
+};
+// 8006C334 / 80083D60 / 8006F04C. Consume the point once, without
+// changing the shooter's target or retaining a flight-time reference.
+inline std::optional<BattleMvpVec> battle_throw_direction(const BorgThrowAim& spec,const BattleThrowSocket& pose,
+                                                        std::optional<BattleMvpVec> target){
+    const auto normalize=[](BattleMvpVec& v){
+        const auto length=std::hypot(v[0],v[1],v[2]);
+        if(!std::isfinite(length)||length<=0)return false;
+        for(auto& x:v)x/=length;
+        return true;
+    };
+    auto axis=pose.hand_x,forward=pose.forward;
+    if(!normalize(axis)||!normalize(forward))return {};
+    if(target){
+        auto delta=*target;
+        for(unsigned k=0;k<3;++k)delta[k]-=pose.point[k];
+        const auto length=std::hypot(delta[0],delta[1],delta[2]);
+        if(!std::isfinite(length))return {};
+        if(length==0){
+            auto direction=pose.hand_z;
+            if(!normalize(direction))return {};
+            return direction;
+        }
+        const auto dot=axis[0]*delta[0]+axis[1]*delta[1]+axis[2]*delta[2];
+        const auto cosine=std::clamp((spec.negative_x?-dot:dot)/length,-1.f,1.f);
+        if(std::acos(cosine)<=spec.degrees*0.017453292f){
+            for(auto& x:delta)x/=length;
+            return delta;
+        }
+    }
+    if(forward[0]||forward[2]){
+        forward[1]=0;
+        if(!normalize(forward))return {};
+    }
+    return forward;
+}
 class IBorgBattleOrigins {
 public:
     virtual ~IBorgBattleOrigins()=default;
@@ -324,6 +363,7 @@ public:
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
     virtual bool spatial_socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,
                                 BattleMvpVec*,BattleMvpVec*)const{return false;}
+    virtual bool throw_socket(unsigned,const BattleMvpActor&,u32,u8,const BorgBattleSocket&,BattleThrowSocket*)const{return false;}
     virtual bool placement_launch(const BattleMvpPlacementQuery&,BattleMvpPlacementLaunch*)const{return false;}
     virtual bool area_receivers(const BattleMvpAreaReceiverQuery&,std::span<BattleMvpAreaReceiverPoints>)const{return false;}
     virtual bool recipient_effect_anchor(const BattleMvpRecipientEffectQuery&,BattleMvpVec*)const{return false;}
@@ -2591,6 +2631,11 @@ private:
                 has_input=walk_heading.has_value();
                 direction=has_input?opening_heading(u16(*walk_heading)):BattlePoint{};
             }
+            // The stationary throw owns both grounded lanes. Its entry
+            // clears planar velocity, including after an arc refusal.
+            const bool stationary_throw=ordinary&&actor.package_throw&&
+                (!actor.walk_aim||package_actions_[i].throwing.stationary_pending);
+            if(stationary_throw){has_input=false;direction={};}
             const bool ground_walk=ground_drive&&has_input&&ordinary;
             if(auto& windup=actor.package_air_dash_windup;windup){
                 if(windup_entry)actor.velocity={};
@@ -2645,6 +2690,8 @@ private:
                 unit(travel.x,travel.z,true);
                 const f32 pace=ground_jump->fall_steer*walk_scale;
                 actor.velocity={travel.x*pace,travel.z*pace};
+            }else if(stationary_throw){
+                actor.velocity={};
             }else if(walk_spec&&has_input){
                 const auto desired=walk_heading?walk_heading:area_heading_word(direction);
                 auto& state=actor.walk.emplace();
@@ -2821,12 +2868,10 @@ private:
                     if(++phase->visits>=phase->duration)phase.reset();
                 }
             }
-            // The moving request owns only the upper lane. 8006DEE8 updates
-            // steering before the pose/cue visit; the current native target
-            // bearing substitutes for 8006672C. Out-of-arc successor selection
-            // remains unsupported: leave the directional pose on that path.
+            // Legacy pose-only bindings have no stationary successor.
+            // Throw actions steer in the scheduler before the paid cue.
             if(action.move>=moves.size()||!moves[action.move].walk_aim)actor.walk_aim.reset();
-            if(actor.walk_aim){
+            if(actor.walk_aim&&!moves[action.move].throw_aim){
                 const auto& aim=*moves[action.move].walk_aim;
                 const int delta=source_heading_wrap(int(area_heading_word(tracking).value_or(0))-
                                                      int(area_heading_word(actor.facing).value_or(0)));
@@ -2836,7 +2881,11 @@ private:
                     angle=s16(angle+std::clamp(std::clamp(delta,-16384,16384)-angle,-int(aim.turn),int(aim.turn)));
                 }
             }
-            if(std::any_of(moves.begin(),moves.end(),[](const auto& m){return bool(m.turning_volley);})){
+            volley.walking=actor.walk.has_value();
+            if(action.move<moves.size()&&moves[action.move].throw_aim){
+                volley.body=area_heading_word(actor.facing).value_or(0);
+                if(actor.package_target_visible)volley.desired=area_heading_word(tracking);
+            }else if(std::any_of(moves.begin(),moves.end(),[](const auto& m){return bool(m.turning_volley);})){
                 volley.body=area_heading_word(actor.facing).value_or(0);
                 if(range)volley.distance=std::hypot(*range,other.position[1]-actor.position[1]);
                 if(action.move!=BorgBattleActionState::none&&moves[action.move].turning_volley){
@@ -2925,8 +2974,13 @@ private:
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
             actor.package_volley_blending=action.volley.blend_left!=0;
+            actor.package_throw=action.move<moves.size()&&moves[action.move].throw_aim.has_value();
+            if(actor.package_throw){
+                actor.walk_aim=action.throwing.angle;
+                if(!action.frame)actor.package_action_born=tick_;
+            }
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
-            if(actor.walk_aim)actor.upper_body_yaw=0; // directional clips already encode the turn
+            if(actor.walk_aim||actor.package_throw)actor.upper_body_yaw=0;
         }
         if(package){
             for(auto& field:fields_)if(field.id&&field.spec.follow){
@@ -3042,7 +3096,7 @@ private:
                 if(package&&actor.package_move!=BorgBattleActionState::none){
                     record_package(BorgBattleEventKind::Interrupted,i,actor.package_move,actor.package_frame,0,0);
                      package_actions_[i].cancel_action();
-                     actor.package_move=BorgBattleActionState::none;actor.package_frame=0;
+                     actor.package_move=BorgBattleActionState::none;actor.package_frame=0;actor.package_throw=false;
                      actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.upper_body_yaw=0;
                 }
             }
@@ -4663,16 +4717,27 @@ private:
             launch_direction=d;
         }else if(definition.socket){
             const auto& spec=*definition.socket;
+            const auto& throwing=config_.packages[owner]->moves[move].throw_aim;
             const bool spatial=definition.speed_ramp&&definition.speed_ramp->spatial;
             BattleMvpVec resident_z{};
-            if(!origins||!(spatial?origins->spatial_socket(owner,actor,tick_,move,frame,spec,&muzzle,&resident_z):
-                                   origins->socket(owner,actor,tick_,move,frame,spec,&muzzle))||
+            BattleThrowSocket pose;
+            const bool sampled=origins&&(throwing?origins->throw_socket(owner,actor,tick_,move,spec,&pose):
+                spatial?origins->spatial_socket(owner,actor,tick_,move,frame,spec,&muzzle,&resident_z):
+                        origins->socket(owner,actor,tick_,move,frame,spec,&muzzle));
+            if(throwing)muzzle=pose.point;
+            if(!sampled||
                !std::all_of(muzzle.begin(),muzzle.end(),[](f32 x){return std::isfinite(x)&&std::abs(x)<=1e5f;})){
                 record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
             }
             const u8 socket_target=spatial?volley_target(owner):package_aim_target(owner);
             const auto& target=actors_[socket_target==255?owner:socket_target];
-            if(spatial){
+            if(throwing){
+                launch_direction=battle_throw_direction(*throwing,pose,actor.package_target_visible&&socket_target!=255?
+                    std::optional{package_aim_point(socket_target)}:std::nullopt);
+                if(!launch_direction){
+                    record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
+                }
+            }else if(spatial){
                 // 80083E64 with bearing control FF and a zero local offset.
                 // Missing or coincident targets use resident matrix 0, column Z.
                 auto direction=resident_z;

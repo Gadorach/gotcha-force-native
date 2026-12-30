@@ -2124,6 +2124,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             return view.package_socket(owner,actor,tick,move,frame,spec,
                 owner<source_local.size()?source_local[owner]:nullptr,point,root_z);
         }
+        bool throw_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,const BorgBattleSocket& spec,
+                          BattleThrowSocket* out)const override{
+            return view.throw_socket(owner,actor,tick,move,spec,out);
+        }
         bool placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const override{
             return view.package_placement_launch(query,out);
         }

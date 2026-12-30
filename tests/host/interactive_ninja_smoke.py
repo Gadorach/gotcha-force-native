@@ -32,11 +32,12 @@ def check_stars(root):
         for ident, outer, inner in (("gg4e08:0000", (255, 0, 102), (255, 255, 102)),
                                     ("gg4e08:000a", (0, 76, 255), (0, 255, 255))):
             widths = []
-            for sample in (14, 15):
+            for sample in (17, 18):
                 capture = Path(directory)/f"{ident[-4:]}-{sample}.ppm"
                 log = launch(root, "show-attacks.sh", [ident, "--size", "1280", "896", "--benchmark-battle",
                              "--capture-frame", str(sample), "--screenshot", str(capture)], ident, True)
-                assert "projectile-record: round=0 tick=15 draws=3" in log
+                assert re.findall(r"projectile-record: round=0 tick=(\d+) draws=3\b", log)[0] == "16"
+                assert f"projectile-record: round=0 tick={sample+1} draws=3" in log
                 _, _, pixels = capture.read_bytes().partition(b"\n255\n")
                 def layer(colour):
                     return [x for y in range(435, 590) for x in range(480, 850)

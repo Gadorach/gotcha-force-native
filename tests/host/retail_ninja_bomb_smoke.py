@@ -1,4 +1,4 @@
-"""Verify the two opt-in Workshop X bombs without relying on retail stage geometry."""
+"""Verify seven Workshop shuriken routes and the two opt-in X bombs."""
 from argparse import ArgumentParser
 import json
 from pathlib import Path
@@ -96,15 +96,22 @@ def play(native, package, model, wall, opengl):
 def smoke(native, baseline, opt_in, opengl=False):
     native = native.resolve(strict=True)
     verify_profiles(baseline, opt_in)
-    for model in PILOTS:
+    for model in (0, 2, 3, 8, 10, 11, 12):
         name = f"gg4e08-{model:04x}"
-        old = play(native, baseline/name, model, False, opengl)
-        assert old and all(e[0] == "basic-shot" for e in old), old
         for wall in (False, True):
+            old = play(native, baseline/name, model, wall, opengl)
+            assert old and all(e[0] == "basic-shot" for e in old), old
+            launch, = [e for e in old if e[1] == "socket-launch"]
+            cue = 9 if model in PILOTS else 6
+            assert launch[2:4] == (7+cue, cue) and launch[6] == (11 if model in (2, 11) else 7), old
+            contact, retire = [e for e in old if e[1] in ("hit", "stage-impact", "retire")]
+            assert launch[4] == contact[4] == retire[4] and launch[2] < contact[2] == retire[2], old
+            assert retire[1] == "retire" and retire[6] == (8 if wall else 1), old
+            assert (contact[1], *contact[5:]) == (("stage-impact", 255, 2) if wall else ("hit", 1, 7)), old
+            if model not in PILOTS:
+                continue
             events = play(native, opt_in/name, model, wall, opengl)
-            if not wall:
-                early = [e for e in old if e[2] <= 40]
-                assert early and early == [e for e in events if e[2] <= 40], events
+            assert old == [e for e in events if e[0] == "basic-shot"], events
             bomb = [e[1:] for e in events if e[0] == "ninja-bomb"]
             one = lambda kind: [e for e in bomb if e[0] == kind]
             debit, = one("debit")
@@ -122,7 +129,7 @@ def smoke(native, baseline, opt_in, opengl=False):
                 print(f"{model:04x}: native direct hit tick {direct[1]} ({direct[5]} HP), "
                       f"area hit tick {child[1]} ({child[5]} HP)")
             assert not one("impact-hazard-refused") and not one("projectile-shape-refused"), bomb
-    print(f"Ninja bomb opt-in: 2 of 206 profiles changed; actor and static wall routes passed "
+    print(f"Seven stars and two opt-in bombs: actor and static wall routes passed "
           f"({'OpenGL' if opengl else 'headless'})")
 
 

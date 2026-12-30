@@ -713,8 +713,23 @@ release=arc-twin|6|arc-stock|1|arc
   A moving throw can return to the live walk or stop clip, extending the
   return if the lower transition has more time left. `turn` is 1–16384
   binary angle units per visit; `limit` is 16384–32767. Beyond that
-  limit the native move uses its ordinary clip. Original successor
-  scheduling remains open. See the [Ninja example](sasuke-air-points-checkpoint.md#grounded-throws).
+  limit the pose-only binding uses its ordinary clip.
+- `throw-aim=move|signed X|half angle|stationary turn|aim budget` adds
+  a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
+  of the release joint, the angle is 1–180 degrees, the turn is 1–32767
+  binary angle units and the budget covers 1–120 unsuccessful aim visits.
+  A moving request outside the walk limit re-enters the stationary
+  request on the following visit. Stationary aim turns the body and
+  owns both lanes. Release needs the cue and either alignment or an
+  exhausted budget. It accepts one paid, direct `target-height` socket
+  after the upper blend, with one straight `stop-on-stage` projectile.
+  It excludes guidance, independent aim locks, speed ramps and spreads.
+  The engine tests the normalized hand axis against the full XYZ
+  displacement from the retained socket. An accepted shot flies along
+  that displacement (joint Z if coincident). No target or an angle above
+  the limit uses actor forward, flattened if possible. This leaves target
+  selection intact. A missing previous pose refuses the paid allocation.
+  See the [Ninja example](sasuke-air-points-checkpoint.md#grounded-throws).
 - `pose-both=move|blend` holds the action's start sample during entry
   on both lanes, then advances both together. Both pose policies require
   a grounded animated move on a two-lane rig with one upper root. They
@@ -754,7 +769,7 @@ release=arc-twin|6|arc-stock|1|arc
   limits. The nonzero signed 16-bit step uses 65536 units per revolution.
   The velocity sets the orientation, then the record rotates around local
   Y, starting with one step on allocation. Split views and additional
-  draws use the same simulation tick. Requires `ignore-floor`; refuses
+  draws use the same simulation tick. Accepts `ignore-floor` or `stop-on-stage`; refuses
   gravity, guidance, speed ramps, placement, trails, procedural looks
   and separate projectile animation.
 - `projectile-yaw-record=projectile|record|scale percent|Y step` starts

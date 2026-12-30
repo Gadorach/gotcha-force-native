@@ -100,6 +100,26 @@ class InteractiveDemoTest(TestCase):
         with self.assertRaisesRegex(ValueError, "throw bindings"):
             self.generate()
 
+    def test_practice_star_requires_the_qualified_source_and_practice_socket(self):
+        self.index["basic_shot_battle_test"] = {"ninja_throw": {}, "star_flight": {}}
+        rows = (self.rules+throw_rows()+b"projectile=shot|shuriken|1|40|0|0|0|12|599|8|stop-on-stage\n"
+                b"origin=shot|7|-50|0|20|target-height\nrelease=basic-shot|9|shot-stock|1|shot\n"
+                b"throw-aim=basic-shot|-x|85|4864|30\n")
+        self.bind(rows)
+        result = self.generate()
+        self.assertIn(b"projectile=shuriken|shuriken|1|40|0|0|0|8|599|9|stop-on-stage\n", result)
+        self.assertIn(b"throw-aim=shuriken-test|-x|85|4864|30\n", result)
+        self.assertIn(b"release=shuriken-test|9|shuriken-stock|1|shuriken\n", result)
+        self.assertIn(b"repeat=shuriken-test|5\n", result)
+        for old, new in ((b"stop-on-stage", b"ignore-floor"), (b"|85|", b"|60|"), (b"|9|shot-stock", b"|6|shot-stock")):
+            self.bind(rows.replace(old, new))
+            with self.assertRaisesRegex(ValueError, "star flight"):
+                self.generate()
+        self.bind(rows)
+        self.practice = self.practice.replace(b"|7|-50|", b"|6|-50|")
+        with self.assertRaisesRegex(ValueError, "star flight"):
+            self.generate()
+
     def test_mismatched_normal_profile_or_clips(self):
         for rules in (self.rules+b"variant=other\n", self.rules+b"body-record=1\n",
                       self.rules+b"idle=0:0\n", self.rules.replace(b"walk=0:1\n", b"walk=0:2\n")):

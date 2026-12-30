@@ -76,9 +76,24 @@ void ninja_walk_poses(const std::string& root){
             }
             const auto& spec=*profile->projectiles[0].socket;
             BattleMvpVec point{},socket{};
+            if(move.throw_aim&&tick==start+8){
+                BattleThrowSocket held;
+                check(throwing.throw_socket(action,tick+1,0,spec,&held)==false,"reject unpublished throw pose");
+            }
             if(tick)check(throwing.package_socket(action,tick,action.package_move,action.package_frame,spec,nullptr,&socket),
                           "pending throw socket");
             check(throwing.update(action,tick,&error)&&walking.update(actor,tick,&error),"paired real pose");
+            if(move.throw_aim&&tick==start+8){
+                BattleThrowSocket held;
+                check(throwing.throw_socket(action,tick+1,0,spec,&held)&&held.point==socket&&
+                      held.forward==BattleMvpVec{action.facing.x,0,action.facing.z},"resident hand and forward on cue");
+                BattleMvpVec x{},origin{};
+                check(throwing.bone_point(spec.bone,{1,0,0},&x)&&throwing.bone_point(spec.bone,{},&origin),"hand basis");
+                for(unsigned k=0;k<3;++k)check(std::abs(x[k]-origin[k]-held.hand_x[k])<.001f,"resident X axis");
+                auto wrong=action;wrong.package_action_born++;
+                check(!throwing.throw_socket(wrong,tick+1,0,spec,&held)&&!throwing.throw_socket(action,tick+2,0,spec,&held),
+                      "refuse another request or skipped simulation tick");
+            }
             if(tick)check(throwing.bone_point(spec.bone,spec.local,&point)&&point==socket&&
                           throwing.update(action,tick,&error)&&throwing.bone_point(spec.bone,spec.local,&point)&&point==socket,
                           "preview, published socket and same-tick redraw agree");

@@ -69,10 +69,39 @@ struct BorgVolleyVisit {
     s16 body=0;
     std::optional<s16> desired;
     bool cancel=false;
+    bool walking=false;
     bool turn(u16 limit){
         const s32 error=source_heading_wrap(s32(desired.value_or(body))-body);
         body=source_heading_wrap(s32(body)+std::clamp(error,-s32(limit),s32(limit)));
         return std::abs(error)<=limit;
+    }
+};
+struct BorgThrowState {
+    std::optional<s16> angle;
+    u16 remaining=0;
+    bool stationary_pending=false,paid_visit=false;
+
+    void request(const BorgThrowAim& spec,bool walking){
+        *this={};
+        remaining=spec.budget;
+        if(walking)angle=0;
+    }
+    bool steer(const BorgThrowAim& spec,const BorgWalkAimPose& pose,BorgVolleyVisit& target){
+        // 8006FC24/8006FE54: only a miss consumes aim time. An arc
+        // refusal selects the two-lane entry even on the cue visit.
+        bool ready=false;
+        if(angle){
+            const int error=source_heading_wrap(s32(target.desired.value_or(target.body))-target.body);
+            if(std::abs(error)>pose.limit){
+                stationary_pending=true;
+                return false;
+            }
+            const int change=std::clamp(error,-16384,16384)-*angle;
+            ready=std::abs(change)<=pose.turn;
+            *angle=s16(*angle+std::clamp(change,-int(pose.turn),int(pose.turn)));
+        }else ready=target.turn(spec.stationary_turn);
+        if(!ready&&remaining)--remaining;
+        return ready||!remaining;
     }
 };
 struct BorgVolleyState {
@@ -114,6 +143,7 @@ struct BorgBattleActionState {
     u16 release_wait=0;
     bool release_pending=false;
     BorgVolleyState volley{};
+    BorgThrowState throwing{};
     std::array<WeaponStockModeZeroState,kBorgBattleStocks> stocks{};
     void reset(const BorgGameplayProfile& p){
         *this={};
@@ -122,7 +152,7 @@ struct BorgBattleActionState {
             stocks[i]={s16(s.capacity),s16(s.capacity),s16(s.refill_ticks),0};
         }
     }
-    void cancel_action(){move=none;frame=0;cycle=0;spin={};fire_gap=release_wait=0;release_pending=false;volley={};discard_input();}
+    void cancel_action(){move=none;frame=0;cycle=0;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
     void discard_input(){armed=0;hold_ticks={};tap_remaining={};}
     static WeaponStockRefillMode stock_mode(const BorgBattleStockDefinition& spec){
         if(spec.add_on_debit)return WeaponStockRefillMode::AddOnDebit;
@@ -276,6 +306,29 @@ struct BorgBattleActionState {
                 launch(release.stock,release.cost,release.projectile,
                        {release.followups.data(),release.count},release.return_pair,!release.debit_sound.empty());
             };
+            if(const auto& spec=action.throw_aim;spec&&!throwing.paid_visit){
+                if(interrupted||!target){
+                    trace(BorgBattleEventKind::Interrupted,move,frame,0,0);cancel_action();return;
+                }
+                if(throwing.stationary_pending){
+                    // 8006A6FC resets the phase. The next dispatch requests
+                    // the stationary clips without a new press or debit.
+                    throwing.request(*spec,false);
+                    frame=0;
+                    return;
+                }
+                const auto& release=action.releases.front();
+                const bool aligned=throwing.steer(*spec,*action.walk_aim,*target);
+                // Unit-rate cue adapter: the native frame holds at the
+                // published upper event until the handler can spend it.
+                if(frame<release.frame&&++frame==release.frame)
+                    trace(BorgBattleEventKind::Marker,move,frame,0,0);
+                if(frame==release.frame&&aligned){
+                    throwing.paid_visit=true;
+                    pay_release(release);
+                }
+                return;
+            }
             if(const auto& spec=action.turning_volley){
                 if(interrupted||!target){
                     trace(BorgBattleEventKind::Interrupted,move,frame,0,0);cancel_action();return;
@@ -340,6 +393,7 @@ struct BorgBattleActionState {
                     const auto& release=action.releases.front();WeaponStockPlan available;
                     if(weapon_stock_plan(stocks[release.stock],stock_mode(p.stocks[release.stock]),
                         WeaponStockOperation::CheckOnly,release.cost,&available)&&available.accepted){
+                        if(action.throw_aim)throwing.request(*action.throw_aim,target&&target->walking);
                         frame=0;++cycle;trace(BorgBattleEventKind::Repeated,move,frame,0,cycle);
                         if(action.aim_lock==frame)trace(BorgBattleEventKind::AimCommitted,move,frame,0,0);
                         return;
@@ -372,6 +426,7 @@ struct BorgBattleActionState {
         }
         if(move!=none){
             const auto& chosen=p.moves[move];
+            if(chosen.throw_aim)throwing.request(*chosen.throw_aim,target&&target->walking);
             if(const auto& v=chosen.turning_volley){
                 // 8006A104 probes AFTER installing the row. An empty
                 // channel selects feedback, never a lower priority move.

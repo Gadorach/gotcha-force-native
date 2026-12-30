@@ -6,6 +6,7 @@ from tools.analyze.retail_action_links import ActionLinker
 from tools.analyze.retail_basic_shot_test import whole_body_pose
 from tools.analyze.retail_dragon_art import EFFECT_BLOCKS, record_receipts
 from tools.analyze.retail_ninja_bomb_test import MOTION_SHA256, PILOTS, POSE_BANKS
+from tools.analyze.retail_seeded_shot_pose import THROW_KEYS
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
 
@@ -17,6 +18,68 @@ PREFIX = "968831a19a0dd1cb6bab022f4c4e5a349d4876c877e4818117220dfa992b3646"
 CONFIGS = (0x802D3DC8, 0x802D3EE0)
 ORDER = bytes((*range(2, 13), 0, 1, *range(13, 20)))
 MIRROR = bytes.fromhex("0001020308090a0b040506070c0d1112130e0f10")
+
+
+def bind_star(image, model, actor, binding, gameplay, receipt):
+    """Qualify the primary type-14 launch, excluding the optional clone."""
+    key = THROW_KEYS[model]
+    if (image.sha256 != SOURCE_SHA256 or receipt.get("source_normal_factory_family") != "type-14" or
+            receipt.get("source_normal_factory_key") != key or
+            image.read(0x802D3AC4, 12) != bytes.fromhex("8006f11c 8006f268 8006f3ec")):
+        raise ValueError("unqualified star factory or phase table")
+    # Factory through the end of active flight, including the phase dispatch,
+    # immediate visit and 8006F388 stage crossing. Pin the query itself too.
+    for at, size, digest in (
+        (0x8006EE14, 0x5D8, "74c390bc70e341d21d84bea65bbfd76ed297e312b9d7219773e20ae4b32adb1c"),
+        (0x8003ECB8, 0x8C, "ebb87e8412a555cd1103d43c2bf77b026157aae3745899f05b11dbeaf21e070e"),
+    ):
+        if sha256(image.read(at, size, "text")).hexdigest() != digest:
+            raise ValueError("star flight or stage query mismatch")
+    row = image.read(0x802D39B0+52*key, 52)
+    joint, x, y, z, speed = struct.unpack_from(">bx4f", row, 2)
+    axis, invert, degrees = struct.unpack_from(">hhf", row, 44)
+    if ((joint, x, y, z, speed, axis, invert, degrees) !=
+            (11 if key == 1 else 7, 50 if key == 1 else -50, 0, 20, 40, 0, int(key != 1), 85 if key == 4 else 60)):
+        raise ValueError("star launch operands mismatch")
+    lines = gameplay.splitlines()
+    old = b"projectile=shot|shuriken|1|32|0|0|0|12|70|8|ignore-floor"
+    origin = f"origin=shot|{joint}|{x:g}|{y:g}|{z:g}|target-height".encode()
+    if (lines.count(old) != 1 or lines.count(origin) != 1 or
+            any(line.startswith((b"guidance=shot|", b"throw-aim=")) for line in lines)):
+        raise ValueError("star requires the original primary shot and socket")
+    # 600 is decremented BEFORE movement, including the immediate visit.
+    # The portable projectile counts completed segments.
+    lines[lines.index(old)] = f"projectile=shot|shuriken|1|{speed:g}|0|0|0|12|599|8|stop-on-stage".encode()
+    flight = dict(key=key, speed=speed, segments=599, stage_call="8006F388", retail_behavior_verified=False)
+    if model in PILOTS:
+        for at, size, digest in (
+            (0x8006C334, 0x10C, "0c7e49897b7236010b1ff1c7114ee1912f85e2e6d6cee825194e0a12a9f2a3ef"),
+            (0x80083D60, 0x104, "8ce18e479fb680ac6c5bd6df0e0474574b9d8a6519e08ecf9683433746e6ee44"),
+            (0x8006FB44, 0x3BC, "9d504daea7cfcbfa5455ad5720428c56def03b1bd1d3c416f6b683d4552930ab"),
+            (0x80070530, 0xD4, "c09e4dad1cbcf28b05e49fb08a303863e8a8999022bab50e5cec45fb62c1ef7e"),
+            (0x8006DEE8, 0x11C, "764a781f2846fa51d883998c3c63eddb63737926fe27a48250efa5d9450bb3ea"),
+            (0x800669D0, 0xF0, "e2dc89715dc80f06710ee845da27194ed96bbf7e85f873a44e22e33ee63ba37d"),
+            (0x8006A104, 0x36C, "ea385c2f08fe5bf517fa2051c084dead9c1a56e8e68db9ace5bf8e3ac2b53eab"),
+            (0x8006A6FC, 0x54, "4efe53e520303e6ad0cf238f8a53d503a8f6ad394e161cc93649b7484b847b0c"),
+        ):
+            if sha256(image.read(at, size, "text")).hexdigest() != digest:
+                raise ValueError("star throw handler mismatch")
+        old_release = b"release=basic-shot|6|shot-stock|1|shot"
+        if (binding.get("status") != "one-static-slot-0-record" or binding.get("selected_record") != 0 or
+                sha256(actor[:432]).hexdigest() != "bd5c6a7611df76737868e6d34580ff4e8dc464e288d23340c753e3f45cfec6c5" or
+                image.read(0x802D4060, 4) != bytes.fromhex("2c030005") or
+                image.read(0x802D3B90, 4) != bytes.fromhex("8006fb44") or
+                image.read(0x804376E0, 4) != struct.pack(">f", -1) or
+                image.read(0x80437708, 4) != struct.pack(">f", 30) or
+                receipt["ninja_throw"]["hand_cue_visit"] != 9 or lines.count(old_release) != 1):
+            raise ValueError("star turn, cue or stationary successor mismatch")
+        step, = struct.unpack_from(">h", actor, 0xAE)
+        lines[lines.index(old_release)] = b"release=basic-shot|9|shot-stock|1|shot"
+        lines.append(f"throw-aim=basic-shot|-x|{degrees:g}|{step}|30".encode())
+        receipt["native_timing"]["release_tick"] = 9
+        flight.update(hand_axis="-x", half_angle=degrees, stationary_turn=step, aim_budget=30)
+    receipt["star_flight"] = flight
+    return b"\n".join(lines)+b"\n"
 
 
 def throw_rows(move="basic-shot", projectile="shot", duration=10):

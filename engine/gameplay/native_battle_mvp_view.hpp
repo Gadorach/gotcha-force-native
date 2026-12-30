@@ -782,6 +782,11 @@ public:
         return ready_&&owner<borgs_.size()&&!reserve_body_hidden(owner)&&
             borgs_[owner].package_socket(actor,tick,move,frame,spec,source_local,out,resident_z);
     }
+    bool throw_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,const BorgBattleSocket& spec,
+                      BattleThrowSocket* out)const{
+        return ready_&&owner<borgs_.size()&&!reserve_body_hidden(owner)&&
+            borgs_[owner].throw_socket(actor,tick,move,spec,out);
+    }
     bool package_placement_launch(const BattleMvpPlacementQuery& query,BattleMvpPlacementLaunch* out)const{
         const auto& world=query.world();
         const auto owner=query.owner();

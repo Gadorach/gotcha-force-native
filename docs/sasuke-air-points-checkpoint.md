@@ -79,8 +79,46 @@ For normal `0000` and `000a`, moving B keeps the nine lower joints
 walking and steers the eleven upper joints. Stationary B requests
 separate upper and lower clips. The return samples the unblended lower
 target and extends when the interrupted lower blend has more time left.
-The ordinary and practice move clocks, stock and release cues remain
-separate. Record 15 spins around local Y relative to the flight vector.
+Ordinary and practice keep separate durations, repeats and stock.
+Record 15 spins around local Y relative to the flight vector.
+
+The seven primary type-14 throws (`0000/02/03/08/0a/0b/0c`) use the
+40-unit speed and stage query from `8006F11C` and `8006F268`.
+The 600 countdown runs before travel, including the immediate visit,
+allowing 599 segments. `8006F388` queries the stage between current
+and previous positions. Native swept contacts give a wall priority
+on a tie. This does not restore the two original impact effects.
+
+Only Normal Ninja and Sasuke have qualified two-lane seed-zero poses.
+Their upper program sets `+1CEF` on unit-rate visit 9. `8006FE54` checks
+the moving aim before the program update; outside ±18432 it selects
+`2c030005`, which resets the phase and routes to `8006FB44`.
+The stationary request clears planar velocity. `8006FC24` uses turn
+selector 193, reading 4864 at actor record `+AE` at unit rate. Both
+handlers spend the 30-visit budget on unsuccessful turns only.
+
+`8006EE14` tests joint 7's negative X against the target from the
+muzzle (`8006C334`): 60 degrees for Normal Ninja, 85 for Sasuke.
+`80083D60` supplies the accepted direction. Native stars keep the launch
+vector as requested. The source also has a conditional retention path:
+`8006AE60` sets `+7D2 & 4` for a target inside the applicable far range.
+At action admission `8006A140 → 8006BDA8` copies that byte to `+D0`,
+the selected shape/owner to `+C8/+CC` and shape `+64` to `+518`. Nonzero
+`+6B8` clears both pointers and the flags. `8006B1F8` refreshes `+518`
+from the retained shape. For an accepted noncoincident throw `80083E04`
+clears the projectile's shape unless bit 4 is set. `80083874` can also
+drop it on owner invalidation or within the 100-unit shape cutoff.
+With a surviving reference `80083AD4` can call `8006C440 → 8006C1C8`
+every fourth visit for a turn of at most three degrees. The forward
+fallback clears the reference unconditionally. Live retention and the
+frequency of that correction need an original moving-target trace.
+
+Native stand-ins are the last published simulation
+pose for the resident matrices, its body heading for caller matrix Z,
+the current visible rival's centre for `+518`, and the action frame
+for the upper event while waiting. The other five profiles retain their
+authored release clocks and aim. Scheduled repeats, changing membership,
+time scaling and the full controller transition graph remain open.
 
 `8006F708` creates independent dagger and held-bomb children. The native
 binding keeps dagger record 11 on joint 7, then uses the source mode-1

@@ -1396,8 +1396,10 @@ Ninjas have the grounded X test. The practice picker has 214 entries,
 including authored examples. Practice Sasuke uses its shuriken and close B,
 airborne rules, effects and pose profile. The installer transfers verified
 ground rows and, for a matching pose profile and exact throw rows,
-the hand, throw and star bindings. These replace the practice procedural
-star while preserving its stock, speed, release and repeat rules.
+the hand, throw and star bindings. With `star_flight` the installer also
+transfers the stage policy, speed, flight lifetime, cue and aiming operands.
+Practice keeps its stock, repeat rule, duration, damage and collision radius.
+Older packages without that receipt keep their original practice rules.
 Preview roles may fill missing clips. An existing directional dash,
 landing, air dash or paired takeoff binding keeps ownership.
 
