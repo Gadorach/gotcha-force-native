@@ -8,6 +8,10 @@ TRIBES = ("Ninja", "Gun", "Knight", "Girl", "Machine", "Dragon", "Musha", "Knuck
           "Wizard", "Nurse", "Idol", "Bug", "Demon", "Hero", "Wing", "Angel",
           "Tank", "Air", "Fortress", "Death")
 ROLES = ("long-range", "short-range", "speed", "all-round", "support")
+KNOWN_GAPS = {
+    "gg4e08:0700": "video: B shuriken, X spinning slash and contact sword-slash arcs not bound; "
+                  "X request/shape planner exists but live battle binding remains open",
+}
 
 
 def fields(path):
@@ -104,6 +108,8 @@ def gap(row):
         gaps.append("unbound secondary source rows " + ",".join(str(x[0]) for x in row["extra"]))
     if row["installed"] and row["movement"] in ([2], [4], [5], [3], [6]) and "fly-toggle" not in row["flags"]:
         gaps.append("recovered flight/hover controller not joined")
+    if row["id"] in KNOWN_GAPS:
+        gaps.append(KNOWN_GAPS[row["id"]])
     return "; ".join(gaps) or "none identified in bound body records"
 
 
