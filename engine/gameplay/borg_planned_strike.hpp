@@ -37,45 +37,52 @@ struct BorgStepStrikeState {
     enum class Stage:u8 {Aim,Approach,Spin,Exit,Brake};
     Stage stage=Stage::Aim;
     u16 stage_ticks=0;
-    bool aimed=false;
+    bool reached=false;
     s16 facing=0;
-    f32 travel=0,last_gap=0;
+    f32 travel=0,approach_speed=0;
+
+    // 80164968 checks the retained point AFTER 800670DC. The caller
+    // supplies the accepted root, including any native solid correction.
+    void after_travel(const BorgStepStrike& plan,f32 distance){
+        if(stage==Stage::Approach&&stage_ticks&&distance<=plan.reach)reached=true;
+    }
 
     u16 tick(const BorgStepStrike& plan,const BorgStrikeAim& target,f32 range,u16 frame,u16 exit){
-        const bool entry=!stage_ticks;
-        if(entry)facing=target.body;
         const bool follows=target.heading.has_value();
-        const auto wanted=target.heading.value_or(facing);
-        const bool was_aimed=aimed;
-        aimed=std::abs(int(source_heading_wrap(int(wanted)-facing)))<=plan.turn;
-        const bool paused=(stage==Stage::Aim||stage==Stage::Approach)&&frame>=plan.mark;
-        if(stage==Stage::Aim&&((was_aimed&&stage_ticks>1)||stage_ticks>=plan.aim_ticks)){
-            stage=Stage::Approach;stage_ticks=0;
-            // memory.way = farthest_gap, from the last alignment visit.
-            travel=(follows?std::max(range,last_gap):range)/plan.way_ticks;
-        }else if(stage==Stage::Approach&&
-                 (!follows||target.distance<=plan.reach||stage_ticks>=plan.travel)){
+        const auto turn=[&]{
+            facing=BorgJointAimState::approach(facing,target.heading.value_or(facing),plan.turn);
+            return !follows||facing==*target.heading;
+        };
+        if(stage==Stage::Aim){
+            // 801647A0 turns once, then starts the sequence and timer.
+            if(!stage_ticks){facing=target.body;turn();++stage_ticks;return frame;}
+            // 80164878: expiry short-circuits the turn. The last aim visit
+            // seeds the approach and requests dust, without moving yet.
+            if(stage_ticks++>=plan.aim_ticks||turn()){
+                stage=Stage::Approach;stage_ticks=0;
+                approach_speed=(follows?std::max(range,target.gap):range)/plan.way_ticks;
+            }
+            return std::min<u16>(frame+1,plan.mark);
+        }
+        if(stage==Stage::Approach){
+            if(!reached&&stage_ticks<plan.travel){
+                turn();++stage_ticks;travel=approach_speed;
+                reached=!follows; // missing target returns -1 from 80066838
+                return std::min<u16>(frame+1,plan.mark);
+            }
             stage=Stage::Spin;stage_ticks=0;travel=plan.speed;
         }
-        last_gap=target.gap;
-        if(stage==Stage::Aim||stage==Stage::Approach){
-            if(follows)facing=BorgJointAimState::approach(facing,wanted,plan.turn);
-        }else{
-            // SequenceState::has_repeated is a one-visit signal. Reaching
-            // the timer alone never releases the loop.
-            if(stage==Stage::Spin&&frame+1==exit&&stage_ticks>=plan.spin_ticks){
-                stage=Stage::Exit;stage_ticks=0;
-            }else if(stage==Stage::Exit&&frame+1==plan.brake){
-                stage=Stage::Brake;stage_ticks=0;
-            }
-            // A drive exit changes the stage now but the movement course
-            // on the following visit (memory.is_waiting / memory.begins).
-            if(stage==Stage::Brake&&stage_ticks==1)travel*=plan.share;
-            travel*=plan.damping;
+        // GG4E08 80164A14 consumes the new drive before damping and travel.
+        // The repeat test sees the countdown including this visit.
+        if(stage==Stage::Exit&&frame+1==plan.brake){
+            stage=Stage::Brake;stage_ticks=0;travel*=plan.share;
         }
+        travel*=plan.damping;
         ++stage_ticks;
-        if(entry||paused)return frame;
-        if(stage==Stage::Spin&&frame+1==exit)return plan.restart;
+        if(stage==Stage::Spin&&frame+1==exit){
+            if(stage_ticks<plan.spin_ticks)return plan.restart;
+            stage=Stage::Exit;stage_ticks=0;
+        }
         return frame+1;
     }
 };

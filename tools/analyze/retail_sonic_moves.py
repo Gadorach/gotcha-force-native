@@ -142,7 +142,10 @@ def verify_dol(dol):
             dol.read(0x8034D56C, 24) != struct.pack(">II4f", 3, 20, 150, .25, .92, .95) or
             dol.read(0x8034D584, 20) != struct.pack(">I4f", 4, 150, .05, .95, .5)):
         raise ValueError("Sonic Samurai close-B contexts or seeds changed")
-    if (dol.read(0x8034D598, 16) != struct.pack(">4I", 0x801647A0, 0x80164878, 0x80164968, 0x80164A14) or
+    # The four US handlers differ from the generic plan in drive and timer order.
+    if (sha256(dol.read(0x801647A0, 0x370, "text")).hexdigest() !=
+            "aca34e2b3a25f87bf32b7e74866ad60cc1098c3c4c2703daa04efae87f088aa9" or
+            dol.read(0x8034D598, 16) != struct.pack(">4I", 0x801647A0, 0x80164878, 0x80164968, 0x80164A14) or
             dol.read(0x8043A988, 32) != struct.pack(">8f", 60, -1, 0, 20, 500, 40, .15, .98)):
         raise ValueError("Sonic Samurai step strike dispatch or operands changed")
     if (dol.read(0x8033ED2C, 16) != struct.pack(">4I", 0x801491C8, 0x80149318, 0x80149484, 0x801495BC) or

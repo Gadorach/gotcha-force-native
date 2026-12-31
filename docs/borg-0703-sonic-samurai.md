@@ -297,8 +297,9 @@ publishes the mark and both sword trails. Aim and approach may hold it.
 Frames 11–20 are the repeating contact window, with one live object and
 one set of hit waits. When a restart meets the elapsed spin budget,
 logical frame 21 enters `3:7` at clip frame 20. The previous-frame wait
-at 24 publishes the drive on logical frame 26. Capsule's movement course
-applies the speed share on the following visit. Logical frame 73 samples
+at 24 publishes the drive on logical frame 26. GG4E08 consumes it on
+that visit before damping and movement. The repeat test reads the
+already-decremented timer. Logical frame 73 samples
 clip end 72. The relative order of movement and contact here is verified
 in the native simulation only.
 
@@ -368,7 +369,9 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   swing hit for 8 on ticks 13, 14, 19, 20, 25, 26, 31 and 32. Both textured
   trails drew on ticks 13–32. The swing retired on 33; recovery ended on
   86. At 1200 all three trials launched the wave on 25 and hit on 37 for
-  30. The six landing and eight continuous B/X event streams matched the
+  30. Against G-Red at 950 and 1000, the swing armed at 13 and 14
+  respectively. At 1050 the wave took priority after the initial step.
+  The six landing and eight continuous B/X event streams matched the
   preceding checkpoint. Shortening either the dash or the step attack by
   one frame refused asset binding. The step demo uses the native duel
   camera and ground effects. No retail frame comparison is available.

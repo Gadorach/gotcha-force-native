@@ -3589,20 +3589,20 @@ private:
                 volley.strike_scale=selected->scale;
             }
             const bool driving=action.move<moves.size()&&(moves[action.move].landing_strike||moves[action.move].step_strike);
+            std::optional<BattleMvpVec> strike_point;
             if((driving||((volley.landing||volley.stepping)&&strike_entries[i]))&&!package_interrupted[i]){
-                std::optional<BattleMvpVec> point;
                 if(driving){
-                    point=socket_target_point(i,before);
-                    if(!point)actor.socket_target={};
+                    strike_point=socket_target_point(i,before);
+                    if(!strike_point)actor.socket_target={};
                     volley.strike_scale=recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
-                }else point=strike_entries[i]->target.center64;
+                }else strike_point=strike_entries[i]->target.center64;
                 auto& aim=volley.strike_aim;
                 aim.body=area_heading_word(actor.facing).value_or(0);
-                if(point){
-                    const auto delta=source_intersection_detail::sub(*point,actor.position);
+                if(strike_point){
+                    const auto delta=source_intersection_detail::sub(*strike_point,actor.position);
                     aim.heading=area_heading_word({delta[0],delta[2]});
                     aim.distance=std::hypot(delta[0],delta[2])/volley.strike_scale;
-                    aim.gap=borg_melee_distance(actor.position,*point)/volley.strike_scale;
+                    aim.gap=borg_melee_distance(actor.position,*strike_point)/volley.strike_scale;
                 }
             }
             const BorgGroundBlend* lower=actor.walk?&*actor.walk:actor.walk_idle?&*actor.walk_idle:nullptr;
@@ -3821,7 +3821,7 @@ private:
                     actor.action=BattleMvpAction::Attack;
                     actor.velocity={};actor.movement_speed=actor.move_forward=actor.move_right=0;
                     const bool dust=current.step_strike?
-                        spin.stage==BorgStepStrikeState::Stage::Approach&&spin.stage_ticks==1:
+                        spin.stage==BorgStepStrikeState::Stage::Approach&&!spin.stage_ticks:
                         plan.stage==BorgPlannedStrikeState::Stage::Driven&&plan.stage_ticks==1&&
                         volley.strike_aim.distance>current.landing_strike->near_reach;
                     if(dust){
@@ -3839,6 +3839,10 @@ private:
                         actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);
                         actor.travel_distance+=actor.movement_speed;
                         actor.move_forward=actor.movement_speed>0?1.f:0.f;
+                        if(current.step_strike&&strike_point&&spin.stage==BorgStepStrikeState::Stage::Approach){
+                            const auto delta=source_intersection_detail::sub(*strike_point,actor.position);
+                            action.step_strike.after_travel(*current.step_strike,std::hypot(delta[0],delta[2])/volley.strike_scale);
+                        }
                     }
                 }
                 if(const auto& r=current.rush;r){

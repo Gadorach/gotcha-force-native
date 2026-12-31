@@ -398,15 +398,19 @@ int main(){
         float last=0;
         for(unsigned tick=1;tick<=84;++tick){
             state.visit(p,tick==21?press:none,true,false,emit,trace,near,0,nullptr,{},&visit);
-            const auto& spin=state.step_strike;
+            auto& spin=state.step_strike;
             if(tick==84)break;
             check(state.move==step&&state.frame==(tick<21?tick:tick-10),"one loop then continuous exit");
-            check(spin.stage==(tick<2?Stage::Aim:tick==2?Stage::Approach:tick<31?Stage::Spin:
+            check(spin.stage==(tick<=2?Stage::Approach:tick<31?Stage::Spin:
                               tick<36?Stage::Exit:Stage::Brake),"stage changes on previous-sample waits");
-            if(tick==2)check(spin.travel==50,"approach covers at least range / way_ticks");
+            if(tick==1)check(!spin.travel&&!spin.stage_ticks,"aim seeds speed before moving");
+            if(tick==2){
+                check(spin.travel==50,"approach covers at least range / way_ticks");
+                spin.after_travel(*move.step_strike,500);
+            }
             if(tick==3)check(spin.travel==40*.98f,"first spin visit damps");
-            if(tick>=4)check(std::abs(spin.travel-last*(tick==37?.15f:1.f)*.98f)<.0001f,
-                             "drive defers the one-off brake share until the next visit");
+            if(tick>=4)check(std::abs(spin.travel-last*(tick==36?.15f:1.f)*.98f)<.0001f,
+                             "US drive takes the brake share once before damping on the signal");
             last=spin.travel;
         }
         check(state.move==255&&!state.step_strike.stage_ticks&&!has(BorgBattleEventKind::Started,step)&&
@@ -414,16 +418,33 @@ int main(){
         BorgStepStrikeState course;
         u16 frame=0;
         for(unsigned tick=0;tick<=80;++tick){
-            const auto heading=source_heading_wrap(int(course.facing)+16384);
-            frame=course.tick(*move.step_strike,{0,heading,700,tick==59?1200.f:800.f},1000,frame,21);
+            const auto before=course.facing;
+            const auto heading=source_heading_wrap(int(before)+16384);
+            frame=course.tick(*move.step_strike,{0,heading,700,tick==60?1200.f:800.f},1000,frame,21);
             check(frame==std::min(10u,tick),"positive mark holds through aim and approach");
             if(tick==59)check(course.stage==Stage::Aim,"moving target uses complete turn budget");
-            if(tick>=60&&tick<80)check(course.stage==Stage::Approach&&course.travel==60,"last gap and full travel budget");
+            if(tick==60)check(course.facing==before&&!course.travel,"expired aim timer skips the turn");
+            if(tick>60){
+                check(course.stage==Stage::Approach&&course.travel==60,"last gap and full travel budget");
+                course.after_travel(*move.step_strike,501);
+            }
         }
-        check(course.stage==Stage::Spin&&course.tick(*move.step_strike,{},1000,frame,21)==11,"timeout releases held pose");
+        for(unsigned i=1;i<=20;++i){
+            frame=course.tick(*move.step_strike,{},1000,frame,21);
+            if(i==1)check(course.stage==Stage::Spin&&frame==11,"first spin visit releases held pose");
+            if(i==11)check(course.stage==Stage::Spin&&frame==11,"early restart retains the timer");
+        }
+        check(course.stage==Stage::Spin&&frame==20,"timer expiry alone cannot exit");
+        frame=course.tick(*move.step_strike,{},1000,frame,21);
+        check(course.stage==Stage::Exit&&frame==21,"first repeat after expiry requests the exit");
+        course.stage=Stage::Spin;course.stage_ticks=19;
+        check(course.tick(*move.step_strike,{},1000,20,21)==21&&course.stage==Stage::Exit,
+              "repeat on the twentieth movement visit sees the debited timer");
         state.reset(p);
         for(unsigned i=0;i<3;++i)state.visit(p,i?none:press,true,false,emit,trace,near,0,nullptr,{},&visit);
         visit.strike_aim={};
+        state.visit(p,none,true,false,emit,trace,near,0,nullptr,{},&visit);
+        check(state.step_strike.reached&&state.step_strike.travel==50,"loss still moves on the last approach visit");
         state.visit(p,none,true,false,emit,trace,near,0,nullptr,{},&visit);
         check(state.step_strike.stage==Stage::Spin,"lost target ends travel");
         state.visit(p,none,true,true,emit,trace);

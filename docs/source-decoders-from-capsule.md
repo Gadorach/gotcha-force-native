@@ -36,9 +36,13 @@ The US handler also tests the planar distance before requesting dash dust.
 heading, direction hold and circling logic. `dash`, `dash_hold`, `dash_end`
 and `dash_rest` use the existing timed dash and sampled root tracks.
 `BorgStepStrikeState` ports the five `near_in_step` stages. It tracks
-elapsed movement separately from the held and restarted clip. The drive
-transition changes the stage immediately and the speed share one visit
-later, following `memory.is_waiting` and `memory.begins`.
+elapsed movement separately from the held and restarted clip. The US
+handlers at `801647A0..80164B0C` determine the order within each visit.
+`80164878` skips turning on aim timeout. `80164968` tests the horizontal
+gap after travel. `80164A14` advances the sequence, consumes nonzero
+drive, damps, debits the spin timer and moves before checking the repeat.
+Capsule's `memory.is_waiting` would defer the speed share by one visit.
+Conversion pins the complete US handler group as well as its operands.
 
 The port covers these stages and the ordinary landing transition. It does
 not import the full scripting language, all possible stage fields, or

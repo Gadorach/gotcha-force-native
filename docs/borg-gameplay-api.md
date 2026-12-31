@@ -1348,8 +1348,9 @@ release=arc-twin|6|arc-stock|1|arc
   melee window spans `restart` through the sample before the second
   segment. All its posed volumes share this lifetime, retaining repeat
   waits across loops. Optional arcs span `mark` through the same end.
-  Damping continues in the exit segment. The tick after `brake` multiplies
-  speed by `share` once.
+  Damping continues in the exit segment. On `brake` the controller takes
+  `share` of speed once, before damping. The repeat test counts the current
+  visit. Reach is tested after accepted approach travel.
 - `air-strike=move|joint|turn|aim ticks|travel ticks|cap|gap|share|damping|glide|hold|renew|fall|gravity|fall limit|height|recovery`
   binds a full-body, direct airborne melee on press. It needs a positive
   `range`, two held pose segments and posed volumes for every hit. A

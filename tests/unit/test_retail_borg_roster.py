@@ -1597,6 +1597,8 @@ class RosterFormatTests(unittest.TestCase):
         # Perturb one operand in the bounded reader without touching the
         # executable. Exercise program qualification independently of its hash.
         class Changed:
+            sha256 = dol.sha256
+
             def __init__(self, at):
                 self.at = at
 
@@ -1607,6 +1609,8 @@ class RosterFormatTests(unittest.TestCase):
                     return data[:offset]+bytes((data[offset] ^ 1,))+data[offset+1:]
                 return data
 
+        with self.assertRaisesRegex(ValueError, "step strike dispatch"):
+            sonic_moves.verify_dol(Changed(0x80164A4C))
         for group, choice, offset, why in ((0, 8, 22, "lower movement"), (0, 27, 27, "lower movement"),
                                            (3, 3, 8, "air strike blend"), (3, 4, 21, "landing strike"),
                                            (3, 6, 55, "step loop"), (3, 7, 7, "step loop")):
