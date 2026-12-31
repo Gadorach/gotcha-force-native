@@ -375,6 +375,14 @@ struct BorgStrikeSlide {
     f32 gain=0,cap=0,turn=0,near_distance=0,damping=0,near_damping=0;
     u16 renew=0;
 };
+// An airborne approach holds the attack pose at a mark until contact
+// distance or timeout. Motion pitch is independent of the skeleton.
+struct BorgAirStrike {
+    u8 joint=0;
+    u16 turn=0,aim_ticks=0,travel=0,hold=0,renew=0,fall=0,recovery=0;
+    f32 cap=0,gap=0,share=0,damping=0,glide=0,gravity=0,fall_limit=0,height=0;
+    f32 speed(f32 range)const{return std::min(cap,range/f32(travel));}
+};
 struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
 struct BorgShotPhases {
     u16 turn_budget=0;
@@ -773,6 +781,7 @@ struct BorgBattleMove {
     std::optional<BorgBattleMoveDrive> move_drive{};
     std::optional<BorgBattleMoveApproach> move_approach{};
     std::optional<BorgStrikeSlide> strike_slide{};
+    std::optional<BorgAirStrike> air_strike{};
     std::optional<BorgRush> rush{};
     std::optional<BorgAttachedSwing> attached_swing{};
     std::optional<BorgShotAim> joint_aim()const{
@@ -2296,8 +2305,26 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            unsigned(d->decay_ticks)>m.duration||(!finite(d->decay_share,.01f,.99f)&&d->decay_share!=1)))return false;
         if(const auto& a=m.move_approach;a&&(!a->ticks||!finite(a->speed,.01f,140)||unsigned(a->first)+unsigned(a->ticks)>m.duration||
            !finite(a->stop_distance,0,2000)||!finite(a->turn,0,3.141593f)))return false;
-        if((m.strike_slide||m.rush)&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
-           m.move_drive||m.charge||p.air_meter||p.cruise||p.fly_toggle||p.neutral_chain||p.flight_ticks))return false;
+        if((m.strike_slide||m.rush||m.air_strike)&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
+            m.move_drive||m.charge||p.air_meter||p.cruise||p.fly_toggle||p.neutral_chain||p.flight_ticks))return false;
+        if(const auto& s=m.air_strike;s){
+            if(m.strike_slide||m.rush||m.attached_swing||m.context!=BorgBattleContext::Airborne||
+               p.movement!=BorgBattleMovement::Grounded||m.activation!=BorgBattleActivation::Press||
+               m.chain_only||m.combo_next||m.hold_cycles||m.melee->volumes.empty()||m.pose_segments.size()!=2||
+               !m.entry_range||!s->joint||s->joint>=32||!s->turn||s->turn>16384||
+               !s->aim_ticks||s->aim_ticks>120||!s->travel||s->travel>120||s->recovery>120||
+               !finite(s->cap,.01f,140)||!finite(s->gap,0,m.entry_range)||!finite(s->share,0,1)||
+               !finite(s->damping,0,1)||!finite(s->glide,0,1)||!finite(s->gravity,.01f,8)||
+               !finite(s->fall_limit,.01f,140)||!finite(s->height,.01f,4000))return false;
+            const auto& first=m.pose_segments[0];const auto& tail=m.pose_segments[1];
+            if(!first.hold||!first.blend||first.start||first.start_frame||!tail.hold||!tail.blend||tail.start_frame||
+               s->hold<=first.blend||s->renew<=s->hold||s->fall<=s->renew||s->fall>=tail.start||
+               tail.start+tail.blend+1!=m.duration||m.last_marker()>=tail.start||
+               m.melee->first<=s->hold||std::any_of(m.extra_melee.begin(),m.extra_melee.end(),
+                   [&](const auto& hit){return hit.first<=s->hold||hit.volumes.empty();})||
+               std::any_of(m.slash_arcs.begin(),m.slash_arcs.end(),[&](const auto& arc){return arc.first<=s->hold;}))
+                return false;
+        }
         if(const auto& s=m.strike_slide;s&&(m.rush||m.context!=BorgBattleContext::Grounded||
            !finite(s->gain,.001f,1)||!finite(s->cap,.01f,140)||!finite(s->turn,0,3.141593f)||
            !finite(s->near_distance,0,2000)||!finite(s->damping,0,1)||!finite(s->near_damping,0,1)||
@@ -2623,6 +2650,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgShotAim>> shot_aims;
     std::vector<std::tuple<unsigned,std::string,BorgShotPhases>> shot_phases;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
+    std::vector<std::tuple<unsigned,std::string,BorgAirStrike>> air_strikes;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
     std::vector<std::tuple<unsigned,std::string,BorgRushRest>> rush_tails;
@@ -4439,6 +4467,18 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(move_drive_shares.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
                !scalar(a[1],.01f,.99f,&share))return fail("invalid move-drive decay share");
             move_drive_shares.emplace_back(line,std::string(a[0]),share);
+        }else if(key=="air-strike"){
+            std::array<std::string_view,17> a;BorgAirStrike spec;u16 joint=0;
+            if(air_strikes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,31,&joint)||!number(a[2],1,16384,&spec.turn)||
+               !number(a[3],1,120,&spec.aim_ticks)||!number(a[4],1,120,&spec.travel)||
+               !scalar(a[5],.01f,140,&spec.cap)||!scalar(a[6],0,1200,&spec.gap)||
+               !scalar(a[7],0,1,&spec.share)||!scalar(a[8],0,1,&spec.damping)||!scalar(a[9],0,1,&spec.glide)||
+               !number(a[10],1,599,&spec.hold)||!number(a[11],1,599,&spec.renew)||!number(a[12],1,599,&spec.fall)||
+               !scalar(a[13],.01f,8,&spec.gravity)||!scalar(a[14],.01f,140,&spec.fall_limit)||
+               !scalar(a[15],.01f,4000,&spec.height)||!number(a[16],0,120,&spec.recovery))
+                return fail("invalid air strike");
+            spec.joint=u8(joint);air_strikes.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="strike-slide"){
             std::array<std::string_view,8> a;BorgStrikeSlide s;
             if(slides.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -5428,6 +5468,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||!next.moves[mi].move_drive||!next.moves[mi].move_drive->decay_ticks||
            next.moves[mi].move_drive->decay_share!=1)return fail("move-drive decay share needs one declared decay");
         next.moves[mi].move_drive->decay_share=share;
+    }
+    for(const auto& [at,move,spec]:air_strikes){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||next.moves[mi].air_strike)return fail("unknown or duplicate air strike");
+        next.moves[mi].air_strike=spec;
     }
     for(const auto& [at,move,spec]:slides){
         line=at;const auto mi=index(next.moves,move);

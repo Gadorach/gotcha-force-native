@@ -133,6 +133,22 @@ swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|0|0|0|0|100
 swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
+move=nitoryu-air|b|17|airborne|67|1:6
+full-body-action=nitoryu-air
+range=nitoryu-air|1000
+pose-segment=nitoryu-air|0|1:6|0|hold|5
+pose-segment=nitoryu-air|51|0:24|0|hold|15
+air-strike=nitoryu-air|3|2560|60|20|50|150|0.25|0.92|0.95|8|27|40|0.8|40|175|1
+melee=nitoryu-air|17|20|185|40|60|80|30
+melee-window=nitoryu-air|29|33|185|40|60|80|30
+swing-volume=nitoryu-air|29|33|capsule|11|0|0|5|0|0|185|20
+swing-volume=nitoryu-air|17|20|capsule|7|0|0|5|0|0|185|20
+swing-volume=nitoryu-air|17|20|sphere|0|0|80|60|0|0|0|90
+swing-volume=nitoryu-air|29|31|sphere|0|0|80|80|0|0|0|110
+reaction-mode=nitoryu-air|4
+reaction-offset=nitoryu-air|0|24
+slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=nitoryu-air|28|39|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 )";
 }
 int main(){
@@ -141,7 +157,7 @@ int main(){
         std::fprintf(stderr,"Sonic Samurai moves: profile parse: %s\n",error.c_str());
         std::abort();
     }
-    check(p.moves.size()==7,"seven declared moves");
+    check(p.moves.size()==8,"eight declared moves");
     const auto move_index=[&](std::string_view name){
         for(unsigned i=0;i<p.moves.size();++i)if(p.moves[i].id==name)return i;
         return unsigned(p.moves.size());
@@ -149,7 +165,8 @@ int main(){
     const auto shot=move_index("shinkuu-giri"),shot_air=move_index("shinkuu-giri-air");
     const auto opening=move_index("opening-slash"),n2=move_index("nitoryu-2"),n3=move_index("nitoryu-3");
     const auto x=move_index("x-musou"),x_air=move_index("x-musou-air");
-    check(shot<7&&shot_air<7&&opening<7&&n2<7&&n3<7&&x<7&&x_air<7,
+    const auto air=move_index("nitoryu-air");
+    check(shot<8&&shot_air<8&&opening<8&&n2<8&&n3<8&&x<8&&x_air<8&&air<8,
           "all move identities");
     check(p.moves[opening].combo_next&&p.moves[opening].combo_next->next==u8(n2)&&p.moves[opening].combo_next->open==19&&
           !p.moves[opening].combo_next->requires_hit&&
@@ -231,6 +248,11 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    for(const auto* replacement:{"8|8|40","5|27|40","14|27|40","8|27|51","8|27|27"}){
+        auto invalid=std::string(profile_text);
+        invalid.replace(invalid.find("8|27|40"),7,replacement);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"bad strike clock refuses");
+    }
     for(const auto* replacement:{"0|11|19|23|60|8|0.8|0.95","20|12|19|23|60|8|0.8|0.95",
             "20|11|18|23|60|8|0.8|0.95","20|11|19|24|60|8|0.8|0.95","20|11|19|23|0|8|0.8|0.95"}){
         auto invalid=std::string(profile_text);
@@ -297,6 +319,69 @@ int main(){
               "buffered B advances through the three-stage Nitoryu chain");
     }
     check(state.move==n3,"chain reaches the third Nitoryu strike");
+    const auto& aerial=p.moves[air];
+    const auto& strike=*aerial.air_strike;
+    check(strike.joint==3&&strike.turn==2560&&strike.speed(1200)==50&&
+          aerial.pose_segments[0].wait_visit(2)==strike.hold&&aerial.pose_segments[0].wait_visit(45)==51&&
+          aerial.melee->volumes.size()==2&&aerial.extra_melee.front().volumes[1].last==31,
+          "joint 3, frame waits and independently retiring group 4 shapes");
+    for(const float scale:{.5f,1.f,2.f})for(const bool outside:{false,true}){
+        state.reset(p);BorgVolleyVisit selected;
+        selected.strike_scale=scale;selected.strike_gap=(scale==2?1250:1000*scale)+float(outside);
+        state.visit(p,press,false,false,emit,trace,near,0,nullptr,{},&selected);
+        check(state.move==(outside?shot_air:air),"prepared 3D distance takes precedence over planar range");
+    }
+    state.reset(p);state.visit(p,press,false,false,emit,trace,near);
+    check(state.move==shot_air,"no prepared near bit cannot authorize an air strike");
+    for(bool aligned:{false,true})for(bool early:{false,true})for(unsigned land:{0u,51u,58u,80u}){
+        state.reset(p);BorgVolleyVisit selected;selected.strike_gap=450;
+        state.visit(p,press,false,false,emit,trace,near,0,nullptr,{},&selected);
+        using Phase=BorgAirStrikeState::Phase;
+        auto& flight=state.air_strike;flight.aim.yaw_aligned=aligned;
+        const unsigned aim_ticks=aligned?1:60,approach=early?1:20;
+        for(unsigned i=1;i<=aim_ticks;++i){
+            state.visit(p,none,false,false,emit,trace);
+            check(state.frame==std::min(5u,i)&&flight.phase==(i==aim_ticks?Phase::Approach:Phase::Align),
+                  "alignment advances the blend and spends exactly its own budget");
+        }
+        for(unsigned i=1;i<=approach;++i){
+            flight.near=early;
+            const auto delta=flight.travel(strike,1000,flight.next_frame(strike,5,state.frame),{},{}).value();
+            state.visit(p,none,false,false,emit,trace);
+            check(delta[2]==50&&state.frame==std::min(8u,std::min(5u,aim_ticks)+i),
+                  "positive upper mark holds the pose while travel continues");
+        }
+        check(flight.phase==Phase::Strike&&flight.planar==12.5f,"approach exits once at gap or timeout");
+        const auto end=std::clamp(land,51u,67u);
+        for(unsigned n=state.frame+1;n<=end;++n){
+            const auto delta=flight.travel(strike,1000,u16(n),{},{}).value();
+            if(n==27)check(delta[2]==46,"renewal precedes damping");
+            if(n==40)check(delta[1]==0&&flight.vertical==-.8f,"gravity begins after the displacement");
+            if(n==41)check(std::abs(delta[1]+.736f)<.0001f,"fall still damps");
+            state.visit(p,none,n>=land,false,emit,trace);
+            if(n<end)check(state.move==air&&state.frame==n,"strike continues to landing mark or elapsed wait");
+        }
+        check(state.move==255&&state.recovery_left==(land<=67?2:0)&&state.stocks[0].current==5,
+              "only a grounded negative mark requests landing recovery");
+    }
+    BorgAirStrikeState lost;lost.begin(strike);
+    check(lost.steer(strike,{},&joint,&above,true)&&lost.aim.pitch==-2560&&lost.aim.bearing==16384&&
+          lost.steer(strike,{},nullptr,nullptr,true)&&lost.aim.pitch==-2304&&lost.aim.yaw==2560&&
+          lost.aim.bearing==lost.aim.yaw,"loss decays pitch and clears the remaining yaw");
+    lost.phase=BorgAirStrikeState::Phase::Approach;lost.aim.pitch=16384;
+    check(lost.travel(strike,1000,6,{},{}).value()[1]==-50&&lost.vertical==-40,
+          "downward cap applies after moving and before taking the strike share");
+    lost.aim.pitch=-16384;
+    const CharacterMovementCeiling ceiling{CharacterMovementCeilingMode::DeclaredStatic,200,strike.height,0,false};
+    check(!lost.travel(strike,1000,6,{},{})&&lost.travel(strike,1000,6,{},ceiling).value()[1]==25&&
+          !lost.vertical,"ascending approach needs a stage ceiling and uses the configured height");
+    for(unsigned interrupt:{1u,4u,20u,44u}){
+        state.reset(p);BorgVolleyVisit selected;selected.strike_gap=450;
+        state.visit(p,press,false,false,emit,trace,near,0,nullptr,{},&selected);
+        state.air_strike.aim.yaw_aligned=true;
+        for(unsigned i=1;i<=interrupt;++i)state.visit(p,none,false,i==interrupt,emit,trace);
+        check(state.move==255&&!state.air_strike.remaining&&!state.recovery_left,"interrupt clears all flight clocks");
+    }
     for(unsigned delay:{0u,2u,3u,9u})for(unsigned land:{0u,37u,38u,70u,97u,100u}){
         BorgBattleActionState ranged;ranged.reset(p);
         BorgVolleyVisit turn;

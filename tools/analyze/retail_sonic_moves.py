@@ -124,6 +124,19 @@ def verify_dol(dol):
             dol.read(0x8034D56C, 24) != struct.pack(">II4f", 3, 20, 150, .25, .92, .95) or
             dol.read(0x8034D584, 20) != struct.pack(">I4f", 4, 150, .05, .95, .5)):
         raise ValueError("Sonic Samurai close-B contexts or seeds changed")
+    if (dol.read(0x8034D598, 16) != struct.pack(">4I", 0x801647A0, 0x80164878, 0x80164968, 0x80164A14) or
+            dol.read(0x8043A988, 32) != struct.pack(">8f", 60, -1, 0, 20, 500, 40, .15, .98)):
+        raise ValueError("Sonic Samurai step strike dispatch or operands changed")
+    if (dol.read(0x8033ED2C, 16) != struct.pack(">4I", 0x801491C8, 0x80149318, 0x80149484, 0x801495BC) or
+            dol.read(0x8005639C, 12, "text") != bytes.fromhex("807f04acc0030144d01f0878") or
+            dol.read(0x80055E48, 12, "text") != bytes.fromhex("808304acc004007cd0030680") or
+            dol.read(0x80055DEC, 20, "text") != bytes.fromhex("808304b0c02300b4c004004cec000072d0030668") or
+            dol.read(0x8034D688+0x4C, 4) != struct.pack(">f", 175) or
+            dol.read(0x8034D688+0x10, 1) != b"\x03" or
+            dol.read(0x8043A374, 20) != struct.pack(">5f", 0, 1, -1, 3, 60) or
+            dol.read(0x804376D8, 4) != struct.pack(">f", .9) or
+            dol.read(0x8034D518+4, 16) != struct.pack(">4I", 0x801644C8, 0x801644F4, 0x80164520, 0x80164564)):
+        raise ValueError("Sonic Samurai air strike dispatch, pitch or timing changed")
     if (struct.unpack(">4b3fh2b", dol.read(PLACED_SWING, 20)) != (1, 7, 10, 1, 0, 0, 0, SWING_SOUND, 1, 0)
             or struct.unpack(">4I", dol.read(0x80350280, 16)) != (0x8016C97C, 0x8016CA94, 0x8016CBDC, 0x8016CC04)
             or dol.read(0x8034D518+6*4, 4) != struct.pack(">I", 0x801645BC)
@@ -159,6 +172,22 @@ def verify_dol(dol):
             dol.read(0x80165054, 12, "text") != bytes.fromhex("a81f0272540007b8b01f0272")):
         raise ValueError("Sonic Samurai rush solid-role mask changed")
     for at, size, digest in (
+            (0x8005FAF0, 0x314, "c0b779ce414959e90194cd49da7613628ad1ccc06db304cbd2d8a181b53a7afa"),
+            (0x8005FECC, 0x304, "32a4f703f32fac7eae3625b95009e0d9cabddbc9241e68c7d8eee1eb174220ff"),
+            (0x80060228, 0x154, "6aea155fb310e59309a9ded7745296119e2933376552ba2331cdcd0973b289cf"),
+            (0x80060C48, 0x27C, "0187c6be5f95916daca098167b7860ace74faf6e5da9aea78fb30909e8b45d5f"),
+            (0x80060EC4, 0x474, "ce020c97ce52169fb0e89f3d96b6b79de210e5e8b66f4e36407283225bf3fc16"),
+            (0x80069FE0, 0x124, "f8d9d9dfd94953141d97db2e49ced5c0525a95ef5154c2f2d2fb3771d61e9b26"),
+            (0x8006AE60, 0x5F0, "6b725b93ac0755d146b4a67fe61ec81127d98afccc77ca5c3fcd990fa199b50a"),
+            (0x80164664, 0xEC, "41645629319cdb9e37efaa49bfad0af5b2bd4db009ce1256c5ff3851494fe97d"),
+            (0x80164750, 0x3C0, "5b9734dfd3d4a43d96728c621a1a5a4a5568058f89149097e37a9cb18382b495"),
+            (0x80148D74, 0x404, "30bde295c70f5e57d6f4212787dda4fa8a5967d955e6ec6358971bdd511b47a7"),
+            (0x80149178, 0x590, "9573463c88f8897bbd506949bc65336d9cea74af00ea91371cbcc3c76cf4557b"),
+            (0x8006E514, 0x1B0, "043a6671f55c6816839f31bd536d3d3f7b4990db52b31cf49c3c349db9d5b468"),
+            (0x800668CC, 0x8C, "8cb407e3925383ed315b08b33eb97609685e1090cd7e1ec530a99e281bb8c613"),
+            (0x80067310, 0x148, "cc123f004b6498c9df6beec59bfa70edc543dc2aa6981074c40be0f27f713a54"),
+            (0x80068030, 0xA4, "62727691b8e6edb70b8260d660b2d3587900c5309c58a924ab411265b1b797e6"),
+            (0x8006660C, 0xBC, "0805ebaf566c682fe0604a684e4de825f78cdc1cbafc9ceea69d1de44bbb9004"),
             (0x800061A8, 0x90, "f1a0941aa2ce27962b30db6375917ea93462b874ba38df979c2d67d4cbbce865"),
             (0x80006284, 0x250, "0a500f1d0852bb5e754b1f1f742e1e4db3fba8d7162831e4c45d11882b52d429"),
             (0x801487C4, 0x5B0, "19539b8d03a8d0ccade359dc0ed2b06e5a3e02931c6c8a154c82b6c68b4999e3"),
@@ -265,7 +294,25 @@ def verify_programs(dol, clips):
         if (g, c) not in local:
             raise ValueError(f"Sonic Samurai missing local clip {g}:{c}")
     programs = {g: signed_table(dol.read, signed_table(dol.read, PROGRAM_ROOT, 16)[g])
-                for g in (2, 3, 4)}
+                for g in (0, 2, 3, 4)}
+
+    # Lower-lane writes used by 80069FE0. Check these independently of
+    # whether a native landing or dash can actually supply the context.
+    for choice, descriptor, clip in ((2, 2, 6), (8, 5, 9), (27, 28, 2), (28, 29, 4),
+                                     (29, 30, 3), (30, 31, 5)):
+        p = decode_program(dol.read, programs[0][choice], max_commands=12, max_span=80)
+        expected = [f"0100{descriptor:02x}0000000000", "02ff000000000000"]
+        if choice < 27:
+            expected.append("0300000000000200" if choice == 8 else "0300000000000000")
+        else:
+            expected.extend(("0300000000000020", "0002000e", "0301000000000020",
+                             "0002001e", "0303000000000020"))
+        expected.append("0001ffff")
+        address = signed_table(dol.read, signed_table(dol.read, DESCRIPTOR_ROOT, 16)[0])[descriptor]
+        lower = descriptor_lanes(dol.read, address, 3)["lanes"][1]
+        if (p["status"] != "terminal_wait" or [op["raw"] for op in p["commands"]] != expected or
+                (lower["group"], lower["index"], lower["flags"]) != (0, clip, 1)):
+            raise ValueError(f"Sonic Samurai lower movement program {choice} changed")
 
     # B-shot: grounded choices 0..2 and airborne duplicates 3..5.
     for choice, clip in enumerate(((3, 0), (3, 11), (3, 22), (3, 0), (3, 11), (3, 22))):
@@ -310,6 +357,23 @@ def verify_programs(dol, clips):
             if i == 2 and not any(a == bytes.fromhex("0002001b") and b[0:2] == bytes([3, 40])
                                   for a, b in zip(ops, ops[1:])):
                 raise ValueError("Sonic Samurai second strike drive changed")
+        if i == 3:
+            if [op["raw"] for op in p["commands"]] != [
+                    "0a0400ff", "0103030105000000", "0200000000000000", "0300010000000040",
+                    "00020002", "02ff010000000000", "00020008", "11000200", "00020011", "11000400",
+                    "00020015", "031001000000ffff", "00020016", "11000100", "00020022", "03ff00000000ffff",
+                    "11000400", "0000ffff", "01000e010f000000", "02ffff0000000000", "0001000f"]:
+                raise ValueError("Sonic Samurai air strike blend, marks or terminal wait changed")
+            for group, choice, raw in ((3, 3, "ff000000010601000affff0001060100ff000500"),
+                                       (0, 14, "ff00000000180100ffffff0000180100ff030500")):
+                table = signed_table(dol.read, DESCRIPTOR_ROOT, 16)[group]
+                if dol.read(signed_table(dol.read, table)[choice], 20) != bytes.fromhex(raw):
+                    raise ValueError("Sonic Samurai air strike descriptor lanes changed")
+        if i == 4 and [op["raw"] for op in p["commands"]] != [
+                "0a0500ff", "0103040000000000", "0200000000000000", "0328010000000000",
+                "00020006", "11000200", "0002000c", "030000000000ffff", "00020011",
+                "03fe00000000ffff", "00020013", "11000400", "0002001d", "02ffff0000000000", "0001ffff"]:
+            raise ValueError("Sonic Samurai landing strike drive or marks changed")
         got_descriptors = tuple(_clip_of(dol, None, p, j)
                                for j in range(sum(c["kind"] == "select_descriptor" for c in p["commands"])))
         if got_descriptors != tuple(descriptors):
@@ -323,7 +387,12 @@ def verify_programs(dol, clips):
     exit_step = decode_program(dol.read, programs[3][7], max_commands=16, max_span=80)
     ops = loop["commands"]
     if (loop["status"] != "yielding_loop" or exit_step["status"] != "terminal_wait" or
-            len(ops) != 10 or ops[0]["raw"] != "0a0600ff" or
+            [op["raw"] for op in ops] != [
+                "0a0600ff", "0103050204000000", "0200000000000000", "030001000000ffff", "00020008",
+                "02ff010000000000", "11000300", "00020013", "010305000000000a", "0600000e"] or
+            [op["raw"] for op in exit_step["commands"]] != [
+                "0103050000000014", "02ff000000000000", "030000000000ffff", "11000400",
+                "00020018", "02ffff0000000000", "03ff00000000ffff", "0001ffff"] or
             ops[-1]["target"] != ops[-3]["address"] or ops[-3]["raw"] != "00020013" or
             ops[-2]["start_frame"] != 10 or exit_step["commands"][0]["start_frame"] != 20 or
             any(_clip_of(dol, None, program, index) != (1, 18)
@@ -407,7 +476,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         raise ValueError("Sonic Samurai walk conversion operands")
     lines = [
         "# Sonic Samurai source routes: B Shinkuu Giri, close-B Onsoku Nitoryu chain, X Onsoku Musou Ken.",
-        "# Native movement entry, close-B timing and receiver capsule are stand-ins.",
+        "# Native movement handoff, grounded close-B timing and receiver capsule are stand-ins.",
         "# With swing volumes, melee extents are AI hints. Speeds use world units.",
         # 80148968: 5 held visits + clip end 11 + the previous-sample
         # check. Failed turns can hold that sample. Frame waits 5/14
@@ -467,6 +536,19 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "reaction-offset=nitoryu-3|0|24",
         "slash-arc=nitoryu-3|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "slash-arc=nitoryu-3|34|42|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        # 3:3: +5 for contact clock, +6 for old-frame waits. Selecting
+        # 0:24 resets elapsed; the terminal test sees 15 on visit 16.
+        "move=nitoryu-air|b|17|airborne|67|1:6",
+        "range=nitoryu-air|1000",
+        "pose-segment=nitoryu-air|0|1:6|0|hold|5",
+        "pose-segment=nitoryu-air|51|0:24|0|hold|15",
+        "air-strike=nitoryu-air|3|2560|60|20|50|150|0.25|0.92|0.95|8|27|40|0.8|40|175|1",
+        "melee=nitoryu-air|17|20|185|40|60|80|30",
+        "melee-window=nitoryu-air|29|33|185|40|60|80|30",
+        "reaction-mode=nitoryu-air|4",
+        "reaction-offset=nitoryu-air|0|24",
+        "slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        "slash-arc=nitoryu-air|28|39|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         # X: the direct contact volume rows are attached by bind() below.
         # Entry is visit zero. Program 4:1 starts on visit 20; the old
         # frame tests at 4 and 6 publish the signal at 25 and mark at 27.
@@ -503,7 +585,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
     ]
     lines.extend("full-body-action="+name for name in (
-        "opening-slash", "nitoryu-2", "nitoryu-3", "x-musou", "x-musou-air", "shinkuu-giri", "shinkuu-giri-air"))
+        "opening-slash", "nitoryu-2", "nitoryu-3", "nitoryu-air", "x-musou", "x-musou-air",
+        "shinkuu-giri", "shinkuu-giri-air"))
     return lines
 
 
@@ -560,6 +643,8 @@ def verify_statistics(member):
         raise ValueError("Sonic Samurai statistics extent changed")
     if data[0x6c:0x70] != struct.pack(">f", -.8):
         raise ValueError("Sonic Samurai rush fall acceleration changed")
+    if data[0x7c:0x80] != struct.pack(">f", -40):
+        raise ValueError("Sonic Samurai falling speed limit changed")
     for offset, expected in ((0x80, 5500.0), (0x140, 1000.0), (0x144, 1000.0),
                              (0x148, 1000.0), (0x14c, 1000.0), (0x150, 1000.0),
                              (0x154, 1000.0)):
@@ -595,6 +680,7 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None):
     lines.extend(swing_rows(block, 1, "opening-slash", {1: (11, 16)}))
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
     lines.extend(swing_rows(block, 3, "nitoryu-3", {3: (22, 30), 17: (38, 44)}))
+    lines.extend(swing_rows(block, 4, "nitoryu-air", {8: (17, 20), 18: (29, 33)}, held_blend=5))
     for move in ("x-musou", "x-musou-air"):
         lines.extend(swing_rows(block, 7, move, {19: (25, 35)}, placed=dol.read(PLACED_SWING, 20)))
     text = gameplay.decode("ascii") if isinstance(gameplay, (bytes, bytearray)) else str(gameplay)

@@ -1539,7 +1539,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "sound_ids":[sonic_moves.SWING_SOUND,sonic_moves.WAVE_SOUND] if launch_pcm is not None else [],
                 "retail_behavior_verified":False,
-                "scope":"posed sword contacts, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with grounded and airborne recovery, two capsules and team material; native contact and movement adapters; alternate close-B contexts unbound",
+                "scope":"posed sword contacts, airborne two-strike approach, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with grounded and airborne recovery, two capsules and team material; native contact and movement adapters; step and landing close-B unbound",
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"

@@ -1366,6 +1366,12 @@ class RosterFormatTests(unittest.TestCase):
             "strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0",
             "strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0",
             "strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27",
+            "move=nitoryu-air|b|17|airborne|67|1:6",
+            "air-strike=nitoryu-air|3|2560|60|20|50|150|0.25|0.92|0.95|8|27|40|0.8|40|175|1",
+            "pose-segment=nitoryu-air|51|0:24|0|hold|15",
+            "melee-window=nitoryu-air|29|33|185|40|60|80|30",
+            "reaction-offset=nitoryu-air|0|24",
+            "slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
             "move=x-musou|x|30|grounded|121|4:0",
             "move=x-musou-air|x|29|airborne|121|4:3",
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
@@ -1439,6 +1445,24 @@ class RosterFormatTests(unittest.TestCase):
         for end in (16, 18):
             with self.assertRaisesRegex(ValueError, "span"):
                 swing_rows(block, 0, "orbit", {3: (7, end)}, placed=placed)
+        with self.assertRaisesRegex(ValueError, "blend"):
+            swing_rows(block, 0, "orbit", {3: (7, 17)}, placed=placed, held_blend=3)
+
+    def test_held_swing_shifts_only_positive_finite_clip_intervals(self):
+        import struct
+        from tools.analyze.retail_swing import swing_rows
+        block = bytearray(7840)
+        block[0xa20:0xa24] = bytes((0, 255, 255, 255))
+        struct.pack_into(">BBHHhhH4f", block, 0xaa0, 0, 1, 1, 3, 2, 6, 0, 0, 0, -5, 2)
+        self.assertEqual(swing_rows(block, 0, "dive", {3: (7, 11)}, held_blend=5),
+                         ["swing-volume=dive|7|11|sphere|1|0|0|-5|0|0|0|2"])
+        for blend in (-1, True, 4, 256):
+            with self.assertRaises(ValueError):
+                swing_rows(block, 0, "dive", {3: (7, 11)}, held_blend=blend)
+        for start, end in ((0, 6), (2, -1), (2, -2), (2, 1)):
+            struct.pack_into(">hh", block, 0xaa0+6, start, end)
+            with self.assertRaisesRegex(ValueError, "held swing"):
+                swing_rows(block, 0, "dive", {3: (7, 11)}, held_blend=5)
 
     def test_duel_camera_rejects_unbound_record_modes(self):
         import struct
@@ -1522,7 +1546,24 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sonic_moves.bind_rush_camera(dol, body_rules.replace(b"rush-aim=x-musou-air", b"rush-aim=other"))
         clips = [(g, c, i) for i, (g, c) in enumerate(sonic_moves.EXPECTED_CLIPS)]
-        sonic_moves.verify_programs(dol, clips)
+        programs = sonic_moves.verify_programs(dol, clips)
+        # Perturb one operand in the bounded reader without touching the
+        # executable. Exercise program qualification independently of its hash.
+        class Changed:
+            def __init__(self, at):
+                self.at = at
+
+            def read(self, start, size, *args):
+                data = dol.read(start, size, *args)
+                if start <= self.at < start+size:
+                    offset = self.at-start
+                    return data[:offset]+bytes((data[offset] ^ 1,))+data[offset+1:]
+                return data
+
+        for group, choice, offset, why in ((0, 8, 22, "lower movement"), (0, 27, 27, "lower movement"),
+                                           (3, 3, 8, "air strike blend"), (3, 4, 21, "landing strike")):
+            with self.assertRaisesRegex(ValueError, why):
+                sonic_moves.verify_programs(Changed(programs[group][choice]+offset), clips)
         timing = [{"archive_offset": i, "authored_end_frames": [end], "strict_metadata_refusals": []}
                   for i, end in enumerate(sonic_moves.EXPECTED_CLIPS.values())]
         base = (b"move=opening-slash|b|10|grounded|24|1:1\n"
@@ -1547,7 +1588,11 @@ class RosterFormatTests(unittest.TestCase):
             roster.retail_trails.bind(dol, atlas, bound, files)
         with self.assertRaises(ValueError):
             roster.retail_trails.bind(dol, atlas[:-1], bound, {})
-        self.assertEqual(bound.count(b"swing-volume="), 14)
+        self.assertEqual(bound.count(b"move="), 8)
+        self.assertEqual(bound.count(b"swing-volume="), 18)
+        self.assertIn(b"swing-volume=nitoryu-air|17|20|capsule|7|0|0|5|0|0|185|20\n", bound)
+        self.assertIn(b"swing-volume=nitoryu-air|29|33|capsule|11|0|0|5|0|0|185|20\n", bound)
+        self.assertIn(b"swing-volume=nitoryu-air|29|31|sphere|0|0|80|80|0|0|0|110\n", bound)
         self.assertIn(b"projectile-team-material=shinkuu-giri|0|1\n", bound)
         self.assertEqual(bound.count(b"flight-capsule="), 2)
         self.assertIn(b"flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20\n", bound)

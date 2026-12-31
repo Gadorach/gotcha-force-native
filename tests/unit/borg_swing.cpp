@@ -366,6 +366,53 @@ int main(){
     start(BorgBattleInputs::x);advance(14);
     check(w.package_action(0).move==255&&w.actors()[0].grounded&&w.package_action(0).recovery_left==4,
           "outside range still rushes straight and exits at the grounded mark");
+    const auto flight_rules=std::string(text)+
+        "move=dive|b|15|airborne|24|1:2\nfull-body-action=dive\nrange=dive|400\n"
+        "pose-segment=dive|0|1:2|0|hold|2\npose-segment=dive|20|0:2|0|hold|3\n"
+        "air-strike=dive|1|2560|6|10|40|120|0.25|0.92|0.95|4|11|15|0.8|40|100|1\n"
+        "melee=dive|6|7|10|5|0|10|20\nmelee-window=dive|13|14|10|5|0|10|20\n"
+        "swing-volume=dive|6|7|sphere|0|0|0|90|0|0|0|100\n"
+        "swing-volume=dive|13|14|sphere|0|0|0|90|0|0|0|100\n";
+    auto dive=std::make_shared<BorgGameplayProfile>();
+    const bool dive_ok=borg_read_gameplay_profile(flight_rules,dive.get(),&error);
+    check(dive_ok,error.c_str());
+    c.packages[0]=dive;
+    check(!w.start(c),"air strike requires declared stage bounds");
+    GamePadState jump;jump.b=true;
+    const auto ascend=[&](float distance){
+        c.spawn[1].z=distance;start(0);step(0,0,jump);
+        check(!w.actors()[0].grounded&&w.actors()[0].takeoff_ticks,"rising entry");
+    };
+    ascend(400);step(BorgBattleInputs::b);
+    check(w.package_action(0).move==255,"planar reach alone cannot admit the strike");
+    ascend(360);
+    check(w.primary_melee(0,1),"near reticle uses the same airborne entry gate");
+    check(!w.step({},false,&terrain,nullptr,nullptr,nullptr,
+                  {BorgBattleInputs{BorgBattleInputs::b,0,0},{}},nullptr),"missing prior flight joint refuses");
+    terrain.prior.matrices.resize(2);
+    terrain.prior.matrices[1].at(1,3)=80;
+    ascend(360);const float rise_height=w.actors()[0].position[1];
+    step(BorgBattleInputs::b);
+    check(w.package_action(0).move==2&&!w.actors()[0].joint_aim&&w.package_action(0).air_strike.aim.pitch>0&&
+          w.actors()[0].socket_target.seat==1&&w.actors()[0].socket_target.generation==w.actor_generation(1)&&
+          std::abs(w.actors()[0].position[1]-1.95f*rise_height)<.001f,
+          "entry glides from the previous root, retains target and keeps pitch off the skeleton");
+    step(0,0,left);advance(3);
+    const auto z=w.actors()[0].position[2];
+    check(w.package_action(0).frame==4&&!w.actors()[0].dash_ticks&&!terrain.samples,"flight holds before contact");
+    step();check(w.package_action(0).frame==4&&w.actors()[0].position[2]>z+39,"travel continues at held frame");
+    std::vector<u32> strikes;
+    for(unsigned i=0;i<30&&w.package_action(0).move!=255;++i){
+        step();
+        if(const auto id=event(Event::Hit)){
+            check(id==event(Event::MeleeArmed),"each swing hits on its own opening visit");
+            strikes.push_back(id);
+        }
+    }
+    check(strikes.size()==2&&strikes.front()!=strikes.back()&&w.actors()[1].health==210&&terrain.samples==2,
+          "two posed windows have distinct contact tokens");
+    check(w.package_action(0).move==255&&w.actors()[0].socket_target.seat==255&&w.actors()[0].grounded&&
+          w.package_action(0).recovery_left==2,"floor waits for negative upper mark and clears retention");
     BorgSwingSample sample;CharacterWorldPose pose;pose.matrices.resize(3);
     const auto& charge=*p->moves[0].melee;
     pose.matrices[1].at(2,3)=300;

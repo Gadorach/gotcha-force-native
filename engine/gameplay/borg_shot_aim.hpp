@@ -8,7 +8,7 @@ namespace gf {
 // actor root. 8006E1D0 reads the preceding joint origin for pitch. Its
 // signed change is capped in both directions (8006E2E0..8006E324).
 struct BorgJointAimState {
-    s16 yaw=0,pitch=0;
+    s16 yaw=0,pitch=0,bearing=0;
     bool yaw_aligned=false;
     using Point=std::array<f32,3>;
 
@@ -23,6 +23,7 @@ struct BorgJointAimState {
         if(!aiming){pitch=damped;return true;}
         if(!target){
             // The missing-target branch applies its own .9 after the wrapper.
+            bearing=yaw;
             yaw_aligned=true; // 8006660C clears the remaining yaw on loss.
             if(!yaw_only)pitch=s16(f32(damped)*.9f);
             return true;
@@ -30,6 +31,7 @@ struct BorgJointAimState {
         const auto toward=source_intersection_detail::sub(*target,root);
         s16 heading=0,elevation=0;
         if(!source_heading_s16(toward[0],toward[2],&heading))return false;
+        bearing=heading;
         yaw_aligned=std::abs(int(source_heading_wrap(int(heading)-yaw)))<=spec.turn;
         if(yaw_only){yaw=approach(yaw,heading,spec.turn);return true;}
         if(!joint)return false;

@@ -45,12 +45,14 @@ def flight_rows(block, group, projectile, reaction):
     return rows
 
 
-def swing_rows(block, group, move, windows, *, placed=None):
+def swing_rows(block, group, move, windows, *, placed=None, held_blend=0):
     """windows maps reaction index to the inclusive native marker interval.
 
     Only direct finite pose contacts and zero-delay, single-strike socket
     spheres are admitted. The source IDs remain local to this reader.
     """
+    if type(held_blend) is not int or not 0 <= held_blend <= 255 or (placed is not None and held_blend):
+        raise ValueError("invalid swing blend")
     if placed is not None:
         if len(placed) != 20:
             raise ValueError("placed swing record extent")
@@ -70,6 +72,13 @@ def swing_rows(block, group, move, windows, *, placed=None):
             if (kind, bone, start, end) != (0, 0, 0, -1) or last-first != ticks:
                 raise ValueError("placed swing span or binding")
             bone, end = joint, last
+        elif held_blend:
+            # Only positive, finite clip intervals can be shifted past
+            # a held prefix. A stalled approach freezes the action clock.
+            if start <= 0 or end < start:
+                raise ValueError("invalid held swing span")
+            start += held_blend
+            end += held_blend
         if not 1 <= first <= end <= last < 600 or (placed is None and start != first):
             raise ValueError("swing span outside window")
         label = "capsule" if kind == 2 else "placed-sphere" if placed is not None else "sphere"

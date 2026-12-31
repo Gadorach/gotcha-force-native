@@ -394,6 +394,8 @@ public:
             const auto& move=profile->moves[i];
             if(const auto aim=move.joint_aim();aim&&!scene_.rig().binding.has_identity(aim->joint))
                 return fail("Borg gameplay: unbound aim joint for "+move.id);
+            if(move.air_strike&&!scene_.rig().binding.has_identity(move.air_strike->joint))
+                return fail("Borg gameplay: unbound flight pitch joint for "+move.id);
             const auto bound=[&](const BorgBattleMelee& window){
                 for(const auto& v:window.volumes)
                     if(!scene_.rig().binding.has_identity(v.shape.bone))return false;
@@ -425,6 +427,9 @@ public:
             }
             if(move.rush&&move.rush->tail&&package_segments_[i].back().end_frame!=move.rush->tail->end_frame)
                 return fail("Borg gameplay: rush rest end differs from its clip for "+move.id);
+            if(move.air_strike&&package_segments_[i].front().end_frame!=
+               move.pose_segments.back().start-move.pose_segments.front().blend-1)
+                return fail("Borg gameplay: air strike transition differs from its clip end for "+move.id);
             if(move.shot_phases)for(unsigned k=0;k<3;++k)
                 if(package_segments_[i][k].end_frame!=move.shot_phases->ends[k])
                     return fail("Borg gameplay: shot phase end differs from its clip for "+move.id);

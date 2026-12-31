@@ -84,15 +84,16 @@ struct CharacterMovementCeiling {
     CharacterMovementCeilingMode mode=CharacterMovementCeilingMode::Unknown;
     f32 stage_top34=0,query_height668=0,previous_y30=0;bool attached=false;
 };
-//67310/67458 numeric path with the explicit68030 ceiling boundary. No moving
-//platform, collision, contact-tail or full actor-frame acknowledgement.
-inline bool character_movement_air_step(const CharacterMovementProfile& p,const CharacterMovementMotionState& input,
-                                        f32 rate5f4,f32 acceleration_multiplier,bool clamp_wrapper,
-                                        const CharacterMovementCeiling& ceiling,CharacterMovementMotionState* out,std::string* error){
+// 67310 numeric path with the explicit 68030 ceiling boundary. Action
+// profiles can supply just these operands without a locomotion profile.
+inline bool character_movement_air_integrate(const CharacterMovementMotionState& input,
+        f32 rate5f4,f32 rank5f8,f32 acceleration_multiplier,f32 minimum,const CharacterMovementCeiling& ceiling,
+        CharacterMovementMotionState* out,std::string* error){
     auto fail=[&](const char* why){if(error)*error=std::string("air motion: ")+why;return false;};
-    if(!out||!character_movement_profile_valid(p)||!character_movement_motion_valid(input)||!std::isfinite(rate5f4)||rate5f4<0||rate5f4>16||
+    if(!out||!std::isfinite(minimum)||!std::isfinite(rank5f8)||rank5f8<=0||rank5f8>1e5f||
+       !character_movement_motion_valid(input)||!std::isfinite(rate5f4)||rate5f4<0||rate5f4>16||
        !std::isfinite(acceleration_multiplier)||acceleration_multiplier<0||acceleration_multiplier>16||ceiling.attached||unsigned(ceiling.mode)>2)return fail("profile/state/clock/static domain");
-    auto s=input;f32 x=0,z=0;source_heading_xz(s.travel5ae,&x,&z);const f32 delta=f32(rate5f4*p.rank[2]);
+    auto s=input;f32 x=0,z=0;source_heading_xz(s.travel5ae,&x,&z);const f32 delta=f32(rate5f4*rank5f8);
     s.position[0]=std::fma(delta,f32(s.speed44*x),s.position[0]);s.position[1]=std::fma(s.vertical48,delta,s.position[1]);s.position[2]=std::fma(delta,f32(s.speed44*z),s.position[2]);
     if(s.vertical48>0){
         if(ceiling.mode==CharacterMovementCeilingMode::Unknown)return fail("ascending motion requires ceiling-policy observation");
@@ -103,8 +104,18 @@ inline bool character_movement_air_step(const CharacterMovementProfile& p,const 
     }
     s.speed44=std::max(0.f,std::fma(s.planar_change4c,rate5f4,s.speed44));
     s.vertical48=std::fma(rate5f4,f32(s.vertical_change50*acceleration_multiplier),s.vertical48);
-    const f32 minimum=s.field741||s.field6cb?p.special_min_vertical:p.limits[2];
     s.vertical48=std::max(s.vertical48,minimum);
+    *out=s;return true;
+}
+// 67458 additionally clamps the two speeds after integration.
+inline bool character_movement_air_step(const CharacterMovementProfile& p,const CharacterMovementMotionState& input,
+                                        f32 rate5f4,f32 acceleration_multiplier,bool clamp_wrapper,
+                                        const CharacterMovementCeiling& ceiling,CharacterMovementMotionState* out,std::string* error){
+    auto fail=[&](const char* why){if(error)*error=std::string("air motion: ")+why;return false;};
+    if(!out||!character_movement_profile_valid(p))return fail("profile/state/clock/static domain");
+    const f32 minimum=input.field741||input.field6cb?p.special_min_vertical:p.limits[2];
+    CharacterMovementMotionState s;
+    if(!character_movement_air_integrate(input,rate5f4,p.rank[2],acceleration_multiplier,minimum,ceiling,&s,error))return false;
     if(clamp_wrapper){
         if(s.planar_change4c>0)s.speed44=std::clamp(s.speed44,0.f,p.limits[0]);
         if(!(s.field741||s.field6cb))s.vertical48=std::clamp(s.vertical48,p.limits[2],p.limits[1]);

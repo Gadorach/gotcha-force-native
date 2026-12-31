@@ -1290,6 +1290,25 @@ release=arc-twin|6|arc-stock|1|arc
   drives a grounded strike from the initial gap, renewing at the optional
   nonzero frame. `combo-next=move|next|open` buffers a fresh press;
   `combo-next-hit` also requires an accepted hit.
+- `air-strike=move|joint|turn|aim ticks|travel ticks|cap|gap|share|damping|glide|hold|renew|fall|gravity|fall limit|height|recovery`
+  binds a full-body, direct airborne melee on press. It needs a positive
+  `range`, two held pose segments and posed volumes for every hit. A
+  prepared 3D target within scaled range admits the move. `turn` is in
+  signed-angle units per tick (65536 per revolution). Pitch uses the
+  previous live joint and affects travel only. Alignment multiplies the
+  incoming displacement by `glide` each tick. Approach travels at
+  `min(cap, range / travel ticks)` until the post-movement gap is small
+  enough or the travel budget expires. It takes `share` of both speeds
+  on exit. The action clock can pause at the first blend end during
+  alignment and at `hold` during approach. All hit and trail windows
+  must start after `hold`. The strike restores thrust at `renew`, damps
+  both speeds before moving, and applies downward acceleration after
+  moving from `fall` onward. `fall limit` is a positive speed bound.
+  The stage must supply bounds. Upward thrust uses the scaled `height`
+  above the root for the ceiling test.
+  The second segment begins one visit after the first clip reaches its
+  end. Floor contact from this point requests landing and `recovery + 1`;
+  otherwise the action ends one visit after the final blend completes.
 - `rush=move|start|travel|speed|brake|miss share|through|hit share|lift|damping|aim ticks|turn degrees|glide`
   controls a full-body melee action. The final pose segment starts at
   `start + travel + brake` on a miss. A hit moves that transition to the
