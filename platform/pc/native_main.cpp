@@ -2136,7 +2136,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
           "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused","size-contact-refused",
           "size-recipient-effect-reserved","size-recipient-effect-refused","size-recipient-effect-anchored","size-recipient-effect-returned",
-          "entry-stock-empty","neutral-contact-sound","motion-sound","ground-sound","air-dash-sound"};
+          "entry-stock-empty","neutral-contact-sound","motion-sound","ground-sound","air-dash-sound","chained"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2145,6 +2145,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     BattleMvpVec* out)const override{
             return view.package_socket(owner,actor,tick,move,frame,spec,
                 owner<source_local.size()?source_local[owner]:nullptr,out);
+        }
+        bool socket_basis(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
+                          const BorgBattleSocket& spec,BattleMvpVec* out,BattleMvpVec* axis_z,
+                          BattleMvpVec* axis_y)const override{
+            return view.package_socket_basis(owner,actor,tick,move,frame,spec,out,axis_z,axis_y);
         }
         bool spatial_socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                             const BorgBattleSocket& spec,BattleMvpVec* point,BattleMvpVec* root_z)const override{
@@ -2169,6 +2174,13 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         }
         bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery& query)const override{
             return view.package_area_recovery_pose_ready(query);
+        }
+        bool body_contact_span(const NativeBattleMvp& world,unsigned actor,const BattleMvpActor&,
+                               f32* low,f32* high)const override{
+            if(!low||!high||actor>=world.actor_count())return false;
+            BattleMvpVec bottom{},top{};
+            if(!view.package_body_bounds(world,actor,&bottom,&top))return false;
+            *low=bottom[1];*high=top[1];return true;
         }
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};

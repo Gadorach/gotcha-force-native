@@ -402,8 +402,16 @@ public:
                 move.pose_start+(move.pose_followup?unsigned(move.pose_followup->frame-1):
                 move.pose_authored_loop_window?unsigned(move.duration-1):move.last_marker()-std::min(move.last_marker(),freeze));
             if(!move.static_pose&&(!load_package_clip(move.clip,&package_moves_[i],error,action_mode)||
-               package_moves_[i].end_frame<f32(required_end)))
+               (move.pose_segments.empty()&&package_moves_[i].end_frame<f32(required_end))))
                  return fail("Borg gameplay: unavailable action clip or active frame outside clip for "+move.id);
+            package_segments_[i].clear();
+            for(const auto& segment:move.pose_segments){
+                HsdBoneMotionClip clip;
+                if(!load_package_clip(segment.clip,&clip,error,action_mode)||
+                   f32(segment.start_frame)>clip.end_frame)
+                    return fail("Borg gameplay: unavailable pose-segment clip or start frame for "+move.id);
+                package_segments_[i].push_back(std::move(clip));
+            }
             if(const auto& sounds=profile->neutral_motion_sounds;sounds&&sounds->move==move.id&&
                package_moves_[i].end_frame!=sounds->end_frame)return fail("motion sound clock differs from action clip");
             if(freeze){
@@ -720,6 +728,17 @@ public:
         }
         mat4_transform_point(world.matrices[spec.bone],spec.local.data(),out->data());return true;
     }
+    bool package_socket_basis(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,const BorgBattleSocket& spec,
+                              BattleMvpVec* out,BattleMvpVec* axis_z,BattleMvpVec* axis_y)const{
+        CharacterWorldPose world;
+        if(!out||!axis_z||!axis_y||spec.bone>=scene_.rig().binding.bones.size()||
+           !sample_release_world(actor,tick,move,frame,nullptr,&world))return false;
+        const auto& matrix=world.matrices[spec.bone];
+        mat4_transform_point(matrix,spec.local.data(),out->data());
+        *axis_z={matrix.at(0,2),matrix.at(1,2),matrix.at(2,2)};
+        *axis_y={matrix.at(0,1),matrix.at(1,1),matrix.at(2,1)};
+        return true;
+    }
     bool throw_socket(const BattleMvpActor& actor,u32 tick,u8 move,const BorgBattleSocket& spec,BattleThrowSocket* out)const{
         // The factory reads resident joint matrices before pose publication.
         // Use the preceding simulation visit's live world, never a held draw
@@ -917,6 +936,24 @@ private:
             // Separate stationary lower request: mode 2 starts at zero.
             const BorgGroundBlend lower{aim->lower_blend,actor.package_frame};
             return sample_lane(1,base,lower.elapsed_samples(),*local)&&blend(1,lower);
+        }
+        if(!move.pose_segments.empty()){
+            const auto& segments=move.pose_segments;
+            const auto& clips=package_segments_[actor.package_move];
+            if(segments.size()!=clips.size())return false;
+            unsigned si=0;
+            while(si+1<segments.size()&&actor.package_frame>=segments[si+1].start)++si;
+            const auto& segment=segments[si];
+            const auto sample_frame=u32(segment.start_frame)+u32(actor.package_frame-segment.start);
+            HsdBoneMotionSample sample;
+            const auto& clip=clips[si];
+            if(!sample_package_clip(clip,std::min(u32(clip.end_frame),sample_frame),&sample,error))return false;
+            std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
+            CharacterLocalPose attack;
+            if(!character_pose_sample(rig,lanes,&attack,error))return false;
+            for(unsigned i=rig.cuts[0];i<rig.cuts[1];++i)local->bones[rig.order[i]]=attack.bones[rig.order[i]];
+            apply_reaction_angles(actor,*frame);
+            return true;
         }
         const auto& follow=move.pose_followup;
         const bool continued=follow&&actor.package_frame>=follow->frame;
@@ -1427,6 +1464,7 @@ private:
     HsdBoneMotionClip package_brake_;
     std::array<HsdBoneMotionClip,3> package_recovery_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_moves_;
+    std::array<std::vector<HsdBoneMotionClip>,kBorgBattleMoves> package_segments_;
     std::array<std::array<HsdBoneMotionClip,3>,kBorgBattleMoves> package_aim_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_followups_;
     std::array<std::vector<HsdBoneMotionClip>,kBorgBattleMoves> package_parts_;

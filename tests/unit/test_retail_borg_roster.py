@@ -30,6 +30,7 @@ from tools.analyze import retail_spawner_static as spawner_static
 from tools.analyze import retail_cannon_beam as cannon_beam
 from tools.analyze import retail_knight_melee as knight
 from tools.analyze import retail_samurai_melee as samurai
+from tools.analyze import retail_samurai_moves as samurai_moves
 from tools.analyze import retail_gatling_held_fire as gatling
 from tools.analyze import retail_equipment_visuals as equipment
 from tools.analyze.retail_action_links import ActionLinker, entry_phase_increment, immediate_argument, literal_flow, release_model_gate
@@ -1344,6 +1345,53 @@ class RosterFormatTests(unittest.TestCase):
         source["pose"]["clip"]=[1,18]
         with self.assertRaisesRegex(ValueError,"exact pose"):
             knight.melee_battle_test(*args,clip_metadata=(loop,loop))
+
+    def test_normal_samurai_verified_move_rows_keep_source_operands(self):
+        lines = samurai_moves.source_lines(native_walk=4.58, source_walk=11.0)
+        joined = "\n".join(lines)
+        for expected in (
+            "move=cross-slash|b|5|grounded|62|3:0",
+            "move=x-slash|x|20|grounded|143|4:0",
+            "projectile=cross-slash|shuriken|1|15|0|0|0|20|600|30|stop-on-stage",
+            "origin=cross-slash|1|0|50|150|fixed",
+            "projectile-heading-record=cross-slash|3|100",
+            "launch-heading=cross-slash|socket",
+            "combo-next=opening-slash|nitoryu-2|19",
+            "combo-next=nitoryu-2|nitoryu-3|27",
+            "melee-window=nitoryu-3|38|44|185|40|60|80|30",
+            "melee-sphere=x-slash|69|112|180|0|180|10",
+            "slash-arc=opening-slash|9|18|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
+            "slash-arc=nitoryu-3|34|42|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8",
+        ):
+            self.assertIn(expected, lines)
+        self.assertIn("move-drive=x-slash|60|53|30|0.832727273|12.4909091|0.9", joined)
+        with self.assertRaisesRegex(ValueError, "walk conversion operands"):
+            samurai_moves.source_lines(native_walk=0.0, source_walk=11.0)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_normal_samurai_source_tables_agree_with_the_revision(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root / "sys/main.dol").read_bytes(), SOURCE_SHA256)
+        samurai_moves.verify_dol(dol)
+        clips = [(g, c, i) for i, (g, c) in enumerate(samurai_moves.EXPECTED_CLIPS)]
+        samurai_moves.verify_programs(dol, clips)
+        timing = [{"archive_offset": i, "authored_end_frames": [end], "strict_metadata_refusals": []}
+                  for i, end in enumerate(samurai_moves.EXPECTED_CLIPS.values())]
+        base = (b"move=opening-slash|b|10|grounded|24|1:1\n"
+                b"melee=opening-slash|9|14|88|38|52|44|12\n")
+        with (root / "files/afs_data.afs").open("rb") as stream:
+            member, _ = roster.RetailArchive(stream).member(606, 0x0700)
+            bound = samurai_moves.bind(dol, member, base, clips, timing)
+        for row in (b"move=opening-slash|b|10|grounded|56|1:1\n",
+                    b"melee=opening-slash|11|16|185|40|60|80|30\n",
+                    b"move=x-slash|x|20|grounded|143|4:0\n",
+                    b"projectile=cross-slash|shuriken|1|15|0|0|0|20|600|30|stop-on-stage\n",
+                    b"projectile-heading-record=cross-slash|3|100\n",
+                    b"launch-heading=cross-slash|socket\n"):
+            self.assertIn(row, bound)
 
     def test_knight_pilot_uses_exact_parts_and_pose_start_without_stock(self):
         joints = [{"index":i,"descriptor_offset":64*(i+1)} for i in range(20)]

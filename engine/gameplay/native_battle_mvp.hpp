@@ -231,6 +231,9 @@ struct BattleMvpActor {
     std::optional<s16> walk_aim;
     std::optional<BorgGroundBlend> walk_return;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
+    bool package_drive_active=false;
+    u16 package_drive_elapsed=0,package_drive_accelerate_ticks=0;
+    f32 package_drive_speed=0,package_drive_accel=0,package_drive_cap=0,package_drive_decay=0;
     u32 package_damage_serial=0;
     u32 package_last_hit_tick=0;
     u32 package_look_reset_tick=0; // only an actual HP debit on an opted body
@@ -408,6 +411,9 @@ public:
     virtual ~IBorgBattleOrigins()=default;
     virtual bool socket(unsigned owner,const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                         const BorgBattleSocket& spec,BattleMvpVec* out)const=0;
+    virtual bool socket_basis(unsigned,const BattleMvpActor&,u32,u8,u16,
+                              const BorgBattleSocket&,BattleMvpVec*,BattleMvpVec*,
+                              BattleMvpVec*)const{return false;}
     virtual bool spatial_socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,
                                 BattleMvpVec*,BattleMvpVec*)const{return false;}
     virtual bool throw_socket(unsigned,const BattleMvpActor&,u32,u8,const BorgBattleSocket&,BattleThrowSocket*)const{return false;}
@@ -416,6 +422,9 @@ public:
     virtual bool recipient_effect_anchor(const BattleMvpRecipientEffectQuery&,BattleMvpVec*)const{return false;}
     virtual bool area_landing_heights(const BattleMvpAreaLandingQuery&,BattleMvpAreaLandingHeights*)const{return false;}
     virtual bool area_recovery_pose_ready(const BattleMvpAreaRecoveryQuery&)const{return false;}
+    // Optional presentation-derived vertical body span (world units). The
+    // shared proxy capsule stays the fallback when a host has no posed model.
+    virtual bool body_contact_span(const NativeBattleMvp&,unsigned,const BattleMvpActor&,f32*,f32*)const{return false;}
 };
 struct BattleMvpAnchor {BattleMvpVec position{};u32 id=0,born=0;u8 return_stock=255;};
 struct BattleMvpAnchorPath {std::array<BattleMvpAnchor,kBorgBattleAnchors> points{};u8 count=0;};
@@ -461,6 +470,7 @@ struct BattleMvpProjectile {
     BorgProjectileAnimation package_animation{};
     u32 born_tick=0;
     s16 record_launch_yaw=0;
+    BattleMvpVec record_hint_up{0,1,0};
     bool sustained=false;
     BattleMvpVec beam_origin{}; // owner's translation offset, or world launch point for a sweep
     f32 beam_fraction=1;
@@ -1241,6 +1251,16 @@ private:
                 const u8 target=local_input.cpu_aim[i];
                 if(target!=255&&(!actors_[i+local_count].health||!aim_eligible(i+local_count,target)))return false;
             }
+        }
+        for(unsigned i=0;i<actor_count();++i){
+            package_body_spans_[i]={};
+            f32 low=0,high=0;
+            if(origins&&origins->body_contact_span(*this,i,actors_[i],&low,&high)&&
+               std::isfinite(low)&&std::isfinite(high)&&high>low&&
+               high-low<=config_.actor_height*4.f&&
+               low-actors_[i].position[1]>=-config_.actor_height&&
+               high-actors_[i].position[1]<=config_.actor_height*4.f)
+                package_body_spans_[i]={low-actors_[i].position[1],high-actors_[i].position[1],true};
         }
         const auto* peer_frame=local_input.peer_frame;
         if(peer_frame&&(local_count!=2||!package||config_.allow_multi_source||
@@ -2997,7 +3017,16 @@ private:
                     }
                 }
             }else if(actor.dash_ticks){
-                if(auto& turn=actor.package_air_dash_turn;turn){
+                if(actor.package_drive_active){
+                    actor.dash_direction=actor.facing;
+                    if(actor.package_drive_elapsed<actor.package_drive_accelerate_ticks)
+                        actor.package_drive_speed=std::min(actor.package_drive_cap,
+                            actor.package_drive_speed+actor.package_drive_accel);
+                    else if(actor.package_drive_decay>0)
+                        actor.package_drive_speed*=actor.package_drive_decay;
+                    ++actor.package_drive_elapsed;
+                    dash_speed=actor.package_drive_speed*slo;
+                }else if(auto& turn=actor.package_air_dash_turn;turn){
                     // Active movement reads held direction afresh. Keep the
                     // signed body word across visits, including neutral input.
                     borg_steer_heading(*turn,air_heading.value_or(turn->body72),*definition->air_dash_turn);
@@ -3147,7 +3176,7 @@ private:
             const bool dash_blocked=(actor.package_dash_frame||actor.package_air_dash_speed||actor.package_air_dash_windup)?
                 contact.bounds_hit:actor.movement_speed<dash_speed*.99f;
             if(actor.dash_ticks&&(contact.terrain_blocked||contact.body_hit||dash_blocked||(!actor.grounded&&!actor.dash_airborne))){
-                actor.dash_ticks=0;
+                actor.dash_ticks=0;actor.package_drive_active=false;actor.package_drive_speed=0;
                 actor.package_dash_frame.reset();
                 if(!actor.package_landing_pending)actor.clear_package_air_dash();
                 // A simultaneous wall stop and floor request keeps the
@@ -3385,6 +3414,11 @@ private:
                         actor.package_charge_total=0;
                     }
                     if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated||
+                       kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted||
+                       kind==BorgBattleEventKind::Chained){
+                         actor.package_drive_active=false;actor.package_drive_speed=0;actor.package_drive_elapsed=0;
+                    }
+                    if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated||
                        kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted){
                          actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.aim_facing=tracking;
                     }
@@ -3403,6 +3437,21 @@ private:
                 },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
+            if(action.move<moves.size()){
+                if(const auto& drive=moves[action.move].move_drive;
+                   drive&&!actor.package_drive_active&&action.frame==drive->first){
+                    const unsigned ticks=unsigned(drive->accelerate_ticks)+drive->decay_ticks;
+                    actor.dash_ticks=actor.dash_duration=ticks;
+                    actor.dash_direction=actor.facing;
+                    actor.dash_motion=BattleMvpDashDirection::Forward;
+                    actor.dash_airborne=!actor.grounded;
+                    actor.package_drive_active=true;
+                    actor.package_drive_elapsed=0;actor.package_drive_speed=0;
+                    actor.package_drive_accelerate_ticks=drive->accelerate_ticks;
+                    actor.package_drive_accel=drive->accel;actor.package_drive_cap=drive->cap;
+                    actor.package_drive_decay=drive->decay;
+                }
+            }else{actor.package_drive_active=false;actor.package_drive_speed=0;}
             if(const auto& sounds=config_.packages[i]->neutral_motion_sounds;
                sounds&&action.move<moves.size()&&moves[action.move].id==sounds->move&&action.frame){
                 const auto& m=moves[action.move];
@@ -4787,65 +4836,83 @@ private:
         return true;
     }
     void retire_package_melee(unsigned owner){
-        const auto window=std::exchange(melee_windows_[owner],{});
-        if(window.object)record_package(BorgBattleEventKind::MeleeRetired,owner,window.move,window.frame,window.object,0);
+        auto& window=melee_windows_[owner];
+        for(unsigned i=0;i<kBorgBattleMeleeWindows;++i)
+            if(window.slots[i].object)
+                record_package(BorgBattleEventKind::MeleeRetired,owner,window.move,window.frame,window.slots[i].object,0);
+        window={};
     }
     void step_package_melee(unsigned owner,const IBattleMvpTerrain* terrain){
         const auto& action=package_actions_[owner];
         const auto& actor=actors_[owner];
         auto& window=melee_windows_[owner];
         const auto* move=action.move==BorgBattleActionState::none?nullptr:&config_.packages[owner]->moves[action.move];
-        if(!actor.health||!move||!move->melee||action.frame<move->melee->first||action.frame>move->melee->last){
-            retire_package_melee(owner);return;
-        }
+        if(!actor.health||!move||!move->melee){retire_package_melee(owner);return;}
         if(actor_target(owner)==255){retire_package_melee(owner);return;}
-        const auto& shape=*move->melee;
-        if(action.frame==shape.first){
-            if(next_id_==std::numeric_limits<u32>::max()){
-                record_package(BorgBattleEventKind::MeleeRefused,owner,action.move,action.frame,0,0);return;
+        if(window.move!=action.move){retire_package_melee(owner);window.move=action.move;}
+        const unsigned count=1+unsigned(move->extra_melee.size());
+        if(count>kBorgBattleMeleeWindows){retire_package_melee(owner);return;}
+        bool any=false;
+        for(unsigned wi=0;wi<count;++wi){
+            const auto& shape=wi?move->extra_melee[wi-1]:*move->melee;
+            auto& slot=window.slots[wi];
+            if(action.frame<shape.first||action.frame>shape.last){
+                if(slot.object)record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,window.frame,slot.object,0);
+                slot={};continue;
             }
-            window={++next_id_,action.move,action.frame,false};
-            record_package(BorgBattleEventKind::MeleeArmed,owner,action.move,action.frame,window.object,0);
-        }
-        if(!window.object||window.move!=action.move)return;
-        window.frame=action.frame;
-        if(window.hit)return;
-        // Actor-bound planar capsule in the current body basis, checked
-        // against the same destination body/height proxy as a projectile.
-        // No aim ray, animation mesh, target lock or inventory write.
-        const f32 height=actor.position[1]+shape.height;
-        const bool direct=borg_battle_direct_melee(*move);
-        const bool roster=actor_count()>2&&direct;
-        const auto contact=package_body_contact(owner,roster,[&](u8 candidate,f32* entry){
-            const auto& other=actors_[candidate];
-            if(!other.health||!native_borg_melee_height_overlap(height,shape.half_height,other.position[1],
-                                                               config_.actor_height))return false;
+            any=true;
+            window.frame=action.frame;
+            if(action.frame==shape.first||!slot.armed){
+                if(slot.object)record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,window.frame,slot.object,0);
+                slot={};
+                if(next_id_==std::numeric_limits<u32>::max()){
+                    slot.armed=true;
+                    record_package(BorgBattleEventKind::MeleeRefused,owner,action.move,action.frame,0,0);continue;
+                }
+                slot={++next_id_,true,false};
+                record_package(BorgBattleEventKind::MeleeArmed,owner,action.move,action.frame,slot.object,0);
+            }
+            if(!slot.object||slot.hit)continue;
+            // Actor-bound planar capsule in the current body basis, checked
+            // against the same destination body/height proxy as a projectile.
+            // No aim ray, animation mesh, target lock or inventory write.
+            const f32 height=actor.position[1]+shape.height;
+            const bool direct=borg_battle_direct_melee(*move);
+            const bool roster=actor_count()>2&&direct;
+            const auto contact=package_body_contact(owner,roster,[&](u8 candidate,f32* entry){
+                const auto& other=actors_[candidate];
+                if(!other.health||!native_borg_melee_height_overlap(height,shape.half_height,other.position[1],
+                                                                   config_.actor_height))return false;
+                const f32 x=other.position[0]-actor.position[0],z=other.position[2]-actor.position[2];
+                if(!shape.centered&&x*actor.facing.x+z*actor.facing.z<0)return false;
+                const BattlePoint from{actor.position[0],actor.position[2]},to{other.position[0],other.position[2]};
+                if(shape.centered){
+                    if(!battle_swept_hit(from,{0,0},to,config_.actor_radius+shape.radius,entry))return false;
+                }else if(!battle_swept_hit(from,{actor.facing.x*shape.reach,actor.facing.z*shape.reach},to,
+                                            config_.actor_radius+shape.radius,entry))return false;
+                return !direct||native_borg_melee_path_clear(terrain,from,to);
+            });
+            if(!contact)continue;
+            const auto recipient=contact.recipient;
+            const auto& other=actors_[recipient];
             const f32 x=other.position[0]-actor.position[0],z=other.position[2]-actor.position[2];
-            if(x*actor.facing.x+z*actor.facing.z<0)return false;
-            const BattlePoint from{actor.position[0],actor.position[2]},to{other.position[0],other.position[2]};
-            return battle_swept_hit(from,{actor.facing.x*shape.reach,actor.facing.z*shape.reach},to,
-                                    config_.actor_radius+shape.radius,entry)&&
-                   (!direct||native_borg_melee_path_clear(terrain,from,to));
-        });
-        if(!contact)return;
-        const auto recipient=contact.recipient;
-        const auto& other=actors_[recipient];
-        const f32 x=other.position[0]-actor.position[0],z=other.position[2]-actor.position[2];
-        const f32 t=contact.entry;
-        window.hit=true;
-        if(try_package_guard(recipient,u8(owner),BorgBattleAttackKind::Melee,{-x,-z},window.object))return;
-        NativeBattleReactionContact reaction;
-        reaction.body_forward=actor.facing;
-        // Mode 3 samples the centres of the actual native proxies, not
-        // the endpoint of the capsule or the point of first overlap.
-        const f32 centre=shape.reach*.5f;
-        reaction.centres=NativeBattleReactionCentres{
-            {actor.position[0]+actor.facing.x*centre,height,actor.position[2]+actor.facing.z*centre},
-            {other.position[0],other.position[1]+config_.actor_height*.5f,other.position[2]}};
-        accept_package_hit(owner,recipient,action.move,action.frame,window.object,
-            move->contact_power?move->contact_power:shape.damage,
-            {actor.position[0]+actor.facing.x*shape.reach*t,height,actor.position[2]+actor.facing.z*shape.reach*t},
-            reaction,DamageRoleScope::DirectMove);
+            const f32 t=contact.entry;
+            slot.hit=true;
+            if(try_package_guard(recipient,u8(owner),BorgBattleAttackKind::Melee,{-x,-z},slot.object))continue;
+            NativeBattleReactionContact reaction;
+            reaction.body_forward=actor.facing;
+            // Mode 3 samples the centres of the actual native proxies, not
+            // the endpoint of the capsule or the point of first overlap.
+            const f32 centre=shape.centered?0.f:shape.reach*.5f;
+            reaction.centres=NativeBattleReactionCentres{
+                {actor.position[0]+actor.facing.x*centre,height,actor.position[2]+actor.facing.z*centre},
+                {other.position[0],other.position[1]+config_.actor_height*.5f,other.position[2]}};
+            accept_package_hit(owner,recipient,action.move,action.frame,slot.object,
+                move->contact_power?move->contact_power:shape.damage,
+                {actor.position[0]+actor.facing.x*shape.reach*t,height,actor.position[2]+actor.facing.z*shape.reach*t},
+                reaction,DamageRoleScope::DirectMove);
+        }
+        if(!any){retire_package_melee(owner);return;}
     }
     void queue_package_pull(const BattleMvpProjectile& shot,u8 recipient,const BattleMvpVec& observed_position){
         auto& next=pull_requests_[shot.owner];
@@ -5593,13 +5660,14 @@ private:
     }
     u32 emit_package(unsigned owner,u8 move,const BorgBattleProjectileDefinition& definition,u8 return_stock,const IBorgBattleOrigins* origins){
         const auto& actor=actors_[owner];
-        const bool body_heading=definition.launch_body_heading||definition.ballistic_aim.has_value()||definition.size_carrier.has_value();
+        const bool body_heading=definition.launch_body_heading||definition.launch_bone_heading||
+            definition.ballistic_aim.has_value()||definition.size_carrier.has_value();
         auto aim=body_heading?actor.facing:actor.aim_facing;
         BattleMvpVec muzzle{actor.position[0]+aim.x*(config_.actor_radius+12),
             actor.position[1]+config_.actor_height*.6f,actor.position[2]+aim.z*(config_.actor_radius+12)};
         f32 additional_rise=0;
         const auto frame=package_actions_[owner].frame;
-        std::optional<BattleMvpVec> launch_direction;
+        std::optional<BattleMvpVec> launch_direction,launch_hint;
         const auto* launch=definition.placement_launch?&*definition.placement_launch:nullptr;
         if(definition.placement_launch_even){
             // This emission is synchronous with the one-unit debit:
@@ -5648,7 +5716,25 @@ private:
             }
             const u8 socket_target=spatial?volley_target(owner):package_aim_target(owner);
             const auto& target=actors_[socket_target==255?owner:socket_target];
-            if(throwing){
+            if(definition.launch_bone_heading){
+                BattleMvpVec point{},axis_z{},axis_y{};
+                if(!origins||!origins->socket_basis(owner,actor,tick_,move,frame,spec,&point,&axis_z,&axis_y)||
+                   !std::all_of(point.begin(),point.end(),[](f32 x){return std::isfinite(x)&&std::abs(x)<=1e5f;})){
+                    record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
+                }
+                const auto normalize_axis=[](BattleMvpVec* v){
+                    const f32 length=std::hypot((*v)[0],(*v)[1],(*v)[2]);
+                    if(!std::isfinite(length)||length<=0)return false;
+                    for(auto& x:*v)x/=length;
+                    return true;
+                };
+                if(!normalize_axis(&axis_z)||!normalize_axis(&axis_y)){
+                    record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
+                }
+                muzzle=point;
+                launch_direction=axis_z;
+                launch_hint=axis_y;
+            }else if(throwing){
                 const auto point=throwing->retain?retained_throw_point(owner):
                     actor.package_target_visible&&socket_target!=255?std::optional{package_aim_point(socket_target)}:std::nullopt;
                 launch_direction=battle_throw_direction(*throwing,pose,point);
@@ -5715,7 +5801,8 @@ private:
         }
         const u32 first=allocate_package_volley(owner,move,definition,muzzle,aim,return_stock,0,path,additional_rise,
                                                 /*radial=*/false,/*direct_release=*/true,
-                                                 launch_direction?&*launch_direction:nullptr,carrier?&*carrier:nullptr);
+                                                 launch_direction?&*launch_direction:nullptr,carrier?&*carrier:nullptr,
+                                                 launch_hint?&*launch_hint:nullptr);
         if(first&&launch){
             record_package(BorgBattleEventKind::PlacementPoseLaunch,owner,move,frame,first,
                            u16((unsigned(launch->point_bone)<<8)|launch->direction_bone));
@@ -5754,7 +5841,7 @@ private:
                                 const BattleMvpVec& muzzle,BattlePoint aim,u8 return_stock,u32 emitter=0,
                                 const BattleMvpAnchorPath* rewind_path=nullptr,f32 additional_rise=0,
                                  bool radial=false,bool direct_release=false,const BattleMvpVec* launch_direction=nullptr,
-                                 const CarrierFlightState* carrier=nullptr){
+                                 const CarrierFlightState* carrier=nullptr,const BattleMvpVec* launch_hint=nullptr){
         if(bool(definition.size_carrier)!=bool(carrier)||(carrier&&!direct_release))return 0;
         unsigned free=0;for(const auto& shot:projectiles_)free+=shot.slot_free();
         if(!definition.count||free<definition.count||next_id_>std::numeric_limits<u32>::max()-definition.count)return 0;
@@ -5785,6 +5872,7 @@ private:
             if(carrier){shot.size_carrier=*carrier;shot.velocity=carrier->velocity;}
             shot.package_base_damage=damage;
             shot.package_look=definition.look.value_or(BorgProjectileLook{});shot.born_tick=tick_;
+            if(launch_hint)shot.record_hint_up=*launch_hint;
             if(definition.record_look&&definition.record_look->launch_yaw)
                 shot.record_launch_yaw=area_heading_word(actors_[owner].facing).value_or(0);
             if(definition.placement_hp){
@@ -6523,7 +6611,11 @@ private:
         const auto& actor=actors_[recipient];
         if(!actor.health||shot.package_ignore_actors)return false;
         f32 t=0,leave=1;
-        const f32 low=actor.position[1]-shot.package_radius,high=actor.position[1]+config_.actor_height+shot.package_radius;
+        f32 low=actor.position[1]-shot.package_radius,high=actor.position[1]+config_.actor_height+shot.package_radius;
+        if(const auto& span=package_body_spans_[recipient];span.valid){
+            low=actor.position[1]+span.low-shot.package_radius;
+            high=actor.position[1]+span.high+shot.package_radius;
+        }
         if(step[1]!=0){
             const auto a=(low-shot.position[1])/step[1],b=(high-shot.position[1])/step[1];
             t=std::max(0.f,std::min(a,b));leave=std::min(1.f,std::max(a,b));
@@ -7303,10 +7395,13 @@ private:
     std::array<WalkModifier,kBattleMvpMaxActors> walk_modifiers_{};
     struct PendingPull {BattlePoint destination;u32 object=0;u16 units=0;u8 move=255,recipient=255;};
     std::array<PendingPull,kBattleMvpMaxActors> pull_requests_{};
-    struct MeleeWindow {u32 object=0;u8 move=255;u16 frame=0;bool hit=false;};
+    struct MeleeSlotState {u32 object=0;bool armed=false,hit=false;};
+    struct MeleeWindow {u8 move=255;u16 frame=0;std::array<MeleeSlotState,kBorgBattleMeleeWindows> slots{};};
     std::array<MeleeWindow,kBattleMvpMaxActors> melee_windows_{};
     struct GuardWindow {u8 move=BorgBattleActionState::none,remaining=0;u16 frame=0;};
     std::array<GuardWindow,kBattleMvpMaxActors> guard_windows_{};
+    struct PackageBodySpan {f32 low=0,high=0;bool valid=false;};
+    std::array<PackageBodySpan,kBattleMvpMaxActors> package_body_spans_{};
     std::array<std::array<BattleMvpEmitter,kBorgBattleEmitters>,kBattleMvpMaxActors> emitters_{};
     struct Rewind {u32 id=0;BattleMvpAnchorPath path;u8 speed=0,move=255,issuer=255;u32 damage_serial=0;};
     std::array<Rewind,kBattleMvpMaxActors> rewinds_{};

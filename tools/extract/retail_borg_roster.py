@@ -34,6 +34,7 @@ from tools.analyze.retail_worm_shot import attach_worm_pose, worm_source_index
 from tools.analyze.retail_battle_reflection import zero_reflection_rules
 from tools.analyze import retail_knight_melee as knight
 from tools.analyze import retail_samurai_melee as samurai
+from tools.analyze import retail_samurai_moves as samurai_moves
 from tools.analyze import retail_ninja_melee as ninja
 from tools.analyze import retail_girl_melee as girl
 from tools.analyze import retail_blue_close_b as blue
@@ -1520,6 +1521,13 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                            f"pose-followup=opening-slash|{follow['switch_frame']}|{g}:{c}|{follow['source_start_frame']}\n"
                            ).encode("ascii")
                 battle_receipt["continuation_pose"]=follow
+        if row.model==0x0700:
+            gameplay=samurai_moves.bind(dol,member,gameplay,clips,timing,pace=pace)
+            battle_receipt["normal_samurai_moves"] = {
+                "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
+                "retail_behavior_verified":False,
+                "scope":"clips/rows recovered; native tick windows, movement scaling and repeated-hit limits authored",
+            }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"
     elif (roach_source is not None or zeta_source is not None or charge_source is not None or

@@ -103,7 +103,7 @@ This table is generated from converted source packages. It distinguishes source 
 | `gg4e08:0506` | CYBER DRAGON | Dragon | long-range | boost | 4 | 0 | unbound secondary source rows 1,2; recovered flight/hover controller not joined |
 | `gg4e08:0503` | CYBER DEATH DRAGON | Dragon | long-range | boost | 4 | 3 | recovered flight/hover controller not joined |
 | `gg4e08:0709` | MUSASHI | Musha | short-range | air:3 | 0 | 2 | none identified in bound body records |
-| `gg4e08:0700` | NORMAL SAMURAI | Musha | short-range | air:3 | 0 | 2 | video: B shuriken, X spinning slash and contact sword-slash arcs not bound; X request/shape planner exists but live battle binding remains open |
+| `gg4e08:0700` | NORMAL SAMURAI | Musha | short-range | air:3 | 0 | 2 | source-verified B cross-slash/X-shaped projectile record, close-B Nitoryu stages, X Kaiten Giri and additive slash-ribbon presentation bound; GX material parity and retail replay remain open |
 | `gg4e08:0703` | SONIC SAMURAI | Musha | short-range | air:3 | 0 | 2 | none identified in bound body records |
 | `gg4e08:0704` | SAMURAI SHOGUN | Musha | short-range | air:3 | 0 | 2 | none identified in bound body records |
 | `gg4e08:0706` | BEAM SAMURAI | Musha | short-range | air:3 | 0 | 2 | unbound secondary source rows 4 |

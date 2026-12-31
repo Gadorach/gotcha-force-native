@@ -100,8 +100,13 @@ public:
             any(world.remote_requests_,[](const auto& row){return row.active;});
         for(unsigned slot=0;slot<world.actor_count();++slot){
             const auto& melee=world.melee_windows_[slot];
-            audit.contact_windows+=bool(melee.object)+bool(world.guard_windows_[slot].remaining);
-            audit.spent_melee_windows+=melee.object&&melee.hit;
+            unsigned active=0,spent=0;
+            for(const auto& slot_state:melee.slots){
+                active+=bool(slot_state.object);
+                spent+=slot_state.object&&slot_state.hit;
+            }
+            audit.contact_windows+=active+bool(world.guard_windows_[slot].remaining);
+            audit.spent_melee_windows+=spent;
             audit.deferred_work|=any(world.emitters_[slot],[](const auto& row){return row.id;})||
                 any(world.anchor_paths_[slot],[](const auto& row){return row.count;})||
                 any(world.pair_returns_[slot],[](const auto& row){return row.pending;});
@@ -245,7 +250,9 @@ public:
         if(world.last_attacker_==seat_)world.last_attacker_=255;
         if(world.last_receiver_==seat_)world.last_receiver_=255;
         world.melee_windows_[seat_]={};
-        if(world.melee_windows_[1-seat_].hit)world.melee_windows_[1-seat_]={};
+        bool other_melee_hit=false;
+        for(const auto& row:world.melee_windows_[1-seat_].slots)other_melee_hit|=row.object&&row.hit;
+        if(other_melee_hit)world.melee_windows_[1-seat_]={};
         world.fence_inside_[seat_]={};
         for(auto& row:world.fence_inside_[1-seat_])row[seat_]=false;
         // A completed tick's journal was already published. Do not mint an
