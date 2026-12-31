@@ -1364,6 +1364,8 @@ class RosterFormatTests(unittest.TestCase):
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
             "projectile-speed-ramp=shinkuu-giri|4|80",
             "socket-guidance=shinkuu-giri|3|4|200|5500",
+            "shot-aim=shinkuu-giri|1|3072|0.9",
+            "shot-aim=shinkuu-giri-air|1|3072|0.9",
             "origin=shinkuu-giri|1|0|50|150|fixed",
             "projectile-heading-record=shinkuu-giri|3|100",
             "launch-heading=shinkuu-giri|socket",

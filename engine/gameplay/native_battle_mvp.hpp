@@ -47,6 +47,7 @@
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/gameplay/borg_swing.hpp"
+#include "engine/gameplay/borg_shot_aim.hpp"
 #include "engine/gameplay/borg_ground_walk.hpp"
 #include "engine/core/source_surface_push.hpp"
 namespace gf {
@@ -231,6 +232,7 @@ struct BattleMvpActor {
     u32 package_action_born=0;
     BorgMeleeTargetId socket_target{};
     f32 socket_target_distance=0;
+    std::optional<BorgShotAimState> shot_aim;
     std::optional<s16> walk_aim;
     std::optional<BorgGroundBlend> walk_return;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
@@ -281,7 +283,7 @@ inline void battle_mvp_reaction_facing(BattleMvpActor& body,BattlePoint facing){
     if(body.facing==facing)return;
     body.facing=facing;
     // Keep a live attack's aim in world space while the body turns beneath it.
-    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim&&!body.package_throw)
+    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim&&!body.package_throw&&!body.shot_aim)
         body.upper_body_yaw=native_borg_aim_delta(body.facing,body.aim_facing);
 }
 class NativeBattleMvp;
@@ -3431,9 +3433,44 @@ private:
                 volley.cancel=pads[i].b&&!previous_[i].b;
             }
             const auto old_heading=volley.body;
-            auto apply_turn=[&]{
+             auto apply_turn=[&]{
                 if(volley.body!=old_heading)actor.facing=opening_heading(u16(volley.body));
             };
+            const auto aim_shot=[&](unsigned frame){
+                const auto& move=moves[action.move];
+                const auto& spec=*move.shot_aim;
+                const bool aiming=frame<move.pose_segments[1].start;
+                const auto id=actor.socket_target;
+                std::optional<BattleMvpVec> point;
+                BattleMvpVec joint{};
+                if(aiming&&aim_eligible(i,id.seat)&&actor_generation(id.seat)==id.generation){
+                    if(id.shape){
+                        if(const auto ref=retained_target(presentation_scope(),id))point=ref->center64;
+                    }else{
+                        point=before[id.seat];(*point)[1]+=config_.actor_height*.5f;
+                    }
+                    if(point){
+                        const auto* pose=terrain?terrain->previous_reaction_pose(*this,i):nullptr;
+                        if(!pose||spec.joint>=pose->matrices.size())return false;
+                        const auto& m=pose->matrices[spec.joint];
+                        if(!mat4_affine_bounded(m))return false;
+                        joint=source_basis_detail::column(m,3);
+                    }
+                }
+                if(aiming&&!point)actor.socket_target={};
+                if(!frame){
+                    auto& state=actor.shot_aim.emplace();
+                    if(!source_heading_s16(actor.facing.x,actor.facing.z,&state.yaw))return false;
+                }
+                if(!actor.shot_aim||!actor.shot_aim->advance(spec,aiming,actor.position,&joint,point?&*point:nullptr))
+                    return false;
+                actor.facing=opening_heading(u16(actor.shot_aim->yaw));actor.upper_body_yaw=0;
+                return true;
+            };
+            // Marker emission samples the action pose synchronously. Apply this
+            // visit's aim before that sample and only once across render views.
+            if(!package_interrupted[i]&&action.move<moves.size()&&moves[action.move].shot_aim&&
+               !aim_shot(unsigned(action.frame)+1)){ready_=false;return false;}
              action.visit(*config_.packages[i],fly_owns_input[i]||actor.neutral_chain?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
                 [&](const auto& shot,u8 move,u8 return_stock){
                     apply_turn();return emit_package(i,move,shot,return_stock,origins);
@@ -3534,6 +3571,8 @@ private:
                 },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
+            if(action.move>=moves.size()||!moves[action.move].shot_aim)actor.shot_aim.reset();
+            else if(!action.frame&&!aim_shot(0)){ready_=false;return false;}
             actor.rush_rest_frame=0;
             if(action.move<moves.size()){
                 const auto& current=moves[action.move];
@@ -3599,7 +3638,7 @@ private:
                 if(!action.frame)actor.package_action_born=tick_;
             }
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
-            if(actor.walk_aim||actor.package_throw)actor.upper_body_yaw=0;
+            if(actor.walk_aim||actor.package_throw||actor.shot_aim)actor.upper_body_yaw=0;
             if(action.move<moves.size()&&(moves[action.move].rush||moves[action.move].strike_slide))
                 actor.upper_body_yaw=0;
         }
@@ -3737,6 +3776,7 @@ private:
                     record_package(BorgBattleEventKind::Interrupted,i,actor.package_move,actor.package_frame,0,0);
                      package_actions_[i].cancel_action();
                      actor.socket_target={};actor.socket_target_distance=0;
+                     actor.shot_aim.reset();
                      actor.strike_speed=0;actor.rush_rest_frame=0;
                      actor.package_move=BorgBattleActionState::none;actor.package_frame=0;actor.package_throw=false;
                      actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.upper_body_yaw=0;

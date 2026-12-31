@@ -366,6 +366,7 @@ struct BorgStrikeSlide {
     f32 gain=0,cap=0,turn=0,near_distance=0,damping=0,near_damping=0;
     u16 renew=0;
 };
+struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
 struct BorgRush {
     u16 start=0,travel=0,brake=0,through=0,aim_ticks=0;
     f32 speed=0,share=0,hit_share=0,lift=0,damping=0,turn=0,glide=0;
@@ -721,6 +722,7 @@ struct BorgBattleMove {
     std::optional<BorgBattlePoseFollowup> pose_followup{};
     std::vector<BorgBattlePoseSegment> pose_segments;
     bool full_body_action=false;
+    std::optional<BorgShotAim> shot_aim{};
     std::optional<BorgBattleCombo> combo_next{};
     bool chain_only=false;
     std::optional<BorgBattleMoveDrive> move_drive{};
@@ -2180,6 +2182,16 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             }
         }
         if(m.full_body_action&&(m.static_pose||m.walk_aim||m.both_blend||p.movement!=BorgBattleMovement::Grounded))return false;
+        if(const auto& aim=m.shot_aim;aim){
+            if(!m.full_body_action||!aim->joint||aim->joint>=32||!aim->turn||aim->turn>16384||
+               !finite(aim->damping,0,1)||m.pose_segments.size()<2||!m.pose_segments[1].start||
+               m.releases.size()!=1||m.releases[0].count||m.releases[0].frame<=m.pose_segments[1].start||
+               !borg_battle_direct_releases(p,m)||m.hold_cycles||m.combo_next||m.release_gate||m.aim_lock||
+               m.charge||m.move_drive||m.move_approach||m.turning_volley||m.chain_only||
+               (p.pose_look&&p.pose_look->joint==aim->joint))return false;
+            const auto& shot=p.projectiles[m.releases[0].projectile];
+            if(!shot.guidance||!shot.guidance->socket||!shot.socket||shot.socket->bone!=aim->joint)return false;
+        }
         if(m.melee){
             const auto& a=*m.melee;
             if(!a.valid_volumes()||(!a.volumes.empty()&&(!m.full_body_action||!borg_battle_direct_melee(m)||
@@ -2497,6 +2509,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct SwingRef {unsigned line;std::string move;u16 first;BorgSwingVolume volume;};
     std::vector<SwingRef> swings;
     std::vector<std::pair<unsigned,std::string>> full_body_actions;
+    std::vector<std::tuple<unsigned,std::string,BorgShotAim>> shot_aims;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<ComboNextRef> combo_nexts;
@@ -4208,6 +4221,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],0,599,&spec.start)||!clip(a[2],&spec.clip)||!number(a[3],0,600,&spec.start_frame))
                 return fail("invalid pose segment");
             pose_segments.push_back({line,std::string(a[0]),spec});
+        }else if(key=="shot-aim"){
+            std::array<std::string_view,4> a;BorgShotAim spec;u16 joint=0;
+            if(shot_aims.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,31,&joint)||!number(a[2],1,16384,&spec.turn)||!scalar(a[3],0,1,&spec.damping))
+                return fail("invalid shot aim");
+            spec.joint=u8(joint);shot_aims.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="full-body-action"){
             if(full_body_actions.size()>=kBorgBattleMoves||!id(value))return fail("invalid full-body action");
             full_body_actions.emplace_back(line,std::string(value));
@@ -5148,6 +5167,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     for(auto& move:next.moves)
         std::sort(move.extra_melee.begin(),move.extra_melee.end(),
                   [](const auto& a,const auto& b){return a.first<b.first;});
+    for(const auto& [at,id,spec]:shot_aims){
+        line=at;const auto mi=index(next.moves,id);
+        if(mi==next.moves.size()||next.moves[mi].shot_aim)return fail("unknown or duplicate shot aim");
+        next.moves[mi].shot_aim=spec;
+    }
     for(const auto& [at,id]:full_body_actions){
         line=at;const auto mi=index(next.moves,id);
         if(mi==next.moves.size()||next.moves[mi].full_body_action)return fail("unknown or duplicate full-body action");

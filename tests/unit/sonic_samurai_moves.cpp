@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "engine/gameplay/borg_gameplay.hpp"
+#include "engine/gameplay/borg_shot_aim.hpp"
 
 namespace {
 using namespace gf;
@@ -35,6 +36,8 @@ pose-segment=shinkuu-giri|0|3:0|0
 pose-segment=shinkuu-giri|20|3:11|0
 pose-segment=shinkuu-giri|39|3:22|0
 move=shinkuu-giri|b|5|grounded|62|3:0
+full-body-action=shinkuu-giri
+shot-aim=shinkuu-giri|1|3072|0.9
 release=shinkuu-giri|25|shot-stock|1|shinkuu-giri
 reaction-mode=shinkuu-giri|2
 reaction-offset=shinkuu-giri|0|24
@@ -44,6 +47,8 @@ pose-segment=shinkuu-giri-air|0|3:0|0
 pose-segment=shinkuu-giri-air|20|3:11|0
 pose-segment=shinkuu-giri-air|39|3:22|0
 move=shinkuu-giri-air|b|4|airborne|62|3:0
+full-body-action=shinkuu-giri-air
+shot-aim=shinkuu-giri-air|1|3072|0.9
 release=shinkuu-giri-air|25|shot-stock|1|shinkuu-giri
 reaction-mode=shinkuu-giri-air|2
 reaction-offset=shinkuu-giri-air|0|24
@@ -153,6 +158,21 @@ int main(){
           p.moves[n3].slash_arcs.size()==2,
           "white source slash rows 29/30 and close-B arc counts");
     const auto& shinkuu=p.projectiles[p.moves[shot].releases[0].projectile];
+    check(p.moves[shot].shot_aim&&p.moves[shot_air].shot_aim&&p.moves[shot].full_body_action&&
+          p.moves[shot_air].full_body_action&&p.moves[shot].shot_aim->turn==3072,"whole-body shot aim");
+    const auto& aim=*p.moves[shot].shot_aim;
+    BorgShotAimState steering;
+    const BorgShotAimState::Point joint{0,100,0},above{100,300,0},below{100,-100,0};
+    check(steering.advance(aim,true,{},&joint,&above)&&steering.pitch==-3072&&steering.yaw==3072,
+          "steep upward target advances negative pitch and positive yaw");
+    check(steering.advance(aim,true,{},&joint,&below)&&steering.pitch==308&&steering.yaw==6144,
+          "downward turn uses the same signed cap after decay");
+    check(steering.advance(aim,false,{},nullptr,nullptr)&&steering.pitch==277&&steering.yaw==6144,
+          "release phase damps pitch while holding heading");
+    check(!steering.advance(aim,true,{},nullptr,&above)&&steering.pitch==277,
+          "missing prior joint does not invent an origin");
+    check(steering.advance(aim,true,{},nullptr,nullptr)&&steering.pitch==224,
+          "lost target takes the wrapper and missing-target damping visits");
     check(p.moves[shot].pose_segments.size()==3&&p.moves[shot].releases[0].frame==25&&
           p.moves[shot].releases[0].stock==0&&p.moves[shot].releases[0].cost==1&&
           p.moves[shot_air].context==BorgBattleContext::Airborne&&
@@ -185,6 +205,13 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    for(const auto* row:{"shot-aim=shinkuu-giri|2|3072|0.9","shot-aim=shinkuu-giri|1|0|0.9",
+                         "shot-aim=shinkuu-giri|1|3072|1.1","shot-aim=x-musou|1|3072|0.9"}){
+        auto invalid=std::string(profile_text);
+        const auto at=invalid.find("shot-aim=shinkuu-giri|");
+        invalid.replace(at,invalid.find('\n',at)-at,row);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"mismatched joint, rate or action refuses");
+    }
     const auto textured=std::string(profile_text)+"trail-atlas=visual/trails.tpl|visual/trails.uv\n";
     check(borg_read_gameplay_profile(textured,&refused,&error)&&refused.trail_picture_count()==2,
           "two picture keys bind one package-local atlas");

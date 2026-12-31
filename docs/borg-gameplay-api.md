@@ -2202,6 +2202,16 @@ projectile thickness against terrain, or blast occlusion.
 
 ### Projectile guidance
 
+`shot-aim=move|joint|turn step|damping` binds one full-body shot to
+the same joint as its socket. The actor turns toward the retained
+target during the first pose segment. Pitch uses the previous live
+joint's world origin; the aim pass requires that pose while a target
+is retained. The turn step is in binary angle units (65536 per turn).
+Pitch decays before steering and continues to decay after the first
+segment while yaw holds. This subset assumes an upright actor and
+unit-rate playback. The shot must have one direct, socket-guided
+release after its first segment.
+
 `socket-guidance=projectile|turn degrees|period|clearance|lock range` selects 3D
 steering for a single, fixed-height `origin` with `launch-heading=...|socket`
 and `projectile-speed-ramp`. It excludes ordinary `guidance`. The emission

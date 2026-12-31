@@ -96,7 +96,21 @@ def verify_dol(dol):
             dol.read(0x8006B0D8, 12, "text") != bytes.fromhex("5463103ac01e075838030814") or
             dol.read(0x8006B0F4, 12, "text") != bytes.fromhex("881e07d260000004981e07d2")):
         raise ValueError("Sonic Samurai projectile key or opponent lock gate changed")
+    # 801487C4 damps the joint-1 extra X angle before state dispatch.
+    # 8006E1AC selects the quarter-turn clamp and 0xC1 selects turn row 1.
+    if (dol.read(0x8034D538, 4) != struct.pack(">I", 0x801487C4) or
+            dol.read(0x8033ECF8, 20) != struct.pack(">I", 0x80148838)*5 or
+            dol.read(0x801487DC, 4, "text") != bytes.fromhex("c002b940") or
+            dol.read(0x8043A360, 4) != struct.pack(">f", .9) or
+            dol.read(0x804376D8, 4) != struct.pack(">f", .9) or
+            dol.read(0x8006E1B4, 4, "text") != bytes.fromhex("38c04000") or
+            any(dol.read(site, 8, "text") != bytes.fromhex("388000c138a00001")
+                for site in (0x801488F8, 0x801489A0))):
+        raise ValueError("Sonic Samurai shot pitch wrapper or aim selector changed")
     for site, target in ((0x80164590, 0x8006DBE0), (0x801645A4, 0x800FBC64),
+                         (0x801488F0, 0x8006D144), (0x80148900, 0x8006E1AC),
+                         (0x801489A8, 0x8006E1AC), (0x801489B4, 0x8006D144),
+                         (0x8006E1BC, 0x8006E1D0), (0x8006E298, 0x800452A0),
                          (0x800FC0E4, 0x80083874), (0x800FC0F8, 0x80083AD4),
                          (0x80083B50, 0x8006C440)):
         if dol.read(site, 4, "text") != struct.pack(">I", 0x48000001 | ((target-site) & 0x03fffffc)):
@@ -267,6 +281,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "pose-segment=shinkuu-giri|20|3:11|0",
         "pose-segment=shinkuu-giri|39|3:22|0",
         "move=shinkuu-giri|b|5|grounded|62|3:0",
+        "shot-aim=shinkuu-giri|1|3072|0.9",
         "release=shinkuu-giri|25|shot-stock|1|shinkuu-giri",
         "reaction-mode=shinkuu-giri|2",
         "reaction-offset=shinkuu-giri|0|24",
@@ -276,6 +291,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "pose-segment=shinkuu-giri-air|20|3:11|0",
         "pose-segment=shinkuu-giri-air|39|3:22|0",
         "move=shinkuu-giri-air|b|4|airborne|62|3:0",
+        "shot-aim=shinkuu-giri-air|1|3072|0.9",
         "release=shinkuu-giri-air|25|shot-stock|1|shinkuu-giri",
         "reaction-mode=shinkuu-giri-air|2",
         "reaction-offset=shinkuu-giri-air|0|24",
@@ -336,13 +352,13 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
     ]
     lines.extend("full-body-action="+name for name in (
-        "opening-slash", "nitoryu-2", "nitoryu-3", "x-musou", "x-musou-air"))
+        "opening-slash", "nitoryu-2", "nitoryu-3", "x-musou", "x-musou-air", "shinkuu-giri", "shinkuu-giri-air"))
     return lines
 
 
 def verify_statistics(member):
     data, _ = member.read(0, 0x200)
-    if len(data) < 0x158 or struct.unpack_from(">h", data, 0xac) != (2560,):
+    if len(data) < 0x158 or struct.unpack_from(">2h", data, 0xac) != (2560, 3072):
         raise ValueError("Sonic Samurai statistics extent changed")
     for offset, expected in ((0x80, 5500.0), (0x140, 1000.0), (0x144, 1000.0),
                              (0x148, 1000.0), (0x14c, 1000.0), (0x150, 1000.0),

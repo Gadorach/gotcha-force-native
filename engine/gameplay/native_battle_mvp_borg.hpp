@@ -392,6 +392,8 @@ public:
         }
         for(unsigned i=0;i<profile->moves.size();++i){
             const auto& move=profile->moves[i];
+            if(move.shot_aim&&!scene_.rig().binding.has_identity(move.shot_aim->joint))
+                return fail("Borg gameplay: unbound shot aim joint for "+move.id);
             const auto bound=[&](const BorgBattleMelee& window){
                 for(const auto& v:window.volumes)
                     if(!scene_.rig().binding.has_identity(v.shape.bone))return false;
@@ -796,7 +798,7 @@ private:
         if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
            bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
         auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
-        candidate.upper_body_yaw=actor.walk_aim||actor.package_throw?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
+        candidate.upper_body_yaw=actor.walk_aim||actor.package_throw||actor.shot_aim?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
         else if(!sample_package_local(candidate,tick,package_clock(candidate,tick),&local,nullptr))return false;
@@ -1181,6 +1183,13 @@ private:
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
            (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,tick,&local,frame,error)))return false;
         apply_reaction_angles(actor,*frame);
+        if(actor.shot_aim&&!retained&&!actor.package_recovery_sample){
+            if(actor.package_move>=package_profile_->moves.size())return false;
+            const auto& spec=package_profile_->moves[actor.package_move].shot_aim;
+            if(!spec||spec->joint>=frame->extra_angles.size())return false;
+            auto& pitch=frame->extra_angles[spec->joint][0];
+            pitch=source_heading_wrap(s32(pitch)+actor.shot_aim->pitch);
+        }
         if(const auto& look=package_profile_->pose_look;look){
             if(!display_look&&(!prepared_look_||prepared_look_->tick!=tick)){
                 if(error)*error="Borg gameplay: missing prepared look pose";

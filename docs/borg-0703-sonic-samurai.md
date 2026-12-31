@@ -26,7 +26,16 @@ The hit branch halves speed again, adds 3 vertically and brakes for 60
 visits. Both use `.9` damping. The native scheduler moves the final pose
 segment with that transition and currently plays a fixed 42-tick tail.
 
-For the ranged B, `80164570` debits before requesting key 2. `800FBE58`
+For the ranged B, `801487C4` multiplies joint 1's extra X angle by `.9`
+before dispatch. `80148874` and `80148968` turn the body and pitch joint
+1 toward the retained target. `8006E1AC` supplies a quarter-turn clamp;
+the signed step comes from turn row 1 (3072 at unit rate). The native
+shot uses the previous live joint origin and the current target publication.
+The first native pose segment owns aiming. Its fixed length stands in for
+the source checks on aim completion, timer and motion end. The release
+pose and the visible model both use the resulting angle.
+
+`80164570` debits before requesting key 2. `800FBE58`
 uses the joint's Z column for velocity and Y for the model orientation.
 `800FC00C` ramps before travel, then calls `80083874` and `80083AD4`.
 The former can clear the lock without retiring the shot; the latter
@@ -91,9 +100,9 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 - `--demo-package-battle --continuous-battle-demo --trace-package-battle`
   for 235 frames at 450 against `test:target` produced four hits for 30
   each at action frames 11, 17, 22 and 38. Air B began on tick 162,
-  emitted on tick 187 and missed. In the 1200 test it also missed.
-  Air B still leaves the posed socket horizontally; body pitch and the
-  alternate air close-B selection need separate recovery.
+  emitted on tick 187 and struck the stage at close range. At 1200 it
+  launched downward and hit for 30 on tick 205. The alternate air
+  close-B selection still needs separate recovery.
 - Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
   The continuous mobility demo entered ground X, hit for 80 at frame 32,
   completed at frame 134, then entered air X and missed. At 1200 ground X
@@ -107,5 +116,6 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   exits, sound 183, glow and camera requests.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
-- Verify the shot's whole-body turn, pitch, motion and recovery phases.
+- Verify the shot's moving, airborne and recovery transitions, including
+  the exact time at which the first program yields to the release clip.
 - Verify source timing and presentation against an original execution.
