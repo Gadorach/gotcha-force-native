@@ -2471,6 +2471,17 @@ Allocated, bound, published, closed and retired events name the child.
 `placement-area-refused` names the parent for no carrier (**1**)
 or the allocated child for no shape (**2**).
 
+`placement-sounds=parent|paid path|bound path` optionally binds one
+pair of stereo 48 kHz s16le clips to the `command-damage-expiry`
+route. The paid clip (up to three seconds) uses a release slot.
+`release-sound` fires after the paid factory attempt, including an
+allocation refusal that refunds stock. No debit means no cue.
+The bound clip (up to four seconds) uses the parent's impact slot.
+`impact-sound` names the new child, with `source` set to the parent.
+It fires once on successful shape binding. Shape and carrier refusals
+stay silent. The ordinary launch, debit and retirement audio rows
+remain unavailable on this placement route.
+
 `placement-terminal-area-scaled=parent|expiry|base radius|initial scale|scale gain|scale cap|queries|damage`
 is an alternative to the linear row. The same exact-parent rule
 applies to the `command` trigger. Base radius is 1–1200, scale is

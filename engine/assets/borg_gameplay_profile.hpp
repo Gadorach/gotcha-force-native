@@ -294,6 +294,7 @@ inline bool borg_placement_flight_valid(const BorgPlacementFlight& flight){
            finite(flight.floor_margin,0,500.f)&&finite(flight.anchor_fall,.001f,10.f)&&
            flight.phase_step&&flight.phase_step<=4096;
 }
+struct BorgPlacementSounds {std::string paid,bound;};
 struct BorgPlacementTerminalArea {
     BorgPlacementAreaTrigger trigger=BorgPlacementAreaTrigger::Expiry;
     BorgPlacementAreaClock clock{};
@@ -304,6 +305,7 @@ struct BorgPlacementTerminalArea {
     std::optional<BorgPlacementAreaReaction> reaction_flight{};
     std::optional<BorgPlacementAreaAmount> ordered_amount{};
     std::vector<BorgAreaVisualLayer> layers{};
+    std::optional<BorgPlacementSounds> sounds{};
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {
@@ -1477,6 +1479,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            (borg_placement_area_needs_command(area->trigger)&&
             (!p.placement_command||p.placement_command->projectile!=&a-p.projectiles.data()))||
            (borg_placement_area_on_damage(area->trigger)&&!can_start_area_hits)||
+           (area->sounds&&(area->trigger!=BorgPlacementAreaTrigger::CommandDamageExpiry||
+                           !borg_package_asset_path_valid(area->sounds->paid)||
+                           !borg_package_asset_path_valid(area->sounds->bound)))||
            !borg_placement_area_clock_valid(area->clock)||!area->queries||area->queries>60||!area->damage||area->damage>10000||
             area->owned_placement_damage>kBorgPlacementHpMax||
              area->friendly.self_damage>10000||area->friendly.ally_damage>10000||
@@ -1947,6 +1952,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                    m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
                    !borg_battle_direct_releases(p,m)||!r.debit_sound.empty())return false;
                 placement_released[r.projectile]=true;
+                if(primary.placement_terminal_area&&primary.placement_terminal_area->sounds&&
+                   (r.cost!=1||++release_sound_count>kBorgReleaseSounds))return false;
             }
             if(borg_has_scoped_actor_contact(primary)){
                 if((r.count&&!continuing_pair)||r.return_pair||m.releases.size()!=1||m.hold_cycles||
@@ -2136,6 +2143,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::optional<PlacementCommandRef> placement_command;
     struct PlacementAreaRef {unsigned line;std::string projectile;BorgPlacementTerminalArea spec;};
     std::vector<PlacementAreaRef> placement_areas;
+    struct PlacementSoundRef {unsigned line;std::string projectile;BorgPlacementSounds paths;};
+    std::optional<PlacementSoundRef> placement_sounds;
     struct PlacementAreaTailRef {unsigned line;std::string projectile;u16 delay;};
     std::vector<PlacementAreaTailRef> placement_area_tails;
     struct PlacementAreaHitRef {unsigned line;std::string projectile;u16 damage;};
@@ -3217,6 +3226,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid placement-terminal-area-scaled binding");
             spec.trigger=*trigger;
             placement_areas.push_back({line,std::string(a[0]),spec});
+        }else if(key=="placement-sounds"){
+            std::array<std::string_view,3> a;
+            if(placement_sounds||!split_fields(value,&a)||!id(a[0])||
+               !borg_package_asset_path_valid(a[1])||!borg_package_asset_path_valid(a[2]))
+                return fail("invalid or duplicate placement sounds");
+            placement_sounds=PlacementSoundRef{line,std::string(a[0]),{std::string(a[1]),std::string(a[2])}};
         }else if(key=="placement-terminal-area-tail"){
             std::array<std::string_view,2> a;u16 delay=0;
             if(placement_area_tails.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
@@ -4572,6 +4587,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             (!next.placement_command||next.placement_command->projectile!=pi)))
             return fail("terminal area needs one declared paid parent and a matching command for the command trigger");
         next.projectiles[pi].placement_terminal_area=ref.spec;
+    }
+    if(placement_sounds){
+        line=placement_sounds->line;const auto pi=index(next.projectiles,placement_sounds->projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].placement_terminal_area)
+            return fail("placement sounds need a terminal area");
+        next.projectiles[pi].placement_terminal_area->sounds=placement_sounds->paths;
     }
     for(const auto& r:area_keys){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);

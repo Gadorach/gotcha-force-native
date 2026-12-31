@@ -227,7 +227,27 @@ def qualify(image, scope, *, x_close_test=False):
     return source
 
 
-def bind_remote_battle(image, files, source, archive):
+def remote_sound_pair(image, tone_banks):
+    """The paid caller and the successfully bound child have different cues."""
+    from tools.analyze.retail_projectile_sfx import tone_candidate
+    for at, size, digest in (
+            (0x80130590, 0x68, "6a94bca3b12fbc1a46f00f4b71e48cf1be9f5c198ba83beee97b6511b76436c4"),
+            (0x80086084, 0x1E4, "336ef667addefcfec2d795c35aeadcde026a043547a27f977f14529362b6dcfd"),
+            (0x802DA388, 36, "1165a6d063c8c1febec1150c3b217343e96dd69a3cc12751716af30275b8480f"),
+            (0x800F036C, 0x54, "ef81b5c3d2e79825e2191621107327329cabc6651c9828613801b9f25230712f")):
+        if sha256(image.read(at,size)).hexdigest()!=digest:
+            raise ValueError("Remote placement or area sound callback mismatch")
+    paid, = struct.unpack(">h",image.read(0x801305F2,2))
+    blast, = struct.unpack(">i",image.read(0x802DA388+32,4))
+    tones = [tone_candidate(i,tone_banks) for i in (paid,blast)]
+    if ((paid,blast)!=(170,12) or [t.get("tone_record_sha256") for t in tones]!=[
+            "dbed8c1bcd30d56c2a4b2df594b5dfe2d44482d1e33891e38a9020ec356fa827",
+            "5102f8b4918eb3643c40ccb9eabff35bacc420a75b1288fde414c6d137b1b0d9"]):
+        raise ValueError("Remote placement or area tone mismatch")
+    return [(t["bank"],t["tone"]) for t in tones]
+
+
+def bind_remote_battle(image, files, source, archive, audio=None):
     """Extend the exact B-only profile after the original rig and stock checks."""
     from tools.analyze.retail_ninja_presentation import explosion_rows
     if (source["borg"] != REMOTE.borg or source["source_receipts"] != RECEIPTS or
@@ -272,6 +292,16 @@ def bind_remote_battle(image, files, source, archive):
         "impact-record-bank=visual/impact.hsd",
     ]
     art = explosion_rows(image, archive, key=20)
+    if audio is not None:
+        paid,blast = audio
+        paths = ("audio/placement.pcm","audio/explosion.pcm")
+        if (any(p in files for p in paths) or b"placement-sounds=" in files["gameplay.txt"] or
+                not 0<len(paid)<=48000*4*3 or not 0<len(blast)<=48000*4*4 or len(paid)%4 or len(blast)%4):
+            raise ValueError("conflicting or invalid Remote PCM")
+        files.update(zip(paths,audio,strict=True))
+        lines.append(f"placement-sounds=parent|{paths[0]}|{paths[1]}")
+        source["placement_audio"] = dict(paid=170, area_bound=12, sites=["801305F4","8008623C"],
+                                         scope="dry PCM, shared native mixer")
     files["gameplay.txt"] += ("\n".join(lines)+"\n").encode("ascii")+b"\n".join(art)+b"\n"
     files["visual/impact.hsd"] = archive
     source["source_receipts"].update(REMOTE_BATTLE_RECEIPTS)

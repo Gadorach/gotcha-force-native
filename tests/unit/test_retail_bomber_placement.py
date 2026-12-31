@@ -36,6 +36,8 @@ class BomberPlacementTest(unittest.TestCase):
             root = Path(tmp)
             with self.assertRaisesRegex(ValueError, "--remote-bomber-x-close-test requires --remote-bomber-placement-test"):
                 convert(None, None, None, root/"out", remote_bomber_x_close_test=True)
+            with self.assertRaisesRegex(ValueError, "--remote-bomber-audio requires --remote-bomber-battle-test"):
+                convert(None, None, None, root/"out", remote_bomber_placement_test=True, remote_audio_decoder=root/"decoder")
             with self.assertRaisesRegex(ValueError, "conflicts with --remote-bomber-x-close-test"):
                 convert(None, None, None, root/"out", remote_bomber_battle_test=True, remote_bomber_x_close_test=True)
             with self.assertRaisesRegex(ValueError, "requires --source-pace and --action-clips"):
@@ -118,7 +120,16 @@ class BomberPlacementTest(unittest.TestCase):
         source = placement.qualify(image, placement.REMOTE)
         art = roster.dragon_art
         with (root/"files/afs_data.afs").open("rb") as inp:
-            member = roster.RetailArchive(inp).payload(art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
+            retail = roster.RetailArchive(inp)
+            member = retail.payload(art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
+            shared,index = retail.shared_assets()
+        tones = roster.normal_tone_banks(image,shared,index["audio_bank_members"])
+        self.assertEqual(placement.remote_sound_pair(image,tones),[("snd_com02",42),("snd_com01",12)])
+        for slot in (0,1):
+            corrupt = list(tones)
+            corrupt[slot] = corrupt[slot] | {"tone_bytes":bytes(2048)}
+            with self.assertRaisesRegex(ValueError,"tone mismatch"):
+                placement.remote_sound_pair(image,corrupt)
         archive = roster.PzzArchive(roster.RangeFile(BytesIO(member), 0, len(member)))
         bank = archive.read(1, art.EFFECT_BLOCKS[1][0])[0]
         files = {"gameplay.txt": b""}
@@ -126,8 +137,16 @@ class BomberPlacementTest(unittest.TestCase):
             placement.bind_remote_battle(image, files, source, bank[:-1])
         self.assertEqual(files, {"gameplay.txt": b""})
         self.assertFalse(source["native_policy"]["x"])
-        placement.bind_remote_battle(image, files, source, bank)
+        for broken in ((b"x",bytes(4)),(bytes(4),bytes(4*48000*4+4))):
+            with self.assertRaisesRegex(ValueError,"invalid Remote PCM"):
+                placement.bind_remote_battle(image,files,source,bank,broken)
+            self.assertEqual(files, {"gameplay.txt": b""})
+        placement.bind_remote_battle(image, files, source, bank, (bytes(4),bytes(8)))
+        self.assertEqual(files["audio/placement.pcm"],bytes(4))
+        self.assertEqual(files["audio/explosion.pcm"],bytes(8))
+        self.assertEqual(source["placement_audio"]["sites"],["801305F4","8008623C"])
         rows = files["gameplay.txt"].decode("ascii").splitlines()
+        self.assertEqual(rows.count("placement-sounds=parent|audio/placement.pcm|audio/explosion.pcm"),1)
         self.assertEqual(rows.count(placement.X_CLOSE_ROW), 1)
         for line in ("part-record=left-bomb|4|5", "part-record=right-bomb|8|5", "part-material=5|0|0|9|loop",
                      "part-placement=left-bomb|odd|0.05", "part-placement=right-bomb|even|0.05",

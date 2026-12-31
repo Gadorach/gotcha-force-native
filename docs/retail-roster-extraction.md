@@ -2043,7 +2043,10 @@ without requesting a terminal area.
 [stock-driven shoulder mounts, flight and detonation](native-remote-bomber-battle.md).
 It requires the same pace and clip options and conflicts with the
 close-only command. The integrated profile is selectable in the demo.
-Its CPU command decision, release timing, receiver proxies and damage
+With this option, `--remote-bomber-audio build/retail_borg_sound` adds
+the two local clips for paid placement and successful explosion binding.
+The B-only and X-close-only conversions cannot select this audio pair.
+The CPU command decision, release timing, receiver proxies and damage
 amounts are provisional.
 
 `shared-grounded-close-b.json` adds six exact normal openings:

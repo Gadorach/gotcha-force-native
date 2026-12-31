@@ -1212,7 +1212,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
                   split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
-                  neutral_chain_preview=False,neutral_response_common=None):
+                  neutral_chain_preview=False,neutral_response_common=None,remote_audio=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1779,7 +1779,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             clips=clips,timing=timing,source=placement_source,scope=scope,remote_battle=remote_battle)
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         if remote_battle:
-            bomber_placement.bind_remote_battle(dol,files,battle_receipt,dragon_impact_art)
+            bomber_placement.bind_remote_battle(dol,files,battle_receipt,dragon_impact_art,remote_audio)
             retail_ninja_presentation.bind_split_explosion_bank(files, split_impact_art)
             battle_receipt["native_policy"]["split_area_archive"] = "common-split"
         manifest+="gameplay=gameplay.txt\n"
@@ -1991,7 +1991,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
                   remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
-                  neutral_chain_preview=False,neutral_response_test=False):
+                  neutral_chain_preview=False,neutral_response_test=False,remote_audio_decoder=None):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2053,6 +2053,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--time-bomber-reserve-test requires --ko-force-cost-test")
     if time_bomber_placement_test and time_bomber_reserve_test:
         raise ValueError("--time-bomber-placement-test conflicts with --time-bomber-reserve-test")
+    if remote_audio_decoder is not None and not remote_bomber_battle_test:
+        raise ValueError("--remote-bomber-audio requires --remote-bomber-battle-test")
     if remote_bomber_battle_test:
         if remote_bomber_x_close_test:
             raise ValueError("--remote-bomber-battle-test conflicts with --remote-bomber-x-close-test")
@@ -2235,6 +2237,13 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         launches = origin_tables(dol)
         projectile_sound = projectile_sound_index(dol,launches,shared_files,shared_index["audio_bank_members"])
         tone_banks = normal_tone_banks(dol,shared_files,shared_index["audio_bank_members"])
+        remote_audio=None
+        if remote_audio_decoder is not None:
+            from tools.analyze.retail_bomber_placement import remote_sound_pair
+            keys=remote_sound_pair(dol,tone_banks)
+            clips=decode_shot_audio(remote_audio_decoder,keys,shared_files,shared_index["audio_bank_members"],
+                                    max_seconds=4)
+            remote_audio=tuple(clips[key] for key in keys)
         contact_audio=None
         if contact_audio_decoder is not None:
             report=contact_sound.recover(dol)
@@ -2395,6 +2404,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           retained_throw_test=retained_throw_test,
                                           neutral_chain_preview=neutral_chain_preview,
                                           neutral_response_common=shared_files["shared-common.motions"] if neutral_response_test else None,
+                                          remote_audio=remote_audio,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2667,6 +2677,8 @@ def main():
                          help="enable normal Remote Bomber X closure without a child or area; requires --remote-bomber-placement-test")
     parser.add_argument("--remote-bomber-battle-test", action="store_true",
                          help="normal Remote Bomber mounts, grounded placement, flight and X explosions; requires --source-pace and --action-clips")
+    parser.add_argument("--remote-bomber-audio", type=Path, metavar="WAV_DECODER",
+                         help="paid placement and bound explosion PCM; requires --remote-bomber-battle-test")
     parser.add_argument("--contact-scale-test", action="store_true",
                          help="use the authored paired settings-7/rank-0 damage snapshot in Battle Test packages")
     parser.add_argument("--contact-index-test", action="store_true",
@@ -2729,7 +2741,8 @@ def main():
                                                   time_bomber_placement_test=args.time_bomber_placement_test,
                                                   remote_bomber_placement_test=args.remote_bomber_placement_test,
                                                   remote_bomber_x_close_test=args.remote_bomber_x_close_test,
-                                                  remote_bomber_battle_test=args.remote_bomber_battle_test)
+                                                   remote_bomber_battle_test=args.remote_bomber_battle_test,
+                                                   remote_audio_decoder=args.remote_bomber_audio)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"retail roster extraction: {exc}\n")
     print(f"GG4E08: {normal} normal asset packages, {previews} preview declarations (not runtime-validated)")

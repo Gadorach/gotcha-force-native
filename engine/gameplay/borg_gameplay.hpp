@@ -245,6 +245,10 @@ struct BorgBattleActionState {
                 if(weapon_stock_return_one(paid,s16(p.stocks[stock].capacity),&paid)&&paid.current!=before)
                     trace(BorgBattleEventKind::StockReturned,move,frame,0,u16(paid.current));
             }
+            // 801305E8..F4: the paid caller plays after the factory returns,
+            // including failed allocations. No cue on a failed stock check.
+            if(cost&&projectile.placement_terminal_area&&projectile.placement_terminal_area->sounds)
+                trace(BorgBattleEventKind::ReleaseSound,move,frame,0,0);
             for(auto extra:extras){
                 const auto& followup=p.projectiles[extra];
                 const u32 second=emit(followup,move,255);

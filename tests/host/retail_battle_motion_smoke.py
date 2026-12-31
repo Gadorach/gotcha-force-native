@@ -220,6 +220,46 @@ def remote_split_art(native, root):
     print("Remote Bomber: split bank selected in both views, solo unchanged, invalid archives refused")
 
 
+def remote_audio(native, root):
+    folder = root/"borgs/0107"
+    if b"placement-sounds=" not in (folder/"gameplay.txt").read_bytes():
+        return
+    roster = root/"remote-sound.roster"
+    roster.write_text("GFROSTER 1\nlocals=1\nstage=example:workshop\n"
+                      "fighter=0|gg4e08:0107|normal|standby\nfighter=1|gg4e08:0000|normal|target\n"
+                      "fighter=0|gg4e08:0208|normal|dash\nfighter=1|gg4e08:000a|normal|east-rear\n",
+                      encoding="ascii")
+    args = [native,"--battle-roster",roster.name,"--headless","--demo-package-battle",
+            "--continuous-battle-demo","--trace-package-battle","--frames","32"]
+    traces=[]
+    for mute in (False,True):
+        result=run(args+(["--no-audio"] if mute else []),cwd=root,capture_output=True,text=True,timeout=30)
+        log=result.stderr+result.stdout
+        assert not result.returncode,log[-900:]
+        traces.append([r for r in log.splitlines() if "borg-api:" in r])
+        assert f"borg-release-audio: starts={0 if mute else 2} " in log
+        assert f"borg-impact-audio: starts={0 if mute else 2}" in log
+        assert "dropped=0" in next(r for r in log.splitlines() if "borg-roster-audio:" in r)
+    assert traces[0]==traces[1]
+    events=[dict(re.findall(r"(\w+)=(\S+)",r)) for r in traces[0] if "actor=0 " in r]
+    def at(kind):
+        return [r for r in events if r["event"]==kind]
+    assert len(at("debit"))==2
+    assert [r["tick"] for r in at("release-sound")]==[r["tick"] for r in at("debit")]
+    assert [(r["tick"],r["object"]) for r in at("placement-area-bound")]==[("17","3"),("22","4")]
+    assert [(r["tick"],r["object"],r["source"]) for r in at("impact-sound")]==[("17","3","1"),("22","4","2")]
+    for file in ("placement.pcm","explosion.pcm"):
+        path=folder/"audio"/file
+        original=path.read_bytes()
+        try:
+            path.write_bytes(b"bad")
+            result=run([*args,"--no-audio"],cwd=root,capture_output=True,text=True,timeout=30)
+            assert result.returncode and "unqualified" in result.stderr, result.stderr[-600:]
+        finally:
+            path.write_bytes(original)
+    print("Remote Bomber: two paid cues, commanded blast, cascade, mute and malformed PCM passed")
+
+
 def cpu_trace(native, root, model, opengl, finish=False):
     log = cpu_battle(native, root, model, opengl, 100 if finish else 430)
     commands = [line for line in log.splitlines() if "borg-cpu:" in line]
@@ -496,6 +536,7 @@ def main():
                 "fighter=0|gg4e08:0208|normal|dash\nfighter=1|gg4e08:0107|normal|east-rear\n",
                 encoding="ascii")
             match = team_match(native, root, False)
+            remote_audio(native, root)
             if args.opengl:
                 assert team_match(native, root, True) == match
                 split_hud(native, root)

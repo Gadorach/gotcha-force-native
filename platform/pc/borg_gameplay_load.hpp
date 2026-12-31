@@ -117,17 +117,23 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
     for(unsigned i=0;i<definition.moves.size();++i)for(unsigned band=0;band<kBorgContactSoundBands;++band)
         if(const auto& cue=definition.moves[i].contact_sounds[band];
            cue&&!load_pair(*cue,i*kBorgContactSoundClips+2*band))return false;
-    for(unsigned i=0;i<definition.projectiles.size();++i)if(const auto& cue=definition.projectiles[i].impact_sound;cue){
+    for(unsigned i=0;i<definition.projectiles.size();++i){
+        const auto& shot=definition.projectiles[i];
+        const auto& area=shot.placement_terminal_area;
+        if(!shot.impact_sound&&!(area&&area->sounds))continue;
+        const auto& path=shot.impact_sound?shot.impact_sound->path:area->sounds->bound;
         std::string bytes;
-        if(!read_local(folder,cue->path,kBorgImpactSoundBytes,&bytes)||
+        if(!read_local(folder,path,kBorgImpactSoundBytes,&bytes)||
            !borg_movement_sound_decode(bytes,&next.impact_sounds[i],kBorgImpactSoundBytes))
             return fail("missing or unqualified impact sound: expected bounded stereo 48 kHz s16le PCM");
     }
     unsigned sound_slot=0;
     for(unsigned i=0;i<definition.moves.size();++i)for(const auto& release:definition.moves[i].releases){
-        if(release.debit_sound.empty())continue;
+        const auto& area=definition.projectiles[release.projectile].placement_terminal_area;
+        const auto& path=area&&area->sounds?area->sounds->paid:release.debit_sound;
+        if(path.empty())continue;
         std::string bytes;
-        if(sound_slot>=next.release_sounds.size()||!read_local(folder,release.debit_sound,kBorgMovementSoundBytes,&bytes)||
+        if(sound_slot>=next.release_sounds.size()||!read_local(folder,path,kBorgMovementSoundBytes,&bytes)||
            !borg_movement_sound_decode(bytes,&next.release_sounds[sound_slot].pcm))
             return fail("missing or unqualified release sound: expected bounded stereo 48 kHz s16le PCM");
         next.release_sounds[sound_slot].move=u8(i);

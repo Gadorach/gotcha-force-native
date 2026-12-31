@@ -5856,6 +5856,11 @@ private:
         if(area.package_impact_shape)area.placement_area_art=start_area_visual(parent,spec.layers);
         record_package(area.package_impact_shape?BorgBattleEventKind::PlacementAreaBound:BorgBattleEventKind::PlacementAreaRefused,
                        area.owner,area.package_move,0,area.id,area.package_impact_shape?0:u16(BorgPlacementAreaRefusal::NoShape));
+        // 8008623C belongs to the bound child, including cascades. The
+        // parent's projectile index only identifies the package PCM slot.
+        if(area.package_impact_shape&&spec.sounds)
+            record_package(BorgBattleEventKind::ImpactSound,area.owner,area.package_move,0,area.id,
+                           parent.package_projectile,255,parent.id);
     }
     bool start_area_visual(const BattleMvpProjectile& parent,const std::vector<BorgAreaVisualLayer>& layers){
         if(layers.empty())return false;

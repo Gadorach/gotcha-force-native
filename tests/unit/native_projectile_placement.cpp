@@ -34,6 +34,7 @@ const std::string scaled_area="placement-terminal-area-scaled=parent|command|310
 const std::string area_tail="placement-terminal-area-tail=parent|33\n";
 const std::string area_owned_hit="placement-terminal-area-hit=parent|owned|4\n";
 const std::string combo_area="placement-terminal-area=parent|command-or-area-destroyed|108|76|200|2|11\n";
+const std::string sounds="placement-sounds=parent|audio/paid.pcm|audio/bound.pcm\n";
 const std::string area_friendly="placement-terminal-area-friendly=parent|5|7\n";
 const std::string area_pose="placement-terminal-area-body=parent|pose-v1\n";
 const std::string area_reaction="placement-terminal-area-reaction=parent|above-floor-v1|20|45|1|2|30\n";
@@ -426,9 +427,11 @@ bool ordered(const NativeBattleMvp& world,std::initializer_list<Event> expected)
     return next==expected.end();
 }
 
-void no_carrier(bool placement){
+void no_carrier(bool placement,bool sound=false){
     NativeBattleMvp world;
-    const auto c=setup(paid+(placement?carrier:"return-stock=parent|expiry\n"),filler,800);
+    auto rules=paid+(placement?carrier:"return-stock=parent|expiry\n");
+    if(sound)rules+=command+area_owned_hit+changed(combo_area,"command-or-area-destroyed","command-damage-expiry")+sounds;
+    const auto c=setup(rules,filler,800);
     check(world.start(c),"start paid release with eventual carrier exhaustion");
     for(unsigned i=0;i<NativeBattleMvp::max_projectiles/8;++i){
         tick(world,false,true);tick(world);tick(world);tick(world);
@@ -443,7 +446,10 @@ void no_carrier(bool placement){
     const auto* returned=event(world,Event::StockReturned);
     check(world.package_action(0).stocks[0].current==(placement?2:1)&&
           (placement?(returned&&returned->object==0&&ordered(world,{Event::StockSpent,Event::EmitRefused,Event::StockReturned})):!returned),
-          "only placement returns a refused debit on the same visit, naming no object");
+           "only placement returns a refused debit on the same visit, naming no object");
+    check(bool(event(world,Event::ReleaseSound))==sound&&!event(world,Event::ImpactSound)&&
+          (!sound||ordered(world,{Event::StockSpent,Event::EmitRefused,Event::StockReturned,Event::ReleaseSound})),
+          "paid placement sounds after a failed factory; no child cue");
 }
 
 void no_shape(bool swept=false){
@@ -782,6 +788,7 @@ void command_refusals_and_owner(){
 }
 
 void command_damage_expiry(){
+    no_carrier(true,true);
     using Cause=BattlePlacementAreaCause;
     const auto recipe=paid+changed(carrier,"|7\n","|1\n")+command+area_owned_hit+
         changed(combo_area,"command-or-area-destroyed","command-damage-expiry")+
@@ -815,12 +822,18 @@ void command_damage_expiry(){
     } wall;
     const auto staged=changed(recipe,"ignore-floor","stop-on-stage");
     BorgGameplayProfile rejected;
+    for(const auto& bad:{paid+carrier+sounds,paid+carrier+command+command_area+sounds,recipe+sounds+sounds,
+                         recipe+changed(sounds,"audio/bound","../bound"),recipe+changed(sounds,"parent","absent"),
+                         recipe+sounds+"release-sound=place|1|audio/other.pcm\n"})
+        check(!borg_read_gameplay_profile(bad,&rejected,nullptr),"placement pair requires one unambiguous command/damage/expiry route");
     check(!borg_read_gameplay_profile(staged,&rejected,nullptr),"stage exit requires placement flight");
     for(bool full:{false,true}){
-        auto c=setup(staged+"placement-flight=parent|speed-first-bob-v1|0.1|0|384|40|150|0.125\n",probe,800);
+        auto c=setup(staged+sounds+"placement-flight=parent|speed-first-bob-v1|0.1|0|384|40|150|0.125\n",probe,800);
         if(full)c.impact_shape_slots=1;
         check(!world.start(c)&&world.start(c,&wall),"stage placement needs a supported terrain");
         tick(world,true,false,&wall);tick(world,false,false,&wall);
+        check(ordered(world,{Event::StockSpent,Event::Emitted,Event::ReleaseSound})&&
+              !event(world,Event::ImpactSound),"caller cue follows the paid attempt");
         const auto& parent=world.projectiles()[0];
         const auto start=parent.position;
         tick(world,false,false,&wall);
@@ -828,9 +841,15 @@ void command_damage_expiry(){
         check(request&&request->value==u16(Cause::Stage)&&event(world,Event::StageImpact,parent.id)&&
               std::abs(parent.position[2]-start[2]-4.9f*.25f)<.001f&&world.projectiles()[1].position==parent.position&&
               event(world,full?Event::PlacementAreaRefused:Event::PlacementAreaBound)&&
-              bool(world.impact_records()[0].ticks)==!full,"stage contact clips the root; refused shape cannot start artwork");
+               bool(world.impact_records()[0].ticks)==!full,"stage contact clips the root; refused shape cannot start artwork");
+        const auto* sound=event(world,Event::ImpactSound);
+        check(!event(world,Event::ReleaseSound)&&(full?!sound:
+              sound&&sound->object==world.projectiles()[1].id&&sound->source_object==parent.id&&
+              ordered(world,{Event::PlacementAreaBound,Event::ImpactSound,Event::PlacementClosed})),
+              "only a bound child can play the explosion cue");
         tick(world,false,false,&wall);
-        check(event(world,Event::StockReturned,parent.id),"either shape outcome preserves stock timing");
+        check(event(world,Event::StockReturned,parent.id)&&!event(world,Event::ImpactSound),
+              "either shape outcome preserves stock timing without replaying the cue");
     }
 }
 

@@ -65,12 +65,43 @@ check. The launch and display offsets are separate.
   split views at frame 20 and left solo unchanged. The native effect
   pass still needs comparison with the original mask-68 draw order.
 
+## Explosion comparison and sound
+
+In the four-fighter Workshop exercise, X on tick 17 closes parent 1
+and binds child 3. Its hit on tick 21 depletes parent 2, which binds
+child 4 on tick 22. Native frames 20–32 show the expanding white ring
+and overlapping white balls with orange rims. At frames 44 and 57 the
+grey bands are visible and fading. The [Japanese reference](borg-video-reference.md#frame-references)
+shows those two phases at frames 24201 and 24216. The camera heights,
+terrain and spacing differ, so this comparison only checks the sequence
+and appearance. `80086504` submits the primary at `8008652C` and the
+optional ring at `80086574`, both with mask 68.
+
+Add `--remote-bomber-audio build/retail_borg_sound` during the integrated
+conversion to include the two [placement sounds](borg-gameplay-api.md#paid-placement).
+`801305AC` gates the attempt on stock payment. After `800E058C`
+returns, `801305F4` plays sound 170 (`snd_com02`, tone 42) on the
+fighter. No result test intervenes. The explosion has a different
+owner: `80086084` reaches `8008623C` after binding the child and
+checks the signed word at row `+20` (hex). For key 20 that word is
+12 (`snd_com01`, tone 12). Both calls go through `800F036C` using
+the respective object's position and sound partition. Native playback
+uses the existing shared dry PCM mixer. Spatialization, voice competition
+and original volume envelopes remain open.
+
+The V30 conversion changes only Remote Bomber's gameplay, its two PCM
+files and extraction metadata relative to V29. Nine muted OpenGL
+captures (frames 8, 16, 20, 24, 28, 32, 36, 44 and 57) were identical
+across those versions. A separate run with SDL's dummy device started
+two release and two explosion voices, with no dropped cues. This checks
+sample delivery through the audio backend, without a speaker comparison.
+
 ## Scope and stand-ins
 
 The four-tick B action and frame-1 release are authored. The native
 input policy refuses simultaneous B+X and airborne commands. Pose
-timing during placement, non-unit clocks, the alternate translucent
-shoulder pass and sound 170 remain open. Bob starts at phase zero;
+timing during placement, non-unit clocks and the alternate translucent
+shoulder pass remain open. Bob starts at phase zero;
 `800055FC` normally supplies four random bits shifted left by 12.
 The bounds and body tests use the native arena and body proxies.
 The six type-7 scene slots for `80083714` are unavailable in this
