@@ -2,10 +2,10 @@
 #include "engine/gameplay/character_program_height_control.hpp"
 #include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/borg_projected_slash_view.hpp"
-#include "engine/gameplay/collider_attack_quad.hpp"
+#include "engine/gameplay/collider_quad_pair.hpp"
 #include "engine/gameplay/model_pass_queue.hpp"
 #include "tests/unit/character_motion_directional_fixture.hpp"
-#include "tests/unit/collider_plane_fixture.hpp"
+#include "tests/unit/collider_initial_fixture.hpp"
 #include "tests/unit/projectile_grid_fixture.hpp"
 #include "tests/unit/stage_ground_fixture.hpp"
 #include <cstdio>
@@ -63,7 +63,76 @@ void admission(){
     in.requests5d4|=0x80;
     check(!borg_neutral_b_probe(in,&out),"higher priority requests need upstream resolution");
 }
+void parallel_axes(){
+    using namespace collider_segment_detail;
+    Segment a;
+    check(segment({0,0,0},{10,0,0},&a),"perimeter direction");
+    auto check_pair=[&](f32 start,f32 end,f32 ax,f32 bx){
+        Segment b;Vec p{},q{};bool nudged=false;
+        check(segment({start,2,0},{end,2,0},&b)&&closest_directed(a,b,&p,&q,&nudged)&&
+              !nudged,"parallel directed contact");
+        check(p==Vec{ax,0,0}&&q==Vec{bx,2,0},"parallel projections");
+    };
+    check_pair(-4,-1,0,-1);check_pair(14,11,10,11);
+    check_pair(-2,12,.5f,.5f);check_pair(12,-2,.5f,.5f);
+    check_pair(-2,6,3,3);check_pair(6,-2,3,3);
+    check_pair(4,12,7,7);check_pair(12,4,7,7);
+    check_pair(2,8,2.5f,2.5f);check_pair(8,2,7.5f,7.5f);
+    check_pair(0,10,.5f,.5f);
+    Vec p{},q{};bool nudged=false;
+    check(closest_directed(a,a,&p,&q,&nudged)&&nudged&&p==Vec{2.5f,0,0}&&q==Vec{.5f,0,0},
+          "coincident parallel points nudge first X only");
+}
+void quad_pairs(){
+    using Vec=ColliderAttackQuadFields::Vec;
+    using enum ColliderQuadContact::Route;
+    ColliderAttackQuadFields q;
+    q.radius88=1;
+    q.vertices={Vec{10,0,0},Vec{10,10,0},Vec{},Vec{0,10,0},Vec{},Vec{10,10,0}};
+    ColliderQuadPair pair;ColliderQuadContact hit;
+    check(!pair.sphere({},1,&hit)&&pair.prepare(q,1,{}),"scratch preparation required");
+    auto sphere=[&](Vec center,ColliderQuadContact::Route route,u8 index,Vec point){
+        check(pair.sphere(center,2,&hit)&&hit.route==route&&hit.index==index&&
+              source_paired_squared_distance(hit.point,point)<1e-8f,"sphere contact route and offset");
+    };
+    sphere({8,2,3},Face,0,{8,2,1});
+    sphere({2,8,-3},Face,1,{2,8,-1});
+    sphere({5,5,0},Face,0,{5,5,1});
+    sphere({5,5,3.01f},Miss,0,{});
+    sphere({13,5,0},Miss,0,{});
+    sphere({12,5,0},Edge,0,{11,5,0});
+    sphere({5,12,0},Edge,1,{5,11,0});
+    sphere({-2,5,0},Edge,2,{-1,5,0});
+    sphere({5,-2,0},Edge,3,{5,-1,0});
+    sphere({11.5f,12,0},Edge,0,{10.6f,10.8f,0});
+    auto capsule=[&](Vec start,Vec end,Vec offset={}){
+        collider_segment_detail::Segment axis;
+        check(collider_segment_detail::segment(start,end,&axis),"capsule axis");
+        return pair.capsule(axis,2,offset,&hit);
+    };
+    check(capsule({8,2,-6},{8,2,6})&&hit.route==Face&&hit.index==0&&hit.point==Vec{8,2,-1},
+          "capsule enters first triangle from behind");
+    check(capsule({2,8,6},{2,8,-6})&&hit.route==Face&&hit.index==1&&hit.point==Vec{2,8,1},
+          "capsule enters second triangle from front");
+    check(capsule({12,5,-6},{12,5,6})&&hit.route==Edge&&hit.index==0&&hit.point==Vec{11,5,0},
+          "capsule closest edge");
+    check(capsule({13,5,-6},{13,5,6})&&hit.route==Miss,"strict capsule edge tangency");
+    check(capsule({11,4,0},{11,6,0})&&hit.route==Edge&&hit.index==0&&hit.point==Vec{11,4.5f,0},
+          "parallel capsule uses directed half-unit offset");
+    check(capsule({13,4,0},{13,6,0})&&hit.route==Miss,"parallel strict tangency");
+    check(!pair.capsule({},1,{},&hit)&&hit.route==Miss,"incomplete capsule refuses");
+    check(pair.prepare(q,1,{20,0,0})&&q.vertices[0]==Vec{10,0,0},"scratch leaves registered quad intact");
+    sphere({8,2,3},Miss,0,{});
+    sphere({28,2,3},Face,0,{28,2,1});
+    check(capsule({8,2,-6},{8,2,6},{20,0,0})&&hit.route==Face&&hit.point==Vec{28,2,-1},
+          "independent capsule displacement");
+    check(!pair.prepare(q,0x41,{})&&!pair.sphere({},1,&hit)&&hit.route==Miss,"directional flags invalidate preparation");
+    q.vertices[3]=q.vertices[4];
+    check(!pair.prepare(q,1,{}),"degenerate second triangle refuses");
+}
 void synthetic(){
+    parallel_axes();
+    quad_pairs();
     admission();
     character_motion_directional_fixture::Fixture f;
     check(f.load(&error),"fixture");
@@ -127,11 +196,12 @@ void synthetic(){
     check(secondary.state43d==2&&secondary.parameter6f9==4,"same selector ignores parameter");
 }
 
-// One frozen idle body sphere in an opposing pose. The shared sweep query
-// checks actual transformed geometry, without awarding damage or choosing
-// between several contacts.
-ColliderSphereSeed receiver(const CharacterPoseRig& rig,const CharacterMotionBank& motion,
-                            const CharacterCollisionBank& contacts){
+// Two frozen idle descriptors in the same opposing pose.
+struct Receiver {
+    ColliderInitialFields sphere,capsule;
+};
+Receiver receiver(const CharacterPoseRig& rig,const CharacterMotionBank& motion,
+                  const CharacterCollisionBank& contacts){
     CharacterMotionSelection selection;
     HsdBoneMotionClip clip;HsdBoneMotionSample sample;
     check(character_motion_select(motion,0,0,&selection,&error)&&!selection.fallback&&
@@ -141,12 +211,22 @@ ColliderSphereSeed receiver(const CharacterPoseRig& rig,const CharacterMotionBan
     auto base=mat4_rotation_y(3.14159265f);base.at(2,3)=120;
     std::array<CharacterPoseLane,4> lanes{};
     lanes[0].current=lanes[1].current=&sample;
-    CharacterCollisionDescriptor d;ColliderSphereSeed body;
     check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
-          character_pose_direct_world(rig,local,frame,&world,&error)&&
-          contacts.descriptor(CharacterCollisionTable::Body,9,&d,&error)&&d.flags2==2&&d.binding1==2&&
-          collider_sphere_seed(d,world.matrices.at(d.binding1),1,&body),"posed receiver");
-    return body;
+          character_pose_direct_world(rig,local,frame,&world,&error),"posed receiver");
+    ColliderPlaneLifecycleOwnerFields owner;
+    owner.lifecycle_declared=owner.registration.declared=owner.registration.present=true;
+    owner.registration.active00=1;owner.registration.active76c=0xfffff;
+    const auto profile=collider_initial_fixture::profile();
+    auto shape=[&](u8 id,u8 kind,u8 joint){
+        CharacterCollisionDescriptor d;ColliderInitialPlan plan;
+        check(contacts.descriptor(CharacterCollisionTable::Body,id,&d,&error)&&d.flags2==2&&
+              d.binding1==joint&&d.shape==kind&&
+              collider_initial_plan(profile,d,owner,{},world.matrices.at(joint),1,&plan,&error)&&
+              plan.fields.conditional_complete&&plan.membership.contains(CollisionRegistrationList::L417C),
+              "frozen body registration");
+        return plan.fields;
+    };
+    return {shape(9,0,2),shape(11,2,6)};
 }
 
 // Fixture scheduling assumption: visit new children after the class event,
@@ -159,6 +239,23 @@ struct SlashFixture {
         ColliderAttackCounters counters;
         int start=-1;
         unsigned registered=0,visible=0;
+        std::vector<int> sphere_ages,capsule_ages;
+        void query(int age,const Receiver& receiver){
+            using enum ColliderQuadContact::Route;
+            const auto& s=receiver.sphere;
+            const auto& c=receiver.capsule.capsule;
+            const collider_segment_detail::Segment axis{c.endpoints[0],c.endpoints[1],c.directions[0],
+                                                       c.directions[1],c.normals[0],c.normals[1]};
+            ColliderQuadPair pair;ColliderQuadContact hit;
+            check(pair.prepare(*contact.shape(),1,{})&&pair.sphere(s.center64,s.sphere.radius88,&hit),
+                  "projected slash vs sphere");
+            if(hit.route!=Miss)sphere_ages.push_back(age);
+            check(pair.capsule(axis,c.radius88,{},&hit),"projected slash vs capsule");
+            if(hit.route!=Miss)capsule_ages.push_back(age);
+            auto far=s.center64;far[2]+=1000;
+            check(pair.sphere(far,s.sphere.radius88,&hit)&&hit.route==Miss&&
+                  pair.capsule(axis,c.radius88,{0,0,1000},&hit)&&hit.route==Miss,"distant slash controls");
+        }
     };
     std::array<Child,2> children;
     std::array<BorgSlashSpec,2> rows;
@@ -217,7 +314,7 @@ struct SlashFixture {
         }
     }
     void visit(int tick,const BorgMeleeRequests& action,s16 heading,const CharacterWorldPose& pose,
-               const CharacterCollisionBank& contacts,u16& serial){
+               const CharacterCollisionBank& contacts,const Receiver& target,u16& serial){
         if(action.event&&action.event->selector==1){
             const unsigned i=action.event->argument;
             check(i<2&&children[i].start==-1,"one child per event");
@@ -258,7 +355,7 @@ struct SlashFixture {
                 else{
                     check(contact.membership.contains(CollisionRegistrationList::L477C)&&child.contact.shape()&&
                           child.contact.shape()->radius88==5&&child.contact.shape()->broad_radius7c>190,"transformed quad");
-                    ++child.registered;
+                    child.query(age,target);++child.registered;
                 }
             }
             if(effect.visible()){visible=true;++child.visible;}
@@ -417,7 +514,8 @@ void bank(){
     CharacterMotionDriver driver;
     check(at==b.size&&driver.load_frozen_target_transitions(view(model),rig,asset,clips,initial,&error),"motion driver");
     moving(spec,asset,driver,{b.bef32(30),b.bef32(34),b.bef32(38)});
-    const auto body=receiver(rig,motion,contacts);
+    const auto target=receiver(rig,motion,contacts);
+    const auto& body=target.sphere;
     for(int pulse:{-1,2,3,31,32,33}){
         slashes.children={};
         BorgMeleeChain c;
@@ -445,7 +543,7 @@ void bank(){
             check(c.pose(&local,&error)&&character_pose_initial_frame(rig,{},&frame,&error)&&
                   character_pose_direct_world(rig,local,frame,&world,&error)&&world.matrices.size()==20,"composed skeleton");
             if(out.event)events.push_back(tick);
-            slashes.visit(tick,out,c.heading(),world,contacts,counters.serial);
+            slashes.visit(tick,out,c.heading(),world,contacts,target,counters.serial);
             if(out.contact_group){
                 ++requests;
                 check(out.contact_group==requests+1&&tick==(requests==1?0:switch_at)&&
@@ -469,11 +567,11 @@ void bank(){
                     if(hand->segment()){
                         collider_segment_detail::PairPoint pair;
                         check(collider_segment_detail::sphere_pair(*hand->segment(),hand->shape()->radius88,
-                              body.center64,body.radius88,&pair),"swept hand vs body");
+                              body.center64,body.sphere.radius88,&pair),"swept hand vs body");
                         if(pair.hit)overlaps.push_back(tick);
                         auto distant=body.center64;distant[2]+=1000;
                         check(collider_segment_detail::sphere_pair(*hand->segment(),hand->shape()->radius88,
-                              distant,body.radius88,&pair)&&!pair.hit,"distant body miss");
+                              distant,body.sphere.radius88,&pair)&&!pair.hit,"distant body miss");
                     }
                 }
             }
@@ -490,6 +588,8 @@ void bank(){
                        "two independently retired hand windows");
                 for(unsigned i=0;i<requests;++i){
                     const auto& child=slashes.children[i];
+                    check(child.sphere_ages.empty()&&child.capsule_ages==
+                          (i?std::vector<int>{0,1,2,3,4}:std::vector<int>{}),"frozen projected contact ages");
                     check(child.start==(i?switch_at+13:22)&&child.visible==24&&child.registered==14&&
                           child.effect.phase()==BorgSlashPhase::Free&&child.counters.token26c==2*i+1,
                           "each slash has its own token, contact and visual lifetime");

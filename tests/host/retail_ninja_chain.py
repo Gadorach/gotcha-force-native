@@ -6,7 +6,8 @@ from pathlib import Path
 import struct
 import subprocess
 
-from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_dragon_art as art, retail_target_hud
+from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_capsule_pair
+from tools.analyze import retail_dragon_art as art, retail_target_hud
 from tools.analyze.gred_animation_controller import decode_program
 from tools.analyze.retail_action_input import archive_stamp, request_tables, verify_archive
 from tools.analyze.retail_action_links import ActionLinker
@@ -36,6 +37,35 @@ def check_banks(archive):
             assert record["material_table_offset"] is not None
             assert record["joint_table_offset"] is None and record["shape_table_offset"] is None
     return banks
+
+
+def check_quad_pairs(image):
+    retail_capsule_pair.verify_source(image)  # pair loop, scratch and swapped dispatch
+    for at, size, pin in (
+        (0x8003BD88, 0x2F8, "f260f01f90ab8fd0abd7b1b97114127871f734b533662e7b85c2609683a62ea5"),
+        (0x8003C080, 0x358, "0de03a444497ee67bd93a045c37c2da13b58ec4f987649333e153ac0e4df6434"),
+        (0x8003A260, 0x58, "6f8cf252f6237e52b78b40e508797ccfc2ff65215783cbdf8b67f59154eb0ef0"),
+        (0x8003A2B8, 0x144, "61560472027aad3eeda3f2003b9af2313f5a794f55c1bbc9c6470fccbad434e5"),
+        (0x80030C30, 0x3B0, "687553d7bc8a9a86b777d71d85d2a38084bd5fb5ae6cb1014549e7424e598281"),
+        (0x80031F30, 0x33C, "85c9e06b83bddb1892bf6890599200fcf6742cefd7dba0b38edf70398e0715ca"),
+        (0x80038B34, 0xA30, "c5cab6d2116684b5b0092d8c18df08ed76a0f384188155b6788ad345a2580a66"),
+        (0x80039AEC, 0x134, "34a98991b5f94e53f4d2db6d97ac25b4da1cf082066462ffda3a14ba4e9f1607"),
+        (0x80039DA4, 0x1C8, "49211bdef98464db15d88feb784a88e40f3511b5e5c00e8444c3bb299898f66c"),
+    ):
+        assert sha256(image.read(at, size, "text")).hexdigest() == pin
+    assert image.read(0x8003A0C8, 4, "text") == bytes.fromhex("4e800020")
+    assert image.read(0x802CFF98, 16) == struct.pack(">4I", 0x8003A0C8, 0x8003A0CC, 0x8003A260, 0x8003A2B8)
+    for shape, index, handler in ((0, 3, 0x80030C30), (2, 8, 0x80031F30)):
+        assert image.read(0x802CFF68 + ((3 << 3) | shape), 1) == bytes([0x80 | index])
+        assert image.read(0x802CFF2C + 4*index, 4) == struct.pack(">I", handler)
+    assert image.read(0x80433688, 5) == bytes([0, 1, 3, 2, 0])
+    assert image.read(0x802D00F8, 52) == struct.pack(
+        ">13I", 0x800391F4, 0x800394EC, 0x800394EC, 0x800393E0, 0x80039264, 0x800394EC,
+        0x800393E0, 0x800394EC, 0x8003943C, 0x80039370, 0x80039494, 0x80039318, 0x800392BC)
+    assert image.read(0x80436F78, 8) == struct.pack(">2f", 1, .5)
+    assert image.read(0x80436F9C, 4) == struct.pack(">f", 2)
+    assert image.read(0x80436FC0, 8) == struct.pack(">2f", .01, .001)
+    assert image.read(0x80436FC8, 4) == struct.pack(">f", 80000)
 
 
 def check_ground(image):
@@ -206,6 +236,7 @@ def main():
         parser.error("source assertions must be enabled")
     image = DolImage(read_bounded(args.dol, 8 << 20), SOURCE_SHA256)
     check_ground(image)
+    check_quad_pairs(image)
     with open_regular(args.afs) as stream:
         before = archive_stamp(stream)
         verify_archive(stream)

@@ -280,6 +280,29 @@ uses mask 36 (queue 4, pass 2), both original effect banks and both team
 relations. Record 15's friendly green channel is 127 in single view and
 75 in split view. Alpha is applied after sampling the material.
 
+The [projected contact tests](../engine/gameplay/collider_quad_pair.hpp)
+follow the swapped entries `83` and `88` in `802CFF68`. `8003A2B8` applies
+the actor displacement to six scratch vertices and rebuilds the normals.
+`8003A260` translates capsule endpoints while retaining the published
+directions. `8003A0C8` leaves sphere geometry alone. Both triangles use
+vertex 2 as their plane anchor. `80030C30` accepts sphere face tangency;
+`80031F30` first checks for a capsule axis crossing. Both perimeter tests
+use strict distance and visit edges in the order `0,1,3,2,0`.
+
+`80038C00` selects the parallel case by four endpoint projections. For
+full containment `800392BC` and `800393E0` advance **half a unit** along
+a normalized direction. The common exit adds two to the first point's X
+when separation falls below `.001`. Incomplete axes and the no-points
+return for inconsistent projections remain outside this implementation.
+Visibility and authored carrier queries retain their narrower admission.
+
+With the frozen 120-unit setup, neither projected quad intersects sphere
+9. The second intersects capsule 11 at child ages **0–4** in both banks;
+the first misses. Moving the two receivers 1,000 units farther away gives
+no intersections. These are native geometric overlaps before hit history
+or damage. Source signatures and dispatch tables are checked against the
+supplied DOL; host floating point is an approximation.
+
 The [grounded controller](../engine/gameplay/borg_melee_ground.hpp) covers
 neutral flat choice zero after higher priority actions decline. Fresh B
 sets both `0x40` and `0x20`. `80069B10` checks the selected shape's XYZ

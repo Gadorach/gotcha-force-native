@@ -6,13 +6,6 @@ namespace gf {
 struct ColliderVisibilityHit {std::array<f32,3> point{};bool hit=false,start_inside=false,closest_nudged=false;u8 box_clip_mask=0;};
 namespace collider_visibility_detail {
 using namespace collider_segment_detail;
-inline bool segment(Vec start,Vec end,Segment* out){
-    if(!out||!valid(start)||!valid(end))return false;
-    if(start==end)end[1]=f32(end[1]+1);
-    Segment next;next.start=start;next.end=end;next.delta=sub(end,start);next.reverse=sub(start,end);
-    const auto n=length(next.delta);if(!(n>0)||!std::isfinite(n))return false;
-    next.normal=scale(next.delta,f32(1/n));next.negative=scale(next.reverse,f32(1/n));*out=next;return true;
-}
 inline bool box(const ColliderBoxInitial& box,Vec start,Vec end,ColliderVisibilityHit* out){
     u8 clip=0;
     for(unsigned i=0;i<6;++i){
