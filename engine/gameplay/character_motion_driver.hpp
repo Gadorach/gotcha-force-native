@@ -145,7 +145,7 @@ private:
         }
         std::size_t bytes=0;
         for(unsigned c=0;c<clips.size();++c){const auto& entry=clips[c];const auto& clip=entry.clip;
-            if((common_scale?(entry.group!=128&&entry.group!=129&&(entry.group||entry.index)):entry.group>=16)||entry.index>=128||!clip.loaded||!clip.public_bone_count||clip.public_bone_count>rig.binding.bones.size()||clip.bones.size()!=rig.binding.bones.size()||
+            if((common_scale?((entry.group<128||entry.group>130)&&(entry.group||entry.index)):entry.group>=16)||entry.index>=128||!clip.loaded||!clip.public_bone_count||clip.public_bone_count>rig.binding.bones.size()||clip.bones.size()!=rig.binding.bones.size()||
                !std::isfinite(clip.end_frame)||clip.end_frame<0||clip.end_frame>8192||std::floor(clip.end_frame)!=clip.end_frame)return fail("clip metadata/domain");
             for(unsigned i=0;i<c;++i)if(clips[i].group==entry.group&&clips[i].index==entry.index)return fail("duplicate clip key");
             for(unsigned i=0;i<clip.bones.size();++i){const auto& bone=clip.bones[i];u16 channels=0;
@@ -177,9 +177,11 @@ public:
             auto& entry=clips.emplace_back();entry.group=group;entry.index=index;
             CharacterMotionSelection selection;
             const auto* bank=group&128?&common:local;
+            const auto mode=group==129&&(d.bytes[6]&4)?HsdBoneMotionLoadMode::NativeActionLoopWindow:
+                                                       HsdBoneMotionLoadMode::Strict;
             if(!bank||(!(group&128)&&bank==&common)||
                !character_motion_select(*bank,group&127,index,&selection,error)||selection.fallback||
-               !hsd_bone_motion_load(selection.archive,rig.binding,&entry.clip,error)||
+               !hsd_bone_motion_load(selection.archive,rig.binding,&entry.clip,error,mode)||
                entry.clip.public_bone_count!=rig.binding.bones.size())return false;
         }
         CharacterLocalPose initial;
@@ -249,8 +251,12 @@ public:
     }
     bool select_transition(unsigned lane,const CharacterProgramDescriptor& d,bool mirrored,const CharacterProgramMotion& previous,
                            f32 start,f32 delta,u8 mode,u8 duration,CharacterProgramMotion* out)const override{
-        if(mode==3&&common_reactions()){
-            if(d.group||d.choice||duration!=20||start||delta!=1)return false;
+        if(mode&&common_reactions()){
+            if(start!=0||!previous.selected)return false;
+            if(mode==3){if(d.group||d.choice||duration!=20||delta!=1)return false;}
+            else if(mode==2){if(d.group!=130||d.choice<4||duration!=4)return false;}
+            else if(mode==1){if(d.group||d.choice||duration!=4)return false;}
+            else return false;
             return select_impl(lane,d,mirrored,previous,start,delta,mode,duration,out);
         }
         if(!library_||!library_->transitions||(mode!=0&&mode!=2&&!(mode==1&&library_->frozen_target))||(mode==0&&duration))return false;
@@ -263,11 +269,16 @@ private:
         const auto* declared=character_program_detail::descriptor(library_->profile,d.group,d.choice);
         if(!declared||declared->bytes!=d.bytes)return false;
         const unsigned at=4+lane*8;const auto group=d.bytes[at],index=d.bytes[at+1];
-        if((library_->common_scale?(start!=0||(mode==3?group!=0:group<128||mode||duration)):group>=16)||
+        if((library_->common_scale?(start!=0||(mode==3||mode==1?group!=0:group<128)):group>=16)||
            index>=128||(!library_->transitions&&(d.bytes[at+2]&4)))return false;
         const CharacterMotionSnapshot* old=nullptr;
         if(previous.selected){old=snapshot(previous);if(!old||old->lane_!=lane)return false;}
         else if(previous.context||previous.elapsed||previous.frame||previous.end_frame||previous.finished||previous.rewound)return false;
+        if(library_->common_scale){
+            if(group==130&&(!old||(d.choice>=4?mode!=2||old->group()!=130||old->index()!=d.choice-4:
+                mode||duration||(d.choice>=2?old->group()!=129:old->group()!=130||old->index()!=index+2))))return false;
+            if(mode==1&&(!old||old->group()!=130||old->index()<4||old->blending_))return false;
+        }
         if(old&&old->directional_target_&&mode)return false; //must freeze the displayed dual pose, not its raw centre
         bool expected=old?old->mirrored_:false;const auto mirror=d.bytes[at+2]&3;
         if(mirror==3)expected=!expected;else if(mirror)expected=mirror==2;

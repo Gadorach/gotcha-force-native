@@ -533,13 +533,17 @@ Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
     return posed_receiver(contacts,world);
 }
 
-BattleReactionBank load_reactions(ByteView model,const CharacterPoseRig& rig,const CharacterMotionBank& local){
-    const auto data=block(1148),motions=block(512<<10);
+struct ReactionFixture:BattleReactionBank {
+    std::array<f32,5> dimensions{};
+};
+ReactionFixture load_reactions(ByteView model,const CharacterPoseRig& rig,const CharacterMotionBank& local){
+    const auto data=block(1628),motions=block(512<<10);
     const auto b=view(data);
-    check(b.size==1148,"reaction data extent");
+    check(b.size==1628,"reaction data extent");
     CharacterMotionBank common;
     check(character_motion_bank_load(view(motions),&common,&error),"common motion owner");
-    BattleReactionBank bank;bank.ordinary_reset=true;
+    ReactionFixture bank;bank.ordinary_reset=true;
+    for(unsigned i=0;i<5;++i)bank.dimensions[i]=b.bef32(1296+4*i);
     for(unsigned i=0;i<16;++i){bank.ground[i]=b.bef32(4*i);bank.air[i]=b.bef32(64+4*i);}
     std::copy_n(b.data+148,8,bank.clear_joints.begin());
     const auto scale=f32(b.bef32(144)/b.bef32(128));
@@ -561,13 +565,34 @@ BattleReactionBank load_reactions(ByteView model,const CharacterPoseRig& rig,con
     check(!character_program_detail::valid_reaction_prefix(bad),"local clip alias refused");
     bad=programs;bad.programs[0].bytes[25]=1;
     check(!character_program_detail::valid_reaction_prefix(bad),"invented terminal refused");
-    for(unsigned i=0;i<9;++i){
+    for(unsigned i=0;i<18;++i){
         auto& bytes=programs.programs[i].bytes;
         const auto* tail=b.data+1020+12*i;
         bytes.insert(bytes.end(),tail,tail+12);
     }
+    for(unsigned i=0;i<2;++i){
+        auto& d=programs.descriptors.emplace_back();d.group=129;d.choice=u8(17+i);
+        std::copy_n(b.data+1236+20*i,20,d.bytes.begin());
+    }
     auto& idle=programs.descriptors.emplace_back();
-    std::copy_n(b.data+1128,20,idle.bytes.begin());
+    std::copy_n(b.data+1276,20,idle.bytes.begin());
+    unsigned at=1316;
+    for(u8 i=0;i<6;++i){
+        const auto length=i<4?28:40;
+        programs.programs.push_back({130,i,{b.data+at,b.data+at+length}});
+        at+=length;
+        auto& d=programs.descriptors.emplace_back();d.group=130;d.choice=i;
+        std::copy_n(b.data+at,20,d.bytes.begin());at+=20;
+    }
+    check(at==b.size&&character_program_detail::valid_reaction_prefix(programs),"full landing program set");
+    bad=programs;bad.programs.pop_back();
+    check(!character_program_detail::valid_reaction_prefix(bad),"incomplete recovery refuses");
+    bad=programs;bad.programs.back().bytes[3]=0;
+    check(!character_program_detail::valid_reaction_prefix(bad),"instant recovery substitution refuses");
+    bad=programs;bad.programs[9].bytes[30]=19;
+    check(!character_program_detail::valid_reaction_prefix(bad),"missing airborne loop descriptor refuses");
+    bad=programs;bad.descriptors[18].bytes[6]=1;
+    check(!character_program_detail::valid_reaction_prefix(bad),"loop flag and inherited mirror required");
     bad=programs;bad.programs[1].bytes[31]=2;
     check(!character_program_detail::valid_reaction_prefix(bad),"different return mode refuses");
     bad=programs;bad.programs[3].bytes.pop_back();
@@ -617,7 +642,7 @@ void reaction_sectors(const BattleReactionBank& bank){
         CharacterLocalPose local;
         check(playback.pose(&local,&error)&&local.bones.size()==20,"common sector pose composition");
     }
-    // The ground programs have a complete mode-3 return. Air is prefix-only.
+    // Ground returns via mode 3; the second air clip rewinds independently.
     for(unsigned i=0;i<18;++i){
         const auto& program=bank.programs.programs[i];
         CharacterProgramVm vm;std::vector<CharacterProgramOperation> journal;
@@ -628,8 +653,37 @@ void reaction_sectors(const BattleReactionBank& bank){
         const unsigned steps=unsigned(initial.end_frame)-(program.group==128?20:0);
         for(unsigned j=0;j<steps;++j)check(vm.update(3,1,bank.driver,&journal,&error),"common first wait");
         if(program.group==129){
-            check(!vm.update(3,1,bank.driver,&journal,&error)&&journal.empty()&&vm.state().lanes[1].clock==steps,
-                  "missing air continuation refuses at the next prefix");
+            check(vm.update(3,1,bank.driver,&journal,&error)&&vm.state().actor.rate1dcc==1.5f,
+                  "airborne follow-up descriptor and rate");
+            for(unsigned j=0;j<=40;++j){
+                if(j)check(vm.update(3,1.5f,bank.driver,&journal,&error),"looping flight update");
+                for(const auto& lane:vm.state().lanes){
+                    const auto* player=bank.driver.snapshot(lane.motion);
+                    check(player&&player->group()==129&&player->index()==(i==9||i==14?10:9)&&
+                          player->looping()&&player->mirrored()==(i==10||i==15)&&!lane.done&&
+                          lane.motion.frame==1.5f*(j%20)&&lane.motion.rewound==(j!=0&&j%20==0)&&
+                          lane.clock==steps+1.5f*j,"inherited mirror, end-exclusive rewind and cumulative clock");
+                }
+            }
+            const u8 side=vm.state().actor.control1[0];
+            auto shortcut=vm;
+            check(!shortcut.request_reaction_landing(side+4,1.5f,bank.driver,&journal,&error),
+                  "cannot start get-up from air");
+            for(const u8 choice:{u8(2+side),side,u8(4+side)}){
+                check(vm.request_reaction_landing(choice,vm.state().actor.rate1dcc,bank.driver,&journal,&error),
+                      "registered landing successor");
+                const auto& lower=vm.state().lanes[1];
+                check(lower.descriptor_group==130&&lower.descriptor_choice==choice&&
+                      lower.motion.end_frame==(choice<2?1:choice<4?44:40),"matching common landing clip");
+                unsigned ticks=0;
+                while(!vm.state().lanes[1].done&&ticks<80){
+                    check(vm.update(3,vm.state().actor.rate1dcc,bank.driver,&journal,&error),
+                          "landing phase program wait");
+                    ++ticks;
+                }
+                check(ticks<80&&vm.state().lanes[0].done&&vm.state().lanes[1].done,"both landing lanes completed");
+            }
+            check(vm.state().lanes[1].descriptor_group==0&&vm.state().actor.rate1dcc==1,"recovery returns local idle");
             continue;
         }
         auto unsupported=vm;
@@ -674,7 +728,7 @@ void reaction_sectors(const BattleReactionBank& bank){
     }
 }
 
-void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelection& pick,
+void reaction_visits(const ReactionFixture& bank,const BattleReactionSelection& pick,
                      const BorgMeleeResponse& hit,bool trace){
     BattleReactionEntry in;
     in.selection=pick;in.angles={hit.angles.yaw284,hit.angles.pitch282};
@@ -705,16 +759,21 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
     else check(s.motion.speed44==7*in.reaction702&&!s.motion.vertical48&&
                s.motion.planar_change4c==-s.motion.speed44/20,"ground strength and deceleration");
     CharacterMovementProfile profile;profile.loaded=true;profile.model_hash=bank.driver.model_hash();
-    profile.epsilon=.0001f;profile.rank.fill(1);profile.dimensions.fill(1);
-    profile.angle_unit=bits_to_f32(0x38c90fdbu);profile.limits[2]=-100;
+    profile.epsilon=.0001f;profile.rank.fill(1);profile.dimensions=bank.dimensions;
+    profile.angle_unit=bits_to_f32(0x38c90fdbu);profile.limits={100,100,-35};
     StihGrid floor,empty;
-    check(floor.load(view(stage_ground_fixture::bytes({stage_ground_fixture::triangle(0)})),&error)&&
-          empty.load(view(stage_ground_fixture::bytes({})),&error),"reaction test grids");
+    auto near=stage_ground_fixture::triangle(0);
+    near.vertices[1][2]=near.vertices[2][0]=3000;
+    auto far=near;
+    for(auto& vertex:far.vertices){vertex[0]=2000-vertex[0];vertex[2]=2000-vertex[2];}
+    check(floor.load(view(stage_ground_fixture::bytes({near,far},8,8)),&error)&&
+          empty.load(view(stage_ground_fixture::bytes({},8,8)),&error),"reaction test grids");
     CharacterMovementStaticGround ground;ground.grids={&floor,&empty,&empty};
     ground.parameters=stage_ground_fixture::parameters();ground.actor.fields_declared=true;
-    ground.query_height668=200;ground.step674=60;
+    ground.query_height668=profile.dimensions[2];ground.step674=profile.dimensions[4];
+    CharacterWorldPose world;
     auto pose=[&](){
-        CharacterLocalPose local;CharacterWorldPose world;
+        CharacterLocalPose local;
         frame.actor_base=mat4_rotation_y(playback.state().turn.body72*profile.angle_unit);
         for(unsigned j=0;j<3;++j)frame.actor_base.at(j,3)=playback.state().motion.position[j];
         check(playback.pose(&local,&error)&&character_pose_direct_world(rig,local,frame,&world,&error)&&
@@ -722,6 +781,7 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
         return std::to_array(world.matrices[7].m);
     };
     const auto first=pose();
+    const BattleReactionFlight flight{&world,12,{16,19},true};
     int moved=0;
     for(int i=1;i<=8;++i){
         const auto before=playback.state();
@@ -729,7 +789,8 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
         ground.actor.current24=before.motion.position[1];
         const CharacterMovementCeiling ceiling{CharacterMovementCeilingMode::DeclaredStatic,2000,200,
                                                  before.motion.position[1],false};
-        auto visit=[&](bool accept){return playback.visit(profile,ground,ceiling,[&](auto,auto){return accept;},&error);};
+        auto visit=[&](bool accept){return playback.visit(profile,ground,ceiling,[&](auto,auto){return accept;},&error,
+                                                        air?&flight:nullptr);};
         check(!visit(false)&&playback.state().rank71c==before.rank71c&&
               playback.state().motion.position==before.motion.position&&playback.animation().lanes[1].clock==clock,
               "refused reaction visit leaves motion, pose and slowdown intact");
@@ -741,6 +802,7 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
         if(air)check(now.motion.position[1]>before.motion.position[1]&&now.motion.travel5ae==in.angles.yaw,
                      "rising flight preserves movement yaw");
         else check(now.motion.position[1]==0,"grounded slide");
+        pose();
     }
     check(pose()!=first,"animated reaction updates joints");
     check(moved==1&&std::abs(playback.animation().lanes[1].clock-(air?10.09f:5.09f))<.0001f,
@@ -749,7 +811,81 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
     if(trace)std::printf("reaction: row %u subtype %u group %u:%u, move %d, clock %.3f, XYZ %.3f %.3f %.3f\n",
         unsigned(hit.contact.sender.row.index),unsigned(pick.subtype6fe),unsigned(s.group),unsigned(s.choice),moved,
         playback.animation().lanes[1].clock,s.motion.position[0],s.motion.position[1],s.motion.position[2]);
-    if(!air&&trace){
+    if(air&&trace){
+        int loop_at=0,rewinds=0,landed=0;
+        for(int i=9;i<90;++i){
+            const auto before=playback.state();
+            ground.actor.current24=before.motion.position[1];
+            const CharacterMovementCeiling ceiling{CharacterMovementCeilingMode::DeclaredStatic,2000,
+                                                   ground.query_height668,before.motion.position[1],false};
+            const auto accept=[](auto,auto){return true;};
+            if(i==9){
+                auto invalid=flight;invalid.middle=255;
+                check(!playback.visit(profile,ground,ceiling,accept,&error,&invalid)&&
+                      s.motion.position==before.motion.position,"invalid pose probe is transactional");
+            }
+            if(i==60){
+                auto lifted=world;auto other=flight;other.world=&lifted;
+                for(unsigned joint:{1,12,16,19})lifted.matrices[joint].at(1,3)+=160;
+                auto fork=playback;
+                check(fork.visit(profile,ground,ceiling,accept,&error,&other)&&fork.state().air&&
+                      !fork.state().landing&&fork.state().motion.position[1]<0&&
+                      fork.state().motion.position[1]+fork.state().offset6d0>0,
+                      "raising only the pose keeps a root below the floor airborne");
+                check(!playback.visit(profile,ground,ceiling,[](auto,auto){return false;},&error,&flight)&&
+                      s.air&&!s.landing&&s.motion.position==before.motion.position,
+                      "rejected landing retains flight owner");
+            }
+            check(playback.visit(profile,ground,ceiling,accept,&error,&flight),"airborne continuation through pose probe");
+            const auto& lower=playback.animation().lanes[1];
+            if(i==24)check(s.pose_delta1dc8==2&&s.rate1dcc==1.5f&&lower.motion.frame==0,
+                           "air follow-up multiplier applies on following visit");
+            if(i==25)check(s.pose_delta1dc8==1.5f&&lower.motion.frame==1.5f,"loop clock after descriptor change");
+            if(!loop_at&&lower.descriptor_choice==18)loop_at=i;
+            if(lower.motion.rewound)++rewinds;
+            if(s.landing){landed=i;break;}
+            pose();
+        }
+        std::printf("flight: loop %d, rewinds %d, landing %d, offset %.3f, XYZ %.3f %.3f %.3f\n",
+                    loop_at,rewinds,landed,s.offset6d0,s.motion.position[0],s.motion.position[1],s.motion.position[2]);
+        check(landed==60&&loop_at==24&&rewinds==1&&!s.air&&s.motion.position[1]==-s.offset6d0&&
+              std::abs(s.offset6d0-.824f)<.001f&&
+              s.landing->phase==BattleLandingPhase::LandingEntry&&!s.motion.vertical48&&!s.motion.vertical_change50,
+              "pose-aware landing selects subtype ten");
+        using P=BattleLandingPhase;
+        int stopped=0,rise=0,idle=0,complete=0;
+        for(int age=1;age<=120;++age){
+            const auto before=playback.state();
+            ground.actor.current24=before.motion.position[1];
+            BattleReactionLandingCues cues;cues.sound=123;
+            auto step=[&](BattleReactionPlayback& player,u8 cpu,bool accept){
+                return player.recover({true,cpu,16},profile,ground,[&](auto,auto){return accept;},&cues,&error);
+            };
+            check(!step(playback,0,false)&&cues.sound==123&&s.landing==before.landing,
+                  "rejected landing movement cannot publish cues or phase");
+            auto cpu=playback;
+            check(step(playback,0,true),"accepted neutral landing and recovery");
+            check(s.motion.position[1]==0&&!s.offset6d0&&s.motion.position==s.landing->root,"flat grounded travel");
+            if(age==1)check(cues.sound==16&&cues.effect_kind==2&&cues.sound_position[2]==before.motion.position[2]&&
+                s.motion.speed44==before.motion.speed44*.5f&&s.landing->phase==P::Drag,"landing before first travel");
+            else check(!cues.sound&&!cues.effect_kind,"one landing effect per handoff");
+            if(before.landing->phase==P::Drag)check(s.motion.speed44==before.motion.speed44*.95f,"drag before movement");
+            if(s.landing->phase==P::LandingWait&&!stopped)stopped=age;
+            if(cues.voice){check(*cues.voice==7&&!rise,"one get-up cue");rise=age;}
+            if(s.landing->idle_lane_live&&!idle)idle=age;
+            if(rise)check(s.timer720==60,"get-up refreshes protection");
+            pose();
+            if(!s.idle_requested)continue;
+            complete=age;
+            check(s.landing->phase==P::Complete&&step(cpu,1,true)&&cpu.state().idle_requested&&
+                  !cpu.state().timer720&&!s.suppression272&&!s.motion.flags5e0,
+                  "get-up clears status and conditional protection tail");
+            break;
+        }
+        std::printf("recovery: stop %d, stand %d, idle pose %d, idle request %d, Z %.3f\n",
+                    stopped,rise,idle,complete,s.motion.position[2]);
+        check(stopped==33&&rise==39&&idle==61&&complete==66,"program-driven landing before idle request");
+    }else if(!air&&trace){
         CharacterMotionVector held;
         for(int i=9;i<=65;++i){
             check(playback.visit(profile,ground,{},[](auto,auto){return true;},&error),"ground reaction through idle");
@@ -764,7 +900,7 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
 }
 
 struct ContactFixture {
-    BattleReactionBank recovery;
+    ReactionFixture recovery;
     BattleReactionEntry last_reaction;
     BorgMeleeResolution last_result;
     u16 receiver_model=0;

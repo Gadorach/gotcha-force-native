@@ -197,8 +197,23 @@ def response_bank(image, model, actor, reactions):
 
 
 def reaction_programs(image, archive):
-    """Class-zero interruption, complete grounded programs and airborne entry prefixes."""
+    """Class-zero interruption, grounded programs and airborne motion through landing."""
     for at, size, pin in (
+        (0x8005F114, 116, "eace7272981ee5b6fd18731b47b632c1b6fda12268471c425ec1cac45d213bf0"),
+        (0x8005D258, 572, "6d96107b6116383f462de4bea0ef5ab408276d1ec339bafb81984cc066238873"),
+        (0x8005D494, 1348, "c5d1e3f07f83af0c3147de6754948fe062778cacea9e5a0e3ac1f54a5407a88d"),
+        (0x80066AC0, 408, "e1866b8d8e1cbc31681a64aa7bc3c31622846596ba7a2c41d39ea553bc7f1484"),
+        (0x800B2190, 256, "7bd98e5bb7a8aeacb510dee8fdb75c2aea943b7ae401aab6245315270525d624"),
+        (0x800F0854, 56, "2a0c94a258c1f6d9f9934d21589373d47550a75486ed6df7236917a98aa8e3f0"),
+        (0x800487EC, 320, "89ff3f5e42d9fb00cbb2b9cd09864c30a2de70f0539ca93245827a290548571d"),
+        (0x8004892C, 320, "45825fe21a2b1594eafc8a1ef52ac10aa72b1d8508c346421f228bc80482c8fa"),
+        (0x8004A00C, 212, "943a91557593db9ea74d25db6555ccde8ada24fa808aa1dbb944ec4522be2f3f"),
+        (0x8004A0E0, 236, "abdca69d60ff65d0d80845b5ccdef9bba21a58b12a96b798be72574a08cf2d38"),
+        (0x8003D6E4, 640, "3788a13d2282f6b5ae753eb0d7f29c13289f305f35665a0122ce54e8e1fca7b3"),
+        (0x8005EC04, 28, "570c26f71353d45c757788e9a23cf8edbd36366c05d5df00e17e6cde866b7686"),
+        (0x80055DCC, 280, "7f60ab140ba8c7261c2ad34d87e1f41962e0c870e435a5c0efc12f216e6fb4a2"),
+        (0x8004D08C, 360, "ba2fb11f03cbfae5126e2f32f33bae5fe2b01840191bd77d8e7348a507ae97e7"),
+        (0x8003E0A8, 844, "4310809c29ad48750521ad16c4e2f47192b2c69b1d3dc357d613870af21d1708"),
         (0x80048A6C, 372, "fff083de27b4bc65ab27c9c732d7ec24031a4cc8cdb5ee698dbe2098ce9af0c2"),
         (0x8004A1CC, 288, "44e34c56b420814460ee60b3d67465a09817091e295a8697c74d6e6caa9fde25"),
         (0x8004B94C, 456, "eb174f015991c8786bb609ba168c208ad41e6213bb209a9eb37e4d35512e19b3"),
@@ -245,7 +260,13 @@ def reaction_programs(image, archive):
         assert sha256(image.read(at, size, "text")).hexdigest() == pin
     assert image.read(0x802D3AD4 + 16, 4) == struct.pack(">I", 0x8006F8D4)
     assert image.read(0x802D35FC, 10) == struct.pack(">5h", 0, -16384, 0, 16384, 0)
-    for at, value in ((0x804374CC, -.1), (0x80437470, -1.2), (0x8043712C, .05), (0x804373DC, .03),
+    assert image.read(0x804375F8, 4) == bytes.fromhex("2edbe6fe")
+    assert image.read(0x802D35CC, 8) == struct.pack(">II", 0x8005D258, 0x8005D494)
+    assert image.read(0x80437460, 12) == struct.pack(">3f", .5, -1, .95)
+    assert image.read(0x8031B834, 4) == struct.pack(">I", 16)
+    assert image.read(0x802DA770, 1) == b"\0"
+    for at, value in ((0x8043744C, -.4), (0x80437104, .5), (0x80437134, .7),
+                      (0x804374CC, -.1), (0x80437470, -1.2), (0x8043712C, .05), (0x804373DC, .03),
                       (0x80437490, 20), (0x804374E4, 2), (0x804374B0, 5), (0x80437464, -1)):
         assert image.read(at, 4) == struct.pack(">f", value)
     ground, launch = image.read(0x802DD8A0, 64), image.read(0x802D3664, 64)
@@ -253,11 +274,15 @@ def reaction_programs(image, archive):
     assert launch == struct.pack(">16f", *range(8, 129, 8))
     config = CONFIGS[0]
     scales = image.read(config + 0x58, 20)
+    dimensions = image.read(config + 0x44, 20)
     clear = image.read(config + 0xB0, 8)
     assert clear == bytes([12, 2, 7, 11, 255, 255, 255, 255])
     for base in CONFIGS:
         assert image.read(base + 1, 2) == b"\0\3" and image.read(base + 0xBE, 2) == b"\0\1"
         assert image.read(base + 0x58, 20) == scales and image.read(base + 0xB0, 8) == clear
+        assert image.read(base + 0x44, 20) == dimensions
+        assert [image.read(base + i, 1)[0] for i in (15, 34, 42, 50, 58)] == [12, 16, 19, 255, 255]
+        assert image.read(base + 0xAC, 4) == struct.pack(">hh", 0x2800, 0x1800)
     common = archive.shared_assets()[0]["shared-common.motions"]
     assert sha256(common).hexdigest() == "b2e47e65efdea04e4aa0e1074bb53c4ef70ccc59b0906aeb52ac1b19aea1e71b"
     clips = {(g, i) for g, i, _ in bank_clips(common)}
@@ -265,6 +290,12 @@ def reaction_programs(image, archive):
     rows = []
     tails = []
     idle = image.read(linker.table_choice(POSE_BANKS[2], 0, 0), 20)
+    loops = []
+    for i in (17, 18):
+        descriptor = image.read(linker.table_choice(POSE_BANKS[3], 1, i), 20)
+        assert descriptor[4:8] == descriptor[12:16] == bytes((129, i-8, 4, 0))
+        assert (1, i-8) in clips
+        loops.append(descriptor)
     assert image.read(0x802D3FF8, 2) == bytes([1, 1])
     for group, choices in enumerate(((0, 3, 1, 2, 4, 5, 8, 6, 7), (0, 2, 1, 2, 4, 5, 7, 6, 7))):
         for i, expected in enumerate(choices):
@@ -277,11 +308,22 @@ def reaction_programs(image, archive):
                                                                   2 if group and i in (1, 6) else 1])
             assert (group, expected) in clips
             rows.append(prefix + descriptor)
-            if not group:
-                tail = image.read(start + 28, 12)
+            tail = image.read(start + 28, 12)
+            if group:
+                assert tail == struct.pack(">6BhBBh", 1, 129, 18 if i in (0, 5) else 17, 0, 0, 31, 0, 0, 0, -1)
+            else:
                 assert tail == struct.pack(">6BhBBh", 1, 0, 0, 3, 20, 21, 0, 0, 1, 20)
-                tails.append(tail)
-    return ground + launch + scales + clear + b"".join(rows + tails) + idle, common
+            tails.append(tail)
+    landing = []
+    for i in range(6):
+        address = linker.table_choice(POSE_BANKS[1], 2, i)
+        assert linker.table_choice(POSE_BANKS[1], 2, i+1)-address == (28 if i<4 else 40)
+        program = image.read(address, 28 if i<4 else 40)
+        assert program[:3] == bytes((1, 130, i))
+        descriptor = image.read(linker.table_choice(POSE_BANKS[3], 2, i), 20)
+        assert descriptor[4:6] == descriptor[12:14] == bytes((130, i)) and (2, i) in clips
+        landing.append(program + descriptor)
+    return ground + launch + scales + clear + b"".join(rows + tails + loops) + idle + dimensions + b"".join(landing), common
 
 
 def check_model(image, archive, model, native, roster, effects, recovery):
@@ -316,6 +358,7 @@ def check_model(image, archive, model, native, roster, effects, recovery):
     approach = image.read(0x802D3BFC, 24)
     assert approach == struct.pack(">IfI3f", 1, 150, 20, .95, .95, .8)
     actor = bank.read(0, BLOCK_LIMIT)[0]
+    assert actor[0x74:0x80] == struct.pack(">3f", 100, 100, -35)
     damage = response_bank(image, model, actor, reactions)
     turn = actor[0xac:0xae]
     ranges = actor[0x140:0x14c]

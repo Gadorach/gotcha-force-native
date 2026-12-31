@@ -23,13 +23,11 @@ struct BattleLandingProgramEvents {
 };
 enum class BattleLandingRecoveryResult:u8 {Invalid,Unsupported,AlreadyComplete,Proposal};
 
-// Scoped flat slide and stationary recovery after a separately admitted landing.
-// The pose owner supplies events, the caller supplies stage and motion axes.
-// This neither advances a program nor selects a floor, commits movement, sets
-// gameplay grounding or reopens input. Refusals leave the destination untouched.
-inline BattleLandingRecoveryResult battle_landing_recovery_propose(
-    const BattleLandingRecoveryState& prior,const BattleFlatLandingPlane& plane,BattlePoint axis,
-    const BattleLandingProgramEvents& events,BattleLandingRecoveryState* out){
+// Shared event and speed writes. The actor handler still owns root motion
+// and 670DC travel, and the detached unit-rate proposal below owns its axis.
+inline BattleLandingRecoveryResult battle_landing_recovery_transition(
+    const BattleLandingRecoveryState& prior,const BattleFlatLandingPlane& plane,
+    const BattleLandingProgramEvents& events,BattleLandingRecoveryState* out,const BattlePoint* axis=nullptr){
     using Result=BattleLandingRecoveryResult;
     using Phase=BattleLandingPhase;
     using Pose=BattleLandingPoseMode;
@@ -45,7 +43,7 @@ inline BattleLandingRecoveryResult battle_landing_recovery_propose(
     if(prior.phase==Phase::Complete)return Result::AlreadyComplete;
 
     const bool entry=prior.phase==Phase::LandingEntry,drag=prior.phase==Phase::Drag;
-    if((entry||drag)&&!battle_airborne_detail::unit(axis.x,axis.z))return Result::Invalid;
+    if(axis&&(entry||drag)&&!battle_airborne_detail::unit(axis->x,axis->z))return Result::Invalid;
     if(!entry&&(prior.root[1]!=plane.height||prior.collider_offset||prior.vertical_speed||
                 prior.planar_delta||prior.vertical_delta))return Result::Unsupported;
     const bool closed=prior.pose==Pose::Landing&&!prior.idle_lane_live;
@@ -90,7 +88,19 @@ inline BattleLandingRecoveryResult battle_landing_recovery_propose(
         break;
     default:return Result::Invalid;
     }
-    if(entry||drag){
+    *out=next;
+    return Result::Proposal;
+}
+
+inline BattleLandingRecoveryResult battle_landing_recovery_propose(
+    const BattleLandingRecoveryState& prior,const BattleFlatLandingPlane& plane,BattlePoint axis,
+    const BattleLandingProgramEvents& events,BattleLandingRecoveryState* out){
+    using Result=BattleLandingRecoveryResult;
+    if(!out)return Result::Invalid;
+    BattleLandingRecoveryState next;
+    const auto result=battle_landing_recovery_transition(prior,plane,events,&next,&axis);
+    if(result!=Result::Proposal)return result;
+    if(prior.phase==BattleLandingPhase::LandingEntry||prior.phase==BattleLandingPhase::Drag){
         const f32 dx=f32(next.planar_speed*axis.x),dz=f32(next.planar_speed*axis.z);
         next.root[0]=std::fma(1.f,dx,prior.root[0]);next.root[2]=std::fma(1.f,dz,prior.root[2]);
         if(!battle_airborne_detail::position(next.root))return Result::Invalid;

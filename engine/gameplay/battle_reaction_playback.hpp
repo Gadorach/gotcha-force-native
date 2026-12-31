@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/gameplay/battle_airborne_reaction.hpp"
+#include "engine/gameplay/battle_landing_recovery.hpp"
 #include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/battle_reaction_heading.hpp"
 #include "engine/gameplay/battle_reaction_selection.hpp"
@@ -37,6 +38,27 @@ struct BattleReactionEntry {
     f32 carrier298=0,receiver_c4=0,scale_b4=0,pose_delta1dc8=0;
     std::optional<BattleReactionPrevious> previous;
 };
+// Completed world publication from before the actor visit. The ordinary
+// Ninja class has one middle probe and two feet. Both height writers
+// sample this same publication, even if movement changes the root.
+struct BattleReactionFlight {
+    const CharacterWorldPose* world=nullptr;
+    u8 middle=255;
+    std::array<u8,2> feet{255,255};
+    bool neutral_unlinked=false;
+};
+struct BattleReactionRecoveryInput {
+    bool neutral=false;
+    u8 field3f3=255;
+    s16 sound=-1;
+};
+struct BattleReactionLandingCues {
+    // 5D388, 5D390 and 5D544. The effect callback samples its parent
+    // later; only the sound takes the position at the request.
+    std::optional<u8> effect_kind,voice;
+    std::optional<s16> sound;
+    CharacterMotionVector sound_position{};
+};
 struct BattleReactionState {
     CharacterMovementMotionState motion;
     CharacterMovementTurn turn;
@@ -46,6 +68,8 @@ struct BattleReactionState {
     f32 bias1d9c=0,scale_b4=1;
     u8 rank71c=0,group=0,choice=0;
     bool air=false,apply_root=false,idle_requested=false;
+    f32 offset6d0=0;
+    std::optional<BattleLandingRecoveryState> landing;
 };
 // 5A378, ordinary unlinked actor without status rate modifiers. The
 // decrement precedes the test; the short slow period bypasses both factors.
@@ -59,7 +83,7 @@ inline bool battle_reaction_rates(u8* rank,f32 program,f32 pose_factor,f32* move
 }
 
 // 5C694 first dispatch, then 5C810/5C95C or 5CC00. This owner stops at
-// the first unsupported continuation, ledge, landing or recovery timeout.
+// the first unsupported continuation, ledge or recovery timeout.
 // It does not consume the class sound request, release other actors' shapes
 // or assign a new target. Callers commit those separately after acceptance.
 class BattleReactionPlayback {
@@ -83,7 +107,7 @@ public:
     bool hit_again(const BattleReactionBank& bank,BattleReactionEntry in,CharacterPoseFrame* frame,
                    const CharacterMovementProfile& profile,const CharacterMovementStaticGround& ground,
                    Accept accept,std::string* error){
-        if(!ready()||!frame||state_.air||state_.idle_requested||state_.apply_root||!driver_.shares_library(bank.driver)||
+        if(!ready()||!frame||state_.air||state_.landing||state_.idle_requested||state_.apply_root||!driver_.shares_library(bank.driver)||
            !character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
            !ground.valid_for(state_.motion)||ground.actor.offset6d0)return false;
         in.previous=BattleReactionPrevious{state_.group,state_.choice,animation().lanes[1].clock};
@@ -176,14 +200,17 @@ private:
 public:
     template<class Accept>
     bool visit(const CharacterMovementProfile& profile,const CharacterMovementStaticGround& ground,
-               const CharacterMovementCeiling& ceiling,Accept accept,std::string* error){
-        if(!ready()||state_.idle_requested||!character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
-           !ground.valid_for(state_.motion)||ground.actor.offset6d0)return false;
+               const CharacterMovementCeiling& ceiling,Accept accept,std::string* error,
+               const BattleReactionFlight* flight=nullptr){
+        if(!ready()||state_.idle_requested||state_.landing||!character_movement_profile_valid(profile)||
+           profile.model_hash!=driver_.model_hash()||!ground.valid_for(state_.motion)||ground.actor.offset6d0||
+           (flight&&!state_.air))return false;
         auto next=*this;
         auto& s=next.state_;
         battle_protection_visit(s.timer720,s.suppression272,s.rate1dcc);
         if(!battle_reaction_rates(&s.rank71c,s.rate1dcc,profile.rank[1],&s.rate5f4,&s.pose_delta1dc8))return false;
         if(s.air){
+            if(flight&&!height(*flight,profile,s.motion.position[1],s.offset6d0))return false;
             bool done;
             if(!character_movement_turn_step(s.turn,s.pose_delta1dc8,&s.turn,&done)||
                !character_movement_air_step(profile,s.motion,s.rate5f4,1,false,ceiling,&s.motion,error))return false;
@@ -192,9 +219,20 @@ public:
         if(!next.vm_.update(3,s.pose_delta1dc8,next.driver_,&journal,error))return false;
         const auto& lanes=next.animation().lanes;
         if(s.air){
-            StageGroundSurfaceResult floor;
-            if(!ground.surface(s.motion.position,&floor,error)||!floor.inside||!floor.selected||
-               s.motion.position[1]<=floor.height)return false;
+            if(lanes[0].descriptor_group!=129||lanes[1].descriptor_group!=129||
+               lanes[0].descriptor_choice!=lanes[1].descriptor_choice)return false;
+            const bool selected=lanes[1].descriptor_choice!=animation().lanes[1].descriptor_choice;
+            if(!flight){
+                // Legacy rising control has no accepted pose-height inlet.
+                StageGroundSurfaceResult floor;
+                if(selected||state_.offset6d0||!ground.surface(s.motion.position,&floor,error)||
+                   !floor.inside||!floor.selected||s.motion.position[1]<=floor.height)return false;
+            }else{
+                // 48648 refreshes +6D0 when the lower descriptor changes.
+                if(selected&&!height(*flight,profile,s.motion.position[1],s.offset6d0))return false;
+                s.rate1dcc=next.animation().actor.rate1dcc;
+                if(!next.probe_landing(state_,ground,error))return false;
+            }
         }else if(lanes[1].descriptor_group==0){
             // 48A6C switches +1D9B off. During mode 3 the primary stays
             // at frame zero, while alternate callbacks write buffer 1.
@@ -215,7 +253,143 @@ public:
         if(!next.tail()||!accept(state_.motion.position,s.motion.position))return false;
         *this=std::move(next);return true;
     }
+    // Subtypes 10/11, neutral stationary get-up. The caller resolves the
+    // original held/direction gates and downstream body motion. Neither
+    // a clip change nor a phase change implicitly reopens input.
+    template<class Accept>
+    bool recover(const BattleReactionRecoveryInput& input,const CharacterMovementProfile& profile,
+                 const CharacterMovementStaticGround& ground,Accept accept,BattleReactionLandingCues* out,
+                 std::string* error){
+        if(!out||!ready()||!state_.landing||state_.idle_requested||!input.neutral||input.field3f3>1||
+           !character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
+           !ground.valid_for(state_.motion)||ground.actor.offset6d0||profile.rank[1]!=1||
+           state_.rank71c||state_.landing->root!=state_.motion.position)return false;
+        auto next=*this;
+        BattleReactionLandingCues cues;
+        if(!next.recovery_step(input,profile,ground,cues,error)||!next.tail()||
+           !accept(state_.motion.position,next.state_.motion.position))return false;
+        *this=std::move(next);*out=cues;return true;
+    }
 private:
+    bool recovery_step(const BattleReactionRecoveryInput& input,const CharacterMovementProfile& profile,
+                       CharacterMovementStaticGround ground,BattleReactionLandingCues& cues,std::string* error){
+        using Phase=BattleLandingPhase;
+        auto& s=state_;auto& m=s.motion;
+        const auto prior=*s.landing;
+        const auto phase=prior.phase;
+        const bool entry=phase==Phase::LandingEntry,drag=phase==Phase::Drag;
+        const bool getting_up=phase==Phase::RecoveryEntry||phase==Phase::RecoveryWait;
+        battle_protection_visit(s.timer720,s.suppression272,s.rate1dcc);
+        if(getting_up)s.timer720=60;
+        if(!battle_reaction_rates(&s.rank71c,s.rate1dcc,profile.rank[1],&s.rate5f4,&s.pose_delta1dc8))return false;
+        StageGroundSurfaceResult start;
+        f32 floor;
+        if(!ground.surface(m.position,&start,error)||!start.inside||!start.selected||
+           !ground.height(m.position,&floor,error)||floor!=start.height)return false;
+        if(entry){
+            if(input.sound<0)return false;
+            m.position[1]=floor;s.offset6d0=0;s.bias1d9c=0;
+            cues.effect_kind=2;cues.sound=input.sound;cues.sound_position=m.position;
+        }else if(phase==Phase::Stop){
+            s.turn.rate7e=0;
+        }else if(phase==Phase::RecoveryEntry){
+            cues.voice=7;m.travel5ae=s.turn.body72;
+            s.turn.delta5aa=0;s.goal5ac=0;
+        }
+        const auto& before=animation();
+        const auto old=before.lanes[1].motion;
+        const auto side=before.actor.control1[0];
+        if(side>1)return false;
+        std::vector<CharacterProgramOperation> journal;
+        BattleLandingProgramEvents events;
+        if(entry||phase==Phase::Stop||phase==Phase::RecoveryEntry){
+            s.group=130;s.choice=u8(side+(entry?2:phase==Phase::Stop?0:4));
+            if(!vm_.request_reaction_landing(s.choice,s.pose_delta1dc8,driver_,&journal,error))return false;
+        }else{
+            if(!vm_.update(3,s.pose_delta1dc8,driver_,&journal,error))return false;
+            const auto& lanes=animation().lanes;
+            if(lanes[0].done!=lanes[1].done||lanes[0].descriptor_group!=lanes[1].descriptor_group)return false;
+            events.ended=lanes[1].done;
+            events.idle_lane_opened=!prior.idle_lane_live&&!lanes[1].descriptor_group;
+            events.ground_pose_selected=prior.pose==BattleLandingPoseMode::Landing&&
+                                        !animation().actor.lane1_descriptor[0];
+        }
+        BattleLandingRecoveryState step;
+        if(battle_landing_recovery_transition(prior,{true,floor,start.normal},events,&step)!=
+           BattleLandingRecoveryResult::Proposal||step.pose_rate!=animation().actor.rate1dcc)return false;
+        s.rate1dcc=step.pose_rate;m.flags5e0=animation().actor.behaviour;
+        m.speed44=step.planar_speed;m.vertical48=step.vertical_speed;
+        m.planar_change4c=step.planar_delta;m.vertical_change50=step.vertical_delta;
+        // During drag the common clip can write the root before the
+        // separate planar movement. Requests and completed waits do not.
+        if(drag&&!events.ended){
+            const auto& current=animation().lanes[1].motion;
+            CharacterMotionRootObservation a,b;
+            const auto multiplier=driver_.common_multiplier();
+            if(!multiplier||!driver_.successor(old,current)||!driver_.root_observation(old,&a)||
+               !driver_.root_observation(current,&b))return false;
+            CharacterMotionRootFields fields;
+            fields.delta5f4=s.rate5f4;fields.scale_b4=s.scale_b4;fields.yaw5ae=m.travel5ae;
+            fields.apply_position1d9b=animation().actor.lane1_descriptor[2];
+            fields.multipliers1dd4=std::span<const f32>(&*multiplier,1);
+            CharacterMotionRootState root,moved;root.position=m.position;
+            if(!character_motion_root_step(a,b,CharacterMotionEvaluation::Advance,fields,root,&moved,error))return false;
+            m.position=moved.position;
+        }
+        if(!getting_up){
+            ground.actor.current24=m.position[1];ground.actor.previous30=floor;
+            if(!character_movement_ground_step(profile,m,s.rate5f4,ground,&m,error))return false;
+        }
+        StageGroundSurfaceResult last;
+        if(!ground.surface(m.position,&last,error)||!last.inside||!last.selected||
+           last.height!=floor||last.normal!=start.normal||m.position[1]!=floor)return false;
+        if(step.phase==Phase::Complete){
+            s.suppression272=0;
+            if(input.field3f3)s.timer720=0;
+            s.idle_requested=true;m.flags5e0&=0x00ff0003u;
+        }
+        step.root=m.position;*s.landing=step;
+        return true;
+    }
+    bool height(const BattleReactionFlight& in,const CharacterMovementProfile& profile,f32 root_y,f32& offset)const{
+        const auto& bones=driver_.rig()->binding.bones;
+        if(!in.neutral_unlinked||!in.world||in.world->matrices.size()!=bones.size()||
+           in.world->joint_offsets.size()!=bones.size()||in.middle>=bones.size()||
+           in.feet[0]>=bones.size()||in.feet[1]>=bones.size()||in.feet[0]==in.feet[1]||
+           !(state_.motion.flags5e0&0x40u)||animation().actor.pose_height.mode71d)return false;
+        const auto& m=in.world->matrices;
+        for(unsigned i:{0u,1u,unsigned(in.middle),unsigned(in.feet[0]),unsigned(in.feet[1])})
+            if(in.world->joint_offsets[i]!=bones[i].joint_offset||!character_pose_detail::matrix(m[i]))return false;
+        for(unsigned axis=0;axis<3;++axis)if(m[0].at(axis,3)!=state_.motion.position[axis])return false;
+        const std::array<f32,2> feet{m[in.feet[0]].at(1,3),m[in.feet[1]].at(1,3)};
+        return battle_pose_landing_offset({root_y,m[1].at(1,3),m[in.middle].at(1,3),
+            f32(profile.dimensions[0]*state_.scale_b4),f32(profile.dimensions[1]*state_.scale_b4),
+            animation().actor.pose_height.multiplier6d8},feet,&offset);
+    }
+    // 5CDA0 → 677B0. Only the selected horizontal surface and null
+    // callback path. +6B4 is tested before the common tail decrements it.
+    bool probe_landing(const BattleReactionState& prior,CharacterMovementStaticGround ground,std::string* error){
+        auto& s=state_;
+        auto& m=s.motion;
+        ground.actor.previous30=prior.motion.position[1];ground.actor.previous6d4=prior.offset6d0;
+        ground.actor.current24=m.position[1];ground.actor.offset6d0=s.offset6d0;
+        StageGroundSurfaceResult floor;
+        if(!ground.surface(m.position,&floor,error)||!floor.inside||!floor.selected)return false;
+        CharacterMotionVector point;
+        const auto result=battle_flat_landing_candidate(m.position,prior.motion.position,s.offset6d0,
+                                                        {true,floor.height,floor.normal},&point);
+        using Result=BattleFlatLandingResult;
+        if(result==Result::AbovePlane||result==Result::Separating)return true;
+        if(result!=Result::Candidate)return false;
+        m.position=point;
+        if(s.timer6b4){m.vertical48=f32(m.vertical48*-.4f);return true;}
+        m.vertical48=m.vertical_change50=0;
+        auto& landing=s.landing.emplace();
+        landing.root=point;landing.collider_offset=s.offset6d0;landing.planar_speed=m.speed44;
+        landing.planar_delta=m.planar_change4c;landing.pose_rate=s.rate1dcc;
+        s.air=false;
+        return true;
+    }
     bool slide(const BattleReactionPlayback& before,const CharacterMovementProfile& profile,
                const CharacterMovementStaticGround& ground,std::string* error,bool repeat=false){
         auto& s=state_;

@@ -179,6 +179,27 @@ public:
                   std::vector<CharacterProgramOperation>* operations,std::string* error){
         return request_impl(group,choice,requested_mask,start,delta,driver,operations,error,nullptr);
     }
+    // Only the landing owner can request the next group-82 (hex) program.
+    // C020 preserves both actual motion contexts for the get-up blend.
+    bool request_reaction_landing(u8 choice,f32 delta,const ICharacterProgramMotion& driver,
+                                  std::vector<CharacterProgramOperation>* operations,std::string* error){
+        if(operations)operations->clear();
+        const auto& lane=state_.lanes[1];
+        if(!common_reaction_||!ready_||choice>=6||lane.program>=asset_.programs.size()||
+           lane.program!=state_.lanes[0].program||state_.actor.control1[0]>1||
+           (choice&1)!=state_.actor.control1[0])return refuse(error,"landing program identity");
+        const auto& prior=asset_.programs[lane.program];
+        const bool drag=choice==2||choice==3,stand=choice>=4;
+        if(drag?prior.group!=129:(prior.group!=130||prior.choice!=(stand?choice-4:choice+2)||
+                                   !lane.done||!state_.lanes[0].done))return refuse(error,"landing phase predecessor");
+        auto next=*this;
+        auto& flags=next.state_.actor.behaviour;
+        if(drag)flags=(flags&0xfdffffbfu)|0x04000000u;
+        if(stand)flags=(flags&~0x06000000u)|0x08000000u;
+        if(!next.request_impl(130,choice,3,-1,delta,driver,operations,error,nullptr,nullptr,true))
+            return refuse(error,"landing prefix or clip refused");
+        *this=std::move(next);return true;
+    }
     //8004BEB8 forwards independent duration/mode overrides to the initial prefix
     // only. Preview constructor58244 supplies0,0 (instant), despite authored2/10.
     bool request_with_transition(u8 group,u8 choice,u8 requested_mask,f32 start,f32 delta,CharacterProgramTransition transition,const ICharacterProgramMotion& driver,
@@ -199,7 +220,7 @@ public:
     }
 private:
     bool request_impl(u8 group,u8 choice,u8 requested_mask,f32 start,f32 delta,const ICharacterProgramMotion& driver,
-                        std::vector<CharacterProgramOperation>* operations,std::string* error,const CharacterProgramTransition* transition,const ICharacterProgramActorControls* controls=nullptr){
+                         std::vector<CharacterProgramOperation>* operations,std::string* error,const CharacterProgramTransition* transition,const ICharacterProgramActorControls* controls=nullptr,bool landing=false){
         if(operations)operations->clear();
         ready_=false;
         if(request_prefix_&&(state_.lanes[0].program!=0xffff||state_.lanes[1].program!=0xffff))return fail(error,"request-only prefix cannot be replayed");
@@ -207,7 +228,8 @@ private:
         if(root_controls_&&(!controls||!controls->ordinary_root_controls()))return fail(error,"explicit ordinary-root consumer required");
         if(directional_root_controls_&&(!controls||!controls->directional_root_controls()))return fail(error,"explicit ordered directional-root consumer required");
         if(!loaded_||!operations||!std::isfinite(start)||start>8192||!std::isfinite(delta)||delta<0||delta>16||choice>=128||
-           (common_reaction_?(group<128||requested_mask!=3||start!=-1||transition||state_.lanes[0].program!=0xffff):
+           (common_reaction_?(group<128||requested_mask!=3||start!=-1||transition||
+                              (landing?group!=130:group>129||state_.lanes[0].program!=0xffff)):
                               (group>=128||(requested_mask&~3u))))return fail(error,"request domain/common-bank/unsupported lanes");
         const u8 mask=requested_mask&asset_.lane_mask;if(!mask)return fail(error,"empty selected lanes");
         const u8 selected_group=group?group:state_.actor.default_group;u16 index=0xffff;
@@ -455,7 +477,7 @@ private:
                 }
                 if(mask&2){if(height_controls_)state.actor.pose_height.mode71d=0;if(!publish(journal,CharacterProgramOperationKind::ResetLane1,1,0))return false;}
                 if(common_reaction_){
-                    state.actor.pose_height={0,1,0};
+                    if(mask&2)state.actor.pose_height={0,1,0};
                     state.actor.rate1dcc=f32(.05f*f32(int(c[5])-1)); // 4C3E4 after both lanes
                 }
             }else if(c[0]==2&&(mask&1)){

@@ -64,23 +64,59 @@ inline bool valid_impl(const CharacterProgramAsset& a,bool transitions,bool cont
 inline bool valid(const CharacterProgramAsset& a){return valid_impl(a,false);}
 inline bool valid_transitions(const CharacterProgramAsset& a){return valid_impl(a,true);}
 inline bool valid_control_flow(const CharacterProgramAsset& a){return valid_impl(a,true,true);}
+// 5D258 / 5D494: settle 0/1, drag 2/3, stationary get-up 4/5.
+// The last pair blends into local idle. No directional rolls are admitted.
+inline bool valid_landing_program(const CharacterProgram& p){
+    const unsigned n=p.choice;
+    if(n>5||p.bytes.size()!=(n>=4?40u:28u))return false;
+    const auto* c=p.bytes.data();
+    const bool rise=n>=4;
+    if(c[0]!=1||c[1]!=130||c[2]!=n||c[3]!=(rise?2:0)||c[4]!=(rise?4:0)||
+       c[5]!=(rise?41:n>=2?31:21)||load_be16(c+6)||c[8]!=2||c[9]!=255||c[10]!=(n&1)||
+       c[11]||load_be32(c+12)||c[16]!=3||c[17]!=(rise?0:n&1)||c[18]||c[19]||load_be32(c+20)||
+       c[24]||c[25]!=!rise||load_be16(c+26)!=(n<2?4:65535))return false;
+    return !rise||(c[28]==1&&!c[29]&&!c[30]&&c[31]==1&&c[32]==4&&c[33]==21&&
+                   !load_be16(c+34)&&!c[36]&&c[37]==1&&load_be16(c+38)==4);
+}
 // Separately supplied common reactions. Preserve the signed bank bits and
 // the rate byte. A ground return requires the additional local idle
-// descriptor and the complete tail. Air still stops at its first wait.
+// descriptor and the complete tail. Air can supply the two looping
+// descriptors; a prefix without them still refuses at its first wait.
 inline bool valid_reaction_prefix(const CharacterProgramAsset& a){
     if(!a.loaded||!a.control_flow||!a.request_prefix_only||a.lane_mask!=3||a.programs.empty()||
-       a.programs.size()>18||a.descriptors.size()>19||
+       a.programs.size()>24||a.descriptors.size()>27||
        a.default_models[0]>=128||a.default_models[1]>=128)return false;
     const auto* idle=descriptor(a,0,0);
-    if(a.descriptors.size()!=a.programs.size()+unsigned(idle!=nullptr))return false;
+    const bool flight=descriptor(a,129,17)&&descriptor(a,129,18);
+    if(a.descriptors.size()!=a.programs.size()+unsigned(idle!=nullptr)+2*unsigned(flight))return false;
     if(idle){
         const auto* b=idle->bytes.data();
         if(load_be32(b)!=0xff000000u||load_be32(b+4)!=0x500||load_be32(b+8)!=0xffffff00u||
            load_be32(b+12)!=0x500||load_be32(b+16)!=0xff000500u)return false;
     }
     std::array<std::array<bool,9>,2> seen{},bound{};
+    std::array<bool,2> loops{},used{};
+    u8 landing_slots=0,landing_programs=0;
     for(const auto& d:a.descriptors){
         if(&d==idle)continue;
+        if(d.group==130){
+            if(!idle||!flight||d.choice>=6||(landing_slots&(1u<<d.choice)))return false;
+            const auto& b=d.bytes;
+            if(load_be32(b.data())||b[4]!=130||b[5]!=d.choice||b[6]!=(d.choice<4)||b[7]||
+               b[8]!=255||b[9]!=255||b[10]!=255||b[11]||b[12]!=130||b[13]!=b[5]||b[14]!=b[6]||
+               b[15]||b[16]!=255||b[17]!=1||b[18]!=5||b[19]!=(d.choice>=2))return false;
+            landing_slots|=u8(1u<<d.choice);
+            continue;
+        }
+        if(flight&&d.group==129&&(d.choice==17||d.choice==18)){
+            const auto i=d.choice-17;
+            const auto& b=d.bytes;
+            if(loops[i]||load_be32(b.data())||b[4]!=129||b[5]!=9+i||b[6]!=4||b[7]||
+               b[8]!=255||b[9]!=255||b[10]!=255||b[11]||b[12]!=129||b[13]!=b[5]||
+               b[14]!=4||b[15]||b[16]!=255||b[17]!=3||b[18]!=5||b[19])return false;
+            loops[i]=true;
+            continue;
+        }
         if((d.group!=128&&d.group!=129)||d.choice>8||bound[d.group-128][d.choice])return false;
         bound[d.group-128][d.choice]=true;
         const auto& b=d.bytes;
@@ -90,6 +126,11 @@ inline bool valid_reaction_prefix(const CharacterProgramAsset& a){
     }
     bool returns=false;
     for(const auto& p:a.programs){
+        if(p.group==130){
+            if(!valid_landing_program(p)||(landing_programs&(1u<<p.choice)))return false;
+            landing_programs|=u8(1u<<p.choice);
+            continue;
+        }
         if((p.group!=128&&p.group!=129)||p.choice>8||seen[p.group-128][p.choice])return false;
         seen[p.group-128][p.choice]=true;
         const auto* c=p.bytes.data();
@@ -98,6 +139,10 @@ inline bool valid_reaction_prefix(const CharacterProgramAsset& a){
             if(p.bytes.size()!=40||load_be32(c+28)!=0x01000003u||c[32]!=20||c[33]!=21||
                load_be16(c+34)||c[36]||c[37]!=1||load_be16(c+38)!=20)return false;
             returns=true;
+        }else if(flight&&air){
+            if(p.bytes.size()!=40||c[28]!=1||c[29]!=129||c[30]<17||c[30]>18||
+               c[31]||c[32]||c[33]!=31||load_be16(c+34)||load_be32(c+36)!=0xffffu)return false;
+            used[c[30]-17]=true;
         }else if(p.bytes.size()!=28)return false;
         if(c[0]!=1||c[1]!=p.group||c[2]>8||!bound[p.group-128][c[2]]||c[3]||c[4]||
            c[5]!=(air?41:21)||load_be16(c+6)||c[8]!=2||c[9]!=255||c[10]>1||c[11]||load_be32(c+12)||
@@ -105,7 +150,7 @@ inline bool valid_reaction_prefix(const CharacterProgramAsset& a){
            load_be32(c+24)!=(air?0x0000ffffu:0x0002ffecu))return false;
         bound[p.group-128][c[2]]=false;
     }
-    return returns==bool(idle);
+    return returns==bool(idle)&&loops==used&&landing_programs==landing_slots&&(!landing_slots||landing_slots==63);
 }
 } // namespace character_program_detail
 inline bool character_program_load_impl(ByteView bytes,u32 model_hash,CharacterProgramAsset* out,std::string* error,bool transitions,bool control_flow=false,bool request_prefix=false){

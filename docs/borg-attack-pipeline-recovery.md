@@ -496,13 +496,63 @@ the movement speeds, changes and suppression mask. The subsequent idle
 handler owns its program request. This case is independent of the
 two-hit comparison below.
 
-The airborne programs stop at their first completion wait. Remaining
-integration checks include the second airborne descriptor and loop,
-landing `1331/800677B0`, recovery `1170/8005D258`, the following idle
-visit and zero HP `1145/8005BBC0`. Class sound `800EA2C8`,
-linked actors, changed status rates and non-flat ground are outside the
-playback test. Host trigonometry and root-length calculations remain
-bounded approximations.
+### Airborne continuation and neutral get-up
+
+Each of the nine group `81` hex choices selects descriptor 17 or 18 at
+its first completion wait. The common clips `1:9` and `1:10` inherit
+the lane mirror, loop at frame 30 and leave the accumulated program
+clock running. The first wait uses the old motion's completion byte;
+the second waits for completion without treating a rewind as an end.
+The 31 operand changes the pose multiplier from 2 to 1.5 for the **next**
+visit. Only those two common clip slots admit the uniformly looping
+animation flags. Missing tails still refuse at the first wait.
+
+`80055DCC → 8004D08C` uses the completed world pose at the beginning
+of the visit. A lower descriptor change refreshes the offset at the
+attempted root using the same joints. The Ninja controls use joint 1,
+body probe 12, feet 16 and 19 and the class dimensions. `8005CDA0`
+then tests the [flat landing candidate](../engine/gameplay/battle_flat_landing.hpp)
+at root Y plus the current offset. A successful descending probe with
+`+6B4` still positive multiplies vertical speed by −0.4. Otherwise it
+clears vertical speed and acceleration and requests subtype 10.
+
+`1170/8005D258` requests common group `82` hex choice `2 + control1[0]`,
+then choice `control1[0]` after drag ends. The shared
+[landing transition](../engine/gameplay/battle_landing_recovery.hpp)
+consumes the lower VM's completion events. Root translation from the
+drag clip precedes the separate `800670DC` travel. `8005D494` selects
+`4 + control1[0]` on the neutral path, copies body yaw to motion yaw
+and refreshes protection. The get-up's mode-2 blend and the following
+mode-1 return to local idle each use duration operand 4. `+3F3`
+controls whether the final visit clears `+720`; both arms clear `+272`.
+
+On both rigs, the second-hand test at unit rank and pitch −10240
+entered the loop on visit 24, rewound once, and landed on visit 60.
+The synthetic plane is at Y 0. The offset was **0.824**, leaving
+the root at **−0.824**. Raising only the sampled joints in a control
+kept the actor airborne despite its negative root height. The first
+landing handler takes half the incoming horizontal speed. It requests
+effect kind 2 and sound 16 before travel. The following rows use
+visits relative to that landing handoff:
+
+| Visit | Loaded-bank control |
+| ---: | --- |
+| +33 | Planar stop after the 44-frame drag clip and its end test |
+| +39 | Neutral get-up entry and voice request 7 |
+| +61 | Local idle clip is visible during recovery |
+| +66 | Secondary selector 0 requested |
+
+These are native measurements with a supplied common bank, flat static
+grids, zero incoming spring velocity, an unmodified status rate and no
+held or directional recovery input. The [earlier Remote replay](remote-landing-checkpoint.md)
+has different animation inlets and reaches idle at +15. The older dual
+scene fixture delivers per-seat motion, common collision and effect
+art; it does not supply the same `cmn_data.pzz` motion payload here.
+Its timings cannot substitute for the loaded clips. A scheduled
+original comparison with the same assets remains open. So do slopes,
+moving platforms, directional rolls, linked actors, early repeated
+air hits, sound playback, the following idle visit and zero HP
+`1145/8005BBC0`. Trigonometry and root length use bounded host math.
 
 ### Grounded admission and travel
 
