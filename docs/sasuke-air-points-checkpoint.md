@@ -218,6 +218,35 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
   build/battle-accuracy-cmake/gf_native local/sasuke-air-points --opengl
 ```
 
+## Normal Ninja airborne binding
+
+`--normal-ninja-air-test` checks Normal Ninja's own AFS member 485 and
+the exact `8006F4F8` installer. Model zero uses `802D3DC8`; only model
+ten takes the `802D3EE0` override. Both 280-byte configurations are
+identical. The normal actor records, movement program roots, selector
+table `802D3FF8` and motion bank also agree. The body models remain
+separate. This is a static equivalence check of the scoped operands;
+the scheduled Sasuke replay remains specific to Sasuke.
+
+Configuration byte `+11` is zero. `800565AC` therefore writes policy
+zero to `+7CD`. The ordinary ascent and relaunch increment `+747`,
+the request gates read the limit 3 from data `+9F`, and the dash
+wind-up increments only an empty count. The grounded reset uses the
+previously cached airborne bit. The opt-in reuses the existing native
+jump, wind-up, drive, recovery, fall and landing owners. Native
+admission, air relaunch speed, body response and non-flat landings
+remain provisional.
+
+The 150-tick mobility exercise matched both Ninjas' movement samples
+in split Workshop and on the installed stage. The ordinary bomb demo
+also jumps at tick 57, before the frame-22 release at tick 64.
+Normal Ninja now releases higher. In the solo Workshop test the actor
+contact moved from 72 to 73 and the wall contact from 70 to 71.
+The split fixture moved from 71 to 73 for actor contact and retained
+70 for the wall. Reverting just the ground-jump trajectory and its
+clip bindings in a disposable control restores the previous ticks.
+Debit, release, damage amounts and motion sound frames stay unchanged.
+
 ## Reproduce the air-point fixture
 
 Build the original fixture with the [phase fixture flags](retail-code-atlas.md#shared-action-gate),

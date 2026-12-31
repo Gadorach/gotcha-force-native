@@ -426,7 +426,7 @@ struct PullGround final:IBattleMvpTerrain {
         return true;
     }
 };
-struct WallGround final:IBattleMvpTerrain {
+struct WallGround:IBattleMvpTerrain {
     f32 plane=60;bool available=true,plane_is_floor=false;
     mutable unsigned queries=0;
     bool target_anchor_point(const NativeBattleMvp&,unsigned,std::optional<BattleMvpVec>* out)const override{
@@ -608,7 +608,7 @@ release=throw|9|primary|1|star
 }
 void roster_walks(const char* root){
     namespace fs=std::filesystem;
-    unsigned clear=0,damp=0,native=0;
+    unsigned clear=0,damp=0,native=0,airborne=0;
     BattleMvpConfig c;
     c.spawn={BattlePoint{0,0},BattlePoint{0,-1000}};
     c.packages[1]=parse(target);
@@ -632,6 +632,25 @@ void roster_walks(const char* root){
             movement->neutral_motion_sounds.reset();movement->neutral_sound.reset();movement->neutral_impact.reset();movement->neutral_response.clear();
             movement->neutral_contacts.reset();movement->neutral_chain.reset();
             c.packages[0]=movement;
+        }
+        if((item.path().filename()=="gg4e08-0000"||item.path().filename()=="gg4e08-000a")&&
+           p->ground_jump_clips&&p->air_dash_windup&&p->air_dash_seeds_point){
+            struct JumpFloor final:WallGround {
+                bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{
+                    *out={};return true;
+                }
+            } jump_floor;
+            check(world.start(c,&jump_floor),"converted ordinary jump");
+            for(unsigned tick=1;tick<=74;++tick){
+                GamePadState pad;pad.b=tick<=8;
+                check(world.step({pad,{}},false,&jump_floor),"converted jump step");
+                const auto& body=world.actors()[0];
+                check(body.package_air_points_used==unsigned(tick<74)&&body.grounded==(tick>=73)&&
+                      body.package_landing_pending==(tick==72),"converted jump contact and delayed point reset");
+                if(tick==1||tick==36||tick==37)
+                    check(std::abs(body.position[1]-(tick==1?26.1f:606.6f))<.002f,"converted launch and apex");
+            }
+            ++airborne;
         }
         check(world.start(c,&floor),"converted walk duel");
         const auto& a=world.actors()[0];
@@ -665,6 +684,7 @@ void roster_walks(const char* root){
     }
     check(clear==142&&damp==17&&native==22,"converted stop coverage");
     std::puts("181 converted walks: threshold, entry, travel, release and reversal passed");
+    if(airborne)std::printf("%u converted Ninja jumps: ascent, apex, contact and point reset passed\n",airborne);
 }
 void roster_direct_contact_cases(){
     struct SplitFloor final:IBattleMvpTerrain {

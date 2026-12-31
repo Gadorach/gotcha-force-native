@@ -85,6 +85,7 @@ from tools.analyze import retail_ninja_bomb_test as ninja_bomb
 from tools.analyze import retail_ninja_presentation
 from tools.analyze import retail_ground_audio
 from tools.analyze import retail_air_dash
+from tools.analyze import retail_air_motion
 
 from tools.extract.pzz import PzzArchive
 from tools.extract.borg_movement_sfx import BANK as COMMON_MOVEMENT_BANK
@@ -532,7 +533,8 @@ def ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, *, airbo
     return rows
 
 
-def battle_camera_and_drive(dol, installer, model, actor, motion, clips, role_mapping, gameplay, timing, pace):
+def battle_camera_and_drive(dol, installer, model, actor, motion, clips, role_mapping, gameplay, timing, pace,
+                            *, normal_ninja_air=False):
     from tools.analyze.retail_ground_walk import walk_rows, walk_stick_row
     records = [{"record_sha256": sha256(actor[offset:offset+ACTOR_BYTES]).hexdigest()}
                for offset in range(0, len(actor), ACTOR_BYTES)]
@@ -556,10 +558,11 @@ def battle_camera_and_drive(dol, installer, model, actor, motion, clips, role_ma
         if walk := walk_rows(dol, record, clips, timing, role_mapping, gameplay):
             lines.extend(walk)
             lines.append(walk_stick_row(dol))
+    airborne = model == 0x000A or (model == 0 and normal_ninja_air)
     if model in (0, 0x000A):
         lines.append("ground-drive=10|12|30")
-        lines.extend(ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, airborne=model == 0x000A))
-    if model == 0x000A:
+        lines.extend(ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, airborne=airborne))
+    if airborne:
         # Ordinary held takeoff (row 6) followed by fall and stick steering
         # (row 7). Native input admission and floor contact stay shared.
         rise_visits = actor[offset + 0x3D]
@@ -567,7 +570,7 @@ def battle_camera_and_drive(dol, installer, model, actor, motion, clips, role_ma
         steer, = struct.unpack_from(">f", actor, offset + 0x54)
         if ((rise_visits, nominal, steer) != (11, 25., 5.)
                 or actor[offset + 0x68:offset + 0x70] != bytes.fromhex("bdcccccd bf800000")):
-            raise ValueError("Sasuke ground-jump operands disagree with the verified normal record")
+            raise ValueError("Ninja ground-jump operands disagree with the verified normal record")
         rise, fall = struct.unpack_from(">2f", actor, offset + 0x68)
         launch = nominal - rise * rise_visits
         lines.append(f"ground-jump={launch:.9g}|{rise_visits}|{-rise:.9g}|{-fall:.9g}|{steer:.9g}")
@@ -1217,7 +1220,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
                   split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
                   neutral_chain_preview=False,neutral_response_common=None,remote_audio=None,ninja_audio=None,ground_audio=None,
-                  air_dash_audio=None):
+                  air_dash_audio=None,air_dash_clips=False,normal_ninja_air_test=False):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1677,6 +1680,10 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 battle_receipt["air_action_budget"]={"operand":"09F","value":budget,
                                                       "source":"combined jump and air-dash cap",
                                                       "retail_behaviour_verified":False}
+    if normal_ninja_air_test and row.model == 0:
+        files["gameplay.txt"] = retail_air_motion.normal_ninja_points(
+            dol, member_index, member_digest, actor, motion, role_mapping["profiles"],
+            operands["class_installer_binding"], files.get("gameplay.txt", b""), battle_receipt)
     if sasuke_air_source is not None and row.model==sasuke_air_point_policy.MODEL:
         files["gameplay.txt"]=sasuke_air_point_policy.bind(
             row.model,member_digest,files.get("gameplay.txt",b""),battle_receipt,sasuke_air_source)
@@ -1790,7 +1797,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         manifest+="gameplay=gameplay.txt\n"
     if "gameplay.txt" in files:
         movement_rows = battle_camera_and_drive(
-            dol, installer, row.model, actor, motion, clips, role_mapping, files["gameplay.txt"], timing, pace)
+            dol, installer, row.model, actor, motion, clips, role_mapping, files["gameplay.txt"], timing, pace,
+            normal_ninja_air=normal_ninja_air_test)
         files["gameplay.txt"] = bind_battle_idle(files["gameplay.txt"], movement_rows, battle_receipt) + movement_rows
         files["gameplay.txt"] += battle_dependent_parts(dol, files["gameplay.txt"], parts, joints)
     if ninja_bomb_pilot:
@@ -1851,6 +1859,10 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if ground_audio is not None and "gameplay.txt" in files:
         ground_requests = retail_ground_audio.bind(dol, role_mapping["profiles"], operands["class_installer_binding"],
                                                    actor, landing, files, ground_audio)
+    dash_clip = None
+    if air_dash_clips and "gameplay.txt" in files:
+        dash_clip = retail_air_motion.bind_clip(dol, row.model, role_mapping["profiles"],
+                                                operands["class_installer_binding"], clips, timing, files)
     dash_request = None
     if air_dash_audio is not None and "gameplay.txt" in files:
         dash_request = retail_air_dash.bind_sound(dol, role_mapping["profiles"], operands["class_installer_binding"],
@@ -1886,6 +1898,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         summary["sfx_bindings"]["ground_entries"] = ground_requests
     if dash_request:
         summary["sfx_bindings"]["air_dash"] = dash_request
+    if dash_clip:
+        summary["air_dash_clip"] = dash_clip
     if anchor:
         summary["target_anchor"] = anchor[1]
     if ground_drop_source is not None and row.model in ground_drop_source and (
@@ -2011,7 +2025,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
                   remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
                   neutral_chain_preview=False,neutral_response_test=False,remote_audio_decoder=None,ninja_audio_decoder=None,
-                  ground_audio_decoder=None,air_dash_audio_decoder=None):
+                  ground_audio_decoder=None,air_dash_audio_decoder=None,air_dash_clips=False,normal_ninja_air_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2025,6 +2039,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--ground-entry-audio requires normal-only --basic-shot-test without --landing-pcm")
     if air_dash_audio_decoder is not None and (not basic_shot or source_variants):
         raise ValueError("--air-dash-audio requires normal-only --basic-shot-test")
+    if (normal_ninja_air_test or air_dash_clips) and (not basic_shot or source_variants):
+        raise ValueError("--normal-ninja-air-test and --air-dash-clips require normal-only --basic-shot-test")
     if source_pace and not role_clips:
         raise ValueError("--source-pace requires --role-clips")
     if basic_shot and not (source_pace and action_clips):
@@ -2266,8 +2282,9 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         projectile_sound = projectile_sound_index(dol,launches,shared_files,shared_index["audio_bank_members"])
         tone_banks = normal_tone_banks(dol,shared_files,shared_index["audio_bank_members"])
         air_dash_audio=None
-        if air_dash_audio_decoder is not None:
+        if air_dash_audio_decoder is not None or air_dash_clips or normal_ninja_air_test:
             retail_air_dash.verify(dol)
+        if air_dash_audio_decoder is not None:
             key=retail_air_dash.sound_key(tone_banks)
             air_dash_audio=decode_shot_audio(air_dash_audio_decoder,[key],shared_files,shared_index["audio_bank_members"])[key]
         ground_audio=None
@@ -2452,6 +2469,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           ninja_audio=ninja_audio,
                                           ground_audio=ground_audio,
                                           air_dash_audio=air_dash_audio,
+                                          air_dash_clips=air_dash_clips,normal_ninja_air_test=normal_ninja_air_test,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2706,6 +2724,10 @@ def main():
                         help="bind ordinary jump, ground dash and landing sounds; incompatible with --landing-pcm")
     parser.add_argument("--air-dash-audio", type=Path, metavar="WAV_DECODER",
                         help="bind ordinary air dash entry sound on qualified normal battle packages")
+    parser.add_argument("--air-dash-clips", action="store_true",
+                        help="bind matching local upper/lower active dash clips; keep native burst timing")
+    parser.add_argument("--normal-ninja-air-test", action="store_true",
+                        help="bind Normal Ninja's jump, air points, air dash phases and landing")
     parser.add_argument("--ground-pulse-test", action="store_true",
                         help="bind ordinary ground bursts, landing dust and gated trails; requires normal-only --basic-shot-test and --source-pace")
     parser.add_argument("--target-anchor-test", action="store_true",
@@ -2782,6 +2804,7 @@ def main():
                                              ninja_audio_decoder=args.ninja_action_audio,
                                              ground_audio_decoder=args.ground_entry_audio,
                                              air_dash_audio_decoder=args.air_dash_audio,
+                                             air_dash_clips=args.air_dash_clips,normal_ninja_air_test=args.normal_ninja_air_test,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

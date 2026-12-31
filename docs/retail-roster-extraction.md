@@ -247,16 +247,16 @@ is cleared on the ground/refill path (`80055AA0`, next to the `+0x736` flight
 meter clamp) and during state initialisation (`800554F0`), so it counts air
 actions taken since leaving the ground.
 
-One gate compares it against `config+0x9F` (`80069268`), which is already in the
-operand schema as `09F` (u8). That field is **not** a jump count: it clusters by
-family rather than by jump ability — the Wing family `0a00`-`0a09` carries `6`,
+One gate compares it against the actor data byte `+0x9F` (`80069268`),
+indexed as `09F` (u8). This field needs the installed resource policy
+to interpret it. The Wing family `0a00`-`0a09` carries `6`,
 the Ninja family `00xx` carries `3`, the two Heroes `0802`/`080a` carry `2`, and
 Roach `0f05` carries `1`, with `5` on most of the rest. Treating it as an
 air-jump cap would put six jumps on every Wing and one on Roach.
 
-`0x02C`/`0x068` were also checked and are not jump operands: `068` is `0.0` for
-107 Borgs and `-0.07` to `-0.70` for the rest, uncorrelated with the catalogue
-jump display.
+`068` is `0.0` for 107 Borgs and `-0.07` to `-0.70` for the rest.
+On the two qualified Ninja records it supplies the signed ascent
+acceleration. The catalogue jump display is a separate UI figure.
 
 The grounded comparison is the same class gate: `800605E8` requires the counter
 to reach `config+0x9F` exactly before clearing the ascent flag, so both known
@@ -264,19 +264,17 @@ gates use that one field. The remaining candidate, `actor+0x5AA` passed to
 `80046510`, is not a count either — `80046510` is a Q13/Q14 fixed-point scale
 (`>>13` or `>>14`), and `+0x5AA` has 59 writers and 71 readers.
 
-The evidence therefore says the game budgets **air actions per class** through
-`config+0x9F` rather than exposing a per-Borg jump count in the movement
-record. The catalogue jump display is a separate UI figure.
-
-The native API now has a matching capability: `air-action-budget=<1..8>` is a
+The provisional `air-action-budget=<1..8>` is a
 combined budget consumed by the ground jump (which starts it at one), by each
 air jump, and by each airborne dash start, cleared with the landing reset. It is
 mutually exclusive with `air-jump-points`, `flight`, `cruise` and non-grounded
 movement, so the two counting models cannot double. Grounded walkers emit it
 from operand `09F`; cruise, flight, ICBM and already-declared jump pilots keep
-their existing rules. `air-jump-points` itself stays unbound, because the source
-still exposes no jump-only count. This is a relative reconstruction of the
-shared counter, not a verified retail jump table.
+their existing rules. The qualified Sasuke, Normal Ninja and p125
+experiments replace that combined budget with `air-jump-points` and
+explicit dash seeding and reset policies. Entry into an ordinary air
+dash seeds an empty count to one and preserves a positive count on
+these paths. See [air points](sasuke-air-points-checkpoint.md).
 
 #### Compare source-relative cruise pace
 
@@ -1363,6 +1361,34 @@ their own evidence. Add `--ninja-bomb-test` to a
 separate extraction to play their grounded X tests. Keep this separate
 from the basic-attack CPU and team-result controls below.
 
+#### Ordinary airborne movement
+
+`--normal-ninja-air-test` requires normal-only `--basic-shot-test`.
+It verifies member 485, movement record zero, the installer branch,
+point policy, movement configuration, handler pairs and animation bank.
+It enables the [Normal Ninja airborne path](sasuke-air-points-checkpoint.md#normal-ninja-airborne-binding).
+Sasuke's existing `--sasuke-air-points-test` remains independent.
+
+`--air-dash-clips` independently adds an active pose to 70 animated
+normal profiles. The ordinary request must pass the type check, all
+three paired selectors must agree, and the two active handlers must
+request `0:11`. Model group 5 advances the prior program at `8006153C`
+and `8006164C`; it cannot use this binding. For the other profiles the
+converter accepts a single initial descriptor selection with local
+unmirrored lanes, no loop, root selector −1, ordinary controls and no
+model or sound changes. It verifies the selected slot's timing.
+The 70 bindings resolve independently to `0:23`; 69 begin at frame
+zero and `0102` begins at frame four. Source blend operands are recorded
+for comparison. The native burst still supplies the transition, duration
+and movement. Unsupported profiles keep their previous presentation.
+Type-2 glide and type-5 alternate movement remain outside the ordinary
+mapping; this option does not change their native input policies.
+
+`python3 -B tests/host/retail_air_motion.py V36_PICKER V37_PICKER --opengl`
+checks all 70 changed pose traces, the two Ninja trajectories and four
+rendered comparisons. Each pose-only change preserved root movement
+and action events in the 150-tick exercise.
+
 #### Opponent reticle and target status
 
 [Cockpit extraction](../tools/analyze/retail_target_hud.py) checks the
@@ -1557,6 +1583,7 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
   local/picker-input/borgs --role-clips --source-pace --action-clips \
   --basic-shot-test --basic-melee-test --sasuke-air-points-test \
+  --normal-ninja-air-test --air-dash-clips \
   --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test \
   --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
@@ -1577,7 +1604,7 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V36 audio conversion declares sounds on 186 of the 198.
+The combined V37 audio conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
 action sounds on nine, ordinary ground sounds on 179 and air dash
 sounds on 145, with overlap.
@@ -1638,13 +1665,15 @@ the conditional point seed, requests lower program `0:10`, then calls
 `800F036C` with 37 at `80061460`. No call repeats when the countdown
 hands off to active travel. The sound is independent of the `+041`
 ground cue gate. The converter binds only enabled animated type-0
-and type-1 packages. The V36 picker has Sasuke's wind-up and 144
+and type-1 packages. The V37 picker has both Ninja wind-ups and 143
 native burst starts. Admission still uses the package controller's
 button, resource and cooldown rules. These are dry one-shots.
 
 Compare two installations with matching gameplay using
 `python3 -B tests/host/retail_ground_audio.py OLD_PICKER NEW_PICKER --air-dash`.
-Use a baseline without either sound option. Omit `--air-dash` for
+Use a baseline without either sound option and with identical movement
+options. The V33/V36 comparison exercised 145 air dash cues and all
+379 ground cues, with identical motion and action traces. Omit `--air-dash` for
 ground-only audio and pass `--v34` to check the older
 138-profile conversion. The V33/V35 comparison exercised 100 dashes,
 100 jumps and 179 landings. All 179 fighters supplied nonzero movement

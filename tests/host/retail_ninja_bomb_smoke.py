@@ -92,7 +92,7 @@ ground-pulse-key=trail|69|20|1.25|2.5|1.25|0
     assert changed == expected, changed
 
 
-def play(native, package, model, wall, opengl, *, split=False, single_bank=False, audio=False):
+def play(native, package, model, wall, opengl, *, split=False, single_bank=False, audio=False, legacy_jump=False):
     with TemporaryDirectory(prefix="gf-ninja-bomb-smoke-") as temp:
         root = Path(temp)/"content"
         prepare(root)
@@ -103,6 +103,13 @@ def play(native, package, model, wall, opengl, *, split=False, single_bank=False
                          f"spawn=receiver|0|0|{700 if wall else -380}\n"
                          "spawn=standby|1000|0|-1200\n")
         copytree(package, root/"borgs/ninja")
+        if legacy_jump:
+            # Isolate the changed release height on a disposable copy.
+            profile = root/"borgs/ninja/gameplay.txt"
+            lines = profile.read_bytes().splitlines(True)
+            filtered = [r for r in lines if not r.startswith((b"ground-jump=", b"ground-jump-clips="))]
+            assert model == 0 and len(lines)-len(filtered) == 2
+            profile.write_bytes(b"".join(filtered))
         if single_bank:
             profile = root/"borgs/ninja/gameplay.txt"
             profile.write_bytes(profile.read_bytes().replace(SPLIT_BANK, b""))
@@ -160,7 +167,20 @@ def compare_audio(native, baseline, opt_in, opengl):
                 added={"motion-sound","impact-sound"} if model in PILOTS else set()
                 if launch_audio and not any(r[1]=="launch-sound" for r in old):
                     added.add("launch-sound")
-                assert old and old==[r for r in new if r[1] not in added]
+                comparison = new
+                if (model == 0 and b"ground-jump=" in (opt_in/name/"gameplay.txt").read_bytes() and
+                        b"ground-jump=" not in (baseline/name/"gameplay.txt").read_bytes()):
+                    comparison = play(native,opt_in/name,model,wall,opengl,split=split,legacy_jump=True)
+                    # The demo jumps on 57 before the socket release on 64.
+                    # Only the bomb's terminal ticks can change. Keep the
+                    # independent split camera/input fixture as its own control.
+                    contact = 70 if wall else (71 if split else 72)
+                    delta = ((70 if split else 71) if wall else 73) - contact
+                    assert [r[2] for r in comparison if r[1]=="impact-sound"] == [contact]
+                    terminal = {"hit","stage-impact","retire","impact-hazard-placed","impact-sound"}
+                    assert new == [(*r[:2],r[2]+delta,*r[3:]) if r[0]=="ninja-bomb" and r[1] in terminal
+                                   else r for r in comparison]
+                assert old and old==[r for r in comparison if r[1] not in added]
                 if model not in PILOTS:
                     continue
                 assert new==play(native,opt_in/name,model,wall,opengl,split=split,audio=True)

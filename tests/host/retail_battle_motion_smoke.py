@@ -13,8 +13,8 @@ from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
 
-def play(native, root, opengl, *, audio=False, malformed=False):
-    args = [native, "--battle-borg", "gg4e08:000a", "--borg-variant", "normal",
+def play(native, root, opengl, *, audio=False, malformed=False, model="000a"):
+    args = [native, "--battle-borg", f"gg4e08:{model}", "--borg-variant", "normal",
             "--against-borg", "example:flight-stick", "--against-variant", "normal",
             "--roster-borg", "0", "example:flight-stick", "--battle-stage", "example:workshop",
             "--stage-spawns", "dash", "target", "standby", "--demo-package-battle",
@@ -593,6 +593,11 @@ def main():
             for model in ("0001", "0000", "000a", "0107"):
                 if model != "000a":
                     copytree(args.air_points_roster / f"gg4e08-{model}", root / "borgs" / model)
+                if model=="0000" and b"air-dash-windup=" in (root/"borgs/0000/gameplay.txt").read_bytes():
+                    assert play(native,root,False,model=model)[0]==reference[0]
+                    if args.opengl:
+                        assert play(native,root,True,model=model)[0]==reference[0]
+                    print("Normal Ninja: all 150 split motion samples match Sasuke, including air-dash recovery")
                 commands = cpu_trace(native, root, model, False)
                 if model in ("0000", "000a"):
                     rows = (args.air_points_roster / f"gg4e08-{model}/gameplay.txt").read_text().splitlines()

@@ -174,6 +174,9 @@ class RosterFormatTests(unittest.TestCase):
             for options in ({}, dict(basic_shot=True, source_variants=True)):
                 with self.assertRaisesRegex(ValueError, "--air-dash-audio requires"):
                     convert(None, None, None, dest, air_dash_audio_decoder=Path("decoder"), **options)
+                for switch in ("normal_ninja_air_test","air_dash_clips"):
+                    with self.assertRaisesRegex(ValueError, "require normal-only"):
+                        convert(None, None, None, dest, **options, **{switch:True})
             self.assertFalse(dest.exists())
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
@@ -220,6 +223,56 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "handler mismatch"):
             dash.bind_sound(dol,[ninja],binding,files,bytes(4))
         self.assertEqual(files, {"gameplay.txt": rules})
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_air_motion_checks_clips_and_normal_ninja_identity(self):
+        from tools.analyze import retail_air_motion as air
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        roles = [dict(selector=i,states=[i+1]*2,handler_addresses=[
+            dol.read(base+4*(i+1),4).hex().upper() for base in HANDLERS]) for i in (15,16,17)]
+        roles[1]["program_candidates"] = [
+            dict(site=site,lanes=mask,program_group=0,program_choice=11)
+            for site,mask in (("80061534",13),("80061644",2))]
+        binding = dict(status="one-static-slot-0-record",installer="8006F4F8",selected_record=0)
+        rules = (b"variant=normal\nmovement=grounded-v1|5|13|15\nbody-record=0\ndash=0:2\n"
+                 b"air=0:24\nair-action-budget=3\n")
+        def profile(config, table, programs, descriptors):
+            return dict(config=config,selector_table=table,configured_lanes=3,movement_type=0,roles=roles,
+                        program_and_descriptor_roots=[programs,"802BC080",descriptors,"802BAE60"])
+        gun = profile("803380C0","803381D8","80338400","80338860")
+        ninja = profile("802D3DC8","802D3FF8","802BDE80","802BD780")
+        pair = [ninja,ninja | {"config":"802D3EE0"}]
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            archive = roster.RetailArchive(stream)
+            bank,digest = archive.member(485,0)
+            actor,motion = (bank.read(i,roster.BLOCK_LIMIT)[0] for i in (0,3))
+        receipt = dict(source_level=1,retail_behavior_verified=False,air_action_budget={
+            "operand":"09F","value":3,"source":"combined jump and air-dash cap","retail_behaviour_verified":False})
+        for bad_actor, bad_digest, bad_profiles in ((bytes(len(actor)),digest,pair),(actor,"",pair),(actor,digest,[ninja])):
+            with self.assertRaisesRegex(ValueError, "Normal Ninja air"):
+                air.normal_ninja_points(dol,485,bad_digest,bad_actor,motion,bad_profiles,binding,rules,receipt)
+            self.assertIn("air_action_budget",receipt)
+        counted = air.normal_ninja_points(dol,485,digest,actor,motion,pair,binding,rules,receipt)
+        self.assertIn(b"air-dash-point=seed-if-zero\n",counted)
+        self.assertEqual(receipt["normal_ninja_air_test"]["config"],"802D3DC8")
+        self.assertNotIn("air_action_budget",receipt)
+        clips = [(0,23,95680)]
+        meta = dict(archive_offset=95680,aobj_timing="indexed",animated_joint_count=1,
+                    aobj_flags=[0],authored_end_frames=[68.])
+        files = {"gameplay.txt":rules}
+        for model, profiles, timing in ((0x0501,[gun],meta),(0x102,[gun,ninja],meta),
+                                        (0x102,[gun],meta | {"authored_end_frames":[4.]}),
+                                        (0x102,[gun],meta | {"strict_metadata_refusals":["aobj-flags"]})):
+            self.assertIsNone(air.bind_clip(dol,model,profiles,binding,clips,[timing],files))
+            self.assertEqual(files,{"gameplay.txt":rules})
+        row = air.bind_clip(dol,0x102,[gun],binding,clips,[meta],files)
+        self.assertEqual(row["start"],4)
+        self.assertEqual(files["gameplay.txt"],rules+b"air-dash=0:23|4\n")
+        self.assertIsNone(air.bind_clip(dol,0x102,[gun],binding,clips,[meta],files))
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_ground_entry_audio_handlers_and_independent_guards(self):
