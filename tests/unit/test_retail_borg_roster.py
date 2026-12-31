@@ -1459,6 +1459,22 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             flight_rows(block[:-1], 0, "test", 3)
 
+    def test_capsule_sequence_swing_respects_signed_spans_and_repeat(self):
+        from tools.analyze.retail_swing import sequence_hits
+        block = bytearray(7840)
+        block[0xa20:0xa24] = bytes((0, 255, 255, 255))
+        struct.pack_into(">BBHHhhH4f", block, 0xaa0, 0, 1, 1, 5, -1, -2, 0, 0, 0, 0, 90)
+        row = bytearray(24)
+        for raw, expected in ((0, None), (6, 6), (127, 127), (128, None), (255, None)):
+            row[0x16] = raw
+            hit, = sequence_hits(block, 0, 5, row)
+            self.assertEqual((hit["starts_at"], hit["ends_at"], hit["leaves_with_sequence"], hit["repeat_ticks"]),
+                             (0, None, True, expected))
+        for end in (-1, 0, 40):
+            struct.pack_into(">h", block, 0xaa0+8, end)
+            with self.assertRaises(ValueError):
+                sequence_hits(block, 0, 5, row)
+
     def test_socket_swing_duration_counts_the_opening_visit(self):
         import struct
         from tools.analyze.retail_swing import swing_rows
@@ -1599,6 +1615,9 @@ class RosterFormatTests(unittest.TestCase):
             member, _ = archive.member(609, 0x0703)
             _, body = roster.wrapper_model(member.read(4, roster.BLOCK_LIMIT)[0])
             bound = sonic_moves.bind(dol, member, base, clips, timing, body=body)
+            hits = sonic_moves.step_swing(dol, sonic_moves.verify_collision(dol, member))
+            self.assertEqual([h["geometry"] for h in hits], ["10|0|0|10|0|220|30"]*2+["0|0|0|0|0|0|90"])
+            self.assertNotIn(b"move=nitoryu-step|", bound)
             with self.assertRaisesRegex(ValueError, "body archive"):
                 sonic_moves.bind(dol, member, base, clips, timing, body=body[:-1])
             effect = archive.payload(roster.dragon_art.EFFECT_MEMBER, roster.MEMBER_LIMIT)

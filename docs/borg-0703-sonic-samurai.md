@@ -250,6 +250,17 @@ update it on the airborne floor path. Native dash duration alone cannot
 supply the bit. These programs are verified during conversion. The step
 selector still needs the dash and recovery handoffs.
 
+Capsule dispatches `near_in_step` from the `stepping` stance at priority
+38, ahead of ordinary `near` at 36. `dash.toml`, `dash_hold.toml` and
+`dash_end.toml` keep that stance. Mark 3 switches to `dash_rest.toml`
+and `standing` before the clip is over. Sonic's forward, side and back
+rows at statistics `+F0/+100/+110` all give speed 20, change 0,
+minimum 20 and hold 10. Its body flags are 4, so the non-sliding path
+of `dash_end` needs the speed of the actual root track after the first
+tick. `input/stick_push.rs` uses two tilt thresholds and an unspent push
+window. Capsule's test tap pattern is one way to produce a push; it
+does not imply a universal double-tap requirement.
+
 Program `3:6` starts group 6 and clip `1:18`. At frame 19 it restarts
 that clip from 10 and jumps to the frame-19 wait. The event at frame 8
 is outside the loop. `3:7` and `3:8` share an address and enter at frame
@@ -260,7 +271,16 @@ retained `+760` gap by 20. `80164968` ends approach at 20 visits, within
 500 horizontally or on loss of target. It sets speed 40 and a new
 20-visit timer. `80164A14` applies `.15` on nonzero lower drive, damps
 by `.98`, and checks both the timer and `+1CF2` before requesting the
-exit. The repeating contact group still needs its own lifecycle.
+exit.
+
+The converter checks group 6's two capsules (joints 7 and 11) and
+joint-1 sphere. They start at clip frame 10 and leave with the sequence
+(`−2`). Strike 5 has power 8 and repeat 6. Capsule's `StrikeWaits` renews
+the group on active visits 0, 1, 6, 7, 12, 13, etc. The second and third
+volumes first renew together one visit after the first. Restarting the
+clip at 10 retains these waits; switching to `3:7` ends the volumes.
+This timing is tested with the ported clock. The live step remains
+unbound pending the dash, hold, recovery and looping sequence handoffs.
 
 ### Ordinary airborne close B
 
@@ -373,7 +393,7 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Port Capsule's stepping and repeating swing behavior and verify the
+- Connect Capsule's step stages to the repeating swing clock and verify the
   special airborne conditions, solid-contact latch, approach effect and
   movement handoffs. One of the ten move slots remains available.
 - Verify the shot's incoming movement, speed-gated ground effects,

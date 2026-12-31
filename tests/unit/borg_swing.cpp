@@ -459,6 +459,60 @@ int main(){
     check(!w.actors()[0].grounded&&!w.actors()[0].landing_ticks,"jump leaves landing");
     land(300);step();GamePadState dash;dash.l=true;step(0,0,dash);
     check(w.actors()[0].dash_ticks&&!w.actors()[0].landing_ticks,"dash cancels landing");
+    // Three poses timed like the step group but with a finite authored
+    // window. The whole swing keeps its identity through renewals.
+    const auto repeat_rules=std::string(text)+
+        "move=spin|b|70|grounded|17|1:3\nfull-body-action=spin\nmelee=spin|2|15|10|5|0|10|8\n"
+        "swing-volume=spin|2|15|capsule|1|0|0|5|0|0|150|30|6\n"
+        "swing-volume=spin|2|15|capsule|2|0|0|5|0|0|150|30|6\n"
+        "swing-volume=spin|2|15|sphere|1|0|0|0|0|0|0|90|6\n";
+    auto spin=std::make_shared<BorgGameplayProfile>();
+    const bool spin_ok=borg_read_gameplay_profile(repeat_rules,spin.get(),&error);
+    check(spin_ok,error.c_str());
+    for(const auto* suffix:{"0","128","6|6","-1"}){
+        BorgGameplayProfile bad;
+        auto invalid=repeat_rules;
+        invalid.replace(invalid.rfind("|6\n")+1,1,suffix);
+        check(!borg_read_gameplay_profile(invalid,&bad,nullptr),"invalid swing repeat");
+    }
+    BorgGameplayProfile invalid;
+    check(!borg_read_gameplay_profile(std::string(text)+
+        "swing-volume=charge|3|6|placed-sphere|1|0|0|0|0|0|0|25|6\n",&invalid,nullptr),
+        "placed swings retain their own lifecycle");
+    c.packages={spin,p};c.spawn[1].z=300;
+    for(bool miss:{false,true}){
+        terrain.offset=miss?600:300;
+        start(BorgBattleInputs::b);
+        u32 object=0;
+        std::vector<unsigned> hits;
+        for(unsigned frame=1;frame<=16;++frame){
+            if(frame==5)terrain.offset=300;
+            step();
+            if(frame==2)object=event(Event::MeleeArmed);
+            if(auto id=event(Event::Hit)){
+                check(id==object,"renewals keep the swing identity");
+                hits.push_back(frame);
+            }
+            if(frame==16)check(object&&event(Event::MeleeRetired)==object,"one retirement at the end");
+        }
+        check(hits==(miss?std::vector<unsigned>{5,8,9,14,15}:std::vector<unsigned>{2,3,8,9,14,15}),
+              "repeat counter runs whether the first contact landed or missed");
+    }
+    terrain.valid=false;start(BorgBattleInputs::b);advance(2);
+    check(event(Event::MeleeRefused),"repeating swing refuses absent pose");
+    terrain.valid=true;advance(14);
+    check(terrain.samples==1&&w.actors()[1].health==250,"renewals cannot restart a refused group");
+    auto guarded=std::make_shared<BorgGameplayProfile>();
+    const bool guarded_ok=borg_read_gameplay_profile(repeat_rules.substr(0,repeat_rules.find("swing-volume=spin"))+
+        "swing-volume=spin|2|15|sphere|1|0|0|0|0|0|0|90|6\n",guarded.get(),&error);
+    check(guarded_ok,error.c_str());
+    c.packages={guarded,defender};
+    check(w.start(c,&terrain),"repeat against guard");
+    step(BorgBattleInputs::b,BorgBattleInputs::x);advance(2);
+    check(std::any_of(w.package_events().begin(),w.package_events().end(),[](auto e){return e.kind==Event::GuardBroken;}),
+          "first strike spent on the guard");
+    advance(5);check(w.actors()[1].health==250,"broken guard covers the recipient until renewal");
+    step();check(w.actors()[1].health==242&&event(Event::Hit),"renewal clears guard coverage");
     BorgSwingSample sample;CharacterWorldPose pose;pose.matrices.resize(3);
     const auto& charge=*p->moves[0].melee;
     pose.matrices[1].at(2,3)=300;

@@ -5218,12 +5218,13 @@ private:
     // a damage recipient, so it cannot start the child hit sound.
     std::optional<u8> resolve_swing_contact(unsigned owner,u8 move_index,u16 frame,u32 object,
             const BorgBattleMelee& shape,const BorgSwingSample& swing,const IBattleMvpTerrain* terrain,
-            std::optional<u32> action_born={}){
+            std::optional<u32> action_born={},std::array<u32,kBattleMvpMaxActors>* struck=nullptr){
         const auto& actor=actors_[owner];
         const auto& move=config_.packages[owner]->moves[move_index];
         std::array<BorgSwingSample::Hit,kBattleMvpMaxActors> hits{};
         const auto contact=package_body_contact(owner,actor_count()>2,[&](u8 candidate,f32* entry){
             const auto& other=actors_[candidate];
+            if(struck&&(*struck)[candidate]==actor_generation(candidate))return false;
             if(!other.health||!package_hit_relation(owner,candidate,false))return false;
             const auto hit=swing.contact(other.position,config_.actor_height,config_.actor_radius);
             if(!hit||!native_borg_melee_path_clear(terrain,{actor.position[0],actor.position[2]},
@@ -5232,6 +5233,9 @@ private:
         });
         if(!contact)return {};
         const auto recipient=contact.recipient;
+        // ActiveSwing::touch / cover block this recipient until renewal.
+        // Seat reuse is a different physical actor.
+        if(struck)(*struck)[recipient]=actor_generation(recipient);
         const auto& other=actors_[recipient];
         const auto& hit=hits[recipient];
         const BattlePoint incoming{actor.position[0]-other.position[0],actor.position[2]-other.position[2]};
@@ -5344,6 +5348,14 @@ private:
                     record_package(BorgBattleEventKind::MeleeRefused,owner,action.move,action.frame,slot.object,0);
                     record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,action.frame,slot.object,0);
                     slot={};slot.armed=true;
+                    continue;
+                }
+                if(shape.repeats()){
+                    // Capsule Battle::strike runs go_on_striking before
+                    // searching for hits, including on a held sample.
+                    if(slot.swing.renewed)slot.struck={};
+                    resolve_swing_contact(owner,action.move,action.frame,slot.object,shape,slot.swing,terrain,
+                                          {},&slot.struck);
                     continue;
                 }
                 if(!resolve_swing_contact(owner,action.move,action.frame,slot.object,shape,slot.swing,terrain))continue;
@@ -8071,7 +8083,10 @@ private:
     std::array<WalkModifier,kBattleMvpMaxActors> walk_modifiers_{};
     struct PendingPull {BattlePoint destination;u32 object=0;u16 units=0;u8 move=255,recipient=255;};
     std::array<PendingPull,kBattleMvpMaxActors> pull_requests_{};
-    struct MeleeSlotState {u32 object=0;bool armed=false,hit=false;BorgSwingSample swing{};};
+    struct MeleeSlotState {
+        u32 object=0;bool armed=false,hit=false;BorgSwingSample swing{};
+        std::array<u32,kBattleMvpMaxActors> struck{};
+    };
     struct MeleeWindow {u8 move=255;u16 frame=0;std::array<MeleeSlotState,kBorgBattleMeleeWindows> slots{};};
     std::array<MeleeWindow,kBattleMvpMaxActors> melee_windows_{};
     std::array<BorgAttachedSwingState,kBorgBattleMeleeWindows> attached_swings_{};

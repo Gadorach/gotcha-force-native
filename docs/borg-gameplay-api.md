@@ -1275,14 +1275,22 @@ release=arc-twin|6|arc-stock|1|arc
   geometry, wall occlusion, or a continuous bone sweep.
 - `full-body-action=move` samples all pose lanes from an animated action.
   It cannot be combined with walking aim, static poses or a two-lane blend.
-- `swing-volume=move|first|end|kind|bone|ax|ay|az|bx|by|bz|radius` binds
+- `swing-volume=move|first|end|kind|bone|ax|ay|az|bx|by|bz|radius[|repeat ticks]` binds
   up to four volumes to a melee window identified by its first frame.
   `capsule` transforms both points by the bone. `sphere` uses A and requires
   zero B. `placed-sphere` uses the socket origin and root axes. A placed
   group shares one socket. Spheres sweep between successive poses.
   The latest end must equal the window end. A missing pose refuses the
-  window; the ordinary melee dimensions remain AI hints. A guard or hit
-  spends the entire group. Ordinary receiving bodies use a native capsule.
+  window; the ordinary melee dimensions remain AI hints. By default a
+  guard or hit spends the entire group. Ordinary receiving bodies use a
+  native capsule.
+  Direct spheres and capsules can optionally renew their group every
+  1–127 simulation ticks. Time runs from appearance, including misses.
+  The first new volume renews on appearance. Additional repeating volumes
+  that appear together first renew one tick later. A repeating group keeps
+  its object and sweep history; each recipient can be struck or guarded
+  once until a volume renews the group. A refused pose ends the window.
+  Placed swings cannot repeat.
 - `attached-swing=move|extra visits|sound` spawns a single-strike child
   on the first frame of one `placed-sphere` group. All volumes must end at
   `first + extra visits` (0–127 extra visits). The child follows the same

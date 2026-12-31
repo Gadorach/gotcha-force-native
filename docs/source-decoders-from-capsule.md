@@ -90,6 +90,17 @@ beside the legacy raw 80-byte record:
 The existing retail consumers keep their verified scalar view; the semantic
 fields are available to new shared collision/action code and authored content.
 
+`engine/gameplay/borg_swing_timing.hpp` ports Capsule's `SwingClock`,
+`SwingTimes` and `StrikeWaits` to the bounded swing bank. The original
+clock tests are adapted in `tests/unit/borg_swing_timing.cpp`. Frame ends
+are inclusive. A tick-based end is a duration. A hit that has ended stays
+over on a clip rewind. Ordered repeat waits run once per battle visit
+before contact search. Renewing clears hit and guard coverage while
+preserving the swing and the previous pose. The native contact pass still
+selects at most one recipient per group per tick. The portable profile
+currently admits finite direct repeat intervals; the sequence-relative
+reader and clock are also tested separately against Sonic's step group.
+
 ## Battle camera shots
 
 `tools/analyze/retail_camera_shots.py` uses Capsule's `shot_table.rs`

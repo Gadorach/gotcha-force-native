@@ -20,5 +20,13 @@ Adapted source at that revision:
   The engine uses its own signed angles, pose and collision providers.
 * The landing attack test follows `crates/capsule_simulation/tests/real_disc/`
   `attack_start.rs` and `samurai_and_dragons.rs`.
+* `engine/gameplay/borg_swing_timing.hpp` and `tests/unit/borg_swing_timing.cpp`:
+  fixed-capacity ports of `crates/capsule_simulation/src/unit/swing_clock.rs`,
+  `swing_times.rs`, `strike_waits.rs` and the timing tests in `active_swing.rs`.
+  The native contact pass uses generation-checked seats for the struck
+  and covered units of a repeating swing.
+* `tools/analyze/retail_swing.py`: sequence-relative spans and signed repeat
+  intervals from `crates/capsule_content/src/import/collider/collider_record.rs`
+  and `crates/capsule_content/src/import/strike_table.rs`.
 
 See `docs/source-decoders-from-capsule.md` for the scope and regional checks.

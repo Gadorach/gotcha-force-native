@@ -2,6 +2,7 @@
 #include <limits>
 #include <span>
 #include "engine/assets/borg_gameplay_profile.hpp"
+#include "engine/gameplay/borg_swing_timing.hpp"
 #include "engine/gameplay/character_pose.hpp"
 #include "engine/gameplay/collider_swept_pair.hpp"
 #include "engine/graphics/affine.hpp"
@@ -44,6 +45,8 @@ struct BorgSwingSample {
         }
     };
     std::array<Volume,kBorgSwingVolumes> volumes{};
+    BorgSwingTimes times{};
+    bool renewed=false;
     unsigned count=0;
 
     bool flight(std::span<const BorgAreaReceiver> shapes,const Mat4& basis){
@@ -58,10 +61,14 @@ struct BorgSwingSample {
         using namespace collider_segment_detail;
         if(frame<window.first||frame>window.last||!window.valid_volumes()||pose.matrices.empty())return false;
         BorgSwingSample next;
+        next.times=times;
         next.count=unsigned(window.volumes.size());
+        std::array<BorgSwingSpan,kBorgSwingVolumes> spans{};
         for(unsigned i=0;i<next.count;++i){
             const auto& spec=window.volumes[i];
-            if(frame>spec.last)continue;
+            spans[i]={window.first,spec.last,false,spec.repeat_ticks};
+            next.times.follow(i,spans[i],{BorgSwingClock::Kind::Frames,frame});
+            if(!next.times.active(i))continue;
             const auto& s=spec.shape;
             if(s.bone>=pose.matrices.size())return false;
             const auto& joint=pose.matrices[s.bone];
@@ -75,12 +82,13 @@ struct BorgSwingSample {
                 auto& a=v.centre;v.radius=s.radius;
                 mat4_transform_point(basis,s.first.data(),a.data());
                 if(!valid(a))return false;
-                if(frame!=window.first&&i<count&&volumes[i].radius){
+                if(next.times.phases[i]==BorgSwingTimes::Phase::Striking&&i<count&&volumes[i].radius){
                     const auto& previous=volumes[i].centre;
                     if(length(sub(a,previous))>.5f&&!segment(previous,a,&v.axis.emplace()))return false;
                 }
             }
         }
+        next.renewed=next.times.pass(std::span(spans).first(next.count));
         *this=next;return count!=0;
     }
 

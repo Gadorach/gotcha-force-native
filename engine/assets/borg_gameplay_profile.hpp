@@ -613,6 +613,7 @@ struct BorgSwingVolume {
     BorgAreaReceiver shape;
     u16 last=0;
     bool placed=false;
+    u8 repeat_ticks=0;
 };
 // A socket child has an opening visit plus this many additional visits.
 // Its owner is the physical actor, independent of the action that spawned it.
@@ -625,13 +626,17 @@ struct BorgBattleMelee {
     f32 reach=0,radius=0,height=0,half_height=0;
     bool centered=false;
     std::vector<BorgSwingVolume> volumes{};
+    bool repeats()const{
+        return std::any_of(volumes.begin(),volumes.end(),[](const auto& v){return v.repeat_ticks!=0;});
+    }
     bool valid_volumes()const{
         if(volumes.empty())return true;
         if(volumes.size()>kBorgSwingVolumes)return false;
         u16 end=0;
         for(const auto& v:volumes){
             if(!borg_area_receiver_valid(v.shape)||v.shape.collider_root_y||v.shape.broad_padding||
-               v.last<first||v.last>last||v.placed!=volumes.front().placed||
+               v.last<first||v.last>last||v.placed!=volumes.front().placed||v.repeat_ticks>127||
+               (v.placed&&v.repeat_ticks)||
                (v.placed&&(v.shape.bone!=volumes.front().shape.bone||v.shape.kind!=BorgAreaReceiverKind::Sphere)))
                 return false;
             end=std::max(end,v.last);
@@ -4428,8 +4433,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="swing-volume"){
             std::array<std::string_view,12> a;
             BorgSwingVolume v;u16 bone=0,first=0;
+            if(!split_fields(value,&a)){
+                std::array<std::string_view,13> extended;
+                u16 repeat=0;
+                if(!split_fields(value,&extended)||!number(extended.back(),1,127,&repeat))
+                    return fail("invalid swing repeat interval");
+                std::copy_n(extended.begin(),a.size(),a.begin());
+                v.repeat_ticks=u8(repeat);
+            }
             if(swings.size()>=kBorgBattleMoves*kBorgBattleMeleeWindows*kBorgSwingVolumes||
-               !split_fields(value,&a)||!id(a[0])||!number(a[1],1,599,&first)||
+               !id(a[0])||!number(a[1],1,599,&first)||
                !number(a[2],first,599,&v.last)||!number(a[4],0,31,&bone)||
                !scalar(a[11],.01f,1000,&v.shape.radius))return fail("invalid swing volume");
             v.shape.bone=u8(bone);

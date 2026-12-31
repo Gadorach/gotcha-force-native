@@ -14,7 +14,7 @@ from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dragon_art import record_receipts
 from tools.analyze.retail_projectile_sfx import tone_candidate
-from tools.analyze.retail_swing import flight_rows, swing_rows
+from tools.analyze.retail_swing import flight_rows, sequence_hits, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
 MODEL = 0x0703
@@ -446,6 +446,16 @@ def verify_programs(dol, clips):
     return programs
 
 
+def step_swing(dol, block):
+    # Group 6 belongs to near_6. A repeat of that clip is still the
+    # same sequence, whereas the transition to near_7 ends the group.
+    hits = sequence_hits(block, 6, 5, dol.read(REACTION_TABLE + 5 * 24, 24))
+    if ([(h["kind"], h["joint"]) for h in hits] != [("capsule", 7), ("capsule", 11), ("sphere", 1)]
+            or any(h["starts_at"] != 10 or h["repeat_ticks"] != 6 for h in hits)):
+        raise ValueError("Sonic Samurai step swing timing or joints changed")
+    return hits
+
+
 def verify_collision(dol, member):
     block, _ = member.read(2, COLLISION_BYTES)
     if len(block) != COLLISION_BYTES or sha256(block).hexdigest() != COLLISION_SHA256:
@@ -491,6 +501,7 @@ def verify_collision(dol, member):
         got_repeat = raw[0x16]
         if (got_power, got_sep, got_mode, got_pitch, got_repeat) != (power, sep, mode, pitch, repeat):
             raise ValueError(f"Sonic Samurai reaction row {idx} changed")
+    step_swing(dol, block)
     return block
 
 

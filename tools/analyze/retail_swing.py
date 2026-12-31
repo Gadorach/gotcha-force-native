@@ -45,6 +45,28 @@ def flight_rows(block, group, projectile, reaction):
     return rows
 
 
+def sequence_hits(block, group, reaction, row):
+    """Import hits that leave with their sequence, without inventing its end.
+
+    Capsule bd0c600, collider_record.rs::span and strike_table.rs.
+    Copyright (c) 2026 Umihara Data Architects, MIT: third_party/capsule/LICENSE.
+    """
+    if len(row) != 24:
+        raise ValueError("strike row extent")
+    repeat = struct.unpack_from(">b", row, 0x16)[0]
+    hits = []
+    for at, (kind, bone, flags, parameter, start, end, aux) in _group(block, group):
+        if flags != 1 or parameter != reaction or aux or bone >= 32 or kind not in (0, 2) or end >= -1:
+            raise ValueError("unsupported sequence swing")
+        hits.append({"kind": "capsule" if kind == 2 else "sphere", "joint": bone,
+                     "geometry": _geometry(block, at, kind), "starts_at": max(0, start),
+                     "ends_at": None, "leaves_with_sequence": True,
+                     "repeat_ticks": repeat if repeat > 0 else None})
+    if not hits:
+        raise ValueError("empty sequence swing")
+    return hits
+
+
 def swing_rows(block, group, move, windows, *, placed=None, held_blend=0):
     """windows maps reaction index to the inclusive native marker interval.
 
