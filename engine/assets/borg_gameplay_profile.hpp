@@ -827,8 +827,10 @@ struct BorgBattleAirDashWindup {
     BorgBattleClip clip{};
     f32 carry=0;
     std::array<u16,5> turn_updates{};
+    std::optional<u16> elapsed_wait;
     bool valid()const{
         return clip.group<16&&clip.choice<128&&carry>=0&&carry<=1&&
+            (!elapsed_wait||(*elapsed_wait>=1&&*elapsed_wait<=59))&&
             std::all_of(turn_updates.begin(),turn_updates.end(),[](u16 visits){return visits>=1&&visits<=59;});
     }
 };
@@ -841,6 +843,9 @@ struct BorgBattleAirDashRecovery {
         return clip.group<16&&clip.choice<128&&start_frame<end_frame&&end_frame<=120&&
             retention>=0&&retention<=1&&gravity>=.01f&&gravity<=8&&steer>=0&&steer<=16;
     }
+};
+struct BorgAirDashRecoveryFollowup {
+    u16 end_frame=0,blend=0; // second request uses the ordinary air clip
 };
 inline constexpr unsigned kBorgMotionSamples=8;
 // A small model-bound GFSE bank shared by the two neutral swings and
@@ -928,6 +933,7 @@ struct BorgGameplayProfile {
     std::optional<f32> air_dash_turn;
     std::optional<BorgBattleAirDashWindup> air_dash_windup;
     std::optional<BorgBattleAirDashRecovery> air_dash_recovery;
+    std::optional<BorgAirDashRecoveryFollowup> air_dash_recovery_followup;
     std::optional<BorgAirDashBlend> air_dash_blend;
     std::optional<f32> air_dash_floor_offset;
     bool record_zero_body=false;
@@ -1391,6 +1397,11 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.ground_jump_clips&&(!p.ground_jump||p.takeoff_clip||p.static_body()||
        !clip((*p.ground_jump_clips)[0])||!clip((*p.ground_jump_clips)[1])))return false;
     if(p.air_dash_recovery&&(!p.air_dash_drive||!p.air_dash_recovery->valid()))return false;
+    if(const auto& follow=p.air_dash_recovery_followup;follow&&
+       (!p.air_dash_recovery||!p.air_dash_blend||!p.air_dash_blend->fall||
+        !follow->end_frame||follow->end_frame>120||!follow->blend||follow->blend>60))return false;
+    if(p.air_dash_windup&&p.air_dash_windup->elapsed_wait&&
+       (!p.air_dash_blend||*p.air_dash_windup->elapsed_wait<p.air_dash_blend->windup))return false;
     if(const auto& b=p.air_dash_blend;b){
         if(p.variant!="normal"||!p.air_dash_clip||p.fly_toggle||p.flight_ticks||
            !(b->windup||b->drive||b->recovery||b->fall)||
@@ -2950,8 +2961,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="air-dash-windup"){
             std::array<std::string_view,7> a;
             BorgBattleAirDashWindup windup;
-            if(next.air_dash_windup||!split_fields(value,&a)||!clip(a[0],&windup.clip)||!scalar(a[1],0,1,&windup.carry))
+            if(next.air_dash_windup||!split_fields(value,&a)||!scalar(a[1],0,1,&windup.carry))
                 return fail("invalid or duplicate air dash windup");
+            if(const auto at=a[0].find('@');at!=a[0].npos){
+                if(!number(a[0].substr(at+1),1,59,&windup.elapsed_wait.emplace()))return fail("invalid windup wait");
+                a[0]=a[0].substr(0,at);
+            }
+            if(!clip(a[0],&windup.clip))return fail("invalid air dash windup clip");
             for(unsigned i=0;i<windup.turn_updates.size();++i)
                 if(!number(a[i+2],1,59,&windup.turn_updates[i]))return fail("invalid air dash windup turn updates");
             next.air_dash_windup=windup;
@@ -2968,6 +2984,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !scalar(a[3],.01f,8,&recovery.gravity)||!scalar(a[4],0,16,&recovery.steer))
                 return fail("invalid or duplicate air dash recovery");
             next.air_dash_recovery=recovery;
+        }else if(key=="air-dash-recovery-followup"){
+            std::array<std::string_view,2> a;
+            BorgAirDashRecoveryFollowup follow;
+            if(next.air_dash_recovery_followup||!split_fields(value,&a)||
+               !number(a[0],1,120,&follow.end_frame)||!number(a[1],1,60,&follow.blend))
+                return fail("invalid or duplicate air dash recovery followup");
+            next.air_dash_recovery_followup=follow;
         }else if(key=="air-dash-floor-offset"){
             f32 offset;
             if(next.air_dash_floor_offset||!scalar(value,0,100,&offset))

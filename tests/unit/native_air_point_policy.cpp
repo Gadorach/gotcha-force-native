@@ -462,6 +462,58 @@ void timed_air_dash(){
         check(!borg_read_gameplay_profile(mover+rows,&invalid,nullptr),"invalid turn, hold or recovery range");
 }
 
+void air_recovery_followup(){
+    const std::string drive="air-dash=0:23|0\nair-dash-drive=31|20|0.05|0.1|hold:20\n";
+    const std::string windup="air-dash-windup=0:23@5|0.5|5|6|7|8|9\n";
+    const std::string recovery="air-dash-recovery=0:25|14|0.99|0.7|6\n";
+    const std::string blend="air-dash-blend=5|0|0|10\n";
+    const std::string follow="air-dash-recovery-followup=1|20\n";
+    const auto c=config(jump_points+policy+drive+windup+recovery+blend+follow);
+    Ledge terrain;terrain.upper=1200;
+    GamePadState right{};right.dpad_right=true;
+    for(bool interrupt:{false,true}){
+        NativeBattleMvp world;
+        check(world.start(c,&terrain),"two-clip dash recovery fixture");
+        const auto& a=world.actors()[0];
+        for(unsigned i=0;i<24&&a.grounded;++i)step(world,right,&terrain);
+        auto dash=right;dash.l=true;step(world,dash,&terrain);
+        for(unsigned i=0;i<10&&a.package_air_dash_windup;++i)step(world,{},&terrain);
+        check(a.dash_ticks==31&&a.package_air_dash_speed,"active phase after elapsed wait");
+        for(unsigned i=0;i<30;++i)step(world,{},&terrain);
+        f32 speed=18.5f;
+        for(unsigned age=0;age<38;++age){
+            step(world,{},&terrain);
+            speed*=.99f;
+            const auto& r=a.package_air_dash_recovery;
+            check(r&&!r->falling&&r->frame==age&&r->following==(age>=15)&&
+                  std::abs(r->speed-speed)<.001f,"followup keeps recovery age and momentum");
+            if(age<15)check(!a.package_air_blend,"initial recovery runs through frame 14");
+            else check(a.package_air_blend&&a.package_air_blend->duration==20&&
+                       a.package_air_blend->visits==age-15,"second request starts on the nonterminal wait visit");
+            if(interrupt&&age==17){
+                GamePadState jump{};jump.b=true;
+                step(world,jump,&terrain);
+                check(!a.package_air_dash_recovery&&!a.package_air_blend&&a.package_air_points_used==2,
+                      "relaunch releases the followup clock");
+                break;
+            }
+        }
+        if(interrupt)continue;
+        step(world,{},&terrain);
+        check(a.package_air_dash_recovery&&a.package_air_dash_recovery->falling&&
+              !a.package_air_dash_recovery->following&&a.package_air_blend&&
+              a.package_air_blend->duration==10&&!a.package_air_blend->visits,
+              "terminal wait starts a distinct fall request at age 38");
+    }
+    BorgGameplayProfile bad;
+    for(const auto& rows:{drive+blend+follow,drive+recovery+follow,drive+recovery+blend+follow+follow,
+            drive+recovery+blend+"air-dash-recovery-followup=1|0\n",
+            drive+recovery+blend+"air-dash-recovery-followup=121|20\n",
+            drive+windup,drive+windup+"air-dash-blend=6|0|0|0\n",
+            drive+"air-dash-windup=0:23@0|0.5|5|6|7|8|9\n"+blend+recovery})
+        check(!borg_read_gameplay_profile(mover+rows,&bad,nullptr),"unowned or invalid second recovery and windup waits");
+}
+
 void installed_p125(){
     const auto peer=load(mover);
     constexpr std::array hp{150u,180u,180u};
@@ -491,6 +543,7 @@ int main(int argc,char** argv){
     check(argc==1,"expected no arguments or bounded p125 profiles");
     refuse();
     timed_air_dash();
+    air_recovery_followup();
     jumps_and_landing(false);
     jumps_and_landing(true);
     ledge_dash(false);

@@ -2862,11 +2862,12 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                      reason?" reason=":"",reason?reason:"",source.c_str());
             }
         }
-        if(explicit_roster&&options.trace_package_battle)for(unsigned i=0;i<config.roster_local_players;++i){
+        const unsigned traced_locals=explicit_roster?config.roster_local_players:unsigned(options.exercise_battle_mobility);
+        if(options.trace_package_battle)for(unsigned i=0;i<traced_locals;++i){
             if(!world.actor_participating(i))continue;
             const auto& profile=*world.config().packages[i];
             const auto stock=borg_stock_hud(profile,world.package_action(i));
-            if(stock!=previous_stock[i]){
+            if(explicit_roster&&stock!=previous_stock[i]){
                 for(unsigned j=0;j<stock.count;++j){
                     const auto& row=stock.rows[j];
                     gf::log_info(context,"borg-ammo","round=%u tick=%u actor=%u pool=%s buttons=%s stock=%u/%u phase=%s",

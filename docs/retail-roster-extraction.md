@@ -270,8 +270,9 @@ air jump, and by each airborne dash start, cleared with the landing reset. It is
 mutually exclusive with `air-jump-points`, `flight`, `cruise` and non-grounded
 movement, so the two counting models cannot double. Grounded walkers emit it
 from operand `09F`; cruise, flight, ICBM and already-declared jump pilots keep
-their existing rules. The qualified Sasuke, Normal Ninja and p125
-experiments replace that combined budget with `air-jump-points` and
+their existing rules. The qualified Sasuke, Normal Ninja, p125 and
+[ordinary jump conversions](#ordinary-jump-counts-and-recovery-followups)
+replace that combined budget with `air-jump-points` and
 explicit dash seeding and reset policies. Entry into an ordinary air
 dash seeds an empty count to one and preserves a positive count on
 these paths. See [air points](sasuke-air-points-checkpoint.md).
@@ -1450,6 +1451,79 @@ Only the test divides each whole-body rig into two lanes to feed the
 VM identical primary requests. The installed rig keeps its original
 whole-body binding.
 
+##### Ordinary jump counts and recovery followups
+
+`--ordinary-air-points` requires normal-only `--basic-shot-test`. It
+checks both handlers for selectors 4–8 and 15–17, config `+0x11` on
+every candidate and the selected movement record's digest. The
+`800565AC` policy-zero branch and `80069210` / `800692BC` separate
+the jump limit from the dash gate at `800694C0`. An accepted dash
+seeds a zero count to one and leaves a positive count unchanged,
+including at the jump limit. The first grounded resource update after
+landing clears it. Remote Bomber's placement declaration has its own
+level-one checks and must agree with the same record operand.
+
+`--air-dash-followup` requires `--timed-air-dash`. It checks a second
+program shape on `0900 0902 0903 0906 0907 0908 0909 090a 090b 090c 090d`.
+These 11 have matching local requests on both primary lanes. Wind-up
+selects `0:23` with a five-update blend and an elapsed wait of five.
+Drive requests it again without blending, holds at frame 20 and runs
+for 31 visits. Speed starts at 20 and decreases by 0.05; vertical
+velocity starts at zero and decreases by 0.1. Program 12 plays `0:25`
+through frame 14. Its nonterminal wait selects `0:24` on recovery
+age 15, with a 20-update blend. Uninterrupted recovery completes on
+age 37. Carried fall starts at age 38 with a separate ten-update blend.
+Earlier contact or relaunch can interrupt either clip. Bug Witch and
+Pop Honey have different root selectors and retain native dash motion.
+
+The combined V40 picker changes 60 declarations from V39: 49 count
+changes alone and 11 with the additional movement. Overall 77 profiles
+now use separate points: two with two, 73 with three and two with four.
+The jump trajectory, flick admission, collision response and non-flat
+landing remain native approximations on the new profiles.
+
+`python3 -B tests/host/retail_air_motion.py V39_PICKER V40_PICKER --counts --opengl`
+checks all 60 counters through landing and refill, four rendered pairs
+and 11 comparisons with identical jump inputs. The mobility demo issues
+extra presses for packages with separate counts. On the installed stage
+the 11 land during the second clip. Set `GF_AIR_FOLLOWUP_ROSTER` to the
+converted `borgs` directory for `test_native_battle_mvp_borg` to compare
+uninterrupted requests, all transformed joints and sockets with the
+motion VM. The VM test splits the primary joints into two lanes; the
+installed body retains its whole-body binding.
+
+##### Metered air-dash evidence
+
+Of the other 68 ordinary dash sound bindings, `0304` and `0308` have
+conflicting configurations. The other 66 select policy 1: 57 are
+movement type 0 and nine are type 1. All 66 have capacity 10,000,
+zero refill delay and an increment of 2,000 on eligible grounded
+updates. Their movement record `+0x64` gives 30 on 55 profiles, 56 on
+`0606` and `061a`, and 60 on the nine type-1 profiles. These are
+static operands.
+
+`8006165C` opens the release and landing gate on timer expiry and
+clears planar acceleration. The active request can continue with
+held direction and positive fuel. `8005974C` tests `800692BC`
+(relaunch) before `800694E8` (release). `800694E8` needs `+588`
+set and the held direction nibble clear. This differs from the
+policy-zero transition to selector 17 on expiry.
+
+`800664A0` debits a signed halfword cost from the installed record.
+Ascent `80061F50` and relaunch `8006235C` both select slot 0 on
+entry and slot 1 during updates. Wind-up calls it at `800614B4`
+with slot 2 after its last move. Active travel calls it at `8006170C`
+with slot 3 before steering and movement. Depletion can request
+recovery even before release opens. `80055A4C` uses the cached
+airborne bit for regeneration.
+
+The [shared debit helpers](../engine/gameplay/metered_air_dash_scalar.hpp)
+and [Tank/Girl checks](borg-controller-audit.md) cover parts of that
+sequence. Battle admission still needs the live ascent, relaunch,
+release, contact and refill order. The 66 retain their native burst
+until those owners are connected. This leaves type-2 glide and
+perpetual flight independent.
+
 #### Opponent reticle and target status
 
 [Cockpit extraction](../tools/analyze/retail_target_hud.py) checks the
@@ -1645,6 +1719,7 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   local/picker-input/borgs --role-clips --source-pace --action-clips \
   --basic-shot-test --basic-melee-test --sasuke-air-points-test \
   --normal-ninja-air-test --air-dash-clips --air-dash-blends --timed-air-dash \
+  --ordinary-air-points --air-dash-followup \
   --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test \
   --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
@@ -1665,7 +1740,7 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V39 conversion declares sounds on 186 of the 198.
+The combined V40 conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
 action sounds on nine, ordinary ground sounds on 179 and air dash
 sounds on 145, with overlap.
@@ -1726,9 +1801,9 @@ the conditional point seed, requests lower program `0:10`, then calls
 `800F036C` with 37 at `80061460`. No call repeats when the countdown
 hands off to active travel. The sound is independent of the `+041`
 ground cue gate. The converter binds only enabled animated type-0
-and type-1 packages. The V39 picker has 17 wind-ups and 128
-native burst starts. Among those 128, 60 have a zero policy byte
-across all candidates (21 with an active clip), 66 have a nonzero
+and type-1 packages. The V40 picker has 28 wind-ups and 117
+native burst starts. Among those 117, 49 have a zero policy byte
+across all candidates (10 with an active clip), 66 have a nonzero
 byte (32 with a clip), and two (`0304`, `0308`) have conflicting
 candidates. The policy byte alone cannot qualify movement timing.
 Admission still uses the package controller's

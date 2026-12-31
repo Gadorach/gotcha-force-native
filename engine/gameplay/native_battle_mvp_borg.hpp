@@ -282,6 +282,9 @@ public:
                 if(package_locomotion_[11].end_frame!=recovery->end_frame)
                     return fail("Borg gameplay: air dash recovery needs the exact clip end");
             }
+            if(const auto& follow=profile->air_dash_recovery_followup;follow&&
+               package_locomotion_[2].end_frame!=follow->end_frame)
+                return fail("Borg gameplay: air dash recovery followup needs the exact air clip end");
             if(const auto& clips=profile->ground_jump_clips;clips){
                 for(unsigned i=0;i<clips->size();++i)
                     if(!load_package_clip((*clips)[i],&package_locomotion_[12+i],error))return false;
@@ -927,7 +930,8 @@ private:
         // The explicit cruise entry plays once per spawn; boost and B never restart it.
         if(package_profile_->cruise_entry)return 2;
         if(actor.package_air_dash_windup)return 10;
-        if(actor.package_air_dash_recovery)return actor.package_air_dash_recovery->falling?2:11;
+        if(const auto& recovery=actor.package_air_dash_recovery;recovery)
+            return recovery->falling||recovery->following?2:11;
         if(actor.package_ground_jump&&package_profile_->ground_jump_clips)return actor.takeoff_ticks?12:13;
         if(actor.dash_ticks){
             if(actor.dash_airborne)return package_profile_->air_dash_clip?7:3;
@@ -970,9 +974,13 @@ private:
         const unsigned start=role==7?package_profile_->air_dash_start:
             role==11?package_profile_->air_dash_recovery->start_frame:0;
         const auto& air=actor.package_air_blend;
+        const bool following=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->following;
+        if(following&&(!package_profile_->air_dash_recovery_followup||!air||role!=2||actor.package_air_dash_recovery->falling))
+            return false;
         if(air){
             const auto& spec=package_profile_->air_dash_blend;
-            const unsigned duration=!spec?0:role==7?spec->drive:role==10?spec->windup:
+            const unsigned duration=!spec?0:following?package_profile_->air_dash_recovery_followup->blend:
+                role==7?spec->drive:role==10?spec->windup:
                 role==11?spec->recovery:role==2&&actor.package_air_dash_recovery?spec->fall:0;
             if(!duration||duration!=air->duration||air->visits>tick){
                 if(error)*error="Borg gameplay: air dash blend outside its phase";
@@ -995,7 +1003,12 @@ private:
             if(drive.hold_frame)frame=std::min<u32>(frame,*drive.hold_frame);
             else if(frame>=end)frame=loop+(frame-end)%(end-loop);
         }
-        if(!air&&role==10)frame=std::min<u32>(actor.dash_duration-actor.dash_ticks,length-1);
+        if(role==10){
+            const auto wait=package_profile_->air_dash_windup->elapsed_wait;
+            if(!air)frame=std::min<u32>(actor.dash_duration-actor.dash_ticks,length-1);
+            // Wait flag 1 tests elapsed time, including frozen blend visits.
+            if(wait)frame=std::min<u32>(frame,*wait-package_profile_->air_dash_blend->windup);
+        }
         if(!air&&role==11)frame=std::min<u32>(start+actor.package_air_dash_recovery->frame,length-1);
         const auto& target=brake&&package_profile_->walk_brake->separate?
             (brake->idle_wait?package_locomotion_[0]:package_brake_):clip;

@@ -480,6 +480,12 @@ five values count these updates in 45-degree sectors from forward to
 backward. The active burst follows on the next update. An earlier floor
 or body contact or accepted relaunch can end the wind-up.
 
+The optional `clip@N` form ends wind-up animation advancement after N
+elapsed updates (1–59), including time spent blending. It requires
+`air-dash-blend` with wind-up duration at most N. For example, `0:23@5`
+with a five-update blend holds the target at frame zero until the drive
+begins. Movement continues to use the turn sector's own duration.
+
 `air-dash-turn=gain` requires wind-up. Active travel inherits the final
 signed 16-bit body heading from wind-up. Each update, including entry,
 adds the signed shortest angular difference to the current held direction
@@ -499,6 +505,15 @@ adds independent stick travel (0–16). Gravity is positive (0.01–8).
 The previous-sample completion check holds the terminal pose one more
 visit. Fall switches to `air` and continues the same motion until landing
 or cancellation. A blocked path stops the carried horizontal speed.
+
+`air-dash-recovery-followup=end|blend` gives recovery a second clip.
+The visit after the first clip reaches its end requests `air` at frame
+zero. Recovery keeps its current speed, gravity, steering, floor policy
+and age through that request. `end` (1–120) must match the loaded air
+clip. `blend` (1–60) applies only to this second request. Its terminal
+wait precedes the separate fall request, which starts a fresh transition
+even though it uses the same clip. This field requires `air-dash-recovery`
+and a positive fall duration in `air-dash-blend`.
 
 `air-dash-blend=windup|drive|recovery|fall` selects unit-rate mode 1
 for the named phases. Each field is a duration from 0 to 60. Zero keeps

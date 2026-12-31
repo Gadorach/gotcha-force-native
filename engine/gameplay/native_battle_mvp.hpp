@@ -137,7 +137,7 @@ struct BattleMvpAirDashWindup {
 struct BattleMvpAirDashRecovery {
     f32 speed=0;
     unsigned frame=0;
-    bool falling=false;
+    bool falling=false,following=false;
 };
 struct BattleMvpNeutralChain {
     BorgGroundMelee action;
@@ -2618,8 +2618,16 @@ private:
             if(auto& phase=actor.package_air_dash_recovery;phase&&!phase->falling){
                 ++phase->frame;
                 const auto frame=actor.package_air_blend?actor.package_air_blend->held_samples():phase->frame;
-                if(frame+recovery->start_frame>unsigned(recovery->end_frame)+1){
+                const auto& follow=definition->air_dash_recovery_followup;
+                const unsigned end=phase->following?follow->end_frame:recovery->end_frame-recovery->start_frame;
+                if(follow&&!phase->following&&frame>end){
+                    // Nonterminal wait: select the next clip on this visit.
+                    // Retain recovery momentum, floor policy and phase age.
+                    phase->following=true;
+                    air_entry(follow->blend);
+                }else if(frame>end+1){
                     phase->falling=true;
+                    phase->following=false;
                     air_entry(blends.fall);
                 }
             }

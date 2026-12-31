@@ -9,9 +9,9 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 
-def play(root, model, capture=None, frame=82):
+def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None):
     args = [root/"show-attacks.sh", f"gg4e08:{model}", "--exercise-battle-mobility",
-            "--continuous-battle-demo", "--frames", "150", "--size", "640", "448"]
+            "--continuous-battle-demo", "--frames", str(visits), "--size", "640", "448"]
     if capture:
         args.extend(["--benchmark-battle", "--no-audio", "--capture-frame", str(frame), "--screenshot", capture])
     else:
@@ -25,7 +25,16 @@ def play(root, model, capture=None, frame=82):
     motion = [s for s in log.splitlines() if "borg-motion:" in s]
     body = [s for s in log.splitlines() if "borg-body:" in s and "actor=0 " in s]
     events = [s for s in log.splitlines() if "borg-api:" in s]
-    assert len(motion) == len(body) == 150, model
+    assert len(motion) == len(body) == visits, model
+    if jump_limit:
+        jumps = [(int(t),int(left),int(cap)) for t,left,cap in re.findall(
+            r"borg-mobility: round=0 tick=(\d+) actor=0 resource=jumps remaining=(\d+)/(\d+)",log)]
+        landing = next(i for i,s in enumerate(motion,1) if "phase=landing " in s)
+        expected = [(1,jump_limit,jump_limit)]
+        expected.extend((t,jump_limit-n,jump_limit) for n,t in enumerate((57,65,71,105)[:jump_limit],1))
+        expected.append((landing+1,jump_limit,jump_limit))
+        assert jumps == expected, (model,jumps,expected)
+        assert f"air-dashes=1 jump-points-used={jump_limit} " in log, model
     return motion, body, events
 
 
@@ -55,7 +64,7 @@ def compare_blend(model, index, current, previous, before, after):
     return "clip"
 
 
-def same_jump_control(root, model, limit):
+def same_jump_control(root, model, limit, visits=150):
     # The demo adds jump inputs when a separate point count exists. Keep
     # V38's native burst and change only its point rows in a disposable copy.
     with TemporaryDirectory() as temp:
@@ -70,7 +79,7 @@ def same_jump_control(root, model, limit):
         assert original.count(old)==1
         path.write_bytes(original.replace(old,(
             f"air-jump-points={limit}\nair-dash-point=seed-if-zero\nair-point-reset=next-grounded-update\n").encode()))
-        return play(control,model)
+        return play(control,model,visits=visits)
 
 
 def compare_timed(root, model, index, current, previous, before, after):
@@ -125,6 +134,40 @@ def compare_timed(root, model, index, current, previous, before, after):
     return f"hold-{stop}"
 
 
+def compare_counts(root, model, index, current, previous, before, after):
+    timed = "timed_air_dash" in index
+    proof = index["timed_air_dash" if timed else "ordinary_air_points"]
+    limit = proof["point_limit"]
+    assert not proof["retail_behavior_verified"] and "air_action_budget" not in index
+    assert before[0][:64]==after[0][:64] and before[1][:64]==after[1][:64],model
+    assert before[0][64]!=after[0][64],model
+    rows = (f"air-jump-points={limit}\nair-dash-point=seed-if-zero\n"
+            "air-point-reset=next-grounded-update\n").encode()
+    old = f"air-action-budget={limit}\n".encode()
+    assert previous.count(old)==1 and current.count(rows)==1
+    if not timed:
+        assert previous.replace(old,rows)==current,model
+        assert proof["dash_policy"]=="seed-if-zero" and proof["reset_policy"]=="next-grounded-update"
+        return f"points-{limit}"
+    assert proof["recovery_followup"]==[24,0,1,20] and proof["windup_elapsed_wait"]==5
+    control = same_jump_control(root,model,limit,visits=len(after[0]))
+    assert control[0][:77]==after[0][:77] and control[1][:77]==after[1][:77],model
+    assert "phase=air " in control[0][77] and "phase=windup " in after[0][77]
+    samples = [dict(re.findall(r"(\w+)=(\S+)", row)) for row in after[0]]
+    drive = next(i for i,s in enumerate(samples) if s["phase"]=="drive")
+    assert 83<=drive<=87 and all(s["phase"]=="windup" for s in samples[77:drive])
+    for age,s in enumerate(samples[drive:drive+31]):
+        assert s["phase"]=="drive" and int(s["visit"])==age
+        assert abs(float(s["speed"])-(20-age*.05))<.001
+        assert abs(float(s["vy"])+.1*(age+1))<.001
+    landing = next(i for i,s in enumerate(samples) if s["phase"]=="landing")
+    assert landing>drive+31+15,model
+    for age,s in enumerate(samples[drive+31:landing]):
+        assert s["phase"]=="recovery" and int(s["visit"])==age
+        assert abs(float(s["speed"])-18.5*.99**(age+1))<.001
+    return "followup"
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
@@ -133,6 +176,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--blends", action="store_true", help="compare V37 with the mode-1 transition conversion")
     modes.add_argument("--timed", action="store_true", help="compare V38 with timer-controlled movement")
+    modes.add_argument("--counts", action="store_true", help="compare V39 with separate jump points and recovery followups")
     args = parser.parse_args()
     totals = Counter()
     for path in sorted((args.enabled/"borgs").glob("gg4e08-*/gameplay.txt")):
@@ -142,8 +186,13 @@ def main():
         if previous == current:
             continue
         index = json.loads((path.parent/"source-index.json").read_bytes())
-        before, after = (play(root, model) for root in (args.baseline, args.enabled))
-        if args.timed:
+        visits = 175 if args.counts else 150
+        limit = index.get("ordinary_air_points",index.get("timed_air_dash",{})).get("point_limit") if args.counts else None
+        before = play(args.baseline,model,visits=visits)
+        after = play(args.enabled,model,visits=visits,jump_limit=limit)
+        if args.counts:
+            totals[compare_counts(args.baseline,model,index,current,previous,before,after)] += 1
+        elif args.timed:
             totals[compare_timed(args.baseline,model,index,current,previous,before,after)] += 1
         elif args.blends:
             totals[compare_blend(model,index,current,previous,before,after)] += 1
@@ -164,18 +213,24 @@ def main():
         captures = ("0000","0001","000a","0400") if args.blends else ("0000","0001","0102","0400")
         if args.timed:
             captures = ("0200","0201","0204","0700")
+        if args.counts:
+            captures = ("0107","0802","0900","0902")
         if args.opengl and model in captures:
             frame = 116 if args.blends and model in ("0000","000a") else 82
             if args.timed:
                 frame = 110 if model=="0204" else 102
+            if args.counts:
+                frame = 131 if model=="0902" else 98
             with TemporaryDirectory() as temp:
                 paths = [Path(temp)/f"{i}.ppm" for i in range(2)]
                 for i, root in enumerate((args.baseline, args.enabled)):
-                    assert play(root, model, paths[i], frame) == (before,after)[i]
+                    assert play(root, model, paths[i], frame,visits=visits,jump_limit=limit if i else None) == (before,after)[i]
                 assert paths[0].read_bytes() != paths[1].read_bytes(), model
             totals["capture"] += 1
     expected = (Counter({"steer":2,"hold-40":6,"hold-23":2,"hold-9":7}) if args.timed else
                 Counter(clip=46 if args.blends else 70,ninja=2 if args.blends else 1))
+    if args.counts:
+        expected = Counter({"points-2":2,"points-3":46,"points-4":1,"followup":11})
     if args.opengl:
         expected["capture"] = 4
     assert totals == expected, totals
