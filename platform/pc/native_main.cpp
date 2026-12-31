@@ -2726,6 +2726,20 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     gf::log_info(context,"borg-fx","round=%u tick=%u actor=%u cues=%u",restarts,world.tick(),i,unsigned(cues));
                 previous_cues[i]=cues;
             }
+            if(options.trace_package_battle)for(const auto& shot:world.projectiles()){
+                if(!shot.active||!shot.from_package||shot.born_tick!=world.tick())continue;
+                const auto& moves=world.config().packages[shot.owner]->moves;
+                if(shot.package_move>=moves.size())continue;
+                const auto& aim=moves[shot.package_move].throw_aim;
+                if(!aim||!aim->retain)continue;
+                const auto& owner=world.actors()[shot.owner];
+                const auto& p=shot.previous;
+                const auto& v=shot.velocity;
+                gf::log_info(context,"borg-throw","round=%u tick=%u actor=%u selected=%u retained=%u shape=%u "
+                    "socket=%.5f,%.5f,%.5f velocity=%.5f,%.5f,%.5f",restarts,world.tick(),unsigned(shot.owner),
+                    unsigned(world.aim_target_of(shot.owner)),unsigned(owner.volley_target),owner.throw_shape,
+                    double(p[0]),double(p[1]),double(p[2]),double(v[0]),double(v[1]),double(v[2]));
+            }
             for(const auto& e:world.package_events()){
                 const bool credited_hit=e.actor==0&&(local_roster?
                     (e.recipient<world.actor_count()&&world.actors()[e.recipient].team!=world.actors()[0].team):

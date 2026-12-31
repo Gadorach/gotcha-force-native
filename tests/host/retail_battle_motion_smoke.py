@@ -296,7 +296,12 @@ def team_match(native, root, opengl):
     remote = has_remote_placement(root)
     bombs = remote and all(b"move=ninja-bomb|x|" in (root/"borgs"/folder/"gameplay.txt").read_bytes()
                            for folder in ("0000", "sasuke"))
-    if bombs:
+    retained = bombs and all(b"|4864|30|retain\n" in (root/"borgs"/folder/"gameplay.txt").read_bytes()
+                             for folder in ("0000", "sasuke"))
+    if retained:
+        end, kos, hp = 1217, [("492", "2"), ("836", "3"), ("1217", "0")], "145"
+        counts = {"1": 39, "2": 14, "3": 20}
+    elif bombs:
         # V19 opt-in: X remains available after all ten throws have been paid.
         end, kos, hp = 1033, [("492", "2"), ("749", "3"), ("1033", "0")], "135"
         counts = {"1": 33, "2": 14, "3": 24}
@@ -314,13 +319,17 @@ def team_match(native, root, opengl):
     result = run(args, cwd=root, capture_output=True, text=True, timeout=150)
     log = result.stderr + result.stdout
     assert not result.returncode and f"frames={end+6} actors=4 restarts=0" in log, log[-3000:]
+    if retained:
+        shots = re.findall(r"borg-throw: round=0 tick=(\d+) actor=(\d+) selected=(\d+) retained=(\d+) shape=(\d+) ", log)
+        assert shots[:2] == [("10", "1", "2", "2", "8"), ("16", "0", "1", "1", "8")], shots[:2]
     assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == kos
     assert f"borg-roster-round: round=0 tick={end} result=team1 alive=0x{'2' if remote else 'a'}" in log
     assert re.findall(rf"borg-roster-state: round=0 tick={end} actor=(\d+) hp=(\d+)", log) == [
         ("0", "0"), ("1", hp), ("2", "0"), ("3", "0" if remote else "100")]
     assert Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=(\d+) move=\S+ event=hit ", log)) == counts
     return [line for line in log.splitlines() if any(tag in line for tag in
-            ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
+            ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:",
+             "borg-target:", "borg-throw:"))]
 
 
 def split_hud(native, root):

@@ -113,19 +113,30 @@ every fourth visit for a turn of at most three degrees. The forward
 fallback clears the reference unconditionally. Live retention and the
 frequency of that correction need an original moving-target trace.
 
-Native stand-ins are the last published simulation
-pose for the resident matrices, its body heading for caller matrix Z,
-the current visible rival's centre for `+518`, and the action frame
-for the upper event while waiting. The other five profiles retain their
-authored release clocks and aim. Scheduled repeats, changing membership,
-time scaling and the full controller transition graph remain open.
+Use `--target-anchor-test --retained-throw-test` with the normal-only
+source-pace and basic-shot conversion for the ordinary retained point.
+`8006660C` and `8006672C` check the attacker's membership before using
+the refreshed `+518`. Changing the HUD lock during wind-up does not
+transfer membership. On moving arc refusal, `8006FE9C → 8006A3D0 →
+8006A104` installs the new selection before the stationary successor.
+The tests cover a locked rival moving during wind-up, losing its shape,
+changing the HUD lock before and after release, and an explicit re-entry
+that transfers membership and pays once.
+
+The native actor chooser, smoke gate, body heading for caller matrix Z,
+last published simulation pose for the socket and action-frame cue remain
+stand-ins. A recipient without a bound point uses the native centre-height
+proxy. The practice Sasuke override keeps its authored repeats and original
+five-field `throw-aim`. The other five star profiles retain their authored
+release clocks and aim. Linked targets, `+6B8` effects, original scheduling,
+time scaling and conditional in-flight corrections remain open.
 
 `8006F708` creates independent dagger and held-bomb children. The native
 binding keeps dagger record 11 on joint 7, then uses the source mode-1
 mount on joint 13 when the B hand changes at visit 9. The native action
 boundary still ends the swap. X mode 2 keeps the dagger in hand. The
-held-bomb visibility window, precise draw-back timing and melee slash
-trail remain open. See the [X test](retail-roster-extraction.md#normal-ninja-and-sasuke-grounded-x-bomb-test).
+held bomb appears on visits 10–21 with positive stock. Precise draw-back
+timing and the live melee slash remain open. See the [X test](retail-roster-extraction.md#normal-ninja-and-sasuke-grounded-x-bomb-test).
 
 Shuriken Ninja's regular rear mount uses record 7 and the initial
 five-step turn. The X phases and child lifetime remain open. Sapphire

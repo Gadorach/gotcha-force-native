@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from collections import Counter
 from hashlib import sha256
 import json
+from math import dist
 from pathlib import Path
 import re
 from shutil import copytree
@@ -60,12 +61,12 @@ def cockpit(native, picker):
             "fighter=0|gg4e08:0000|normal|first\nfighter=1|gg4e08:000a|normal|second\n"
             "fighter=0|example:flight-stick|normal|third\n", encoding="ascii")
 
-        def play(label):
+        def play(label, frame=5):
             path = root/f"{label}.ppm"
             result = run([native, "--battle-roster", "pair.roster", "--split-battle", "--size", "960", "720",
                           "--demo-package-battle", "--continuous-battle-demo", "--trace-package-battle",
-                          "--benchmark-battle", "--no-audio", "--frames", "18",
-                          "--capture-frame", "17", "--screenshot", path.name],
+                          "--benchmark-battle", "--no-audio", "--frames", str(frame+1),
+                          "--capture-frame", str(frame), "--screenshot", path.name],
                          cwd=root, capture_output=True, text=True, timeout=45)
             log = result.stderr+result.stdout
             assert result.returncode == 0 and "backend=opengl" in log, log[-1200:]
@@ -73,6 +74,19 @@ def cockpit(native, picker):
             assert header == b"P6\n960 720" and len(pixels) == 960*720*3
             traces = [line for line in log.splitlines() if any(tag in line for tag in
                       ("borg-body:", "borg-parts:", "borg-api:", "borg-roster-state:", "borg-cpu:"))]
+            if frame == 17:
+                shot, = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in log.splitlines()
+                         if "borg-throw:" in line and "actor=0 " in line]
+                assert shot["retained"] == "1" and shot["shape"] == "8", shot
+                aim, = [r for r in samples(log) if r["actor"] == "0" and r["tick"] == shot["tick"]]
+                origin = tuple(map(float, shot["socket"].split(",")))
+                velocity = tuple(map(float, shot["velocity"].split(",")))
+                def expected(sample):
+                    point = tuple(map(float, aim[sample].split(",")))
+                    return tuple(40*(a-b)/dist(origin, point) for a, b in zip(point, origin))
+                assert dist(velocity, expected("prepared")) < .00002, (shot, aim)
+                assert dist(velocity, expected("current")) > .00002, (shot, aim)
+                print(label, "retained socket launch", shot["velocity"])
             return pixels, traces, samples(log)
 
         rules = root/"borgs/gg4e08-000a/gameplay.txt"
@@ -92,6 +106,11 @@ def cockpit(native, picker):
         rules.write_bytes(original)
         assert play("hidden-control")[0] == hidden
         print("Moving only Sasuke's anchor changed P1's cockpit; P2, gameplay and HUD-free frames matched")
+        if b"|retain\n" in original:
+            play("normal-throw", 17)
+            roster = root/"pair.roster"
+            roster.write_text(roster.read_text().replace("000a", "temp").replace("0000", "000a").replace("temp", "0000"))
+            play("sasuke-throw", 17)
 
 
 if __name__ == "__main__":

@@ -82,6 +82,8 @@ def practice_ground_rules(source, evidence, data):
             source_rows = [b"projectile=shot|shuriken|1|40|0|0|0|12|599|8|stop-on-stage",
                            b"origin=shot|7|-50|0|20|target-height", b"release=basic-shot|9|shot-stock|1|shot",
                            b"throw-aim=basic-shot|-x|85|4864|30"]
+            if "retained_target" in flight:
+                source_rows[-1] += b"|retain"
             star = b"projectile=shuriken|shuriken|1|42|0|0|0|8|120|9|ignore-floor"
             release = b"release=shuriken-test|3|shuriken-stock|1|shuriken"
             if (any(lines.count(row) != 1 for row in source_rows) or

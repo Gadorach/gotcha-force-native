@@ -602,6 +602,7 @@ struct BorgThrowAim {
     bool negative_x=false;
     f32 degrees=0;
     u16 stationary_turn=0,budget=0;
+    bool retain=false;
 };
 struct BorgBattleMove {
     std::string id;std::string action_sound; // authored per-move sound; empty plays nothing
@@ -1669,6 +1670,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            std::count_if(p.moves.begin(),p.moves.end(),[&](const auto& other){return other.button==m.button;})!=1))
             return false;
         if(const auto& t=m.throw_aim;t){
+            if(t->retain&&(p.variant!="normal"||p.damage_kind||m.button!=BorgBattleButton::B||m.hold_cycles))return false;
             if(!m.walk_aim||!finite(t->degrees,1,180)||!t->stationary_turn||t->stationary_turn>32767||
                !t->budget||t->budget>120||m.activation!=BorgBattleActivation::Press||m.release_gate||m.aim_lock||
                m.held_fire||m.charge||m.guard||m.free_release||m.placement_cooldown||
@@ -3594,7 +3596,9 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             walk_aims.push_back({line,std::string(a[0]),spec});
         }else if(key=="throw-aim"){
             std::array<std::string_view,5> a;BorgThrowAim spec;
-            if(throw_aims.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+            auto fields=value;
+            if(fields.ends_with("|retain")){fields.remove_suffix(7);spec.retain=true;}
+            if(throw_aims.size()>=kBorgBattleMoves||!split_fields(fields,&a)||!id(a[0])||
                (a[1]!="-x"&&a[1]!="+x")||!scalar(a[2],1,180,&spec.degrees)||
                !number(a[3],1,32767,&spec.stationary_turn)||!number(a[4],1,120,&spec.budget))
                 return fail("invalid throw aim");

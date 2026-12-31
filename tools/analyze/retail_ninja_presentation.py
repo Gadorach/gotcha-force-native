@@ -31,7 +31,7 @@ STAR_ART = {
 }
 
 
-def bind_star(image, model, actor, binding, gameplay, receipt, body):
+def bind_star(image, model, actor, binding, gameplay, receipt, body, *, retain=False):
     """Qualify the primary type-14 launch, excluding the optional clone."""
     key = THROW_KEYS[model]
     if (image.sha256 != SOURCE_SHA256 or receipt.get("source_normal_factory_family") != "type-14" or
@@ -105,7 +105,18 @@ def bind_star(image, model, actor, binding, gameplay, receipt, body):
             raise ValueError("star turn, cue or stationary successor mismatch")
         step, = struct.unpack_from(">h", actor, 0xAE)
         lines[lines.index(old_release)] = b"release=basic-shot|9|shot-stock|1|shot"
-        lines.append(f"throw-aim=basic-shot|-x|{degrees:g}|{step}|30".encode())
+        if retain:
+            for at, size, digest in (
+                (0x8006660C, 188, "0805ebaf566c682fe0604a684e4de825f78cdc1cbafc9ceea69d1de44bbb9004"),
+                (0x8006672C, 116, "a1f2dec48bf19f9d826bd31f33e894b485cab7431e2a9ad386a29526c06b8360"),
+                (0x8006A3D0, 164, "6e3e98f9b1da00d7d1f37b88f3e81aeede6f6a6c9304d9ad4fd00e302699cc16"),
+                (0x8006BDA8, 472, "175c8cf36b7dc4bb7bc5c76ce86651b067ff08ff5cfdc0eb0c394411acb28dc9"),
+                (0x8006D0DC, 104, "7c3977a1fcfdece6267237efcfa5d40ea35f883b71030ae8ea2756ceff4b6129"),
+            ):
+                if sha256(image.read(at, size, "text")).hexdigest() != digest:
+                    raise ValueError("throw retention or stationary re-entry changed")
+            flight["retained_target"] = "ordinary preferred anchor; native owner selection"
+        lines.append(f"throw-aim=basic-shot|-x|{degrees:g}|{step}|30".encode() + (b"|retain" if retain else b""))
         receipt["native_timing"]["release_tick"] = 9
         flight.update(hand_axis="-x", half_angle=degrees, stationary_turn=step, aim_budget=30)
     receipt["star_flight"] = flight

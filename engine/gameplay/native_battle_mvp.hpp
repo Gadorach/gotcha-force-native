@@ -181,6 +181,7 @@ struct BattleMvpActor {
     // record. A stock replacement at the same seat is a different target.
     u8 volley_target=255,volley_members=0;
     u32 volley_generation=0;
+    u32 throw_shape=0; // one-based descriptor, zero for a legacy target
     unsigned takeoff_ticks=0,dash_ticks=0,dash_duration=0,dash_cooldown=0,air_dashes_used=0;
     unsigned lab_air_windup_ticks=0,lab_air_recovery_ticks=0;
     unsigned lab_glide_entry_ticks=0;
@@ -2985,7 +2986,13 @@ private:
             volley.walking=actor.walk.has_value();
             if(action.move<moves.size()&&moves[action.move].throw_aim){
                 volley.body=area_heading_word(actor.facing).value_or(0);
-                if(actor.package_target_visible)volley.desired=area_heading_word(tracking);
+                if(moves[action.move].throw_aim->retain){
+                    const auto point=retained_throw_point(i);
+                    if(point){
+                        const BattlePoint delta{(*point)[0]-actor.position[0],(*point)[2]-actor.position[2]};
+                        volley.desired=area_heading_word(delta);
+                    }else if(actor.volley_target!=255)refresh_volley_target(i,255);
+                }else if(actor.package_target_visible)volley.desired=area_heading_word(tracking);
             }else if(std::any_of(moves.begin(),moves.end(),[](const auto& m){return bool(m.turning_volley);})){
                 volley.body=area_heading_word(actor.facing).value_or(0);
                 if(range)volley.distance=std::hypot(*range,other.position[1]-actor.position[1]);
@@ -3011,6 +3018,11 @@ private:
                     apply_turn();return emit_package(i,move,shot,return_stock,origins);
                 },
                 [&](auto kind,u8 move,u16 frame,u32 object,u16 value){
+                    if(move<moves.size()&&moves[move].throw_aim&&moves[move].throw_aim->retain){
+                        if(kind==BorgBattleEventKind::Started)retain_throw_target(i,package_target);
+                        else if(kind==BorgBattleEventKind::Interrupted||kind==BorgBattleEventKind::Completed)
+                            refresh_volley_target(i,255);
+                    }
                     if(move<moves.size()&&moves[move].turning_volley){
                         if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated)
                             refresh_volley_target(i,actor.package_target_visible?package_target:u8(255));
@@ -3079,6 +3091,10 @@ private:
             actor.package_throw=action.move<moves.size()&&moves[action.move].throw_aim.has_value();
             if(actor.package_throw){
                 actor.walk_aim=action.throwing.angle;
+                // 6FE9C -> 6A3D0 -> 6A104 replaces the retained reference
+                // on arc refusal, before next visit's stationary request.
+                if(action.throwing.stationary_pending&&moves[action.move].throw_aim->retain)
+                    retain_throw_target(i,package_target);
                 if(!action.frame)actor.package_action_born=tick_;
             }
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
@@ -4824,6 +4840,7 @@ private:
         auto& source=actors_[owner];
         source.volley_target=target;
         source.volley_generation=actor_generation(target);
+        source.throw_shape=0;
         if(target!=255)actors_[target].volley_members|=bit;
     }
     u8 volley_target(unsigned owner)const{
@@ -4839,6 +4856,27 @@ private:
         auto point=actors_[target].position;
         point[1]+=config_.actor_height*.5f;
         return point;
+    }
+    void retain_throw_target(unsigned owner,u8 fallback){
+        // 6BDA8 / 6A104, ordinary actors without a +6B8 status. A package
+        // without an anchor retains its native seat and centre-height proxy.
+        const auto selected=selected_target(owner);
+        const u8 seat=selected?selected->target.id.seat:fallback;
+        if(!aim_eligible(owner,seat)||(!selected&&config_.packages[seat]->target_anchor)||
+           package_smoke_blocks_aim(owner,seat)){
+            refresh_volley_target(owner,255);return;
+        }
+        refresh_volley_target(owner,seat);
+        if(selected)actors_[owner].throw_shape=selected->target.id.shape;
+    }
+    std::optional<BattleMvpVec> retained_throw_point(unsigned owner)const{
+        const auto seat=volley_target(owner);
+        if(seat==255||package_smoke_blocks_aim(owner,seat))return {};
+        const auto& actor=actors_[owner];
+        if(!actor.throw_shape)return package_aim_point(seat);
+        const auto ref=retained_target(presentation_scope(),{seat,actor.volley_generation,actor.throw_shape});
+        if(!ref)return {};
+        return ref->center64;
     }
     static AuthoredCarrierFlight package_size_carrier_flight(const BorgBattleProjectileDefinition& shot){
         const auto& spec=*shot.size_carrier;
@@ -4902,8 +4940,9 @@ private:
             const u8 socket_target=spatial?volley_target(owner):package_aim_target(owner);
             const auto& target=actors_[socket_target==255?owner:socket_target];
             if(throwing){
-                launch_direction=battle_throw_direction(*throwing,pose,actor.package_target_visible&&socket_target!=255?
-                    std::optional{package_aim_point(socket_target)}:std::nullopt);
+                const auto point=throwing->retain?retained_throw_point(owner):
+                    actor.package_target_visible&&socket_target!=255?std::optional{package_aim_point(socket_target)}:std::nullopt;
+                launch_direction=battle_throw_direction(*throwing,pose,point);
                 if(!launch_direction){
                     record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
                 }

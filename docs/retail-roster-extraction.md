@@ -1444,6 +1444,15 @@ PYTHONPATH=. python3 -B tests/host/retail_target_anchor_smoke.py \
   local/walk-picker-v23 --opengl build/battle-accuracy-cmake/gf_native
 ```
 
+Add `--retained-throw-test` with `--target-anchor-test` to bind the
+[grounded Ninja throws](sasuke-air-points-checkpoint.md#grounded-throws).
+The same test on `local/walk-picker-v24` also measures both launch
+velocities from the retained socket and preceding target publication.
+The two versions differ only in the two ordinary Ninja gameplay files
+and their evidence. In the four-fighter Workshop trial, the second and
+third KOs move from 749/1033 to 836/1217; the first remains at 492.
+These are native regression timings, not original battle timings.
+
 The original protected selector is yellow with a black outline.
 Hit flash and hit stop do not establish protection. The roster still
 needs the original spawn, stun and knockback state producers. Team

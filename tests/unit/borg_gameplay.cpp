@@ -536,6 +536,75 @@ release=throw|9|primary|1|star
               world.package_action(0).stocks[0].current==1,"stage wins early and tied crossings; denied socket stays paid");
         if(scene!=5)check(world.hits()==unsigned(scene==2),"only unobstructed aimed shot lands");
     }
+    // Shape and HUD selection diverge during wind-up. Target 1 rises in
+    // the completed pose while its actor root stays at the same height.
+    struct ThrowTargets final:IBattleMvpTerrain {
+        bool drop=false,behind=false;
+        bool supports_projectile_stage()const override{return true;}
+        bool projectile_stage(const BattleMvpVec&,const BattleMvpVec&,NativeBorgStageProjectileHit* out)const override{
+            *out={};return true;
+        }
+        bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+        bool target_anchor_point(const NativeBattleMvp& duel,unsigned seat,std::optional<BattleMvpVec>* out)const override{
+            if(seat==1&&drop&&duel.tick()==4){out->reset();return true;}
+            *out=seat==1?BattleMvpVec{0,50.f+10*duel.tick(),behind?-450.f:450.f}:BattleMvpVec{450,50,450};
+            return true;
+        }
+    } shapes;
+    const auto retain=base+"throw-aim=throw|-x|60|4864|30|retain\n";
+    const auto rival=parse(std::string(player)+"body-record=0\ntarget-anchor=7|3|0|1|0\n");
+    check(!borg_read_gameplay_profile(base+"throw-aim=throw|-x|60|4864|30|unknown\n",&invalid,nullptr)&&
+          !borg_read_gameplay_profile(retain+"repeat=throw|2\n",&invalid,nullptr),
+          "no unknown retention policy or implicit held repeat");
+    config.packages={parse(retain),rival,rival};
+    config.declared_actors=3;config.local_aim_cycle=config.teams_declared=true;
+    config.teams={0,1,1};config.spawn[2]={450,450};
+    for(bool drop:{false,true}){
+        shapes.drop=drop;hand={};
+        check(world.start(config,&shapes),"retained throw world");
+        BattleMvpVec velocity{};
+        for(unsigned n=0;n<14;++n){
+            std::array<GamePadState,3> pads{};
+            std::array<BorgBattleInputs,3> inputs{};
+            if(!n)inputs[0].pressed=BorgBattleInputs::b;
+            check(world.step_roster(pads,inputs,false,&shapes,{},nullptr,nullptr,&hand,{},
+                                    {nullptr,u8(n==3||n==11),{}}),"retained throw simulation");
+            const auto& actor=world.actors()[0];
+            const bool locked=n<10&&(!drop||n<4);
+            check(world.aim_target_of(0)==(n>=3&&n<11?2:1)&&actor.volley_target==(locked?1:255)&&
+                  actor.throw_shape==(locked?8:0)&&world.actors()[1].volley_members==unsigned(locked)&&
+                  !world.actors()[2].volley_members,"aim cycling does not transfer action membership");
+            const auto& star=world.projectiles()[0];
+            if(n==9){
+                velocity=star.velocity;
+                const auto expected=battle_throw_direction(spec,{{0,50,0},{0,0,-1},{0,1,0},{1,0,0}},
+                    drop?std::nullopt:std::optional{BattleMvpVec{0,140,450}});
+                check(expected&&star.active&&actor.facing==BattlePoint{0,1}&&world.shots_spawned()==1&&
+                      world.package_action(0).stocks[0].current==1,"one retained cue, body keeps the original heading");
+                for(unsigned k=0;k<3;++k)check(std::abs(velocity[k]-(*expected)[k]*40)<.0001f,
+                    "latest retained point or forward fallback on prior membership loss");
+            }
+            if(n>9)check(star.active&&star.velocity==velocity,"cycle and pose changes after launch cannot steer");
+        }
+    }
+    shapes.drop=false;shapes.behind=true;
+    check(world.start(config,&shapes),"moving throw to stationary re-entry");
+    for(unsigned n=0;n<=11;++n){
+        std::array<GamePadState,3> pads{};pads[0].dpad_down=n<2;
+        std::array<BorgBattleInputs,3> inputs{};
+        if(!n)inputs[0].pressed=BorgBattleInputs::b;
+        check(world.step_roster(pads,inputs,false,&shapes,{},nullptr,nullptr,&hand,{},
+                                {nullptr,u8(n==1),{}}),"re-entry simulation");
+        const auto& actor=world.actors()[0];
+        if(!n)check(actor.walk_aim&&actor.volley_target==1,"moving admission captures first selection");
+        if(n==1)check(world.package_action(0).throwing.stationary_pending&&actor.volley_target==2&&
+                      !world.actors()[1].volley_members&&world.actors()[2].volley_members==1,
+                      "arc refusal is a new selector request and transfers membership");
+        if(n==2)check(!actor.walk_aim&&!actor.package_frame&&!actor.movement_speed,"stationary successor starts once");
+        check(world.shots_spawned()==unsigned(n==11),"one paid release after stationary re-entry");
+    }
+    check(world.projectiles()[0].velocity[0]>27&&world.projectiles()[0].velocity[2]>27,
+          "stationary successor aims at replacement selection");
 }
 void roster_walks(const char* root){
     namespace fs=std::filesystem;

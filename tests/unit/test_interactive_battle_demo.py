@@ -140,6 +140,14 @@ class InteractiveDemoTest(TestCase):
         self.assertIn(b"repeat=shuriken-test|5\n", result)
         self.assertNotIn(b"projectile-team-material=", result)
         flight = self.index["basic_shot_battle_test"]["star_flight"]
+        retained = rows.replace(b"|4864|30\n", b"|4864|30|retain\n")
+        self.bind(retained)
+        with self.assertRaisesRegex(ValueError, "star flight"):
+            self.generate()
+        flight["retained_target"] = "ordinary preferred anchor; native owner selection"
+        self.bind(retained)
+        self.assertEqual(self.generate(), result)
+        del flight["retained_target"]
         flight.update(record=15, viewer_material=[0, 1])
         palette = b"projectile-team-material=shot|0|1\n"
         self.bind(rows+palette)

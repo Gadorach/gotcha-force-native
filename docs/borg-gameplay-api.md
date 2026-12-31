@@ -714,7 +714,7 @@ release=arc-twin|6|arc-stock|1|arc
   return if the lower transition has more time left. `turn` is 1–16384
   binary angle units per visit; `limit` is 16384–32767. Beyond that
   limit the pose-only binding uses its ordinary clip.
-- `throw-aim=move|signed X|half angle|stationary turn|aim budget` adds
+- `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767
   binary angle units and the budget covers 1–120 unsuccessful aim visits.
@@ -729,6 +729,15 @@ release=arc-twin|6|arc-stock|1|arc
   that displacement (joint Z if coincident). No target or an angle above
   the limit uses actor forward, flattened if possible. This leaves target
   selection intact. A missing previous pose refuses the paid allocation.
+  Optional `retain` applies to normal, non-repeating primary B throws.
+  On action admission it captures the selected seat, generation and
+  registered `target-anchor` identity. Both turning and release use that
+  shape's latest completed point. Cycling the HUD target leaves the
+  action reference intact. Losing membership or a registered point
+  clears the reference. A moving arc refusal makes a new selection
+  before stationary re-entry. A peer without `target-anchor` uses the
+  native centre-height proxy on the retained seat. Legacy throws continue
+  to use the currently visible opponent. Neither policy steers in flight.
   See the [Ninja example](sasuke-air-points-checkpoint.md#grounded-throws).
 - `pose-both=move|blend` holds the action's start sample during entry
   on both lanes, then advances both together. Both pose policies require
