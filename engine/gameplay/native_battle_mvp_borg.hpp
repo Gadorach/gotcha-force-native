@@ -205,6 +205,8 @@ public:
                 if(motions.size)return fail("Borg gameplay: static body cannot bind a motion bank");
             }else if(!character_motion_bank_load(motions,&bank_,error))return false;
             if(const auto& chain=profile->neutral_chain;chain){
+                if(profile->neutral_contacts&&!profile->neutral_contacts->valid(*chain,scene_.rig().binding.bones.size()))
+                    return fail("neutral contacts: descriptor outside rig");
                 std::array<CharacterMotionClipBinding,2> clips;
                 for(unsigned i=0;i<2;++i){
                     const auto& descriptor=chain->motion.descriptors[i].bytes;

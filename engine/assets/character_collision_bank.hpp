@@ -49,7 +49,8 @@ public:
 private:std::array<u8,7840> source_{};std::vector<u8> body_;std::array<std::vector<u8>,32> attacks_;bool loaded_=false;
 };
 struct ColliderGeometryProfile {std::array<u32,8> words{};bool loaded=false;f32 value(unsigned i)const{return i<8?bits_to_f32(words[i]):0.f;}};
-inline bool collider_geometry_profile_valid(const ColliderGeometryProfile& p){return p.loaded&&p.words==std::array<u32,8>{0,0x3f800000u,0x42480000u,0x3c8efa35u,0x42652ee1u,0x3fc90fdbu,0x3f060a92u,0x3c23d70au};}
+inline constexpr ColliderGeometryProfile kColliderGeometry{{0,0x3f800000u,0x42480000u,0x3c8efa35u,0x42652ee1u,0x3fc90fdbu,0x3f060a92u,0x3c23d70au},true};
+inline bool collider_geometry_profile_valid(const ColliderGeometryProfile& p){return p.loaded&&p.words==kColliderGeometry.words;}
 inline bool collider_geometry_profile_load(ByteView b,ColliderGeometryProfile* out,std::string* error){
     if(out)*out={};
     auto fail=[&](){if(error)*error="collider geometry profile: extent/source operands";return false;};if(!out||!b.data||b.size!=48||b.be32(0)!=0x47464359u||b.be32(4)!=1||b.be32(8)!=48||b.be32(12))return fail();ColliderGeometryProfile p;p.loaded=true;for(unsigned i=0;i<8;++i)p.words[i]=b.be32(16+4*i);if(!collider_geometry_profile_valid(p))return fail();*out=p;if(error)error->clear();return true;

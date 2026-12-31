@@ -1,5 +1,6 @@
 #pragma once
 #include <type_traits>
+#include "engine/assets/borg_neutral_chain.hpp"
 #include "engine/gameplay/battle_pair_targeting.hpp"
 #include "engine/gameplay/collider_initial_shape.hpp"
 #include "engine/gameplay/collider_quad_pair.hpp"
@@ -8,16 +9,6 @@
 namespace gf {
 // Direct attack row operands. Only the ordinary, non-repeating +10=1,
 // +12=0 path with an opposing fighter and a plain receiving row is covered.
-struct BorgMeleeReaction {
-    u8 index=0,rank8=0,flags_b=0,reaction_d=0;
-    u16 flags10=0,flags12=0;
-    u8 repeat16=0;
-    u8 direction_e=0;
-    s8 yaw14=0,pitch15=0;
-    u16 power=0,impact2=0;
-    u8 wear4=0,charge5=0;
-    u8 visual9=255,sound_a=255;
-};
 struct BorgMeleeBody {
     u8 descriptor=0,binding=0;
     u16 flags2=0;

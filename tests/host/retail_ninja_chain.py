@@ -448,6 +448,15 @@ def check_model(image, archive, model, native, roster, effects, recovery):
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
                        struct.pack(">H", model) + reactions + b"".join(children), damage, *effects, *recovery))
         gameplay = read_bounded(folder.parent / "gameplay.txt", 16 << 10)
+        if b"neutral-contacts-preview=" in gameplay:
+            packed, = [bytes.fromhex(line.split(b"=", 1)[1].decode("ascii")) for line in gameplay.splitlines()
+                       if line.startswith(b"neutral-contacts-preview=")]
+            assert packed[16:136] == reactions
+            restored = bytearray(7840)
+            for offset, value in struct.iter_unpack(">HB", packed[136:]):
+                assert value and not restored[offset]
+                restored[offset] = value
+            assert restored == hit
         if b"target-anchor=" in gameplay:
             row, proof = retail_target_hud.preferred_anchor(hit, [{"index": i} for i in range(20)])
             assert proof["descriptor"] == 7 and row == b"target-anchor=7|3|0|1|0\n" and gameplay.count(row) == 1

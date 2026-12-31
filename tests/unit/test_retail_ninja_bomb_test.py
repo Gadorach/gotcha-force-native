@@ -84,6 +84,8 @@ class RetailNinjaBombTest(unittest.TestCase):
             out = root/"fresh"
             with self.assertRaisesRegex(ValueError, "--ninja-bomb-test requires --basic-shot-test"):
                 convert(None, None, None, out, ninja_bomb_test=True)
+            with self.assertRaisesRegex(ValueError, "--neutral-chain-preview requires"):
+                convert(None, None, None, out, neutral_chain_preview=True)
             self.assertFalse(out.exists())
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, ninja_bomb_test=True)
@@ -146,6 +148,10 @@ class RetailNinjaBombTest(unittest.TestCase):
                     presentation.qualify_held_bomb(Changed(), model, 0x802BE5EE)
 
     def test_throw_checks_source_before_reading_programs(self):
+        for model in (0, 10, 0x100):
+            with self.assertRaisesRegex(ValueError, "neutral chain needs"):
+                presentation.bind_neutral_chain(SimpleNamespace(sha256=bomb.SOURCE_SHA256), model,
+                                                b"", {"visual/body.hsd": b""}, {}, [], [], b"")
         with self.assertRaisesRegex(ValueError, "unqualified Ninja"):
             presentation.qualify(SimpleNamespace(sha256="other"), 0, [], {}, [], [], None)
         image = SimpleNamespace(sha256=bomb.SOURCE_SHA256, read=lambda *args: b"\0")

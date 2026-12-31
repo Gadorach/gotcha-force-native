@@ -20,6 +20,7 @@
 #include "engine/gameplay/battle_pair_targeting.hpp"
 #include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/borg_melee_ground.hpp"
+#include "engine/gameplay/battle_neutral_contacts.hpp"
 #include "engine/gameplay/borg_projected_slash.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
 #include "engine/gameplay/native_borg_contact.hpp"
@@ -142,6 +143,7 @@ struct BattleMvpNeutralChain {
 };
 struct BattleMvpSlash {
     BorgProjectedSlash effect;
+    BattleNeutralQuad contact;
     u32 generation=0;
     u8 owner=0;
     bool stage_impact=false;
@@ -3477,6 +3479,8 @@ public:
     const auto& impact_records()const{return impact_records_;}
     const auto& ground_pulses()const{return ground_pulses_.slots;}
     const auto& projected_slashes()const{return projected_slashes_;}
+    const auto& neutral_observations()const{return neutral_observations_;}
+    const auto& neutral_hands()const{return neutral_hands_;}
     const auto& walk_pulses()const{return walk_pulses_;}
     const auto& smoke_clouds()const{return smoke_clouds_;}
     const auto& fields()const{return fields_;}
@@ -4927,6 +4931,7 @@ private:
     }
     void stop_neutral_chain(unsigned i){
         actors_[i].neutral_chain.reset();refresh_volley_target(i,255);
+        neutral_hands_[i]={};
     }
     bool step_neutral_chain(unsigned i,BattleMvpNeutralChain next,bool entering,BorgBattleInputs buttons,
                             const IBattleMvpTerrain* terrain){
@@ -4967,6 +4972,11 @@ private:
         return true;
     }
     bool step_projected_slashes(const IBattleMvpTerrain* terrain){
+        neutral_observations_.clear();
+        std::array<CharacterWorldPose,kBattleMvpMaxActors> poses{};
+        const auto sample=[&](unsigned i){
+            return !poses[i].matrices.empty()||terrain->neutral_contact_pose(*this,i,&poses[i]);
+        };
         for(unsigned i=0;i<actor_count();++i){
             const auto& a=actors_[i];
             if(!a.neutral_chain)continue;
@@ -4977,27 +4987,80 @@ private:
             if(free==projected_slashes_.end())continue;
             const auto& chain=a.neutral_chain->action.chain();
             const auto& spec=config_.packages[i]->neutral_chain->slashes[event->argument];
-            CharacterLocalPose pose;CharacterPoseFrame frame;CharacterWorldPose world;
-            const auto root=mat4_multiply(mat4_translation(a.position.data()),mat4_rotation_y(std::atan2(a.facing.x,a.facing.z)));
-            if(!chain.pose(&pose,nullptr)||!character_pose_initial_frame(*chain.rig(),root,&frame,nullptr)||
-               !character_pose_direct_world(*chain.rig(),pose,frame,&world,nullptr)||
-               !free->effect.spawn(spec,{s16(a.model),chain.heading(),a.team,1,1},world.matrices))return false;
+            if(!sample(i)||!free->effect.spawn(spec,{s16(a.model),chain.heading(),a.team,1,1},poses[i].matrices))return false;
             free->generation=actor_generation(i);free->owner=u8(i);
         }
         // Preview scheduling: visit new children after their parent's two
-        // lanes. No type-7 obstacles. Each slot reserves one contact request;
-        // no damaging pair is submitted by this presentation preview.
+        // lanes. No type-7 obstacles. An older motion-only preview reserves
+        // its slot without publishing a shape. No HP writes in either mode.
         for(auto& slot:projected_slashes_)if(slot.effect.phase()!=BorgSlashPhase::Free){
             BorgSlashVisit in;CharacterMovementStaticGround ground;
             if(!terrain->neutral_chain_stage(&ground,&in.bounds))return false;
             in.grids=ground.grids;in.declared=in.slots.declared=true;
             in.owner_model=s16(actors_[slot.owner].model);
             in.owner_phase=actor_participating(slot.owner)&&actor_generation(slot.owner)==slot.generation?1:2;
-            if(slot.effect.needs_contact(in))in.allocation=BorgSlashAllocation::Bound;
+            if(slot.effect.needs_contact(in)){
+                const auto& bank=config_.packages[slot.owner]->neutral_contacts;
+                if(bank&&!slot.contact.bind(*bank,slot.effect.contact_group()))return false;
+                in.allocation=BorgSlashAllocation::Bound;
+            }
             BorgSlashRequests result;
             if(!slot.effect.visit(in,&result,nullptr))return false;
+            if(!slot.contact.visit(result.retire_contacts,slot.effect.frame(),slot.effect.collision_scale(),
+                                   neutral_serial_))return false;
             slot.stage_impact=result.stage_impact;
             if(result.release)slot={};
+        }
+        for(unsigned i=0;i<actor_count();++i){
+            const auto& live=actors_[i].neutral_chain;
+            const auto& p=*config_.packages[i];
+            if(!live||!p.neutral_contacts)continue;
+            auto& h=neutral_hands_[i];h.registration={};
+            const auto group=live->result.requests.contact_group;
+            if(!group&&!h.hand.allocated())continue;
+            if(!sample(i)||!h.visit(*p.neutral_contacts,p.neutral_chain->motion,live->action.chain(),group,
+                                    poses[i].matrices,neutral_serial_))return false;
+        }
+        std::array<BattleNeutralReceiver,kBattleMvpMaxActors> receivers;
+        const auto scan=[&](unsigned i,unsigned child,const auto& attack,const auto& contact){
+            if(!contact.registration.membership.contains(CollisionRegistrationList::L477C))return true;
+            BorgMeleeSender sender;
+            sender.credit=i+1;sender.actor=child?kBattleMvpMaxActors+child:sender.credit;
+            sender.token26c=contact.counters.token26c;sender.team=actors_[i].team;
+            sender.membership=contact.registration.membership;
+            sender.row=config_.packages[i]->neutral_contacts->rows[attack.reaction_index()];
+            for(unsigned j=0;j<actor_count();++j){
+                const auto& r=actors_[j];
+                const auto& bank=config_.packages[j]->neutral_contacts;
+                if(!bank||!actor_participating(j)||r.team==sender.team||r.ordinary_protected())continue;
+                auto& receiver=receivers[j];
+                if(receiver.bodies.empty()&&(!sample(j)||!receiver.prepare(*bank,poses[j].matrices,
+                    r.invulnerability720,r.status272)))return false;
+                auto& history=neutral_history_[j];
+                if(history.generation!=actor_generation(j)){
+                    history={};history.generation=actor_generation(j);
+                }
+                BorgMeleeRecipient target;target.actor=j+1;target.team=r.team;target.suppressed272=r.status272;
+                target.tokens20c=history.tokens;target.index26e=history.cursor;
+                std::optional<BorgMeleeContact> pair;
+                const bool supported=borg_melee_contact(attack,sender,target,receiver.bodies,&pair,nullptr);
+                if(supported&&!pair)continue;
+                auto& observation=neutral_observations_.emplace_back();
+                observation.owner=u8(i);observation.recipient=u8(j);observation.projected=child!=0;
+                observation.token=sender.token26c;observation.row=sender.row.index;
+                if(!supported){observation.refused=true;continue;}
+                observation.descriptor=pair->descriptor;observation.point=pair->point;
+                history.tokens=pair->receiver.tokens20c;history.cursor=pair->receiver.index26e;
+            }
+            return true;
+        };
+        for(unsigned k=0;k<projected_slashes_.size();++k){
+            const auto& slot=projected_slashes_[k];
+            if(slot.contact.shape&&!scan(slot.owner,k+1,*slot.contact.shape,slot.contact))return false;
+        }
+        for(unsigned i=0;i<actor_count();++i){
+            const auto& h=neutral_hands_[i];
+            if(h.hand.allocated()&&!scan(i,0,*h.hand.sphere(),h))return false;
         }
         return true;
     }
@@ -6727,6 +6790,11 @@ private:
     std::array<BattleMvpImpactRecord,16> impact_records_{};
     BattleGroundPulses ground_pulses_{};
     std::array<BattleMvpSlash,2*kBattleMvpMaxActors> projected_slashes_{};
+    std::array<BattleNeutralHand,kBattleMvpMaxActors> neutral_hands_{};
+    struct NeutralHistory {u32 generation=0;std::array<u16,48> tokens{};u8 cursor=0;};
+    std::array<NeutralHistory,kBattleMvpMaxActors> neutral_history_{};
+    std::vector<BattleNeutralObservation> neutral_observations_;
+    u16 neutral_serial_=0;
     SourceByteRngState cosmetic_stream_{};
     std::array<ImpactPattern<BorgImpactTrail>,8> impact_trails_{};
     std::array<ImpactPattern<BorgImpactHazard>,8> hazard_patterns_{};

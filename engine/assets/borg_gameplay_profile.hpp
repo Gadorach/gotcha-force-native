@@ -816,6 +816,7 @@ struct BorgGameplayProfile {
     std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
     std::optional<BorgTargetAnchor> target_anchor;
     std::shared_ptr<const BorgNeutralChain> neutral_chain;
+    std::shared_ptr<const BorgNeutralContacts> neutral_contacts;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1232,13 +1233,14 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            p.animated_translation_percent!=100||p.moves.size()!=2)return false;
         unsigned buttons=0;
         for(const auto& m:p.moves){
-            if(m.activation!=BorgBattleActivation::Press||m.melee||m.hold_cycles||m.held_fire||
+            if(m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||m.melee||m.hold_cycles||m.held_fire||
                m.turning_volley||m.placement_cooldown||m.entry_range)return false;
             if(m.button==BorgBattleButton::B&&m.throw_aim&&m.throw_aim->retain)buttons|=1;
             if(m.button==BorgBattleButton::X&&!m.throw_aim)buttons|=2;
         }
         if(buttons!=3)return false;
     }
+    if(p.neutral_contacts&&(!p.neutral_chain||!p.neutral_contacts->valid(*p.neutral_chain)))return false;
     if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.dash_disabled))return false;
     if(const auto& w=p.ground_walk;w&&(!w->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
@@ -2567,6 +2569,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="neutral-contacts-preview"){
+            auto contacts=std::make_shared<BorgNeutralContacts>();
+            if(next.neutral_contacts||!borg_neutral_contacts_read(value,contacts.get()))
+                return fail("invalid neutral contact bank");
+            next.neutral_contacts=std::move(contacts);
         }else if(key=="neutral-chain-preview"){
             auto chain=std::make_shared<BorgNeutralChain>();
             if(next.neutral_chain||!borg_neutral_chain_read(value,chain.get()))return fail("invalid neutral chain preview");

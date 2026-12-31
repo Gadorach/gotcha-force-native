@@ -75,7 +75,7 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
     auto movement=std::make_shared<BorgGameplayProfile>(*profile);
     if(profile->neutral_chain){
         check(!world.start(config,&floor),"a height stub cannot authorize a close-chain stage");
-        movement->neutral_chain.reset();
+        movement->neutral_contacts.reset();movement->neutral_chain.reset();
         config.packages[0]=config.packages[1]=movement;
     }
     check(world.start(config,&floor),"pulse world starts");
@@ -203,8 +203,28 @@ void ninja_walk_poses(const std::string& root){
             check(!borg_read_gameplay_profile(text+tag+hex+"\n",&duplicate,&error),"duplicate preview refuses");
             auto copy=std::make_shared<BorgNeutralChain>(candidate);
             ++copy->motion.model_hash;copy->movement.model_hash=copy->motion.model_hash;bad->neutral_chain=copy;
+            if(profile->neutral_contacts){
+                check(!borg_gameplay_profile_valid(*bad),"contacts and motion must match");
+                bad->neutral_contacts.reset();
+                const std::string key="neutral-contacts-preview=";
+                const auto offset=text.find(key)+key.size();
+                const auto payload=text.substr(offset,text.find('\n',offset)-offset);
+                BorgNeutralContacts contacts;
+                check(borg_neutral_contacts_read(payload,&contacts)&&contacts.valid(candidate,20)&&
+                      !contacts.valid(candidate,10),"bounded contact bank and exact receiver joints");
+                for(const auto& broken:{payload.substr(0,payload.size()-6),payload+"000001",payload+"ffff01",
+                     payload+"0000",payload.substr(2),std::string(8194,'a')})
+                    check(!borg_neutral_contacts_read(broken,&contacts),"bank hash, sparse order and byte budget");
+                auto changed=contacts;
+                changed.rows[4].flags10=0;
+                check(!changed.valid(candidate),"slash cannot select nearest-only route");
+                changed=contacts;changed.rows[2].repeat16=1;
+                check(!changed.valid(candidate),"no repeating hand");
+                check(!borg_read_gameplay_profile(text+key+payload+"\n",&duplicate,&error),"duplicate contact bank");
+            }
             check(borg_gameplay_profile_valid(*bad)&&!load(throwing,bad),"chain must match model");
             bad->neutral_chain=profile->neutral_chain;
+            bad->neutral_contacts=profile->neutral_contacts;
         }
         bad->moves[0].walk_aim->clips[1]={0,1};
         check(!load(throwing,bad),"direction clips need matching clocks");

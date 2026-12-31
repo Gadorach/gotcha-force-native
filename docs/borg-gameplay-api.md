@@ -735,6 +735,17 @@ release=arc-twin|6|arc-stock|1|arc
   signed roll and unsigned flags halfwords. No sound or extra rotation.
   Only selectors 2, 1 and 3 in that order are admitted; 1 requests the
   projected child. GFMP readers retain their existing opcode restrictions.
+- `neutral-contacts-preview=hex` adds non-damaging contact observations to
+  that preview. GFHC1 is at most 4096 bytes before hex encoding. The
+  header is `GFHC`, 32-bit version 1, model hash and uncompressed bank
+  hash (big endian, same FNV-1a as GFMP). Five 24-byte reaction records
+  precede a strictly increasing sequence of `(u16 offset, u8 nonzero
+  value)` entries in a zero-filled 7840-byte bank. Both combatants need
+  a bound bank for a probe. The shared bank reader, joint bounds and
+  attack validators apply before playback. The preview accepts two finite
+  hand spheres, a non-repeating quad group and ordinary receiving spheres
+  or capsules. Each receiver keeps a private 48-token history. No
+  observation authorizes a hit award, damage or reaction dispatch.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767

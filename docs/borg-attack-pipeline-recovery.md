@@ -257,7 +257,8 @@ distance is strictly below 150. Entry and approach do not latch B.
 on approach and continuation. In the moving-root fixture the first
 request is on visit 1 and the buffered follow-up is on 32. Each leaves
 its own ground anchor. The tests use the converted dash and tail curves.
-These controlled requests do not enable close B in ordinary battles.
+The [battle preview](#neutral-chain-battle-preview) supplies its own
+admission and uses the same requests.
 
 The speed-gated calls at `800FF03C` and `800FF1D0` instead reach
 `800B22F4`, also called from `80060F48` and `800610C0`. It requests
@@ -272,6 +273,41 @@ the chain retains the earlier mark. Both moving-root fixtures request
 record 69 on visit 2, then again on 35 for the buffered two-swing case.
 The fixture supplies a deterministic stream; the intervening draws in
 an original battle are unverified.
+
+### Neutral chain battle preview
+
+`--neutral-chain-preview` supplies local motion, event, collision and
+reaction operands through the [package API](borg-gameplay-api.md).
+`80056390..80056398` copies record `+140` into `+874`. `80067120`
+reads `0.0001` at `804375EC`. The preview uses the selected point from
+the preceding published pose, starts mode 1 from the actual outgoing
+two-lane local pose and runs the shared action at unit rate. The hand
+and projected child sample the same composed matrices used by the
+body renderer. Allocation and observation happen in simulation.
+
+The Workshop test starts at `(-400,0,-800)` against `(-400,0,-640)`,
+after six idle visits. A fresh B on chain visit 12 continues on 32.
+The native body resolver maintains 84 units of planar separation and
+clips the attacker near `(-401.457,0,-723.987)`. This differs from the
+permissive floor-only control below. The stationary receiver keeps
+animating. With the preferred point on descriptor 7, the probes on
+both rigs are:
+
+| Visit | Source | Token | Reaction row | First body descriptor |
+| ---: | --- | ---: | ---: | ---: |
+| 22 | First projected slash | 1 | 4 | 13 |
+| 23 | First hand | 2 | 2 | 13 |
+| 45 | Second projected slash | 3 | 4 | 12 |
+| 46 | Second hand | 4 | 3 | 13 |
+
+These are four geometry proposals. A responding receiver would move,
+change pose and possibly suppress a later contact. The ordered damage
+mirrors, reaction takeover and KO continuations are still separate.
+The preview uses slot order for children before hands, zero pair
+displacements, empty type-7 slots and the lab top bound. Native hit
+flash interrupts the preview on the next actor visit; already launched
+children keep their own lifetime. Unsupported pair geometry records a
+refusal and leaves the history unchanged.
 
 `80060F3C` and `800610B4` test `config+8 & 4`. The following `beq`
 skips the call in **both** Ninja configurations. Ordinary Ninja dashes

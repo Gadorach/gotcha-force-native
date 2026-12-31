@@ -136,7 +136,9 @@ binding keeps dagger record 11 on joint 7, then uses the source mode-1
 mount on joint 13 when the B hand changes at visit 9. The native action
 boundary still ends the swap. X mode 2 keeps the dagger in hand. The
 held bomb appears on visits 10–21 with positive stock. Precise draw-back
-timing and the live melee slash remain open. See the [X test](retail-roster-extraction.md#normal-ninja-and-sasuke-grounded-x-bomb-test).
+timing remains open. The [neutral chain preview](borg-attack-pipeline-recovery.md#neutral-chain-battle-preview)
+keeps the dagger in hand while the separate projected slash travels and
+fades. See also the [X test](retail-roster-extraction.md#normal-ninja-and-sasuke-grounded-x-bomb-test).
 
 Shuriken Ninja's regular rear mount uses record 7 and the initial
 five-step turn. The X phases and child lifetime remain open. Sapphire

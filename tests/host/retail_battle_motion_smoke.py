@@ -98,7 +98,10 @@ def ground_pulse_pixels(native, root):
             half = len(split)//2
             assert changed[:half] != split[:half] and changed[half:] != split[half:], frame
             bank.write_bytes(original)
-            gameplay.write_bytes(b"".join(r for r in rules.splitlines(True) if not r.startswith(b"ground-pulse")))
+            # The idle close-chain preview requires the movement artwork.
+            # This dash-only control has no registered close target.
+            gameplay.write_bytes(b"".join(r for r in rules.splitlines(True) if not r.startswith(
+                (b"ground-pulse", b"neutral-chain-preview=", b"neutral-contacts-preview="))))
             assert capture(frame, False) != solo, frame
             gameplay.write_bytes(rules)
         if b"ground-pulse-trail=" in rules:
@@ -298,7 +301,12 @@ def team_match(native, root, opengl):
                            for folder in ("0000", "sasuke"))
     retained = bombs and all(b"|4864|30|retain\n" in (root/"borgs"/folder/"gameplay.txt").read_bytes()
                              for folder in ("0000", "sasuke"))
-    if retained:
+    preview = retained and all(b"neutral-chain-preview=" in (root/"borgs"/folder/"gameplay.txt").read_bytes()
+                               for folder in ("0000", "sasuke"))
+    if preview:
+        end, kos, hp = 1315, [("530", "3"), ("693", "2"), ("1315", "0")], "109"
+        counts = {"0": 2, "1": 38, "2": 15, "3": 18}
+    elif retained:
         end, kos, hp = 1217, [("492", "2"), ("836", "3"), ("1217", "0")], "145"
         counts = {"1": 39, "2": 14, "3": 20}
     elif bombs:
@@ -321,7 +329,11 @@ def team_match(native, root, opengl):
     assert not result.returncode and f"frames={end+6} actors=4 restarts=0" in log, log[-3000:]
     if retained:
         shots = re.findall(r"borg-throw: round=0 tick=(\d+) actor=(\d+) selected=(\d+) retained=(\d+) shape=(\d+) ", log)
-        assert shots[:2] == [("10", "1", "2", "2", "8"), ("16", "0", "1", "1", "8")], shots[:2]
+        if preview:
+            assert shots[:2] == [("16", "0", "1", "1", "8"), ("137", "1", "2", "2", "8")], shots[:2]
+            assert "borg-close: round=0 tick=1 actor=1 visit=0 " in log
+        else:
+            assert shots[:2] == [("10", "1", "2", "2", "8"), ("16", "0", "1", "1", "8")], shots[:2]
     assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == kos
     assert f"borg-roster-round: round=0 tick={end} result=team1 alive=0x{'2' if remote else 'a'}" in log
     assert re.findall(rf"borg-roster-state: round=0 tick={end} actor=(\d+) hp=(\d+)", log) == [
@@ -329,7 +341,7 @@ def team_match(native, root, opengl):
     assert Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=(\d+) move=\S+ event=hit ", log)) == counts
     return [line for line in log.splitlines() if any(tag in line for tag in
             ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:",
-             "borg-target:", "borg-throw:"))]
+             "borg-target:", "borg-throw:", "borg-close:", "borg-close-probe:", "borg-slash:"))]
 
 
 def split_hud(native, root):

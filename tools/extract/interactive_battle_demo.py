@@ -311,6 +311,18 @@ def prepare(roster, executable, stage, output, *, practice=None, source_ground_a
                 +'esac\n'+command+' --demo-package-battle --trace-package-battle "$@"\n')
     for file in ("play.sh","show-attacks.sh"):
         (output/file).chmod(0o755)
+    if (practice is None and ground is not None and {"gg4e08:0000","gg4e08:000a"}<=set(ids)
+            and all(b"\nneutral-chain-preview=" in read_bounded(output/"borgs"/name/"gameplay.txt", 16 << 10)
+                    for name in ("gg4e08-0000", "gg4e08-000a"))):
+        preview = output/"play-chain.sh"
+        with preview.open("x") as f:
+            f.write(starter+'echo "Neutral B preview: melee contacts do not change HP." >&2\n'
+                    'case "${1:-}" in\n'
+                    '  sasuke) shift; borg=gg4e08:000a; rival=gg4e08:0000 ;;\n'
+                    '  *) borg=gg4e08:0000; rival=gg4e08:000a ;;\n'
+                    'esac\n'+command.replace("--against-borg test:target", '--against-borg "$rival"')+
+                    ' --package-battle-distance 160 "$@"\n')
+        preview.chmod(0o755)
     if presets:
         battle_recovery_presets.install(output, presets)
         script = output/"play-recovery.sh"

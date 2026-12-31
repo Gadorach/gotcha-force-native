@@ -9,6 +9,7 @@
 namespace gf {
 class NativeBattleMvp;
 class CharacterMotionDriver;
+struct CharacterWorldPose;
 struct CharacterMovementStaticGround;
 struct StageProjectileBounds;
 struct NativeBorgStaticSurface {
@@ -30,6 +31,7 @@ public:
     virtual bool supports_projectile_stage()const{return false;}
     virtual bool neutral_chain_stage(CharacterMovementStaticGround*,StageProjectileBounds*)const{return false;}
     virtual bool neutral_chain_entry(const NativeBattleMvp&,unsigned,CharacterMotionDriver*)const{return false;}
+    virtual bool neutral_contact_pose(const NativeBattleMvp&,unsigned,CharacterWorldPose*)const{return false;}
     // A stateful authored look round advances only with its own completed view.
     virtual bool look_publication_current(const NativeBattleMvp&)const{return false;}
     // Only the completed, matching round's body publication may supply an

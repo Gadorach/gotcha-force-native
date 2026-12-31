@@ -65,6 +65,7 @@ def cockpit(native, picker):
             path = root/f"{label}.ppm"
             result = run([native, "--battle-roster", "pair.roster", "--split-battle", "--size", "960", "720",
                           "--demo-package-battle", "--continuous-battle-demo", "--trace-package-battle",
+                          *(["--exercise-neutral-chain"] if preview else []),
                           "--benchmark-battle", "--no-audio", "--frames", str(frame+1),
                           "--capture-frame", str(frame), "--screenshot", path.name],
                          cwd=root, capture_output=True, text=True, timeout=45)
@@ -91,12 +92,13 @@ def cockpit(native, picker):
 
         rules = root/"borgs/gg4e08-000a/gameplay.txt"
         original = rules.read_bytes()
+        preview = b"neutral-chain-preview=" in original
         row = b"target-anchor=7|3|0|1|0\n"
         assert original.count(row) == 1
         normal, trace, observations = play("normal")
         for owner in ("0", "1"):
             rows = [r for r in observations if r["actor"] == owner and r["target"] != "2"]
-            assert rows and all(r["descriptor"] == "7" and r["melee"] == "0" for r in rows), rows
+            assert rows and all(r["descriptor"] == "7" and r["melee"] == str(int(preview)) for r in rows), rows
         rules.write_bytes(original.replace(row, b"target-anchor=7|3|0|75|0\n"))
         raised, moved, _ = play("raised")
         half = len(normal)//2
@@ -107,6 +109,9 @@ def cockpit(native, picker):
         assert play("hidden-control")[0] == hidden
         print("Moving only Sasuke's anchor changed P1's cockpit; P2, gameplay and HUD-free frames matched")
         if b"|retain\n" in original:
+            if preview:
+                manifest = stage/"stage.manifest"
+                manifest.write_text(manifest.read_text().replace("second|0|0|-1400", "second|0|0|-1700"))
             play("normal-throw", 17)
             roster = root/"pair.roster"
             roster.write_text(roster.read_text().replace("000a", "temp").replace("0000", "000a").replace("temp", "0000"))

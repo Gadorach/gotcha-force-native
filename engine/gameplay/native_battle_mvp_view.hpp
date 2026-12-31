@@ -693,6 +693,18 @@ public:
             borg.presentation_ready_&&borg.last_tick_==world.tick()&&!borg.package_pose_held_&&
             borg.chain_driver_.with_frozen_entry(borg.displayed_,out);
     }
+    bool neutral_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
+        if(!out||!ready_||!world.actor_participating(seat)||!world.owns_motion_scope(rendered_scope_)||
+           !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(seat))return false;
+        const auto& borg=borgs_[model_slot(world,seat)];
+        const auto& p=world.config().packages[seat];
+        const auto& actor=world.actors()[seat];
+        CharacterLocalPose local;
+        return p&&p->neutral_chain&&p==borg.package_profile_&&borg.presentation_ready_&&
+            !borg.source_pose_active_&&borg.last_tick_==rendered_tick_&&!world.area_retained_pose(seat)&&
+            borg.sample_body_local(actor,world.tick(),borg.package_clock(actor,world.tick()),{},&local,nullptr)&&
+            borg.compose_package_world(actor,world.tick(),local,out,this);
+    }
     bool projectile_stage(const BattleMvpVec& start,const BattleMvpVec& end,NativeBorgStageProjectileHit* out)const override{
         if(!out||!supports_projectile_stage())return false;
         StageProjectileSegment hit;

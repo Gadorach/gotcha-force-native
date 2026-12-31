@@ -1465,8 +1465,25 @@ and same-visit child scheduling are preview assumptions.
 
 ```sh
 PYTHONPATH=. python3 -B tests/host/retail_neutral_chain_smoke.py \
-  build/battle-accuracy-cmake/gf_native local/walk-picker-source-v25/borgs --opengl
+  build/battle-accuracy-cmake/gf_native local/walk-picker-source-v26/borgs --opengl
+local/walk-picker-v26/play-chain.sh         # Normal Ninja
+local/walk-picker-v26/play-chain.sh sasuke  # Sasuke
+local/walk-picker-v26/play-chain.sh --demo-package-battle --exercise-neutral-chain \
+  --continuous-battle-demo --trace-package-battle --frames 100 --no-audio
 ```
+
+The standalone preview launcher requires the normal picker installation
+with `--source-ground-assets`. It starts the two Ninjas 160 units apart.
+The usual training dummy lacks a target anchor and keeps ranged B.
+V25 includes the motion and projected artwork; V26 adds the collision
+bank and `borg-close-probe` trace. See the
+[Workshop measurements](borg-attack-pipeline-recovery.md#neutral-chain-battle-preview).
+The dedicated demo presses B on input frames 6 and 18, then B and X
+together on 93 to check X priority. Without `--continuous-battle-demo`
+it holds B and restarts during the fade. The regular four-fighter script
+keeps its original inputs. With the preview, the first CPU chooses
+close B on tick 1. The native KO regression visits are 530, 693 and
+1315; the surviving second seat has 109 HP.
 
 The original protected selector is yellow with a black outline.
 Hit flash and hit stop do not establish protection. The roster still

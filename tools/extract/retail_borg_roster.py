@@ -1834,7 +1834,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                     raise ValueError("target anchor conflict or gameplay byte budget")
                 files["gameplay.txt"] += anchor[0]
     if neutral_chain_preview and ninja_bomb_pilot:
-        retail_ninja_presentation.bind_neutral_chain(dol, row.model, actor, files, battle_receipt, clips, timing)
+        retail_ninja_presentation.bind_neutral_chain(dol, row.model, actor, files, battle_receipt, clips, timing,
+                                                    member.read(2, reaction_emit.HIT_BYTES)[0])
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,

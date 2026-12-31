@@ -31,17 +31,18 @@ STAR_ART = {
 }
 
 
-def bind_neutral_chain(image, model, actor, files, receipt, clips, timing):
+def bind_neutral_chain(image, model, actor, files, receipt, clips, timing, hit):
     """GFNC1: preserve two source pose requests; keep allocations outside the motion VM."""
     from tools.analyze.gred_animation_controller import decode_program
     from tools.analyze.retail_action_tables import action_candidates
     from tools.extract.native_bundle import fnv32
 
     body = files["visual/body.hsd"]
-    if (image.sha256 != SOURCE_SHA256 or sha256(body).hexdigest() != BODY[model] or
+    if (image.sha256 != SOURCE_SHA256 or model not in BODY or sha256(body).hexdigest() != BODY[model] or
             sha256(files["visual/body.motions"]).hexdigest() != MOTION_SHA256 or
             files["visual/body.pose"][32:72] != ORDER + MIRROR or
-            not receipt["star_flight"].get("retained_target") or not receipt.get("ground_pulses") or
+            not receipt.get("star_flight", {}).get("retained_target") or not receipt.get("ground_pulses") or
+            b"\nneutral-" in files["gameplay.txt"] or b"\nvariant=normal\n" not in files["gameplay.txt"] or
             b"target-anchor=7|3|0|1|0\n" not in files["gameplay.txt"]):
         raise ValueError("neutral chain needs the qualified ordinary rig, throw, anchor and effects")
     if [row for row in clips if row[:2] in ((1, 1), (1, 2))] != [(1, 1, 84480), (1, 2, 95744)]:
@@ -105,11 +106,20 @@ def bind_neutral_chain(image, model, actor, files, receipt, clips, timing):
         data += descriptor + commands[0][1:] + bytes([len(motion)])
         data += b"".join(struct.pack(">H", offset)+e for _, offset, e in events) + row[:44] + motion
     rules = files["gameplay.txt"] + b"neutral-chain-preview=" + data.hex().encode("ascii") + b"\n"
-    if len(data)>512 or len(rules)>16 << 10:
+    if len(hit)!=7840 or sha256(hit).hexdigest()!="8d90bfdd7a4d598b4c0869fff93364b785d4cc98c876d56c99ce44fc86579414":
+        raise ValueError("unexpected neutral ground collision bank")
+    from tools.analyze.reaction_installer_tables import model_table
+    if model_table(image, model) != (0x8006F4F8, 0x802D4160):
+        raise ValueError("unqualified neutral reaction rows")
+    contacts = struct.pack(">4sIII", b"GFHC", 1, fnv32(body), fnv32(hit)) + image.read(0x802D4160, 120)
+    contacts += b"".join(struct.pack(">HB", i, value) for i,value in enumerate(hit) if value)
+    rules += b"neutral-contacts-preview=" + contacts.hex().encode("ascii") + b"\n"
+    if len(data)>512 or len(contacts)>4096 or len(rules)>16 << 10:
         raise ValueError("neutral chain byte budget")
     files["gameplay.txt"] = rules
     receipt["neutral_chain_preview"] = dict(choices=[1, 2], slash_keys=keys, retail_behavior_verified=False,
-        scope="unit rank; native body contact; motion and effect preview without melee damage")
+        contact_bank_sha256=sha256(hit).hexdigest(),
+        scope="unit rank; native body resolution; motion, effects and contact probes without melee damage")
 
 
 def bind_star(image, model, actor, binding, gameplay, receipt, body, *, retain=False):

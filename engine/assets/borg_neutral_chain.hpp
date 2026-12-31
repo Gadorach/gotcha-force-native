@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/assets/character_program.hpp"
 #include "engine/assets/character_movement.hpp"
+#include "engine/assets/character_collision_bank.hpp"
 #include <string_view>
 
 namespace gf {
@@ -98,15 +99,20 @@ struct BorgNeutralChain {
         return true;
     }
 };
-inline bool borg_neutral_chain_read(std::string_view text,BorgNeutralChain* out){
-    if(!out||text.size()%2||text.size()>1024)return false;
-    std::array<u8,512> bytes{};
+template<std::size_t N>
+inline bool borg_neutral_bytes(std::string_view text,std::array<u8,N>& bytes){
+    if(text.size()%2||text.size()>2*N)return false;
     for(unsigned i=0;i<text.size();++i){
         const auto c=text[i];
         const int digit=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;
         if(digit<0)return false;
         bytes[i/2]=u8(bytes[i/2]*16+digit);
     }
+    return true;
+}
+inline bool borg_neutral_chain_read(std::string_view text,BorgNeutralChain* out){
+    std::array<u8,512> bytes{};
+    if(!out||!borg_neutral_bytes(text,bytes))return false;
     ByteView b{bytes.data(),text.size()/2};
     if(!b.contains(0,72)||b.be32(0)!=0x47464e43||b.data[4]!=1)return false;
     BorgNeutralChain value;
@@ -138,6 +144,79 @@ inline bool borg_neutral_chain_read(std::string_view text,BorgNeutralChain* out)
         m.programs.push_back({d.group,step.choice,{b.data+at,b.data+at+n}});at+=n;
     }
     if(at!=b.size||!value.valid())return false;
+    *out=std::move(value);return true;
+}
+// Direct, non-repeating attack rows. Receiver rows are consumed separately.
+struct BorgMeleeReaction {
+    u8 index=0,rank8=0,flags_b=0,reaction_d=0;
+    u16 flags10=0,flags12=0;
+    u8 repeat16=0;
+    u8 direction_e=0;
+    s8 yaw14=0,pitch15=0;
+    u16 power=0,impact2=0;
+    u8 wear4=0,charge5=0;
+    u8 visual9=255,sound_a=255;
+};
+struct BorgNeutralContacts {
+    CharacterCollisionBank bank;
+    std::array<BorgMeleeReaction,5> rows{};
+    u32 model_hash=0;
+    bool attack(unsigned group,CharacterCollisionDescriptor* out)const{
+        const auto ids=bank.attack_ids(group);
+        if(ids.size()!=1||!bank.descriptor(CharacterCollisionTable::Attack,ids.front(),out,nullptr)||
+           out->parameter4>=rows.size()||out->flags2!=1||out->binding1>=32)return false;
+        const auto& row=rows[out->parameter4];
+        return row.index==out->parameter4&&row.flags10==1&&!row.flags12&&!row.repeat16;
+    }
+    bool valid(const BorgNeutralChain& c,unsigned joints=32)const{
+        if(!model_hash||model_hash!=c.motion.model_hash||!bank.ready()||c.sequence.steps.size()!=2||
+           rows[0].flags10||rows[0].flags12)return false;
+        for(unsigned i=0;i<2;++i){
+            CharacterCollisionDescriptor d;
+            if(!attack(c.sequence.steps[i].contact_group,&d)||d.shape||d.binding1>=joints||
+               d.start6<=0||d.end8<d.start6||d.end8>240||!(d.scalar(24)>0&&d.scalar(24)<=2000))return false;
+            if(!attack(c.slashes[i].contact_group,&d)||d.shape!=3||d.binding1||d.start6||d.end8!=-1||
+               !(d.scalar(24)>0&&d.scalar(24)<=2000))return false;
+            for(unsigned at=28;at<=72;at+=4)if(!(std::abs(d.scalar(at))<=1e4f))return false;
+        }
+        u32 used=0;
+        for(auto id:bank.body_ids()){
+            CharacterCollisionDescriptor d;
+            if(!bank.descriptor(CharacterCollisionTable::Body,id,&d,nullptr))return false;
+            if(!(d.flags2&2))continue;
+            if((used&(1u<<id))||d.binding1>=joints||d.parameter4||d.start6||d.end8!=-1||
+               (d.flags2&~0x606u)||(d.shape!=0&&d.shape!=2))return false;
+            if(d.shape==2)for(unsigned at=24;at<36;at+=4)if(!(std::abs(d.scalar(at))<=2000))return false;
+            const auto r=d.scalar(d.shape==2?36:24);
+            if(!(r>0&&r<=2000))return false;
+            used|=1u<<id;
+        }
+        return used!=0;
+    }
+};
+inline bool borg_neutral_contacts_read(std::string_view text,BorgNeutralContacts* out){
+    // GFHC1: fixed normal bank represented by strictly increasing nonzero
+    // byte locations. Reconstruct all 7840 bytes before the shared reader.
+    std::array<u8,4096> bytes{};
+    if(!out||!borg_neutral_bytes(text,bytes))return false;
+    ByteView b{bytes.data(),text.size()/2};
+    if(!b.contains(0,136)||b.be32(0)!=0x47464843||b.be32(4)!=1||(b.size-136)%3)return false;
+    std::array<u8,7840> source{};
+    int previous=-1;
+    for(unsigned at=136;at<b.size;at+=3){
+        const auto index=b.be16(at);
+        if(index<=previous||index>=source.size()||!b.data[at+2])return false;
+        source[index]=b.data[at+2];previous=index;
+    }
+    BorgNeutralContacts value;value.model_hash=b.be32(8);
+    ByteView bank{source.data(),source.size()};
+    if(character_program_model_hash(bank)!=b.be32(12)||!value.bank.load(bank,nullptr))return false;
+    for(u8 i=0;i<value.rows.size();++i){
+        const unsigned a=16+24*i;
+        value.rows[i]={i,b.data[a+8],b.data[a+11],b.data[a+13],b.be16(a+16),b.be16(a+18),b.data[a+22],
+                       b.data[a+14],std::bit_cast<s8>(b.data[a+20]),std::bit_cast<s8>(b.data[a+21]),
+                       b.be16(a),b.be16(a+2),b.data[a+4],b.data[a+5],b.data[a+9],b.data[a+10]};
+    }
     *out=std::move(value);return true;
 }
 } // namespace gf

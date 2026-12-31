@@ -101,7 +101,6 @@ public:
     u16 remaining()const{return timer_;}
     const BorgMeleeSecondary& secondary()const{return secondary_;}
     const CharacterProgramState& animation()const{return vm_.state();}
-    const CharacterPoseRig* rig()const{return driver_.rig();}
     bool pose(CharacterLocalPose* out,std::string* error)const{
         const auto& lanes=animation().lanes;
         return spec_&&driver_.compose_local_pose({lanes[0].motion,lanes[1].motion},out,error);
