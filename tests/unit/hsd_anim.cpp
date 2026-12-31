@@ -397,6 +397,30 @@ int synthetic_cases() {
     // A frame outside the evaluatable range is refused (not silently clamped).
     check(!gf::hsd_anim_evaluate(anim, scene, -1.0f, &pose, &error), "a negative frame is refused");
     ++cases;
+    // Source AObj bit 29 selects end-time wrapping. It must be decoded rather
+    // than refused as an unknown flag, and evaluation must wrap at end_frame.
+    {
+        auto loop_archive = archive;
+        const std::size_t aobj = 0x20 + kAobj;
+        loop_archive[aobj] = 0x20;
+        gf::HsdAnimation looped;
+        check(gf::hsd_anim_load({loop_archive.data(), loop_archive.size()}, &looped, &error),
+              "authored AObj loop-flag archive loads");
+        check(looped.trees.size() == 1 && looped.trees[0].nodes.size() == 1 &&
+              looped.trees[0].nodes[0].aobj_flags == 0x20000000u &&
+              near(looped.trees[0].nodes[0].aobj_end_frame, 30.0, 1e-6),
+              "AObj loop flag and period stay explicit");
+        gf::HsdAnimPose wrapped, direct;
+        check(gf::hsd_anim_evaluate(looped, scene, 35.0f, &wrapped, &error) &&
+              gf::hsd_anim_evaluate(anim, scene, 5.0f, &direct, &error) &&
+              near(wrapped.joints[0].rotation[0], direct.joints[0].rotation[0], 1e-6) &&
+              near(wrapped.joints[0].rotation[1], direct.joints[0].rotation[1], 1e-6),
+              "looped AObj wraps frame 35 to frame 5");
+        check(gf::hsd_anim_evaluate(looped, scene, 30.0f, &wrapped, &error) &&
+              near(wrapped.joints[0].rotation[1], 0.0, 1e-6),
+              "looped AObj wraps the end frame to zero");
+        cases += 5;
+    }
     return cases;
 }
 

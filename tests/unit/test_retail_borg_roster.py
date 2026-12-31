@@ -31,6 +31,7 @@ from tools.analyze import retail_cannon_beam as cannon_beam
 from tools.analyze import retail_knight_melee as knight
 from tools.analyze import retail_samurai_melee as samurai
 from tools.analyze import retail_samurai_moves as samurai_moves
+from tools.analyze import retail_sonic_moves as sonic_moves
 from tools.analyze import retail_gatling_held_fire as gatling
 from tools.analyze import retail_equipment_visuals as equipment
 from tools.analyze.retail_action_links import ActionLinker, entry_phase_increment, immediate_argument, literal_flow, release_model_gate
@@ -1346,6 +1347,68 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"exact pose"):
             knight.melee_battle_test(*args,clip_metadata=(loop,loop))
 
+    def test_sonic_samurai_verified_move_rows_keep_source_operands(self):
+        lines = sonic_moves.source_lines(native_walk=4.58, source_walk=11.0)
+        joined = "\n".join(lines)
+        for expected in (
+            "move=shinkuu-giri|b|5|grounded|62|3:0",
+            "move=shinkuu-giri-air|b|4|airborne|62|3:0",
+            "move=nitoryu-2|b|19|grounded|58|1:2",
+            "move=nitoryu-3|b|18|grounded|78|1:3",
+            "range=nitoryu-2|1000",
+            "move-approach=opening-slash|1|20|20.8181818|150|14.0625",
+            "move-approach=nitoryu-2|1|20|20.8181818|150|14.0625",
+            "move-approach=nitoryu-3|1|20|20.8181818|150|14.0625",
+            "move=x-musou|x|30|grounded|120|4:0",
+            "move=x-musou-air|x|29|airborne|120|4:3",
+            "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
+            "projectile-speed-ramp=shinkuu-giri|4|80",
+            "origin=shinkuu-giri|1|0|50|150|fixed",
+            "projectile-heading-record=shinkuu-giri|3|100",
+            "launch-heading=shinkuu-giri|socket",
+            "combo-next-hit=opening-slash|nitoryu-2|19",
+            "combo-next-hit=nitoryu-2|nitoryu-3|27",
+            "melee-window=nitoryu-3|38|44|185|40|60|80|30",
+            "slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+            "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
+            "pose-segment=x-musou|21|4:1|0",
+            "pose-segment=x-musou|78|4:2|0",
+            "melee-sphere=x-musou|25|34|220|40|100|80",
+            "reaction-offset=x-musou|0|64",
+        ):
+            self.assertIn(expected, lines)
+        self.assertIn("move-drive=x-musou|28|20|30|41.6363636|41.6363636|0.9", joined)
+        self.assertIn("move-drive-decay-share=x-musou|0.5", lines)
+        with self.assertRaisesRegex(ValueError, "walk conversion operands"):
+            sonic_moves.source_lines(native_walk=0.0, source_walk=11.0)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_sonic_samurai_source_tables_agree_with_the_revision(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root / "sys/main.dol").read_bytes(), SOURCE_SHA256)
+        sonic_moves.verify_dol(dol)
+        clips = [(g, c, i) for i, (g, c) in enumerate(sonic_moves.EXPECTED_CLIPS)]
+        sonic_moves.verify_programs(dol, clips)
+        timing = [{"archive_offset": i, "authored_end_frames": [end], "strict_metadata_refusals": []}
+                  for i, end in enumerate(sonic_moves.EXPECTED_CLIPS.values())]
+        base = (b"move=opening-slash|b|10|grounded|24|1:1\n"
+                b"melee=opening-slash|9|14|88|38|52|44|12\n")
+        with (root / "files/afs_data.afs").open("rb") as stream:
+            member, _ = roster.RetailArchive(stream).member(609, 0x0703)
+            bound = sonic_moves.bind(dol, member, base, clips, timing)
+        for row in (b"move=shinkuu-giri|b|5|grounded|62|3:0\n",
+                    b"projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage\n",
+                    b"projectile-speed-ramp=shinkuu-giri|4|80\n",
+                    b"move=x-musou|x|30|grounded|120|4:0\n",
+                    b"reaction-offset=x-musou|0|64\n",
+                    b"move=opening-slash|b|20|grounded|56|1:1\n",
+                    b"range=opening-slash|1000\n",
+                    b"melee=opening-slash|11|16|185|40|60|80|30\n"):
+            self.assertIn(row, bound)
+
     def test_normal_samurai_verified_move_rows_keep_source_operands(self):
         lines = samurai_moves.source_lines(native_walk=4.58, source_walk=11.0)
         joined = "\n".join(lines)
@@ -1360,8 +1423,8 @@ class RosterFormatTests(unittest.TestCase):
             "combo-next=nitoryu-2|nitoryu-3|27",
             "melee-window=nitoryu-3|38|44|185|40|60|80|30",
             "melee-sphere=x-slash|69|112|180|0|180|10",
-            "slash-arc=opening-slash|9|18|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
-            "slash-arc=nitoryu-3|34|42|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8",
+            "slash-arc=opening-slash|9|18|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
+            "slash-arc=nitoryu-3|34|42|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
         ):
             self.assertIn(expected, lines)
         self.assertIn("move-drive=x-slash|60|53|30|0.832727273|12.4909091|0.9", joined)

@@ -48,6 +48,7 @@ SLASH_ARCS = {
 }
 ARC_COLOR = (64, 64, 255)
 ARC_SEGMENTS = 8
+ARC_SUFFIX = "|8|0.5|1|additive|1|0"
 
 
 def verify_dol(dol):
@@ -179,8 +180,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "release=cross-slash|25|shot-stock|1|cross-slash",
         "reaction-mode=cross-slash|2",
         "reaction-offset=cross-slash|0|24",
-        "slash-arc=cross-slash|20|33|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
-        "slash-arc=cross-slash|20|33|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8",
+        "slash-arc=cross-slash|20|33|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
+        "slash-arc=cross-slash|20|33|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
         "pose-segment=cross-slash-air|0|3:0|0",
         "pose-segment=cross-slash-air|20|3:11|0",
         "pose-segment=cross-slash-air|39|3:22|0",
@@ -188,8 +189,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "release=cross-slash-air|25|shot-stock|1|cross-slash",
         "reaction-mode=cross-slash-air|2",
         "reaction-offset=cross-slash-air|0|24",
-        "slash-arc=cross-slash-air|20|33|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
-        "slash-arc=cross-slash-air|20|33|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8",
+        "slash-arc=cross-slash-air|20|33|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
+        "slash-arc=cross-slash-air|20|33|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
         "stock=shot-stock|5|300",
         "stock-clock=shot-stock|add-on-debit",
         "projectile=cross-slash|shuriken|1|15|0|0|0|20|600|30|stop-on-stage",
@@ -199,7 +200,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "origin=cross-slash|1|0|50|150|fixed",
         "launch-heading=cross-slash|socket",
         "combo-next=opening-slash|nitoryu-2|19",
-        "slash-arc=opening-slash|9|18|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
+        "slash-arc=opening-slash|9|18|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
         "move=nitoryu-2|b|9|grounded|58|1:2",
         "chain-only=nitoryu-2",
         "range=nitoryu-2|150",
@@ -207,7 +208,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "reaction-mode=nitoryu-2|4",
         "reaction-offset=nitoryu-2|0|24",
         "combo-next=nitoryu-2|nitoryu-3|27",
-        "slash-arc=nitoryu-2|10|26|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
+        "slash-arc=nitoryu-2|10|26|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
         "move=nitoryu-3|b|8|grounded|78|1:3",
         "chain-only=nitoryu-3",
         "range=nitoryu-3|150",
@@ -215,8 +216,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "melee-window=nitoryu-3|38|44|185|40|60|80|30",
         "reaction-mode=nitoryu-3|4",
         "reaction-offset=nitoryu-3|0|24",
-        "slash-arc=nitoryu-3|10|26|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
-        "slash-arc=nitoryu-3|34|42|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8",
+        "slash-arc=nitoryu-3|10|26|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
+        "slash-arc=nitoryu-3|34|42|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
         "move=x-slash|x|20|grounded|143|4:0",
         "pose-segment=x-slash|0|4:0|0",
         "pose-segment=x-slash|60|4:1|0",
@@ -226,8 +227,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "reaction-mode=x-slash|4",
         "reaction-offset=x-slash|0|24",
         f"move-drive=x-slash|60|53|30|{fmt(drive_accel)}|{fmt(drive_cap)}|0.9",
-        "slash-arc=x-slash|64|142|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8",
-        "slash-arc=x-slash|64|142|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8",
+        "slash-arc=x-slash|64|142|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
+        "slash-arc=x-slash|64|142|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|8|0.5|1|additive|1|0",
     ]
     return lines
 

@@ -61,6 +61,7 @@ struct RenderState {
     bool depth_write = true;
     bool colour_write = true,alpha_write = true;
     bool blend = false;
+    bool blend_subtract = false;
     u8 blend_src = 0;
     u8 blend_dst = 0;
     bool cull_backface = true;
@@ -330,6 +331,7 @@ public:
         call.depth_write = state_.depth_write;
         call.colour_write=state_.colour_write;call.alpha_write=state_.alpha_write;
         call.blend = state_.blend;
+        call.blend_subtract = state_.blend && state_.blend_subtract;
         call.blend_src = state_.blend_src;
         call.blend_dst = state_.blend_dst;
         call.cull_backface = state_.cull_backface;

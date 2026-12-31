@@ -61,20 +61,22 @@ head-height launch.
 
 Normal Samurai's two blades use source slash-arc table rows 5 (joint 7) and 6
 (joint 11): endpoints `(7.6,-3.4,204.2)↔(-6.3,-3.4,18.232)` (mirrored for the
-other hand), color `0x4040ffff`, 8 trail segments, with the source visual-event
-windows:
+other hand), color `0x4040ffff`, 8-tick lifetime, 0.5 opacity, picture key 1,
+additive blend and follows-unit set, with the source visual-event windows:
 
 - Close B stage 1: hand-11 arc frames 9–18; stages 2/3 use hand 11 at frames
   10–26 and hand 7 at frames 34–42.
 - Cross-slash handoff: both hands frames 20–33.
 - X: both hands frames 64–142.
 
-The native view accumulates nine posed blade samples per arc, smooths each
-history segment with four Catmull-Rom substeps (matching the source 8-segment
-ribbon subdivision), and renders the resulting strip with additive blending in
-the source blue color. The original GX display-list material/texture state was
-not recovered; this is a graphics-stand-in adaptation, not an exact retail
-effect capture.
+The source trail record semantics are decoded into the portable profile and
+shared trail-ribbon helper: `lifetime + 2` history places, unit-relative
+history where follows-unit is set, and a natural cubic sampled into at most 32
+ribbon rows. The native view renders those rows with the source additive blend
+and opacity. The picture key and picture-row decoder are retained in engine
+data; binding the `efct00.tpl` trail atlas into the battle draw remains a
+presentation gap, so the ribbon is currently plain-coloured rather than a full
+retail textured effect capture.
 
 ## Engine changes made for this Borg
 

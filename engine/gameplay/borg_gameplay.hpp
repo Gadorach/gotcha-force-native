@@ -135,7 +135,7 @@ struct BorgBattleActionState {
     static constexpr u8 none=255;
     u8 move=none;u16 frame=0;
     u8 cycle=0,armed=0;
-    bool combo_latched=false;
+    bool combo_latched=false,hit_latched=false;
     std::array<u16,2> hold_ticks{};
     std::array<u8,2> tap_remaining{};
     std::array<u32,kBorgBattleMoves> spin{}; // per move, so switching weapons cannot transfer spin
@@ -153,7 +153,7 @@ struct BorgBattleActionState {
             stocks[i]={s16(s.capacity),s16(s.capacity),s16(s.refill_ticks),0};
         }
     }
-    void cancel_action(){move=none;frame=0;cycle=0;combo_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
+    void cancel_action(){move=none;frame=0;cycle=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
     void discard_input(){armed=0;hold_ticks={};tap_remaining={};}
     static WeaponStockRefillMode stock_mode(const BorgBattleStockDefinition& spec){
         if(spec.add_on_debit)return WeaponStockRefillMode::AddOnDebit;
@@ -305,13 +305,14 @@ struct BorgBattleActionState {
         if(move!=none){
             const auto& action=p.moves[move];
             if(interrupted){
-                combo_latched=false;
+                combo_latched=false;hit_latched=false;
             }else if(action.combo_next){
                 if(input.pressed&BorgBattleInputs::button(action.button))combo_latched=true;
-                if(combo_latched&&frame>=action.combo_next->open){
+                if(combo_latched&&frame>=action.combo_next->open&&
+                   (!action.combo_next->requires_hit||hit_latched)){
                     const auto next=action.combo_next->next;
                     if(next>=p.moves.size()){combo_latched=false;return;}
-                    move=next;frame=0;++cycle;combo_latched=false;
+                    move=next;frame=0;++cycle;combo_latched=hit_latched=false;
                     trace(BorgBattleEventKind::Chained,move,0,0,cycle);
                     return;
                 }
@@ -418,7 +419,7 @@ struct BorgBattleActionState {
                     trace(BorgBattleEventKind::RepeatStockRefused,move,frame,0,u16(stocks[release.stock].current));
                 }
                 trace(interrupted?BorgBattleEventKind::Interrupted:BorgBattleEventKind::Completed,move,frame,0,0);
-                move=none;frame=0;cycle=0;combo_latched=false;
+                move=none;frame=0;cycle=0;combo_latched=hit_latched=false;
             }else{
                 ++frame;
                 if(action.aim_lock==frame)trace(BorgBattleEventKind::AimCommitted,move,frame,0,0);
@@ -444,7 +445,7 @@ struct BorgBattleActionState {
         }
         if(move!=none){
             const auto& chosen=p.moves[move];
-            combo_latched=false;
+            combo_latched=hit_latched=false;
             if(chosen.throw_aim)throwing.request(*chosen.throw_aim,target&&target->walking);
             if(const auto& v=chosen.turning_volley){
                 // 8006A104 probes AFTER installing the row. An empty

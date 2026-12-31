@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/graphics/source_basis.hpp"
+#include "engine/animation/trail_ribbon.hpp"
 #include "engine/assets/borg_practice_profile.hpp"
 #include "engine/assets/stage_package.hpp"
 #include "engine/assets/stage_view_fade.hpp"
@@ -867,17 +868,37 @@ public:
                 if(actor->package_frame<arc.first||actor->package_frame>arc.last){
                     trail=SlashTrail{};continue;
                 }
+                if(arc.joint>=borg.world_.matrices.size()){trail=SlashTrail{};continue;}
+                const auto& joint=borg.world_.matrices[arc.joint];
+                const Mat4 base=mat4_multiply(mat4_translation(actor->position.data()),
+                    mat4_rotation_y(std::atan2(actor->facing.x,actor->facing.z)));
                 const bool restart=!trail.active||trail.move!=actor->package_move||trail.arc!=i||
                     trail.last_tick+1u!=world.tick();
-                if(restart){trail=SlashTrail{};trail.move=actor->package_move;trail.arc=u8(i);}
+                if(restart){
+                    trail=SlashTrail{};trail.move=actor->package_move;trail.arc=u8(i);
+                    trail.has_last_origin=false;
+                }
                 trail.r=arc.r;trail.g=arc.g;trail.b=arc.b;trail.segments=arc.segments;
-                if(arc.joint>=borg.world_.matrices.size()){trail=SlashTrail{};continue;}
-                std::array<f32,3> first{},second{};
-                mat4_transform_point(borg.world_.matrices[arc.joint],arc.start.data(),first.data());
-                mat4_transform_point(borg.world_.matrices[arc.joint],arc.end.data(),second.data());
+                trail.opacity=u8(std::clamp(f32(arc.opacity)*255.0f,0.0f,255.0f));
+                trail.picture=arc.picture;trail.blend=u8(arc.blend);
+                trail.follows=arc.follows_unit;trail.lies=arc.lies_across;trail.base=base;
+                TrailCarrier carrier;carrier.placement=joint;carrier.base=base;
+                if(trail.has_last_origin){
+                    carrier.movement={joint.at(0,3)-trail.last_origin[0],joint.at(1,3)-trail.last_origin[1],
+                                      joint.at(2,3)-trail.last_origin[2]};
+                }
+                TrailShape shape;
+                shape.ends={TrailVec3(arc.start.data()),TrailVec3(arc.end.data())};
+                shape.length=arc.segments;shape.follows_base=arc.follows_unit;shape.lies_across=arc.lies_across;
+                std::array<TrailVec3,2> place{};
+                if(!carrier.ends(shape,&place)){trail=SlashTrail{};continue;}
+                std::array<f32,3> first{place[0].x,place[0].y,place[0].z},second{place[1].x,place[1].y,place[1].z};
                 if(!valid_slash_point(first)||!valid_slash_point(second)){trail=SlashTrail{};continue;}
+                trail.last_origin={joint.at(0,3),joint.at(1,3),joint.at(2,3)};
+                trail.has_last_origin=true;
                 trail.first.push_back(first);trail.second.push_back(second);
-                const unsigned keep=unsigned(arc.segments)+1u;
+                // Source trail records store lifetime in ticks; TrailPlaces keeps length+2 places.
+                const unsigned keep=unsigned(arc.segments)+2u;
                 while(trail.first.size()>keep){trail.first.erase(trail.first.begin());trail.second.erase(trail.second.begin());}
                 trail.active=true;trail.last_tick=world.tick();
             }
@@ -888,36 +909,38 @@ public:
         return true;
     }
     void draw_slash_trails(const NativeBattleMvp& world,const Camera& camera){
-        slash_geometry_.clear();
+        for(auto& bucket:slash_geometry_)bucket.clear();
         for(unsigned seat=0;seat<world.actor_count()&&seat<kBattleMvpMaxActors;++seat)
             for(const auto& trail:slash_trails_[seat]){
                 if(!trail.active||trail.first.size()<2)continue;
-                const auto count=trail.first.size();
-                const auto sample=[](const std::vector<std::array<f32,3>>& points,std::size_t segment,f32 t){
-                    const auto p0=points[segment?segment-1:0],p1=points[segment],
-                        p2=points[segment+1],p3=points[segment+2<points.size()?segment+2:points.size()-1];
-                    const f32 t2=t*t,t3=t2*t;
-                    std::array<f32,3> out{};
-                    for(unsigned k=0;k<3;++k)
-                        out[k]=.5f*(2.f*p1[k]+(-p0[k]+p2[k])*t+(2.f*p0[k]-5.f*p1[k]+4.f*p2[k]-p3[k])*t2+
-                                    (-p0[k]+3.f*p1[k]-3.f*p2[k]+p3[k])*t3);
-                    return out;
-                };
-                for(std::size_t i=0;i+1<count;++i)
-                    for(unsigned step=0;step<4;++step){
-                        const f32 t0=f32(step)/4.f,t1=f32(step+1)/4.f;
-                        const std::array<std::array<f32,3>,4> corners{
-                            sample(trail.first,i,t0),sample(trail.first,i,t1),
-                            sample(trail.second,i,t1),sample(trail.second,i,t0)};
-                        std::array<f32,4> x{},y{},z{};
-                        bool visible=true;
-                        for(unsigned k=0;k<4;++k)
-                            if(!camera.project(corners[k].data(),&x[k],&y[k],&z[k])){visible=false;break;}
-                        if(!visible)continue;
-                        const Tint tint{trail.r,trail.g,trail.b,255};
-                        ScreenDraw::quad(slash_geometry_,x[0],y[0],z[0],x[1],y[1],z[1],
-                                         x[2],y[2],z[2],x[3],y[3],z[3],tint);
-                    }
+                // Places are kept oldest-first during capture; the ribbon curve
+                // expects newest-first, matching the source trail history.
+                std::vector<std::array<TrailVec3,2>> places;
+                places.reserve(trail.first.size());
+                for(std::size_t i=trail.first.size();i-->0;)
+                    places.push_back({TrailVec3(trail.first[i].data()),TrailVec3(trail.second[i].data())});
+                std::vector<std::array<TrailVec3,2>> rows;
+                Mat4 base{};
+                if(trail.follows)base=trail.base;
+                if(!trail_ribbon_rows(places,base,&rows))continue;
+                const unsigned bucket=trail.blend==u8(BorgBattleTrailBlend::Alpha)?0u:
+                    (trail.blend==u8(BorgBattleTrailBlend::Subtract)?2u:1u);
+                auto& geometry=slash_geometry_[bucket];
+                for(std::size_t i=0;i+1<rows.size();++i){
+                    const std::array<std::array<f32,3>,4> corners{{
+                        {rows[i][0].x,rows[i][0].y,rows[i][0].z},
+                        {rows[i+1][0].x,rows[i+1][0].y,rows[i+1][0].z},
+                        {rows[i+1][1].x,rows[i+1][1].y,rows[i+1][1].z},
+                        {rows[i][1].x,rows[i][1].y,rows[i][1].z}}};
+                    std::array<f32,4> x{},y{},z{};
+                    bool visible=true;
+                    for(unsigned k=0;k<4;++k)
+                        if(!camera.project(corners[k].data(),&x[k],&y[k],&z[k])){visible=false;break;}
+                    if(!visible)continue;
+                    const Tint tint{trail.r,trail.g,trail.b,trail.opacity};
+                    ScreenDraw::quad(geometry,x[0],y[0],z[0],x[1],y[1],z[1],
+                                     x[2],y[2],z[2],x[3],y[3],z[3],tint);
+                }
             }
     }
     bool pose_current(const NativeBattleMvp& world)const{
@@ -1787,12 +1810,19 @@ public:
             impact_record_draws_+=submitted;draws+=submitted;
         }
         if(!geometry_.empty()){const auto base=render.append_vertices(geometry_.data(),geometry_.size());draws+=render.draw(Primitive::Triangles,base,u32(geometry_.size()))?1:0;}
-        if(!slash_geometry_.empty()){
+        {
             const auto restore=render.state();
-            render.state().blend_src=2;render.state().blend_dst=2;
-            const auto base=render.append_vertices(slash_geometry_.data(),slash_geometry_.size());
-            draws+=render.draw(Primitive::Triangles,base,u32(slash_geometry_.size()))?1:0;
-            render.state()=restore;slash_geometry_.clear();
+            static constexpr u8 source[]{5,5,2},destination[]{6,2,2};
+            for(unsigned bucket=0;bucket<slash_geometry_.size();++bucket){
+                auto& geometry=slash_geometry_[bucket];
+                if(geometry.empty())continue;
+                render.state().blend=true;render.state().blend_src=source[bucket];
+                render.state().blend_dst=destination[bucket];render.state().blend_subtract=bucket==2;
+                const auto base=render.append_vertices(geometry.data(),geometry.size());
+                draws+=render.draw(Primitive::Triangles,base,u32(geometry.size()))?1:0;
+                geometry.clear();
+            }
+            render.state()=restore;
         }
         for(const auto& field:world.fields())if(field.id&&!field.spec.texture.empty()){
             f32 x=0,y=0,z=0;
@@ -2779,11 +2809,13 @@ private:
     std::string source_practice_start_label_;
     std::optional<StagePackageManifest> stage_manifest_;
     struct SlashTrail {
-        u8 move=BorgBattleActionState::none,arc=0,r=0,g=0,b=0,segments=0;
+        u8 move=BorgBattleActionState::none,arc=0,r=0,g=0,b=0,segments=0,opacity=128,blend=2;
+        u16 picture=0;bool follows=false,lies=false;
+        Mat4 base{};std::array<f32,3> last_origin{};bool has_last_origin=false;
         std::vector<std::array<f32,3>> first,second;u32 last_tick=0;bool active=false;
     };
     std::array<std::array<SlashTrail,kBorgBattleSlashArcs>,kBattleMvpMaxActors> slash_trails_{};
-    std::vector<Vertex> slash_geometry_;
+    std::array<std::vector<Vertex>,3> slash_geometry_;
     StihGrid floor_;HsdRecordAnimationBank stage_bank_;std::array<AttachmentModelScene,2> stage_;std::array<NativeBattleMvpBorg,kBattleMvpMaxActors> borgs_;std::vector<Vertex> geometry_;TextRenderer text_;
     SceneLighting stage_lighting_;
     struct StageViewObstacle {

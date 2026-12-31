@@ -234,6 +234,10 @@ struct BattleMvpActor {
     bool package_drive_active=false;
     u16 package_drive_elapsed=0,package_drive_accelerate_ticks=0;
     f32 package_drive_speed=0,package_drive_accel=0,package_drive_cap=0,package_drive_decay=0;
+    f32 package_drive_decay_share=1;
+    bool package_approach_active=false;
+    u16 package_approach_remaining=0;
+    f32 package_approach_speed=0,package_approach_stop=0,package_approach_turn=0;
     u32 package_damage_serial=0;
     u32 package_last_hit_tick=0;
     u32 package_look_reset_tick=0; // only an actual HP debit on an opted body
@@ -2989,7 +2993,24 @@ private:
                 (!actor.walk_aim||package_actions_[i].throwing.stationary_pending);
             if(stationary_throw){has_input=false;direction={};}
             const bool ground_walk=ground_drive&&has_input&&ordinary;
-            if(meter&&actor.takeoff_ticks){
+            if(actor.package_approach_active){
+                BattlePoint desired=actor.facing;f32 distance=0;bool has_target=false;
+                const u8 approach_slot=actor_target(i);
+                if(approach_slot!=255&&approach_slot<actor_count()&&actors_[approach_slot].health){
+                    const f32 dx=actors_[approach_slot].position[0]-actor.position[0];
+                    const f32 dz=actors_[approach_slot].position[2]-actor.position[2];
+                    distance=std::hypot(dx,dz);
+                    desired=native_borg_direction({0,0},{dx,dz},actor.facing);
+                    actor.facing=actor.package_approach_turn>0?
+                        native_borg_turn(actor.facing,desired,actor.package_approach_turn):desired;
+                    has_target=true;
+                }
+                const f32 step=has_target?std::clamp(distance-actor.package_approach_stop,0.f,actor.package_approach_speed):
+                    actor.package_approach_speed;
+                actor.velocity={actor.facing.x*step,actor.facing.z*step};
+                if(actor.package_approach_remaining&&!--actor.package_approach_remaining)
+                    actor.package_approach_active=false;
+            }else if(meter&&actor.takeoff_ticks){
                 actor.velocity={};
             }else if(lift){
                 const auto travel=opening_heading(u16(lift->travel));
@@ -3022,8 +3043,12 @@ private:
                     if(actor.package_drive_elapsed<actor.package_drive_accelerate_ticks)
                         actor.package_drive_speed=std::min(actor.package_drive_cap,
                             actor.package_drive_speed+actor.package_drive_accel);
-                    else if(actor.package_drive_decay>0)
+                    else if(actor.package_drive_decay>0){
+                        if(actor.package_drive_elapsed==actor.package_drive_accelerate_ticks&&
+                           actor.package_drive_decay_share<1)
+                            actor.package_drive_speed*=actor.package_drive_decay_share;
                         actor.package_drive_speed*=actor.package_drive_decay;
+                    }
                     ++actor.package_drive_elapsed;
                     dash_speed=actor.package_drive_speed*slo;
                 }else if(auto& turn=actor.package_air_dash_turn;turn){
@@ -3417,6 +3442,8 @@ private:
                        kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted||
                        kind==BorgBattleEventKind::Chained){
                          actor.package_drive_active=false;actor.package_drive_speed=0;actor.package_drive_elapsed=0;
+                         actor.package_drive_decay_share=1;
+                         actor.package_approach_active=false;actor.package_approach_remaining=0;
                     }
                     if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated||
                        kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted){
@@ -3450,8 +3477,18 @@ private:
                     actor.package_drive_accelerate_ticks=drive->accelerate_ticks;
                     actor.package_drive_accel=drive->accel;actor.package_drive_cap=drive->cap;
                     actor.package_drive_decay=drive->decay;
+                    actor.package_drive_decay_share=drive->decay_share;
                 }
-            }else{actor.package_drive_active=false;actor.package_drive_speed=0;}
+                if(const auto& approach=moves[action.move].move_approach;
+                   approach&&!actor.package_approach_active&&action.frame==approach->first){
+                    actor.package_approach_active=true;
+                    actor.package_approach_remaining=approach->ticks;
+                    actor.package_approach_speed=approach->speed;
+                    actor.package_approach_stop=approach->stop_distance;
+                    actor.package_approach_turn=approach->turn;
+                }
+            }else{actor.package_drive_active=false;actor.package_drive_speed=0;
+                actor.package_approach_active=false;actor.package_approach_remaining=0;}
             if(const auto& sounds=config_.packages[i]->neutral_motion_sounds;
                sounds&&action.move<moves.size()&&moves[action.move].id==sounds->move&&action.frame){
                 const auto& m=moves[action.move];
@@ -4742,6 +4779,7 @@ private:
                              const BattleAreaAmountProposal* ordered=nullptr){
         const bool friendly=scope==DamageRoleScope::FriendlyPlacementArea;
         if(!package_hit_relation(owner,recipient,friendly))return;
+        if(scope==DamageRoleScope::DirectMove&&owner<package_actions_.size())package_actions_[owner].hit_latched=true;
         const auto tier=package_tier_hit(owner,recipient,move,scope);
         auto& target=actors_[recipient];
         const f32 tier_factor=tier.move&&tier.move->contact_tier->scale?

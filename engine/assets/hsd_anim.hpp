@@ -136,6 +136,10 @@ struct HsdAnimNode {
     u32 depth = 0;            // preorder depth inside its tree
     std::vector<HsdAnimTrack> tracks;
     u32 path_spline = 0xFFFFFFFFu;
+    // Authored AObj descriptor metadata. Bit 29 is the source end-time wrap
+    // (loop) flag; both flags and period remain visible to callers.
+    u32 aobj_flags = 0;
+    f32 aobj_end_frame = 0.0f;
 };
 
 // One HSD_AnimJoint tree in preorder: root first, and a node's siblings follow
@@ -188,7 +192,7 @@ struct HsdAnimation {
     // The archive's JOBJ preorder offsets, used only to order shape-match ties
     // the way the reference does. Empty when the archive has no decodable JOBJ.
     std::vector<u32> joint_offsets;
-    struct MaterialTracks {u32 mobj=0;std::vector<HsdAnimTrack> tracks;};
+    struct MaterialTracks {u32 mobj=0;std::vector<HsdAnimTrack> tracks;u32 aobj_flags=0;f32 aobj_end_frame=0.0f;};
     std::vector<MaterialTracks> materials;
     std::vector<HsdAnimSpline> joint_splines;
 };
@@ -939,7 +943,10 @@ inline bool is_aobjdesc(const hsd_detail::Reader& r, std::size_t at) {
     const f32 end = hsd_detail::be_f32(r.block, at + 4);
     u32 tracks = 0, obj = 0;
     if (!r.ptr(at + 8, &tracks) || !r.ptr(at + 0x0C, &obj)) return false;
-    if (flags > 0xFFFFFu) return false;
+    // Source 80243C34 tests bit 29 for end-time wrapping. Keep every other
+    // unknown flag refused, but decode the known authored loop descriptor.
+    constexpr u32 kAobjLoop = 0x20000000u;
+    if ((flags & ~kAobjLoop) != 0) return false;
     if (!std::isfinite(end) || !(end > 0.0f && end <= 1.0e6f)) return false;
     if (tracks == 0) return false;
     return read_fobj_chain(r, tracks, nullptr);
@@ -1474,6 +1481,8 @@ inline bool hsd_anim_load(ByteView archive, HsdAnimation* out, std::string* erro
                 if (!read_fobj_chain(reader, tracks, &decoded.tracks)) {
                     return fail("hsd anim: a track chain no longer validates");
                 }
+                decoded.aobj_flags = hsd_detail::be32(reader.block, nodes[index].aobj);
+                decoded.aobj_end_frame = hsd_detail::be_f32(reader.block, nodes[index].aobj + 4);
                 for (const HsdAnimTrack& track : decoded.tracks) {
                     tree.channels.push_back(track.channel);
                 }
@@ -1535,6 +1544,8 @@ inline bool hsd_anim_load(ByteView archive, HsdAnimation* out, std::string* erro
                     u32 fobj=0;
                     if(!reader.ptr(aobj+8,&fobj))return fail("hsd anim: material AObj invalid");
                     HsdAnimation::MaterialTracks item;item.mobj=mobj;
+                    item.aobj_flags=hsd_detail::be32(reader.block,aobj);
+                    item.aobj_end_frame=hsd_detail::be_f32(reader.block,aobj+4);
                     if(!read_fobj_chain(reader,fobj,&item.tracks))return fail("hsd anim: invalid material tracks");
                     out->materials.push_back(std::move(item));
                 }
@@ -1795,9 +1806,13 @@ inline bool hsd_anim_evaluate(const HsdAnimation& anim, const HsdScene& scene, f
                 joint.translation[axis] = scene.joints[start + k].translation[axis];
             }
             joint.hidden = (scene.joints[start + k].flags & kHiddenFlag) != 0;
-            for (const HsdAnimTrack& track : tree.nodes[k].tracks) {
+            const auto& anim_node = tree.nodes[k];
+            const u32 node_frame = (anim_node.aobj_flags & 0x20000000u) && anim_node.aobj_end_frame > 0.0f
+                ? u32(std::fmod(frame, anim_node.aobj_end_frame))
+                : frame_index;
+            for (const HsdAnimTrack& track : anim_node.tracks) {
                 f32 value = 0.0f;
-                if (!sample_track(track, frame_index, &value, error)) return false;
+                if (!sample_track(track, node_frame, &value, error)) return false;
                 switch (track.channel) {
                 case 1:
                 case 2:
@@ -1847,9 +1862,11 @@ inline bool hsd_anim_evaluate(const HsdAnimation& anim, const HsdScene& scene, f
         material.alpha=mesh.material_alpha;
         for(const auto& item:anim.materials) if(item.mobj==mesh.material_offset){
             material.present=true;
+            const u32 material_frame = (item.aobj_flags & 0x20000000u) && item.aobj_end_frame > 0.0f
+                ? u32(std::fmod(frame, item.aobj_end_frame)) : frame_index;
             for(const auto& track:item.tracks){
                 f32 value=0;
-                if(!sample_track(track,frame_index,&value,error))return false;
+                if(!sample_track(track,material_frame,&value,error))return false;
                 if(track.channel>=1 && track.channel<=3)material.ambient[track.channel-1]=std::clamp(value,0.0f,1.0f);
                 else if(track.channel>=4 && track.channel<=6)material.diffuse[track.channel-4]=std::clamp(value,0.0f,1.0f);
                 else if(track.channel==10)material.alpha=std::clamp(1.0f-value,0.0f,1.0f);

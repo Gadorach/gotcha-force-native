@@ -29,6 +29,7 @@ namespace {
 
 #define GF_GL_1X(X)                                                              \
     X(PFNGLACTIVETEXTUREPROC, ActiveTexture)                                     \
+    X(PFNGLBLENDEQUATIONPROC, BlendEquation)                                     \
     X(PFNGLBLENDFUNCSEPARATEPROC, BlendFuncSeparate)                             \
     X(PFNGLGENBUFFERSPROC, GenBuffers)                                           \
     X(PFNGLBINDBUFFERPROC, BindBuffer)                                           \
@@ -547,10 +548,12 @@ public:
         glFrontFace(call.front_ccw ? GL_CCW : GL_CW);
         if (call.blend) {
             glEnable(GL_BLEND);
+            functions.BlendEquation(call.blend_subtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD);
             functions.BlendFuncSeparate(blend_factor(call.blend_src), blend_factor(call.blend_dst),
                                         GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
             glDisable(GL_BLEND);
+            functions.BlendEquation(GL_FUNC_ADD);
         }
         if (call.cull_backface || call.cull_frontface) {
             glEnable(GL_CULL_FACE);

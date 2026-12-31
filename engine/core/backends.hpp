@@ -180,6 +180,7 @@ struct DrawCall {
     bool depth_write = true;
     bool colour_write = true,alpha_write = true;
     bool blend = false;
+    bool blend_subtract = false; // reverse-subtract colour/alpha operation
     u8 blend_src = 0;
     u8 blend_dst = 0;
     bool cull_backface = true;

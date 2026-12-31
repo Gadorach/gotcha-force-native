@@ -100,6 +100,7 @@ private:
         flags |= u32(call.blend_dst & 0xFu) << 8;
         if (call.alpha_test) flags |= 1u << 12;
         flags |= u32(call.alpha_ref) << 13;
+        if (call.blend_subtract) flags |= 1u << 21;
         return flags;
     }
 
