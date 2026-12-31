@@ -42,6 +42,11 @@ def check_banks(archive):
 def check_quad_pairs(image):
     retail_capsule_pair.verify_source(image)  # pair loop, scratch and swapped dispatch
     for at, size, pin in (
+        (0x80099E94, 0x248, "ed6f2154d9aa01d067535f5c88b22bb4e8c6bcd744a9fee81020375a4e4ce721"),
+        (0x8008AC80, 0xA0, "f85afb8421b5ea6a3f0dd5d948b3f6d915d7725f531ed1784be281e1e7334db0"),
+        (0x80030500, 0xD8, "7ac306d984c3e0161de2c58373ddafab7c4603b0cd4a0da50d522f84cf285169"),
+        (0x80031E50, 0xE0, "b9787b69550f502fe5cda0e433a80ee1b1eb949399575b921287b52d40a72d7b"),
+        (0x80039564, 0x3D4, "c77a18994e99531e710aa5c899aac958e7a0757ea5fc6a3da9e42eb393b984da"),
         (0x8003BD88, 0x2F8, "f260f01f90ab8fd0abd7b1b97114127871f734b533662e7b85c2609683a62ea5"),
         (0x8003C080, 0x358, "0de03a444497ee67bd93a045c37c2da13b58ec4f987649333e153ac0e4df6434"),
         (0x8003A260, 0x58, "6f8cf252f6237e52b78b40e508797ccfc2ff65215783cbdf8b67f59154eb0ef0"),
@@ -55,9 +60,18 @@ def check_quad_pairs(image):
         assert sha256(image.read(at, size, "text")).hexdigest() == pin
     assert image.read(0x8003A0C8, 4, "text") == bytes.fromhex("4e800020")
     assert image.read(0x802CFF98, 16) == struct.pack(">4I", 0x8003A0C8, 0x8003A0CC, 0x8003A260, 0x8003A2B8)
-    for shape, index, handler in ((0, 3, 0x80030C30), (2, 8, 0x80031F30)):
-        assert image.read(0x802CFF68 + ((3 << 3) | shape), 1) == bytes([0x80 | index])
-        assert image.read(0x802CFF2C + 4*index, 4) == struct.pack(">I", handler)
+    for attack, body, code, handler in (
+        (0, 0, 0, 0x80030500), (0, 2, 2, 0x80030A3C),
+        (2, 0, 0x82, 0x80030A3C), (2, 2, 7, 0x80031E50),
+        (3, 0, 0x83, 0x80030C30), (3, 2, 0x88, 0x80031F30),
+    ):
+        assert image.read(0x802CFF68 + ((attack << 3) | body), 1) == bytes([code])
+        assert image.read(0x802CFF2C + 4*(code & 127), 4) == struct.pack(">I", handler)
+    assert image.read(0x802DA708, 7) == b"\x10" * 7  # class 3, ordinary carrier groups
+    assert image.read(0x802D0074, 4) == struct.pack(">I", 0x8002E56C)
+    assert image.read(0x802D012C, 44) == struct.pack(
+        ">11I", *(0x800397D4 if i in (1, 2) else 0x800397B4 if i in (4, 8) else 0x800397F4
+                  for i in range(11)))
     assert image.read(0x80433688, 5) == bytes([0, 1, 3, 2, 0])
     assert image.read(0x802D00F8, 52) == struct.pack(
         ">13I", 0x800391F4, 0x800394EC, 0x800394EC, 0x800393E0, 0x80039264, 0x800394EC,
@@ -128,6 +142,17 @@ def check_model(image, archive, model, native, roster, effects):
     hit = reaction_emit.qualified_hit_block(archive, model)
     installer, table = reaction_installer_tables.model_table(image, model)
     assert (installer, table) == (0x8006F4F8, 0x802D4160)
+    assert hit[:17] == bytes(range(16)) + b"\xff"
+    receiving = [(i, *struct.unpack_from(">BBHH", hit, 32 + i*80)) for i in reversed(range(16))]
+    assert [r for r in receiving if r[3] & 2] == [
+        (13, 2, 10, 2, 0), (12, 0, 9, 2, 0), (11, 2, 6, 2, 0), (10, 0, 5, 2, 0),
+        (9, 0, 2, 2, 0), (7, 0, 3, 0x602, 0), (6, 0, 12, 0x402, 0),
+        (5, 2, 18, 0x406, 0), (4, 2, 15, 0x406, 0)]
+    reactions = image.read(table, 5*24)
+    assert reactions[16:20] == bytes(4)
+    for i, flags, mode in ((2, 1, 2), (3, 2, 4), (4, 1, 3)):
+        row = reactions[24*i:24*(i+1)]
+        assert (row[8], row[11], row[13], row[16:20], row[22]) == (4, flags, mode, b"\0\1\0\0", 0)
     linker = ActionLinker(image, {}, ())
     assert linker.read_word(CLOSE_SUBTABLES[model == 10]) == 0x80070670
     approach = image.read(0x802D3BFC, 24)
@@ -218,7 +243,7 @@ def check_model(image, archive, model, native, roster, effects):
         equipment = b"".join(image.read(linker.table_choice(POSE_BANKS[2], group, 0), 20)
                              for group in (4, 0)) + b"".join(bytes.fromhex(c["raw"]) for c in commands)
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
-                       struct.pack(">H", model) + reaction + b"".join(children), *effects))
+                       struct.pack(">H", model) + reactions + b"".join(children), *effects))
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 

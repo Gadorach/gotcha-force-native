@@ -25,18 +25,20 @@ inline bool sphere_pair(const Segment& sweep,f32 core,const Vec& centre,f32 radi
     if(!out||!valid_segment(sweep)||!valid(centre)||!valid_radius(core)||!valid_radius(radius))return false;
     PairPoint next;
     const auto m=sub(sweep.start,centre);
-    const f32 a=dot(sweep.delta,sweep.delta),b=f32(2.f*dot(sweep.delta,m));
+    // 39564 solves in distance along +30, not a fraction of +18.
+    const auto& axis=sweep.normal;
+    const f32 a=dot(axis,axis),b=f32(2.f*dot(axis,m));
     const f32 c=f32(dot(m,m)-f32(radius*radius));
     const f32 discriminant=f32(f32(b*b)-f32(f32(4.f*a)*c));
     if(!std::isfinite(discriminant))return false;
     if(discriminant>=0){
         const f32 root=f32(std::sqrt(f64(discriminant))),denom=f32(2.f*a);
-        const auto plus=scale(sweep.delta,f32(f32(-b+root)/denom));
-        const auto minus=scale(sweep.delta,f32(f32(-b-root)/denom));
+        const auto plus=scale(axis,f32(f32(-b+root)/denom));
+        const auto minus=scale(axis,f32(f32(-b-root)/denom));
         const auto p=add(sweep.start,plus),q=add(sweep.start,minus);
         if(!valid(p)||!valid(q))return false;
-        next.ray_mask=u8((dot(plus,sweep.delta)<0?1:0)|(dot(sub(p,sweep.end),sweep.reverse)<0?2:0)|
-            (dot(minus,sweep.delta)<0?4:0)|(dot(sub(q,sweep.end),sweep.reverse)<0?8:0));
+        next.ray_mask=u8((source_paired_dot(plus,axis)<0?1:0)|(source_paired_dot(sub(p,sweep.end),sweep.negative)<0?2:0)|
+            (source_paired_dot(minus,axis)<0?4:0)|(source_paired_dot(sub(q,sweep.end),sweep.negative)<0?8:0));
         if(next.ray_mask==1||next.ray_mask==2||next.ray_mask==4||next.ray_mask==8){
             next.route=PairRoute::SphereCrossing;next.hit=true;next.point=next.ray_mask<4?q:p;
             *out=next;return true;
@@ -61,14 +63,16 @@ inline bool sphere_pair(const Segment& sweep,f32 core,const Vec& centre,f32 radi
     *out=next;return true;
 }
 
-// The sampled nonparallel capsule route only. The returned point lies on the
-// receiver surface toward the closest attack point, not an earliest sweep hit.
-// The original parallel/degenerate tables are intentionally unsupported here.
-inline bool capsule_pair(const Segment& sweep,f32 core,const Segment& target,f32 radius,PairPoint* out){
+// 31E50 uses the receiver surface toward the closest attack point.
+// Existing carrier consumers admit only the sampled nonparallel route.
+enum class CapsuleDomain:u8 {Nonparallel,CompleteAxes};
+inline bool capsule_pair(const Segment& sweep,f32 core,const Segment& target,f32 radius,PairPoint* out,
+                         CapsuleDomain domain=CapsuleDomain::Nonparallel){
     if(!out||!valid_segment(sweep)||!valid_segment(target)||!valid_radius(core)||!valid_radius(radius))return false;
     PairPoint next;
     next.route=PairRoute::CapsuleClosest;
-    if(!closest_nonparallel(sweep,target,&next.axis_point,&next.other_axis_point,&next.nudged))return false;
+    const auto closest=domain==CapsuleDomain::CompleteAxes?closest_directed:closest_nonparallel;
+    if(!closest(sweep,target,&next.axis_point,&next.other_axis_point,&next.nudged))return false;
     auto direction=sub(next.axis_point,next.other_axis_point);
     const f32 distance=length(direction);
     if(!std::isfinite(distance))return false;

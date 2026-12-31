@@ -205,8 +205,8 @@ inline bool battle_pair_sphere_overlap(const BattlePairFields& a,
     return true;
 }
 
-// 8002DB58 selection. `direct` is the caller's argument: true for the
-// actor+88 == 2 / record+16 bit 0 path, false for the nearest-target path.
+// 8002DB58 selection. Only effective shape +58 == 2 with attack record
+// +10 bit 0 clear uses nearest selection. Other shapes take the direct path.
 // Ties keep the LAST candidate, matching the source `distance <= best` test.
 inline bool battle_pair_select(const std::vector<BattlePairFields>& pool,
                                u8 owner_slot, bool direct,

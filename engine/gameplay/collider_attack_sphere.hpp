@@ -90,6 +90,7 @@ public:
         *this=next;*counters=effects;*out=result;return true;
     }
     const ColliderSphereSeed* shape()const{return phase_?&shape_:nullptr;}
+    u16 reaction_index()const{return descriptor_.parameter4;}
     const std::optional<collider_segment_detail::Segment>& segment()const{return segment_;}
 private:
     // 3A5E4 changes the effective shape to a capsule only above half a unit.

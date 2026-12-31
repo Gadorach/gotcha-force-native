@@ -303,6 +303,37 @@ no intersections. These are native geometric overlaps before hit history
 or damage. Source signatures and dispatch tables are checked against the
 supplied DOL; host floating point is an approximation.
 
+### Ordered neutral melee contacts
+
+The [direct pair pass](../engine/gameplay/borg_melee_contact.hpp) accepts
+one opposing fighter's ordered receiving list at a time. `8008AB30`
+allocates the body header in forward order. `80089AEC` starts at the tail
+of group 48 and follows `+8`. With all joints enabled and the protection
+timer clear, both banks publish **13, 12, 11, 10, 9, 7, 6, 5, 4** to
+`417C`. The projected actor uses pool class 3, group 8 plus the ordinary
+seat offset and kind **16**. Its credit follows `+90`.
+
+`8002DB58` takes the nearest path only for effective shape 2 when the
+attack row's `+10` bit 0 is clear. All three attack rows here set that
+bit. The pass checks the `477C` and `417C` registrations, receiver hold,
+relationship and 48 history entries, suppression, broad overlap and the
+effective shape pair. `80039564` solves the sphere crossing using the
+published normalized direction. The unswept hand also tests against
+capsules, with the sphere first. `80031E50` accepts capsule tangency.
+
+With the same frozen roots, the first projected contact reaches body **12**
+on visit **22**, and the unswept hand reaches **13** on **23**. For a
+continuation on visit 32 these repeat on **45/46** with independent
+tokens. The receiver records each token at `+20C` before subsequent
+descriptors or visits can repeat it. Those four proposals cover the
+contact writes through `8002E6BC`, including the distinct attack and
+credit latches, binding, rank and reaction fields. The fixture carries
+the receiver history forward with the pose fixed. It does not run the
+later status, damage or interruption logic, so these visits cannot
+establish four HP deductions in a live battle.
+
+### Grounded admission and travel
+
 The [grounded controller](../engine/gameplay/borg_melee_ground.hpp) covers
 neutral flat choice zero after higher priority actions decline. Fresh B
 sets both `0x40` and `0x20`. `80069B10` checks the selected shape's XYZ
@@ -327,8 +358,8 @@ or 101.587 for the visit-3 continuation. These are native regression
 measurements with a permissive body predicate. The frozen contact runs
 still schedule children after the class event with current joint matrices.
 Live target publication, body acceptance, allocation and matrix scheduling,
-receiver ordering and damage remain open. Ordinary matches still use their
-existing declarations.
+cross-actor ordering and damage remain open. Ordinary matches still use
+their existing declarations.
 
 ## The trace harness exists
 

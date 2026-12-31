@@ -53,6 +53,7 @@ public:
         *this=next;*counters=effects;*out=result;return true;
     }
     const ColliderAttackQuadFields* shape()const{return phase_?&shape_:nullptr;}
+    u16 reaction_index()const{return descriptor_.parameter4;}
 private:
     // 3BD88 / 3C080. Refuse partial normals: the original early returns
     // retain other fields which this complete-geometry path cannot publish.
