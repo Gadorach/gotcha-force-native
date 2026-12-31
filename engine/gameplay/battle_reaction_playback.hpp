@@ -45,7 +45,7 @@ struct BattleReactionState {
     f32 timer720=0,rate5f4=1,pose_delta1dc8=1,rate1dcc=1;
     f32 bias1d9c=0,scale_b4=1;
     u8 rank71c=0,group=0,choice=0;
-    bool air=false,apply_root=false;
+    bool air=false,apply_root=false,idle_requested=false;
 };
 // 5A378, ordinary unlinked actor without status rate modifiers. The
 // decrement precedes the test; the short slow period bypasses both factors.
@@ -83,7 +83,7 @@ public:
     bool hit_again(const BattleReactionBank& bank,BattleReactionEntry in,CharacterPoseFrame* frame,
                    const CharacterMovementProfile& profile,const CharacterMovementStaticGround& ground,
                    Accept accept,std::string* error){
-        if(!ready()||!frame||state_.air||state_.apply_root||!driver_.shares_library(bank.driver)||
+        if(!ready()||!frame||state_.air||state_.idle_requested||state_.apply_root||!driver_.shares_library(bank.driver)||
            !character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
            !ground.valid_for(state_.motion)||ground.actor.offset6d0)return false;
         in.previous=BattleReactionPrevious{state_.group,state_.choice,animation().lanes[1].clock};
@@ -177,7 +177,7 @@ public:
     template<class Accept>
     bool visit(const CharacterMovementProfile& profile,const CharacterMovementStaticGround& ground,
                const CharacterMovementCeiling& ceiling,Accept accept,std::string* error){
-        if(!ready()||!character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
+        if(!ready()||state_.idle_requested||!character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
            !ground.valid_for(state_.motion)||ground.actor.offset6d0)return false;
         auto next=*this;
         auto& s=next.state_;
@@ -190,10 +190,27 @@ public:
         }
         std::vector<CharacterProgramOperation> journal;
         if(!next.vm_.update(3,s.pose_delta1dc8,next.driver_,&journal,error))return false;
+        const auto& lanes=next.animation().lanes;
         if(s.air){
             StageGroundSurfaceResult floor;
             if(!ground.surface(s.motion.position,&floor,error)||!floor.inside||!floor.selected||
                s.motion.position[1]<=floor.height)return false;
+        }else if(lanes[1].descriptor_group==0){
+            // 48A6C switches +1D9B off. During mode 3 the primary stays
+            // at frame zero, while alternate callbacks write buffer 1.
+            // Neither produces a primary translation delta for 5ECB0.
+            if(lanes[0].descriptor_group||lanes[0].done!=lanes[1].done||lanes[1].motion.frame!=0)return false;
+            s.apply_root=false;
+            if(lanes[1].done){
+                // C90C / CA34 -> 6A474 clears velocity and requests
+                // secondary selector 0. Its next visit is caller-owned.
+                s.idle_requested=true;s.suppression272=0;s.bias1d9c=0;s.turn.rate7e=0;
+                s.motion.flags5e0&=0x00ff0003u;
+                s.motion.speed44=s.motion.vertical48=s.motion.planar_change4c=s.motion.vertical_change50=0;
+            }else{
+                f32 height;
+                if(!ground.height(s.motion.position,&height,error)||height!=s.motion.position[1])return false;
+            }
         }else if(!next.slide(*this,profile,ground,error))return false;
         if(!next.tail()||!accept(state_.motion.position,s.motion.position))return false;
         *this=std::move(next);return true;

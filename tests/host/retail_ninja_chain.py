@@ -197,8 +197,18 @@ def response_bank(image, model, actor, reactions):
 
 
 def reaction_programs(image, archive):
-    """Class-zero interruption controls, common programs through their first real wait."""
+    """Class-zero interruption, complete grounded programs and airborne entry prefixes."""
     for at, size, pin in (
+        (0x80048A6C, 372, "fff083de27b4bc65ab27c9c732d7ec24031a4cc8cdb5ee698dbe2098ce9af0c2"),
+        (0x8004A1CC, 288, "44e34c56b420814460ee60b3d67465a09817091e295a8697c74d6e6caa9fde25"),
+        (0x8004B94C, 456, "eb174f015991c8786bb609ba168c208ad41e6213bb209a9eb37e4d35512e19b3"),
+        (0x8004A830, 156, "57a704c321dfa38911e005c1bf0a9783635acd4916ea0e5071805984083770e7"),
+        (0x8004A8CC, 532, "2da4f533bb5e7cb3ee7f530dae5f56ab60027846174ddd4824c05e5cb6077321"),
+        (0x8004ADC8, 2468, "0b627d0c62a70e2379b50f4042806420a25bb3b199a48ad701719140d12fa319"),
+        (0x8004ACDC, 236, "0051dcdd293da9bac65fb7946b5264033ab06d53e83b23cf3bef352e7b1d8ed2"),
+        (0x8006A474, 128, "254ebfce2f18acfac6e7f3ba7fc926366c46d18bb2a1552513a0be08218b95ac"),
+        (0x80049E58, 184, "373e73e020a9bdcb8900885a993e6efdf782aa8f79cb9b3a3a3bb02406f25b76"),
+        (0x8004B76C, 392, "b1add0ae0c57f064da9c8f145855c05634c964bc248cb4a38e236da629ef83d2"),
         (0x8002CDA4, 160, "2dcecd916811217d411f21faca6a1ca97774fa3c65c5f3756bf92d230096a693"),
         (0x8004CD24, 720, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
         (0x800670DC, 564, "6c6a07dc509880f833baaa6e15c2115ba88791863783bf67d314910f4a856c22"),
@@ -253,6 +263,9 @@ def reaction_programs(image, archive):
     clips = {(g, i) for g, i, _ in bank_clips(common)}
     linker = ActionLinker(image, {}, ())
     rows = []
+    tails = []
+    idle = image.read(linker.table_choice(POSE_BANKS[2], 0, 0), 20)
+    assert image.read(0x802D3FF8, 2) == bytes([1, 1])
     for group, choices in enumerate(((0, 3, 1, 2, 4, 5, 8, 6, 7), (0, 2, 1, 2, 4, 5, 7, 6, 7))):
         for i, expected in enumerate(choices):
             start = linker.table_choice(POSE_BANKS[1], group, i)
@@ -264,7 +277,11 @@ def reaction_programs(image, archive):
                                                                   2 if group and i in (1, 6) else 1])
             assert (group, expected) in clips
             rows.append(prefix + descriptor)
-    return ground + launch + scales + clear + b"".join(rows), common
+            if not group:
+                tail = image.read(start + 28, 12)
+                assert tail == struct.pack(">6BhBBh", 1, 0, 0, 3, 20, 21, 0, 0, 1, 20)
+                tails.append(tail)
+    return ground + launch + scales + clear + b"".join(rows + tails) + idle, common
 
 
 def check_model(image, archive, model, native, roster, effects, recovery):

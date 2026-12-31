@@ -268,7 +268,8 @@ private:
             else if(lane.threshold<0)satisfied=lane.motion.finished>0||((flags&1)&&lane.motion.rewound>0);
             else satisfied=lane.motion.elapsed>=lane.threshold;
             if(satisfied){
-                if(common_reaction_)return refuse(error,"common reaction continuation beyond first wait");
+                if(common_reaction_&&!(flags&1)&&lane.cursor>=bytes.size())
+                    return refuse(error,"common reaction continuation beyond first wait");
                 if(flags&1)lane.done=true;
                 else if(!prefix(next,u8(1u<<i),lane.program,lane.cursor,-1,delta,driver,journal,nullptr,controls))return refuse(error,"continuation/motion driver refused");
             }else if(!timer&&!advance(next,i,delta,driver,journal,transitions_,controls,directional_controls_,root_controls_))return refuse(error,"motion advance refused");

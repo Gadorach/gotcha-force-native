@@ -33,6 +33,8 @@ public:
     bool looping()const{return looping_;}u8 loop_start()const{return loop_start_;}
     bool blending()const{return blending_;}f32 blend_time()const{return blend_time_;}f32 blend_duration()const{return blend_duration_;}f32 previous_weight()const{return old_weight_;}
     u8 transition_mode()const{return blend_mode_;}
+    const CharacterMotionSnapshot* outgoing()const{return outgoing_.get();}
+    f32 current_frame()const{return observed_.frame;}
     CharacterMotionEvaluation evaluation()const{return evaluation_;}
     // Extended mode publishes converted/blended lane output. sample() remains
     // the unblended callback data; do not convert frozen quaternions to Euler.
@@ -60,6 +62,7 @@ private:
     bool directional_target_=false; //raw target output; temporal blend belongs to the dual owner
     CharacterMotionEvaluation evaluation_=CharacterMotionEvaluation::Request;s8 root_scale_selector_=-1;
     std::weak_ptr<const CharacterProgramMotionContext> source_context_; //no retained player/history chain
+    std::shared_ptr<const CharacterMotionSnapshot> outgoing_; // mode 3 only; no nested transitions
     f32 root_callback_clock_=0;bool root_callback_seen_=false;
     CharacterLocalPose local_pose_,frozen_pose_;
 };
@@ -142,7 +145,7 @@ private:
         }
         std::size_t bytes=0;
         for(unsigned c=0;c<clips.size();++c){const auto& entry=clips[c];const auto& clip=entry.clip;
-            if((common_scale?(entry.group!=128&&entry.group!=129):entry.group>=16)||entry.index>=128||!clip.loaded||!clip.public_bone_count||clip.public_bone_count>rig.binding.bones.size()||clip.bones.size()!=rig.binding.bones.size()||
+            if((common_scale?(entry.group!=128&&entry.group!=129&&(entry.group||entry.index)):entry.group>=16)||entry.index>=128||!clip.loaded||!clip.public_bone_count||clip.public_bone_count>rig.binding.bones.size()||clip.bones.size()!=rig.binding.bones.size()||
                !std::isfinite(clip.end_frame)||clip.end_frame<0||clip.end_frame>8192||std::floor(clip.end_frame)!=clip.end_frame)return fail("clip metadata/domain");
             for(unsigned i=0;i<c;++i)if(clips[i].group==entry.group&&clips[i].index==entry.index)return fail("duplicate clip key");
             for(unsigned i=0;i<clip.bones.size();++i){const auto& bone=clip.bones[i];u16 channels=0;
@@ -161,7 +164,8 @@ public:
     // 4A754 uses +1D7C for metadata bit 7. Keep the full key in the
     // library; mask only for lookup in the explicitly supplied common bank.
     bool load_common_reactions(ByteView model,const CharacterPoseRig& rig,const CharacterProgramAsset& profile,
-                               const CharacterMotionBank& common,f32 multiplier1dd4,std::string* error){
+                               const CharacterMotionBank& common,f32 multiplier1dd4,std::string* error,
+                               const CharacterMotionBank* local=nullptr){
         library_.reset();
         if(!character_program_detail::valid_reaction_prefix(profile)||!character_pose_detail::rig(rig)||
            rig.binding.bones.size()<2||rig.mirror[1]!=1||!character_pose_joint_translation_scale_valid(multiplier1dd4))
@@ -172,7 +176,9 @@ public:
             if(std::any_of(clips.begin(),clips.end(),[&](const auto& x){return x.group==group&&x.index==index;}))continue;
             auto& entry=clips.emplace_back();entry.group=group;entry.index=index;
             CharacterMotionSelection selection;
-            if(!character_motion_select(common,group&127,index,&selection,error)||selection.fallback||
+            const auto* bank=group&128?&common:local;
+            if(!bank||(!(group&128)&&bank==&common)||
+               !character_motion_select(*bank,group&127,index,&selection,error)||selection.fallback||
                !hsd_bone_motion_load(selection.archive,rig.binding,&entry.clip,error)||
                entry.clip.public_bone_count!=rig.binding.bones.size())return false;
         }
@@ -243,6 +249,10 @@ public:
     }
     bool select_transition(unsigned lane,const CharacterProgramDescriptor& d,bool mirrored,const CharacterProgramMotion& previous,
                            f32 start,f32 delta,u8 mode,u8 duration,CharacterProgramMotion* out)const override{
+        if(mode==3&&common_reactions()){
+            if(d.group||d.choice||duration!=20||start||delta!=1)return false;
+            return select_impl(lane,d,mirrored,previous,start,delta,mode,duration,out);
+        }
         if(!library_||!library_->transitions||(mode!=0&&mode!=2&&!(mode==1&&library_->frozen_target))||(mode==0&&duration))return false;
         return select_impl(lane,d,mirrored,previous,start,delta,mode,duration,out);
     }
@@ -253,7 +263,7 @@ private:
         const auto* declared=character_program_detail::descriptor(library_->profile,d.group,d.choice);
         if(!declared||declared->bytes!=d.bytes)return false;
         const unsigned at=4+lane*8;const auto group=d.bytes[at],index=d.bytes[at+1];
-        if((library_->common_scale?(group<128||mode||duration||start!=0):group>=16)||
+        if((library_->common_scale?(start!=0||(mode==3?group!=0:group<128||mode||duration)):group>=16)||
            index>=128||(!library_->transitions&&(d.bytes[at+2]&4)))return false;
         const CharacterMotionSnapshot* old=nullptr;
         if(previous.selected){old=snapshot(previous);if(!old||old->lane_!=lane)return false;}
@@ -275,6 +285,16 @@ private:
             next->frozen_pose_=old?old->local_pose_:library_->initial_pose;
             if(!character_pose_detail::local(library_->rig,next->frozen_pose_))return false;
         }
+        if(mode==3){
+            // 48A6C: re-request the outgoing motion in the alternate
+            // buffer one step ahead. The primary target starts at zero.
+            if(!old||old->group()!=128||old->blending_||old->outgoing_||old->looping_)return false;
+            auto outgoing=std::shared_ptr<CharacterMotionSnapshot>(new CharacterMotionSnapshot(*old));
+            outgoing->observed_.elapsed+=delta;outgoing->observed_.frame+=delta;
+            if(!bind_bones(*outgoing,delta,false)||!publish_pose(*outgoing))return false;
+            next->outgoing_=outgoing;next->blend_duration_=f32(duration+1);next->blend_time_=delta;
+            next->old_weight_=1.f-delta/next->blend_duration_;next->blending_=true;next->blend_mode_=3;
+        }
         next->previous_elapsed_=0;next->previous_frame_=start; //8004871C
         next->observed_=previous;next->observed_.context.reset();next->observed_.selected=true;next->observed_.elapsed=0;next->observed_.frame=start;next->observed_.finished=0;
         if(seed){next->directional_target_=true;next->observed_.elapsed=seed->elapsed;next->previous_elapsed_=seed->previous_elapsed;next->previous_frame_=seed->previous_frame;next->blending_=seed->blending;next->blend_mode_=seed->mode;next->blend_time_=seed->time;next->blend_duration_=seed->duration;next->old_weight_=seed->weight;}
@@ -289,6 +309,7 @@ public:
         next->previous_elapsed_=previous.elapsed;next->previous_frame_=previous.frame; //80049E58
         next->observed_.elapsed+=delta;
         if(next->blending_){next->blend_time_=f32(next->blend_time_+delta);
+            if(next->blend_mode_==3&&delta!=1)return false;
             if(!old->directional_target_)next->evaluation_=CharacterMotionEvaluation::FrozenBlend;
             if(next->blend_time_>=next->blend_duration_){
                 if(!old->directional_target_)next->evaluation_=CharacterMotionEvaluation::ReRequest;
@@ -296,9 +317,22 @@ public:
                 //4A00C/4A0E0 re-request (request flag1), then clear2F. During that request
                 //4B76C still observes blending and suppresses finished.
                 if(!bind_bones(*next,delta,true))return false;
-                next->blending_=false;next->blend_mode_=0;
+                next->blending_=false;next->blend_mode_=0;next->outgoing_.reset();
             }else{next->old_weight_=f32(1-f32(next->blend_time_/next->blend_duration_));
-                if(next->blend_mode_==2){next->observed_.frame+=delta;for(unsigned j=library_->rig.cuts[lane];j<library_->rig.cuts[lane+1];++j)if(!interpret(*next,library_->rig.order[j],delta,false))return false;}
+                if(next->blend_mode_==3){
+                    // 4A1CC: flags 0 copies the primary callbacks, flags
+                    // 2 advances the alternate. Only unit-rate returns.
+                    if(!old->outgoing_)return false;
+                    auto outgoing=std::shared_ptr<CharacterMotionSnapshot>(new CharacterMotionSnapshot(*old->outgoing_));
+                    outgoing->observed_.elapsed+=delta;outgoing->observed_.frame+=delta;
+                    for(unsigned j=library_->rig.cuts[lane];j<library_->rig.cuts[lane+1];++j){
+                        const auto slot=library_->rig.order[j];
+                        if(!copy_pose_callback(*next,slot)||!interpret(*outgoing,slot,delta,false))return false;
+                    }
+                    if(!publish_pose(*outgoing))return false;
+                    next->outgoing_=outgoing;
+                }
+                else if(next->blend_mode_==2){next->observed_.frame+=delta;for(unsigned j=library_->rig.cuts[lane];j<library_->rig.cuts[lane+1];++j)if(!interpret(*next,library_->rig.order[j],delta,false))return false;}
                 else if(next->blend_mode_!=1)return false;
             }
         }else{next->observed_.frame+=delta;for(unsigned j=library_->rig.cuts[lane];j<library_->rig.cuts[lane+1];++j)if(!interpret(*next,library_->rig.order[j],delta,false))return false;}
@@ -533,11 +567,14 @@ private:
         if(!character_pose_detail::assign_lane(lib.rig,state.lane_,state.sample_,state.mirrored_,pose.bones))return false;
         // 4AD70 scales the complete joint-1 translation after the B76C
         // callback. The two admitted banks use scale selector zero.
-        if(lib.common_scale){
+        if(lib.common_scale&&state.group()>=128){
             for(unsigned i=lib.rig.cuts[state.lane_];i<lib.rig.cuts[state.lane_+1];++i)
                 if(lib.rig.order[i]==1)for(auto& x:pose.bones[1].translation)x*=*lib.common_scale;
         }
-        if(state.blending_&&!state.directional_target_&&!character_pose_detail::blend_lane(lib.rig,state.lane_,state.old_weight_,state.frozen_pose_.bones,pose.bones))return false;
+        if(state.blending_&&!state.directional_target_){
+            const auto& old=state.outgoing_?state.outgoing_->local_pose_:state.frozen_pose_;
+            if(!character_pose_detail::blend_lane(lib.rig,state.lane_,state.old_weight_,old.bones,pose.bones))return false;
+        }
         if(!character_pose_detail::local(lib.rig,pose))return false;
         state.local_pose_=std::move(pose);return true;
     }

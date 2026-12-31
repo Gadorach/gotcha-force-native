@@ -448,18 +448,19 @@ projected child continues on its own clock with the parent still active.
 This fork supplies an incoming hit to the acting fighter; it does not
 infer an opposing attack from the fighter's outgoing strike.
 
-The test reads all **18** entry prefixes from `802BC080` and their
+The test reads all **18** entries from `802BC080` and their
 descriptors from `802BAE60`. The [shared VM](../engine/gameplay/character_program.hpp)
 and [motion driver](../engine/gameplay/character_motion_driver.hpp) have
 an explicit common-bank path. The keys retain bit 7 until lookup inside
 `cmn_data.pzz` block 2. The original descriptor's scale selector 0
 applies the configured `+68 / +58` ratio to joint 1. Air choices 1 and 6
-use mirrored clips. Null entries, local aliases and fabricated end waits
-refuse. The local GFMP admission rules stay unchanged.
+use mirrored clips. The nine complete ground programs also reference
+the model's local idle descriptor. Null entries, substituted banks and
+fabricated end waits refuse. The local GFMP admission rules stay unchanged.
 
 | Handler | Entry and motion |
 | --- | --- |
-| `1163/8005C810`, `1164/8005C95C` | Subtypes 1 and 2 request group `80` hex. `1182/8005EC20` reads the signed reaction magnitude from `802DD8A0` and scales by sender `+298` on the receiver divided by receiver `+C4`. At unit scale the first hand starts at 14, the projected child at 21. `1183/8005ECB0` uses the measured root speed to gate ground travel and the switch to clip displacement. |
+| `1163/8005C810`, `1164/8005C95C` | Subtypes 1 and 2 request group `80` hex. `1182/8005EC20` indexes `802DD8A0` with the absolute signed reaction byte. It multiplies the speed by the sender scale stored at receiver `+298` divided by receiver `+C4`. At unit scale the first hand starts at 14, the projected child at 21. `1183/8005ECB0` uses the measured root speed to gate ground travel and the switch to clip displacement. |
 | `1166/8005CC00` | Subtypes 5 and 6 request group `81` hex. `1184/8005ED38` splits the selected `802D3664` magnitude by the negative signed pitch. The second hand uses magnitude 40 and pitch −10240. Movement uses the accepted yaw while the body snaps and starts its independent sector turn. |
 
 `8004C298` writes the next program multiplier as `(byte[5] − 1) × .05`
@@ -473,12 +474,32 @@ provide lower turn divisors of 23 or 39; the earlier [Remote trace](remote-body-
 observed 120 for Sasuke in its own setup. The two setups need a scheduled
 comparison with the same common-bank binding before inferring live timing.
 
-The first ground wait checks frame `end − 20`. The first air wait
-checks completion. The VM refuses to cross either boundary without the
-successor. Remaining integration checks include mode 3 return
-`895/80048A6C → 909/8004A1CC`, the second airborne descriptor and loop,
-landing `1331/800677B0`, recovery `1170/8005D258`, idle selection
-`1398/8006A474`, and zero HP `1145/8005BBC0`. Class sound `800EA2C8`,
+### Grounded mode-3 return
+
+The first ground wait tests the old reaction frame against `end − 20`.
+`895/80048A6C` adds one pose step to the outgoing motion, copies its
+metadata into the alternate buffer and requests it at that frame.
+It selects frame zero of the **local** `0:0` idle as the primary.
+`909/8004A1CC` holds the primary sample while advancing the outgoing
+common motion. The primary elapsed clock continues counting. At unit
+rate the old weight is `1 − age/21` for ages 1–20. Age 21 re-requests
+the primary and releases the alternate. The terminal wait tests elapsed
+20 on the following visit. All nine ground choices on both rigs check
+the two lane clocks, outgoing frames, weights, joint rotations and
+transition lifetime. Only unit-rate mode 3 is admitted.
+
+For the rank-4 front-hit control on the synthetic floor the return
+begins on visit 44 after entry. The body stays at the accepted position
+while the outgoing pose advances. The blend completes on 64 and
+`1398/8006A474` requests secondary selector 0 on **65**. That call clears
+the movement speeds, changes and suppression mask. The subsequent idle
+handler owns its program request. This case is independent of the
+two-hit comparison below.
+
+The airborne programs stop at their first completion wait. Remaining
+integration checks include the second airborne descriptor and loop,
+landing `1331/800677B0`, recovery `1170/8005D258`, the following idle
+visit and zero HP `1145/8005BBC0`. Class sound `800EA2C8`,
 linked actors, changed status rates and non-flat ground are outside the
 playback test. Host trigonometry and root-length calculations remain
 bounded approximations.

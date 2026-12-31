@@ -533,10 +533,10 @@ Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
     return posed_receiver(contacts,world);
 }
 
-BattleReactionBank load_reactions(ByteView model,const CharacterPoseRig& rig){
-    const auto data=block(1020),motions=block(512<<10);
+BattleReactionBank load_reactions(ByteView model,const CharacterPoseRig& rig,const CharacterMotionBank& local){
+    const auto data=block(1148),motions=block(512<<10);
     const auto b=view(data);
-    check(b.size==1020,"reaction data extent");
+    check(b.size==1148,"reaction data extent");
     CharacterMotionBank common;
     check(character_motion_bank_load(view(motions),&common,&error),"common motion owner");
     BattleReactionBank bank;bank.ordinary_reset=true;
@@ -561,10 +561,24 @@ BattleReactionBank load_reactions(ByteView model,const CharacterPoseRig& rig){
     check(!character_program_detail::valid_reaction_prefix(bad),"local clip alias refused");
     bad=programs;bad.programs[0].bytes[25]=1;
     check(!character_program_detail::valid_reaction_prefix(bad),"invented terminal refused");
-    check(bank.driver.load_common_reactions(model,rig,programs,common,scale,&error),"common lane binding");
+    for(unsigned i=0;i<9;++i){
+        auto& bytes=programs.programs[i].bytes;
+        const auto* tail=b.data+1020+12*i;
+        bytes.insert(bytes.end(),tail,tail+12);
+    }
+    auto& idle=programs.descriptors.emplace_back();
+    std::copy_n(b.data+1128,20,idle.bytes.begin());
+    bad=programs;bad.programs[1].bytes[31]=2;
+    check(!character_program_detail::valid_reaction_prefix(bad),"different return mode refuses");
+    bad=programs;bad.programs[3].bytes.pop_back();
+    check(!character_program_detail::valid_reaction_prefix(bad),"truncated return refuses");
+    check(!bank.driver.load_common_reactions(model,rig,programs,common,scale,&error)&&
+          !bank.driver.load_common_reactions(model,rig,programs,common,scale,&error,&common),
+          "ground return cannot borrow common 0:0 as local idle");
+    check(bank.driver.load_common_reactions(model,rig,programs,common,scale,&error,&local),"common lane and local idle binding");
     common.groups[1][0]=kCharacterNoMotion;
     CharacterMotionDriver missing;
-    check(!missing.load_common_reactions(model,rig,programs,common,scale,&error),"common null cannot become idle");
+    check(!missing.load_common_reactions(model,rig,programs,common,scale,&error,&local),"common null cannot become idle");
     return bank;
 }
 
@@ -603,15 +617,60 @@ void reaction_sectors(const BattleReactionBank& bank){
         CharacterLocalPose local;
         check(playback.pose(&local,&error)&&local.bones.size()==20,"common sector pose composition");
     }
-    // Exercise both admitted wait types without supplying a guessed tail.
-    for(u8 group:{128,129}){
+    // The ground programs have a complete mode-3 return. Air is prefix-only.
+    for(unsigned i=0;i<18;++i){
+        const auto& program=bank.programs.programs[i];
         CharacterProgramVm vm;std::vector<CharacterProgramOperation> journal;
-        check(vm.load_common_reactions(bank.programs,0,&error)&&vm.request(group,0,3,-1,1,bank.driver,&journal,&error),
+        check(vm.load_common_reactions(bank.programs,0,&error)&&vm.request(program.group,program.choice,3,-1,1,bank.driver,&journal,&error),
               "common prefix request");
-        const unsigned steps=group==128?40:39;
-        for(unsigned i=0;i<steps;++i)check(vm.update(3,1,bank.driver,&journal,&error),"common first wait");
-        check(!vm.update(3,1,bank.driver,&journal,&error)&&journal.empty()&&vm.state().lanes[1].clock==steps,
-              "common return or loop refuses at the next prefix");
+        const auto initial=vm.state().lanes[1].motion;
+        const auto index=bank.driver.snapshot(initial)->index();
+        const unsigned steps=unsigned(initial.end_frame)-(program.group==128?20:0);
+        for(unsigned j=0;j<steps;++j)check(vm.update(3,1,bank.driver,&journal,&error),"common first wait");
+        if(program.group==129){
+            check(!vm.update(3,1,bank.driver,&journal,&error)&&journal.empty()&&vm.state().lanes[1].clock==steps,
+                  "missing air continuation refuses at the next prefix");
+            continue;
+        }
+        auto unsupported=vm;
+        check(!unsupported.update(3,.5f,bank.driver,&journal,&error)&&journal.empty(),
+              "non-unit ground return keeps its refusal");
+        for(unsigned age=1;age<=21;++age){
+            check(vm.update(3,1,bank.driver,&journal,&error),"ground mode-three return");
+            for(const auto& lane:vm.state().lanes){
+                const auto* snap=bank.driver.snapshot(lane.motion);
+                check(snap&&snap->group()==0&&!snap->index()&&snap->looping()&&lane.motion.frame==0&&
+                      lane.motion.elapsed==age-1&&lane.clock==initial.end_frame&&!lane.done,
+                      "local idle holds while elapsed advances");
+                if(age<21){
+                    const auto* old=snap->outgoing();
+                    check(snap->transition_mode()==3&&snap->blend_duration()==21&&snap->blend_time()==age&&
+                          snap->previous_weight()==1.f-f32(age)/21&&old&&old->group()==128&&old->index()==index&&
+                          old->current_frame()==steps+age,"outgoing common motion advances during return");
+                }else check(!snap->blending()&&!snap->outgoing(),"transition releases alternate buffer");
+            }
+            const auto& lanes=vm.state().lanes;
+            CharacterLocalPose blended,expected;
+            std::array<CharacterPoseLane,4> inputs{};
+            for(unsigned j=0;j<2;++j){
+                const auto* current=bank.driver.snapshot(lanes[j].motion);
+                inputs[j].current=&current->sample();
+                if(const auto* old=current->outgoing()){
+                    inputs[j].previous=&old->sample();inputs[j].previous_weight=1.f-f32(age)/21;
+                }
+            }
+            check(bank.driver.compose_local_pose({lanes[0].motion,lanes[1].motion},&blended,&error)&&
+                  character_pose_sample(rig,inputs,&expected,&error),"compose return through shared lane sampler");
+            for(unsigned j=0;j<20;++j){
+                const auto& bone=blended.bones[j];
+                const auto& reference=expected.bones[j];
+                check(std::equal(bone.quaternion,bone.quaternion+4,reference.quaternion),"mode-three rotation blend");
+                if(j!=1||age==21)check(std::equal(bone.translation,bone.translation+3,reference.translation),
+                                       "unscaled return joint translation");
+            }
+        }
+        check(vm.update(3,1,bank.driver,&journal,&error)&&vm.state().lanes[1].done&&vm.state().lanes[0].done,
+              "elapsed terminal observes the old clock");
     }
 }
 
@@ -690,6 +749,18 @@ void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelectio
     if(trace)std::printf("reaction: row %u subtype %u group %u:%u, move %d, clock %.3f, XYZ %.3f %.3f %.3f\n",
         unsigned(hit.contact.sender.row.index),unsigned(pick.subtype6fe),unsigned(s.group),unsigned(s.choice),moved,
         playback.animation().lanes[1].clock,s.motion.position[0],s.motion.position[1],s.motion.position[2]);
+    if(!air&&trace){
+        CharacterMotionVector held;
+        for(int i=9;i<=65;++i){
+            check(playback.visit(profile,ground,{},[](auto,auto){return true;},&error),"ground reaction through idle");
+            if(i==43)held=s.motion.position;
+            if(i>=44)check(s.motion.position==held&&playback.animation().lanes[1].motion.frame==0,
+                           "alternate motion cannot drive primary root");
+            check(s.idle_requested==(i==65),"idle only after terminal");
+        }
+        check(!s.motion.speed44&&!s.motion.planar_change4c&&!s.motion.flags5e0&&!s.suppression272&&
+              !playback.visit(profile,ground,{},[](auto,auto){return true;},&error),"ground exit and owner boundary");
+    }
 }
 
 struct ContactFixture {
@@ -1320,7 +1391,7 @@ void bank(){
           character_pose_rig_load(view(pose),bones,&rig,&error)&&character_pose_initial_local(rig,&initial,&error)&&
           character_motion_bank_load(view(motions),&motion,&error)&&contacts.load(view(hit),&error),"two-lane rig and banks");
     equipment(view(model),rig,motion,initial,bones,bomb);
-    slashes.pairs.recovery=load_reactions(view(model),rig);
+    slashes.pairs.recovery=load_reactions(view(model),rig,motion);
     reaction_sectors(slashes.pairs.recovery);
     check(std::cin.peek()==EOF,"no trailing inputs");
     auto b=view(sequence);check(b.contains(0,42)&&b.be32(0)==1&&b.be32(8)==20,"approach row");
