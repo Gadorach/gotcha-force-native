@@ -39,6 +39,10 @@ struct Fixture:IBattleMvpTerrain {
     bool valid=true;
     f32 offset=220;
     mutable unsigned samples=0;
+    CharacterWorldPose prior;
+    const CharacterWorldPose* previous_reaction_pose(const NativeBattleMvp&,unsigned)const override{
+        return prior.matrices.empty()?nullptr:&prior;
+    }
     bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
     bool swing_contact_pose(const NativeBattleMvp& w,unsigned seat,CharacterWorldPose* out)const override{
         ++samples;
@@ -130,6 +134,54 @@ int main(){
     c.spawn[1].z=120;start(BorgBattleInputs::b);step();
     check(std::abs(w.actors()[0].position[2]-11.04f)<.001f,"near damping instead of a hard stop");
     advance(5);check(w.actors()[1].health==230,"sword and sphere share one contact");
+    // A 3D rush uses the entry range only for targeting. The upper
+    // joint turns over the windup, then the thrust preserves that pitch.
+    const auto aimed_text=std::string(text)+"rush-aim=charge|1|400\nrush-rest=charge|2|4|0.8|4\n";
+    auto aimed=std::make_shared<BorgGameplayProfile>();
+    const auto aim_ok=borg_read_gameplay_profile(aimed_text,aimed.get(),&error);
+    check(aim_ok,error.c_str());
+    for(const auto* row:{"rush-aim=cut|1|300","rush-aim=charge|0|400","rush-rest=charge|2|5|1|3",
+                         "rush-rest=charge|4|4|1|3","rush-rest=charge|2|4|0|3",
+                         "pose-segment=charge|1|1:0|0|unknown|2","pose-segment=charge|1|1:0|0|hold|10"}){
+        BorgGameplayProfile bad;
+        check(!borg_read_gameplay_profile(std::string(text)+row+"\n",&bad,nullptr),row);
+    }
+    c.packages[0]=aimed;
+    c.spawn[1].z=400;
+    start(BorgBattleInputs::x);
+    check(w.actors()[0].joint_aim&&w.actors()[0].joint_aim->pitch==0,"entry turns yaw only");
+    check(!w.step({},false,&terrain),"a retained target needs a previous joint pose");
+    terrain.prior.matrices.resize(2);
+    terrain.prior.matrices[1].at(1,3)=-300;
+    terrain.offset=800;
+    start(BorgBattleInputs::x);step();
+    const auto pitch=w.actors()[0].joint_aim->pitch;
+    check(pitch==-2731,"inclusive horizontal range; upward turn uses signed binary angle");
+    terrain.prior.matrices[1].at(1,3)=500;
+    advance(2);
+    check(w.actors()[0].joint_aim->pitch==pitch&&w.actors()[0].vertical_speed>7&&
+          std::abs(std::hypot(w.actors()[0].strike_speed,w.actors()[0].vertical_speed)-30)<.001f&&
+          w.actors()[0].position[1]==0,"mark sets the two speed components before movement");
+    const auto rise=w.actors()[0].vertical_speed;
+    advance(4);
+    check(std::abs(w.actors()[0].position[1]-4*rise)<.001f&&
+          std::abs(w.actors()[0].vertical_speed-rise*.5f)<.001f,"miss halves horizontal and vertical speed");
+    step();
+    check(w.actors()[0].joint_aim->pitch==s16(.9f*pitch)&&
+          std::abs(w.actors()[0].vertical_speed-rise*.45f)<.001f,"braking damps pitch and both speeds");
+    advance(2);
+    const auto rest_pitch=w.actors()[0].joint_aim->pitch;
+    check(!w.actors()[0].vertical_speed&&!w.actors()[0].strike_speed,"rest clears the drive");
+    step();
+    check(w.actors()[0].joint_aim->pitch==(rest_pitch>>1)&&w.actors()[0].vertical_speed==-.8f,
+          "rest shifts signed pitch and applies declared gravity after movement");
+    advance(4);
+    check(!w.actors()[0].joint_aim&&w.package_action(0).recovery_left==5&&!w.actors()[0].grounded,
+          "airborne end hands off to falling");
+    c.spawn[1].z=401;terrain.prior.matrices.clear();
+    start(BorgBattleInputs::x);advance(14);
+    check(w.package_action(0).move==255&&w.actors()[0].grounded&&w.package_action(0).recovery_left==4,
+          "outside range still rushes straight and exits at the grounded mark");
     BorgSwingSample sample;CharacterWorldPose pose;pose.matrices.resize(3);
     const auto& charge=*p->moves[0].melee;
     pose.matrices[1].at(2,3)=300;

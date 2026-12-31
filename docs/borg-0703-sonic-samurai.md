@@ -16,15 +16,38 @@ tables and source trail rows before emitting portable profile declarations.
 | --- | --- | --- | --- |
 | Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Native segments at 0/20/39; marker, debit and joint-1 launch at 25; speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Native pose timing, initial lock admission, aim radius and receiving bodies remain stand-ins. |
 | Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Choices `3:3..3:8` remain unbound. |
-| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | Two radius-100 spheres at joint 1 and 200 units behind it in root axes, frames 25–34. One hit for 80, reaction 4 / pitch 64. Travel begins at 28, speed 100. | Native window owns the group. Child scheduling, vertical targeting and recovery exits remain incomplete. |
+| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | Two radius-100 spheres at joint 1 and 200 units behind it in root axes, frames 25–34. One hit for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Native window owns the group. Stage and body contacts remain native adapters. |
 
 `80148F4C` sets the slide from the gap times `40 × 1/16 × .05`, capped
 at 50. It applies `.8` below 150 and `.92` each visit. Stage three renews
 the drive at frame 27. `80164E8C` advances the rush before checking contact.
 On a miss it travels for 20 visits, halves speed and brakes for 30 visits.
 The hit branch halves speed again, adds 3 vertically and brakes for 60
-visits. Both use `.9` damping. The native scheduler moves the final pose
-segment with that transition and currently plays a fixed 42-tick tail.
+visits. Both use `.9` damping.
+
+### X aim and recovery
+
+`80164B9C` selects the air or ground program, applies the ordinary
+`80066838` horizontal range gate once (1000 at unit scale), and turns
+the body. An out-of-range X still starts in the current direction.
+`80164CE0` takes 20 further aim visits, each with turn row 0 (2560)
+and joint 1 pitch. The entry request overrides the clip with a held
+six-tick blend. The second program starts on visit 20. `8004CD24`
+tests the previous frame, so waits 4 and 6 signal on visits 25 and
+27. `80164DAC` projects the speed along cosine and negative sine of
+the held pitch. Translation starts on the next visit.
+
+`80164F98` damps pitch and both speed components. On entering rest
+it clears the drive and takes fall acceleration from statistics offset
+`0x6C` (`−0.8`). `801650A8` halves the signed pitch by arithmetic
+shift. The advancing two-tick blend repeats one sample. The old-frame
+test opens the grounded exit after 24 rest visits (mark 22); the airborne
+terminal wait completes after 44 (clip end 42). Both seed the recovery
+timer with 4 plus one unit-rate visit. Normal selection writes `+595`
+before checking the timer, so the timer alone does not block input.
+The native floor probe and ordinary landing/fall controllers stand in
+for the subsequent source callbacks. Boosts, status exceptions and the
+exact entry displacement are outside this conversion.
 
 For the ranged B, `801487C4` multiplies joint 1's extra X angle by `.9`
 before dispatch. `80148874` and `80148968` turn the body and pitch joint
@@ -112,16 +135,17 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   launched downward and hit for 30 on tick 205. The alternate air
   close-B selection still needs separate recovery.
 - Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
-  The continuous mobility demo entered ground X, hit for 80 at frame 32,
-  completed at frame 134, then entered air X and missed. At 1200 ground X
-  missed and completed at frame 119. Both X routes submitted two textured
+  The continuous mobility demo hit for 80 on grounded X at action frame
+  31 and airborne X at frame 29. Their last active frames were 115 and
+  113. At 1200 ground X missed and its last active frame was 100.
+  Both X routes submitted two textured
   ribbons. These are native trace checks; no original execution or GX
   capture has been compared.
 
 ## Remaining work before Sonic is finished
 
-- Recover X child lifetime, pitch, wall/limit behavior, landing and fall
-  exits, sound 183, glow and camera requests.
+- Recover X child lifetime, wall/limit behavior, sound 183, glow and
+  camera requests. Verify the landing/fall controller handoffs.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
 - Verify the shot's moving, airborne and recovery transitions, including

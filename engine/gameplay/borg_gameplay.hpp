@@ -137,6 +137,7 @@ struct BorgBattleActionState {
     u8 cycle=0,armed=0;
     bool combo_latched=false,hit_latched=false;
     u16 rush_hit_frame=0;
+    u16 recovery_left=0; // +694; normal row selection sets +595 before its guard
     unsigned rush_rest(const BorgRush& r)const{
         return rush_hit_frame?unsigned(rush_hit_frame)+r.through:r.rest();
     }
@@ -179,6 +180,7 @@ struct BorgBattleActionState {
     void visit(const BorgGameplayProfile& p,const BorgBattleInputs& input,bool grounded,bool interrupted,Emit emit,Trace trace,
                std::optional<f32> entry_distance={},u8 available_anchors=0,Pair pair=nullptr,
                std::optional<f32> aim_error={},BorgVolleyVisit* target=nullptr){
+        if(move==none&&recovery_left)--recovery_left;
         for(unsigned i=0;i<p.stocks.size();++i){
             if(!p.stocks[i].refill_ticks)continue;
             auto& s=stocks[i];const auto old=s.current;
@@ -413,7 +415,13 @@ struct BorgBattleActionState {
                 // moves once before testing the latch and changing velocity.
                 if(hit_latched&&!rush_hit_frame&&frame>=r->start&&frame<r->start+r->travel)
                     rush_hit_frame=frame+1;
-                duration=duration-r->rest()+rush_rest(*r);
+                const unsigned rest=rush_rest(*r);
+                duration=duration-r->rest()+rest;
+                // 801650A8: a floor result and a negative mark together
+                // preempt the terminal wait. The mark persists after it opens.
+                if(r->tail&&grounded&&frame>=rest&&unsigned(frame)+1>=
+                   rest+action.pose_segments.back().wait_visit(r->tail->land_mark))
+                    duration=unsigned(frame)+1;
             }
             if(interrupted||unsigned(frame)+1>=duration){
                 if(!interrupted&&action.hold_cycles>cycle&&context_matches(action.context)&&range_matches(action)&&
@@ -430,6 +438,7 @@ struct BorgBattleActionState {
                     }
                     trace(BorgBattleEventKind::RepeatStockRefused,move,frame,0,u16(stocks[release.stock].current));
                 }
+                if(!interrupted&&action.rush&&action.rush->tail)recovery_left=action.rush->tail->recovery+1;
                 trace(interrupted?BorgBattleEventKind::Interrupted:BorgBattleEventKind::Completed,move,frame,0,0);
                 move=none;frame=0;cycle=0;combo_latched=hit_latched=false;rush_hit_frame=0;
             }else{
@@ -457,6 +466,7 @@ struct BorgBattleActionState {
         }
         if(move!=none){
             const auto& chosen=p.moves[move];
+            recovery_left=0;
             rush_hit_frame=0;
             combo_latched=hit_latched=false;
             if(chosen.throw_aim)throwing.request(*chosen.throw_aim,target&&target->walking);

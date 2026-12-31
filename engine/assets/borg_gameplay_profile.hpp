@@ -358,7 +358,16 @@ struct BorgIdleJointTranslationScale {
     f32 factor=1;
 };
 struct BorgBattlePoseFollowup {u16 frame=0;BorgBattleClip clip;u16 start=0;};
-struct BorgBattlePoseSegment {u16 start=0,start_frame=0;BorgBattleClip clip;};
+struct BorgBattlePoseSegment {
+    u16 start=0,start_frame=0;BorgBattleClip clip;
+    u16 blend=0;bool hold=false;
+    // 4CD24 tests the preceding frame. Mode 1 holds the first sample;
+    // mode 2 repeats one sample at the end of its transition.
+    unsigned wait_visit(unsigned frame)const{
+        const auto elapsed=frame-start_frame;
+        return elapsed+1+(hold?blend:unsigned(blend&&elapsed>=blend));
+    }
+};
 struct BorgBattleCombo {u8 next=255;u16 open=0;bool requires_hit=false;};
 struct BorgBattleMoveDrive {u16 first=0,accelerate_ticks=0,decay_ticks=0;f32 accel=0,cap=0,decay=0,decay_share=1;};
 struct BorgBattleMoveApproach {u16 first=0,ticks=0;f32 speed=0,stop_distance=0,turn=0;};
@@ -367,9 +376,14 @@ struct BorgStrikeSlide {
     u16 renew=0;
 };
 struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
+struct BorgRushAim {u8 joint=0;f32 range=0;};
+struct BorgRushRest {u16 land_mark=0,end_frame=0,recovery=0;f32 gravity=0;};
 struct BorgRush {
     u16 start=0,travel=0,brake=0,through=0,aim_ticks=0;
     f32 speed=0,share=0,hit_share=0,lift=0,damping=0,turn=0,glide=0;
+    std::optional<BorgRushAim> aim{};
+    std::optional<BorgRushRest> tail{};
+    u16 turn_word()const{return u16(std::lround(turn*32768.f/3.14159265359f));}
     unsigned rest()const{return unsigned(start)+travel+brake;}
 };
 enum class BorgBattleTrailBlend:u8 {Alpha=1,Additive=2,Subtract=4};
@@ -729,6 +743,13 @@ struct BorgBattleMove {
     std::optional<BorgBattleMoveApproach> move_approach{};
     std::optional<BorgStrikeSlide> strike_slide{};
     std::optional<BorgRush> rush{};
+    std::optional<BorgShotAim> joint_aim()const{
+        if(rush&&rush->aim)return BorgShotAim{rush->aim->joint,rush->turn_word(),1};
+        return shot_aim;
+    }
+    unsigned segment_start(unsigned index,unsigned rush_rest)const{
+        return rush&&rush_rest&&index+1==pose_segments.size()?rush_rest:pose_segments[index].start;
+    }
     std::vector<BorgBattleSlashArc> slash_arcs;
     std::optional<u16> aim_lock;
     std::vector<BorgBattleRelease> releases;
@@ -2225,7 +2246,25 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            !finite(r->damping,0,1)||!finite(r->turn,0,3.141593f)||!finite(r->glide,0,1)||
            m.combo_next||m.hold_cycles||m.pose_segments.size()<2||m.pose_segments.back().start!=r->rest()||
            m.pose_segments[m.pose_segments.size()-2].start>r->start||
-           m.last_marker()>=r->start+r->travel||m.last_marker()>=unsigned(r->start)+1+r->through))return false;
+            m.last_marker()>=r->start+r->travel||m.last_marker()>=unsigned(r->start)+1+r->through))return false;
+        if(const auto& r=m.rush;r&&r->aim){
+            const auto& aim=*r->aim;
+            if(!aim.joint||aim.joint>=32||!finite(aim.range,1,40000)||r->aim_ticks<2||
+               !r->turn_word()||r->turn_word()>16384||(p.pose_look&&p.pose_look->joint==aim.joint))return false;
+        }
+        if(const auto& r=m.rush;r&&r->tail){
+            const auto& tail=*r->tail;
+            const auto& segment=m.pose_segments.back();
+            if(tail.land_mark<=segment.start_frame||tail.land_mark>=tail.end_frame||tail.end_frame>600||
+               !finite(tail.gravity,.01f,8)||tail.recovery>120||
+               r->rest()+segment.wait_visit(tail.end_frame)!=m.duration)return false;
+        }
+        for(unsigned i=0;i<m.pose_segments.size();++i){
+            const auto& s=m.pose_segments[i];
+            if(!s.blend){if(s.hold)return false;continue;}
+            if(!m.full_body_action||s.blend>255||
+               s.start+s.blend>=(i+1<m.pose_segments.size()?m.pose_segments[i+1].start:m.duration))return false;
+        }
         if(m.combo_next&&m.combo_next->open>=m.duration)return false;
         if(m.slash_arcs.size()>kBorgBattleSlashArcs)return false;
         for(const auto& a:m.slash_arcs)
@@ -2512,6 +2551,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgShotAim>> shot_aims;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
+    std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
+    std::vector<std::tuple<unsigned,std::string,BorgRushRest>> rush_tails;
     std::vector<ComboNextRef> combo_nexts;
     std::vector<std::tuple<unsigned,std::string,f32>> move_drive_shares;
     std::vector<std::tuple<unsigned,std::string,BorgBattleMoveApproach>> move_approaches;
@@ -4217,7 +4258,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             pose_followups.push_back({line,std::string(a[0]),spec});
         }else if(key=="pose-segment"){
             std::array<std::string_view,4> a;BorgBattlePoseSegment spec;
-            if(pose_segments.size()>=kBorgBattleMoves*kBorgBattlePoseSegments||!split_fields(value,&a)||!id(a[0])||
+            if(!split_fields(value,&a)){
+                std::array<std::string_view,6> extended;
+                if(!split_fields(value,&extended)||(extended[4]!="hold"&&extended[4]!="advance")||
+                   !number(extended[5],1,255,&spec.blend))return fail("invalid pose segment blend");
+                spec.hold=extended[4]=="hold";
+                std::copy_n(extended.begin(),4,a.begin());
+            }
+            if(pose_segments.size()>=kBorgBattleMoves*kBorgBattlePoseSegments||!id(a[0])||
                !number(a[1],0,599,&spec.start)||!clip(a[2],&spec.clip)||!number(a[3],0,600,&spec.start_frame))
                 return fail("invalid pose segment");
             pose_segments.push_back({line,std::string(a[0]),spec});
@@ -4311,6 +4359,17 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid rush");
             r.turn*=.017453292519943295f;
             rushes.emplace_back(line,std::string(a[0]),r);
+        }else if(key=="rush-aim"){
+            std::array<std::string_view,3> a;BorgRushAim spec;u16 joint=0;
+            if(rush_aims.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,31,&joint)||!scalar(a[2],1,40000,&spec.range))return fail("invalid rush aim");
+            spec.joint=u8(joint);rush_aims.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="rush-rest"){
+            std::array<std::string_view,5> a;BorgRushRest spec;
+            if(rush_tails.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,599,&spec.land_mark)||!number(a[2],spec.land_mark+1,600,&spec.end_frame)||
+               !scalar(a[3],.01f,8,&spec.gravity)||!number(a[4],0,120,&spec.recovery))return fail("invalid rush rest");
+            rush_tails.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="move-approach"){
             std::array<std::string_view,6> a;BorgBattleMoveApproach spec;f32 turn=0;
             if(move_approaches.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -5247,6 +5306,18 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         line=at;const auto mi=index(next.moves,move);
         if(mi==next.moves.size()||next.moves[mi].rush)return fail("unknown or duplicate rush");
         next.moves[mi].rush=spec;
+    }
+    for(const auto& [at,move,spec]:rush_aims){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->aim)
+            return fail("rush aim needs one declared rush");
+        next.moves[mi].rush->aim=spec;
+    }
+    for(const auto& [at,move,spec]:rush_tails){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->tail)
+            return fail("rush rest needs one declared rush");
+        next.moves[mi].rush->tail=spec;
     }
     for(const auto& [at,move,spec]:move_approaches){
         line=at;const auto mi=index(next.moves,move);

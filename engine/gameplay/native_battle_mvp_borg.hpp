@@ -392,8 +392,8 @@ public:
         }
         for(unsigned i=0;i<profile->moves.size();++i){
             const auto& move=profile->moves[i];
-            if(move.shot_aim&&!scene_.rig().binding.has_identity(move.shot_aim->joint))
-                return fail("Borg gameplay: unbound shot aim joint for "+move.id);
+            if(const auto aim=move.joint_aim();aim&&!scene_.rig().binding.has_identity(aim->joint))
+                return fail("Borg gameplay: unbound aim joint for "+move.id);
             const auto bound=[&](const BorgBattleMelee& window){
                 for(const auto& v:window.volumes)
                     if(!scene_.rig().binding.has_identity(v.shape.bone))return false;
@@ -423,6 +423,8 @@ public:
                     return fail("Borg gameplay: unavailable pose-segment clip or start frame for "+move.id);
                 package_segments_[i].push_back(std::move(clip));
             }
+            if(move.rush&&move.rush->tail&&package_segments_[i].back().end_frame!=move.rush->tail->end_frame)
+                return fail("Borg gameplay: rush rest end differs from its clip for "+move.id);
             if(const auto& sounds=profile->neutral_motion_sounds;sounds&&sounds->move==move.id&&
                package_moves_[i].end_frame!=sounds->end_frame)return fail("motion sound clock differs from action clip");
             if(freeze){
@@ -798,7 +800,7 @@ private:
         if(!ready_||!package_profile_||actor.model!=model_id_||!presentation_ready_||tick!=last_tick_+1u||
            bool(accepted_movement)!=(package_profile_->movement==BorgBattleMovement::NormalGRed))return false;
         auto candidate=actor;candidate.package_move=move;candidate.package_frame=frame;
-        candidate.upper_body_yaw=actor.walk_aim||actor.package_throw||actor.shot_aim?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
+        candidate.upper_body_yaw=actor.walk_aim||actor.package_throw||actor.joint_aim?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
         else if(!sample_package_local(candidate,tick,package_clock(candidate,tick),&local,nullptr))return false;
@@ -907,9 +909,9 @@ private:
         const auto& rig=scene_.rig();
         // The release query runs before publication. It must see the same
         // frozen inlet as the subsequent draw, including a same-tick redraw.
-        const auto blend=[&](unsigned lane,const BorgGroundBlend& phase){
+        const auto blend=[&](unsigned lane,const BorgGroundBlend& phase,bool live=false){
             if(!phase.previous_weight())return true;
-            const auto& from=!phase.visits&&last_tick_!=tick?displayed_:action_from_;
+            const auto& from=!phase.visits&&last_tick_!=tick?(live?prior_live_local():displayed_):action_from_;
             return from.bones.size()==local->bones.size()&&
                 character_pose_detail::blend_lane(rig,lane,phase.previous_weight(),from.bones,local->bones);
         };
@@ -953,20 +955,22 @@ private:
             const auto& clips=package_segments_[actor.package_move];
             if(segments.size()!=clips.size())return false;
             unsigned si=0;
-            const auto start=[&](unsigned i){
-                return move.rush&&actor.rush_rest_frame&&i+1==segments.size()?
-                    actor.rush_rest_frame:segments[i].start;
-            };
+            const auto start=[&](unsigned i){return move.segment_start(i,actor.rush_rest_frame);};
             while(si+1<segments.size()&&actor.package_frame>=start(si+1))++si;
             const auto& segment=segments[si];
-            const auto sample_frame=u32(segment.start_frame)+u32(actor.package_frame-start(si));
+            const BorgGroundBlend phase{segment.blend,actor.package_frame-start(si)};
+            const auto sample_frame=u32(segment.start_frame)+(segment.hold?phase.held_samples():phase.elapsed_samples());
             HsdBoneMotionSample sample;
             const auto& clip=clips[si];
             if(!sample_package_clip(clip,std::min(u32(clip.end_frame),sample_frame),&sample,error))return false;
             std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
             CharacterLocalPose attack;
             if(!character_pose_sample(rig,lanes,&attack,error))return false;
-            if(move.full_body_action)*local=std::move(attack);
+            if(move.full_body_action){
+                *local=std::move(attack);
+                if(segment.blend)for(unsigned lane=0;lane<4;++lane)
+                    if((rig.lane_mask&(1u<<lane))&&!blend(lane,phase,true))return false;
+            }
             else for(unsigned i=rig.cuts[0];i<rig.cuts[1];++i)local->bones[rig.order[i]]=attack.bones[rig.order[i]];
             apply_reaction_angles(actor,*frame);
             return true;
@@ -1183,12 +1187,12 @@ private:
         if(!character_pose_initial_frame(scene_.rig(),root,frame,error)||
            (!retained&&!actor.package_recovery_sample&&!apply_package_action(actor,tick,&local,frame,error)))return false;
         apply_reaction_angles(actor,*frame);
-        if(actor.shot_aim&&!retained&&!actor.package_recovery_sample){
+        if(actor.joint_aim&&!retained&&!actor.package_recovery_sample){
             if(actor.package_move>=package_profile_->moves.size())return false;
-            const auto& spec=package_profile_->moves[actor.package_move].shot_aim;
+            const auto spec=package_profile_->moves[actor.package_move].joint_aim();
             if(!spec||spec->joint>=frame->extra_angles.size())return false;
             auto& pitch=frame->extra_angles[spec->joint][0];
-            pitch=source_heading_wrap(s32(pitch)+actor.shot_aim->pitch);
+            pitch=source_heading_wrap(s32(pitch)+actor.joint_aim->pitch);
         }
         if(const auto& look=package_profile_->pose_look;look){
             if(!display_look&&(!prepared_look_||prepared_look_->tick!=tick)){
@@ -1416,10 +1420,18 @@ private:
             if(state->done||(!state->idle_wait&&brake.separate&&
                state->sample(brake,*package_profile_->walk_cycle)==brake.separate->end))stop_from_=local;
         }
-        if(last_tick_!=tick&&((actor.walk_return&&!actor.walk_return->visits)||
-           (!actor.package_frame&&actor.package_move<package_profile_->moves.size()&&
-            (package_profile_->moves[actor.package_move].walk_aim||package_profile_->moves[actor.package_move].both_blend))))
-            action_from_=displayed_;
+        if(last_tick_!=tick){
+            bool freeze=actor.walk_return&&!actor.walk_return->visits;
+            bool segment_entry=false;
+            if(actor.package_move<package_profile_->moves.size()){
+                const auto& move=package_profile_->moves[actor.package_move];
+                freeze|=!actor.package_frame&&(move.walk_aim||move.both_blend);
+                for(unsigned i=0;i<move.pose_segments.size();++i)
+                    segment_entry|=move.pose_segments[i].blend&&actor.package_frame==move.segment_start(i,actor.rush_rest_frame);
+            }
+            if(segment_entry)action_from_=prior_live_local();
+            else if(freeze)action_from_=displayed_;
+        }
         if(package_profile_->air_dash_blend){
             const auto& air=actor.package_air_blend;
             if(!air||!air->previous_weight()){
@@ -1427,12 +1439,11 @@ private:
             }else if(!air->visits&&last_tick_!=tick){
                 air_from_=prior_live_local();air_from_tick_=tick;
             }
-            // Hit holds borrow only the draw pose. Later movement and
-            // sockets still use the live composition from that visit.
-            if(hold)held_live_=std::move(local);
-            else held_live_.bones.clear();
         }
-        if(!hold)displayed_=std::move(local);
+        // Hit holds borrow only the draw pose. Segment blends and air
+        // transitions both start from the live composition of that visit.
+        if(hold)held_live_=std::move(local);
+        else{held_live_.bones.clear();displayed_=std::move(local);}
         package_pose_held_=hold;
         last_move_=actor.package_move;last_frame_=actor.package_frame;last_action_born_=actor.package_action_born;
         published_look_=look;

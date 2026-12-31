@@ -1265,6 +1265,20 @@ release=arc-twin|6|arc-stock|1|arc
   `start + travel + brake` on a miss. A hit moves that transition to the
   first responding travel visit plus `through`, preserving the tail length.
   Both movement policies take over from walk, jump and dash input.
+- `rush-aim=move|joint|range` enables 3D travel. It tests horizontal
+  range on entry, keeps that target's identity, turns yaw on entry and
+  aims from the previous live joint pose on the remaining aim visits.
+  The mark fixes horizontal and vertical speed from the pitch. Without
+  this option the rush retains its planar controls.
+- `rush-rest=move|land mark|clip end|gravity|recovery` allows a grounded
+  exit after a negative mark and an airborne exit on clip completion.
+  The declared clip end must match the final segment's asset. Both exits
+  start a recovery timer of `recovery + 1` visits. The ordinary scheduler
+  may select a new action during that timer.
+- A full-body `pose-segment=move|start|clip|start frame` may append
+  `|hold|ticks` or `|advance|ticks`. Both blend from the preceding live
+  pose. Hold keeps the target's first frame during the transition; advance
+  repeats one sample at completion. Frame waits test the prior sample.
 - `trail-atlas=image.tpl|pictures.uv` selects one package-local image and
   consecutive tables from picture 1 through the largest `slash-arc` key
   (up to 16). Each table has 33 rows of four signed big-endian halfwords:

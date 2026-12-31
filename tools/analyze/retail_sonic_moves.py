@@ -93,6 +93,21 @@ def verify_dol(dol):
             or dol.read(0x8043A994, 4) != struct.pack(">f", 20)
             or dol.read(0x8043A9A8, 28) != struct.pack(">4fdf", .95, 100, 1, 30, .5, 3)):
         raise ValueError("Sonic Samurai strike or rush operands changed")
+    # The X handler uses the ordinary horizontal aim gate (+880), then
+    # C0/record 1 pitch for the twenty following visits. The entry request
+    # overrides both clip descriptors with a six-tick held blend.
+    if (dol.read(0x8034D5BC, 24) != struct.pack(">6I", 0x80164B9C, 0x80164CE0, 0x80164DAC,
+                                               0x80164E8C, 0x80164F98, 0x801650A8) or
+            dol.read(0x800563B4, 12, "text") != bytes.fromhex("807f04acc003014cd01f0880") or
+            dol.read(0x8043A9C4, 4) != struct.pack(">f", 4)):
+        raise ValueError("Sonic Samurai rush table, range source or recovery changed")
+    for at, size, digest in (
+            (0x80164B9C, 0x5E8, "18e426149df4970979d39ae40e98cf3f76f519a77439ed9d44c84b0cf13bef49"),
+            (0x80066838, 0x94, "c78ea72055e3f72c69bc19d9db2f1268122b947bb384c1aac9d4c803428716fe"),
+            (0x8006E1D0, 0x1CC, "1055acf4fe6ad9da444e3457fd877cb32f91bf4cacaf07f5ba28f39664a796ae"),
+            (0x8006ED8C, 0x50, "20e4768ce6e7575769348491cb39b43c99f49cf015f958a4e5c8a3ace170bbe3")):
+        if sha256(dol.read(at, size, "text")).hexdigest() != digest:
+            raise ValueError(f"Sonic Samurai rush handler changed at {at:08X}")
     # Projectile type-0x36 key 2: speed 20 -> cap 80, ramp 4, lifetime 600.
     if (dol.read(0x801645A0, 4, "text") != struct.pack(">I", 0x38800002) or
             dol.read(0x8006B0D8, 12, "text") != bytes.fromhex("5463103ac01e075838030814") or
@@ -243,6 +258,11 @@ def verify_programs(dol, clips):
             at = ops.index("11000700")
             if ops[at-1:at+4] != ["00020004", *event_rows, "00020006", "02ff010000000000"]:
                 raise ValueError("Sonic Samurai X signal/mark timing changed")
+        if i in (2, 5):
+            ops = [c["raw"] for c in p["commands"]]
+            if (ops[0] != f"0104{i:02x}0202000000" or
+                    ops[3:] != ["00020016", "02ffff0000000000", "0001ffff"]):
+                raise ValueError("Sonic Samurai X rest blend, landing mark or end changed")
     return programs
 
 
@@ -342,24 +362,31 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "slash-arc=nitoryu-3|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "slash-arc=nitoryu-3|34|42|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         # X: the direct contact volume rows are attached by bind() below.
-        "move=x-musou|x|30|grounded|120|4:0",
-        "pose-segment=x-musou|0|4:0|0",
-        "pose-segment=x-musou|21|4:1|0",
-        "pose-segment=x-musou|78|4:2|0",
+        # Entry is visit zero. Program 4:1 starts on visit 20; the old
+        # frame tests at 4 and 6 publish the signal at 25 and mark at 27.
+        # 4:2 advances through a mode-2 blend and repeats one sample.
+        "move=x-musou|x|30|grounded|121|4:0",
+        "pose-segment=x-musou|0|4:0|0|hold|6",
+        "pose-segment=x-musou|20|4:1|0",
+        "pose-segment=x-musou|77|4:2|0|advance|2",
         "melee-sphere=x-musou|25|34|100|40|100|80",
         "reaction-mode=x-musou|4",
         "reaction-offset=x-musou|0|64",
-        "rush=x-musou|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
+        "rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
+        "rush-aim=x-musou|1|1000",
+        "rush-rest=x-musou|22|42|0.8|4",
         "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
-        "move=x-musou-air|x|29|airborne|120|4:3",
-        "pose-segment=x-musou-air|0|4:3|0",
-        "pose-segment=x-musou-air|21|4:4|0",
-        "pose-segment=x-musou-air|78|4:2|0",
+        "move=x-musou-air|x|29|airborne|121|4:3",
+        "pose-segment=x-musou-air|0|4:3|0|hold|6",
+        "pose-segment=x-musou-air|20|4:4|0",
+        "pose-segment=x-musou-air|77|4:2|0|advance|2",
         "melee-sphere=x-musou-air|25|34|100|40|100|80",
         "reaction-mode=x-musou-air|4",
         "reaction-offset=x-musou-air|0|64",
-        "rush=x-musou-air|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
+        "rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
+        "rush-aim=x-musou-air|1|1000",
+        "rush-rest=x-musou-air|22|42|0.8|4",
         "slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
     ]
@@ -372,6 +399,8 @@ def verify_statistics(member):
     data, _ = member.read(0, 0x200)
     if len(data) < 0x158 or struct.unpack_from(">2h", data, 0xac) != (2560, 3072):
         raise ValueError("Sonic Samurai statistics extent changed")
+    if data[0x6c:0x70] != struct.pack(">f", -.8):
+        raise ValueError("Sonic Samurai rush fall acceleration changed")
     for offset, expected in ((0x80, 5500.0), (0x140, 1000.0), (0x144, 1000.0),
                              (0x148, 1000.0), (0x14c, 1000.0), (0x150, 1000.0),
                              (0x154, 1000.0)):

@@ -95,28 +95,32 @@ reaction-mode=nitoryu-3|4
 reaction-offset=nitoryu-3|0|24
 slash-arc=nitoryu-3|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 slash-arc=nitoryu-3|34|42|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-move=x-musou|x|30|grounded|120|4:0
-pose-segment=x-musou|0|4:0|0
-pose-segment=x-musou|21|4:1|0
-pose-segment=x-musou|78|4:2|0
+move=x-musou|x|30|grounded|121|4:0
+pose-segment=x-musou|0|4:0|0|hold|6
+pose-segment=x-musou|20|4:1|0
+pose-segment=x-musou|77|4:2|0|advance|2
 melee-sphere=x-musou|25|34|100|40|100|80
 reaction-mode=x-musou|4
 reaction-offset=x-musou|0|64
 full-body-action=x-musou
-rush=x-musou|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
+rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
+rush-aim=x-musou|1|1000
+rush-rest=x-musou|22|42|0.8|4
 swing-volume=x-musou|25|34|placed-sphere|1|0|0|0|0|0|0|100
 swing-volume=x-musou|25|34|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
-move=x-musou-air|x|29|airborne|120|4:3
-pose-segment=x-musou-air|0|4:3|0
-pose-segment=x-musou-air|21|4:4|0
-pose-segment=x-musou-air|78|4:2|0
+move=x-musou-air|x|29|airborne|121|4:3
+pose-segment=x-musou-air|0|4:3|0|hold|6
+pose-segment=x-musou-air|20|4:4|0
+pose-segment=x-musou-air|77|4:2|0|advance|2
 melee-sphere=x-musou-air|25|34|100|40|100|80
 reaction-mode=x-musou-air|4
 reaction-offset=x-musou-air|0|64
 full-body-action=x-musou-air
-rush=x-musou-air|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
+rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
+rush-aim=x-musou-air|1|1000
+rush-rest=x-musou-air|22|42|0.8|4
 swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|0|0|0|0|100
 swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
@@ -191,7 +195,9 @@ int main(){
           "Shinkuu Giri stock, release, speed ramp, emission heading and source record");
     check(p.moves[x].context==BorgBattleContext::Grounded&&p.moves[x_air].context==BorgBattleContext::Airborne&&
           p.moves[x].pose_segments.size()==3&&p.moves[x_air].pose_segments.size()==3&&
-          p.moves[x].pose_segments[1].start==21&&p.moves[x].pose_segments[2].start==78&&
+          p.moves[x].pose_segments[0].hold&&p.moves[x].pose_segments[0].blend==6&&
+          p.moves[x].pose_segments[1].start==20&&p.moves[x].pose_segments[2].start==77&&
+          !p.moves[x].pose_segments[2].hold&&p.moves[x].pose_segments[2].blend==2&&
           p.moves[x].melee&&p.moves[x].melee->centered&&p.moves[x].melee->first==25&&p.moves[x].melee->last==34&&
           p.moves[x].melee->damage==80&&p.moves[x].reaction_mode==4&&
           p.moves[x].reaction_pitch_offset==64&&p.moves[x_air].melee&&p.moves[x_air].melee->damage==80&&
@@ -201,9 +207,11 @@ int main(){
           p.moves[x].slash_arcs[0].blend==BorgBattleTrailBlend::Additive&&
           !p.moves[x].slash_arcs[0].follows_unit&&!p.moves[x].slash_arcs[0].lies_across&&
           p.moves[x].slash_arcs[0].r==64&&p.moves[x].slash_arcs[0].g==64&&p.moves[x].slash_arcs[0].b==255&&
-          p.moves[x].rush&&p.moves[x].rush->start==28&&p.moves[x].rush->travel==20&&
+          p.moves[x].rush&&p.moves[x].rush->start==27&&p.moves[x].rush->travel==20&&
+          p.moves[x].rush->aim&&p.moves[x].rush->aim->range==1000&&p.moves[x].rush->turn_word()==2560&&
+          p.moves[x].rush->tail&&p.moves[x].rush->tail->land_mark==22&&p.moves[x].rush->tail->gravity==.8f&&
           p.moves[x].rush->brake==30&&p.moves[x].rush->damping==0.9f&&
-          p.moves[x].rush->share==0.5f&&p.moves[x].duration==120&&p.moves[x].melee->volumes.size()==2&&
+          p.moves[x].rush->share==0.5f&&p.moves[x].duration==121&&p.moves[x].melee->volumes.size()==2&&
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
@@ -255,20 +263,25 @@ int main(){
     BorgBattleInputs xpress{};xpress.pressed=xpress.held=BorgBattleInputs::x;
     xstate.visit(p,xpress,true,false,emit,xtrace,near);
     check(xstate.move==x&&xstate.frame==0,"grounded X enters Onsoku Musou Ken");
-    for(const bool ground:{false,true})for(const unsigned hit:{0u,25u,32u,34u}){
+    for(const bool ground:{false,true})for(const unsigned hit:{0u,25u,32u,34u})
+    for(const unsigned land:{0u,31u,100u}){
         xstate.reset(p);
         xstate.visit(p,xpress,ground,false,emit,xtrace,near);
         const auto selected=ground?x:x_air;
         const auto& rush=*p.moves[selected].rush;
-        const unsigned change=hit?std::max(28u,hit)+1:0;
-        const unsigned rest=hit?change+60:78;
-        for(unsigned frame=0;frame<rest+42;++frame){
+        const unsigned change=hit?std::max(27u,hit)+1:0;
+        const unsigned rest=hit?change+60:77;
+        const unsigned end=rest+std::min(44u,std::max(24u,land));
+        for(unsigned frame=0;frame<end;++frame){
             check(xstate.move==selected&&xstate.frame==frame,"rush keeps the entry context until recovery finishes");
             if(hit&&frame==hit)xstate.hit_latched=true;
             if(frame>=change)check(xstate.rush_rest(rush)==rest,"rest begins relative to the hit or travel limit");
-            xstate.visit(p,none,!ground,false,emit,xtrace,near);
+            xstate.visit(p,none,frame+1>=rest+land,false,emit,xtrace,near);
         }
-        check(xstate.move==255&&!xstate.rush_hit_frame&&!xstate.hit_latched,"recovery clock and hit latch retire together");
+        check(xstate.move==255&&!xstate.rush_hit_frame&&!xstate.hit_latched&&xstate.recovery_left==5,
+              "landed negative mark or terminal wait selects recovery and clears hit state");
+        for(unsigned tick=0;tick<5;++tick)xstate.visit(p,none,ground,false,emit,xtrace,near);
+        check(!xstate.recovery_left,"recovery countdown at unit rate");
     }
     std::printf("Sonic Samurai portable move declarations: %u checks PASS\n",checks);
 }

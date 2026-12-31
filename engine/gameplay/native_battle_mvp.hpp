@@ -232,7 +232,7 @@ struct BattleMvpActor {
     u32 package_action_born=0;
     BorgMeleeTargetId socket_target{};
     f32 socket_target_distance=0;
-    std::optional<BorgShotAimState> shot_aim;
+    std::optional<BorgJointAimState> joint_aim;
     std::optional<s16> walk_aim;
     std::optional<BorgGroundBlend> walk_return;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
@@ -283,7 +283,7 @@ inline void battle_mvp_reaction_facing(BattleMvpActor& body,BattlePoint facing){
     if(body.facing==facing)return;
     body.facing=facing;
     // Keep a live attack's aim in world space while the body turns beneath it.
-    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim&&!body.package_throw&&!body.shot_aim)
+    if(body.package_move!=BorgBattleActionState::none&&!body.walk_aim&&!body.package_throw&&!body.joint_aim)
         body.upper_body_yaw=native_borg_aim_delta(body.facing,body.aim_facing);
 }
 class NativeBattleMvp;
@@ -2641,6 +2641,17 @@ private:
             const auto* rush=attack&&attack->rush?&*attack->rush:nullptr;
             const bool rushing=rush&&active.frame<active.rush_rest(*rush);
             const bool braking=rushing&&(active.rush_hit_frame||active.frame>=rush->start+rush->travel);
+            if(rush&&rush->aim){
+                if(!actor.joint_aim){ready_=false;return false;}
+                // Entry turns once. The following aim visits read the last
+                // published joint before the glide, then freeze the pitch.
+                if(active.frame+1<rush->aim_ticks){
+                    if(!advance_joint_aim(i,*attack->joint_aim(),true,false,terrain,before)){
+                        ready_=false;return false;
+                    }
+                }else if(braking)actor.joint_aim->pitch=s16(f32(actor.joint_aim->pitch)*rush->damping);
+                else if(!rushing)actor.joint_aim->pitch>>=1; // 801650C4: signed arithmetic shift
+            }
             const f32 walk_scale=(modifier.ticks?f32(modifier.percent)/100.f:1.f)*slo;
             const f32 walk=definition?definition->walk*walk_scale:config_.move_speed;
             const f32 jump=definition?definition->jump:config_.jump_speed;
@@ -2922,10 +2933,11 @@ private:
             if(rushing){
                 if(active.frame<rush->start)actor.vertical_speed*=rush->glide;
                 else if(braking)actor.vertical_speed*=rush->damping;
-                else actor.vertical_speed=0;
+                else if(!rush->aim)actor.vertical_speed=0;
                 actor.position[1]=std::max(ground[i],actor.position[1]+actor.vertical_speed);
                 actor.grounded=actor.position[1]<=ground[i];
-                if(actor.grounded)actor.vertical_speed=0;
+                // The ordinary floor snap changes the root, not +48.
+                if(actor.grounded&&!rush->aim)actor.vertical_speed=0;
             }else if(!actor.grounded){
                 if(actor.lab_gliding)actor.vertical_speed=std::max(-BattleMvpActor::lab_glide_sink,actor.vertical_speed);
                 if(definition&&pads[i].b&&actor.package_flight_used<definition->flight_ticks&&!actor.dash_ticks){
@@ -2951,6 +2963,7 @@ private:
                     if(package_air_dash_motion)gravity=air_dash->gravity;
                     else if(actor.package_air_dash_recovery)gravity=recovery->gravity;
                     else if(actor.package_ground_jump)gravity=ground_jump_fall?ground_jump->fall_gravity:ground_jump->rise_gravity;
+                    if(rush&&rush->tail)gravity=rush->tail->gravity;
                     actor.position[1]+=actor.vertical_speed;
                     actor.vertical_speed-=gravity;
                 }
@@ -3021,7 +3034,7 @@ private:
                 const auto target=package_aim_target(i);
                 const bool tracked=target!=255&&actors_[target].health&&!package_smoke_blocks_aim(i,target);
                 f32 gap=attack->entry_range;
-                if(tracked){
+                if(tracked&&(slide||!rush->aim)){
                     const auto& point=actors_[target].position;
                     const BattlePoint delta{point[0]-actor.position[0],point[2]-actor.position[2]};
                     gap=std::hypot(delta.x,delta.z);
@@ -3036,7 +3049,9 @@ private:
                 }else if(active.frame<rush->start){
                     actor.velocity.x*=rush->glide;actor.velocity.z*=rush->glide;
                 }else if(!rushing)actor.strike_speed=0;
-                else if(!braking)actor.strike_speed=rush->speed;
+                else if(!braking){
+                    if(!rush->aim)actor.strike_speed=rush->speed;
+                }
                 else{
                     if(active.frame==(active.rush_hit_frame?active.rush_hit_frame:rush->start+rush->travel))
                         actor.strike_speed*=active.rush_hit_frame?rush->hit_share:rush->share;
@@ -3436,41 +3451,14 @@ private:
              auto apply_turn=[&]{
                 if(volley.body!=old_heading)actor.facing=opening_heading(u16(volley.body));
             };
-            const auto aim_shot=[&](unsigned frame){
-                const auto& move=moves[action.move];
-                const auto& spec=*move.shot_aim;
-                const bool aiming=frame<move.pose_segments[1].start;
-                const auto id=actor.socket_target;
-                std::optional<BattleMvpVec> point;
-                BattleMvpVec joint{};
-                if(aiming&&aim_eligible(i,id.seat)&&actor_generation(id.seat)==id.generation){
-                    if(id.shape){
-                        if(const auto ref=retained_target(presentation_scope(),id))point=ref->center64;
-                    }else{
-                        point=before[id.seat];(*point)[1]+=config_.actor_height*.5f;
-                    }
-                    if(point){
-                        const auto* pose=terrain?terrain->previous_reaction_pose(*this,i):nullptr;
-                        if(!pose||spec.joint>=pose->matrices.size())return false;
-                        const auto& m=pose->matrices[spec.joint];
-                        if(!mat4_affine_bounded(m))return false;
-                        joint=source_basis_detail::column(m,3);
-                    }
-                }
-                if(aiming&&!point)actor.socket_target={};
-                if(!frame){
-                    auto& state=actor.shot_aim.emplace();
-                    if(!source_heading_s16(actor.facing.x,actor.facing.z,&state.yaw))return false;
-                }
-                if(!actor.shot_aim||!actor.shot_aim->advance(spec,aiming,actor.position,&joint,point?&*point:nullptr))
-                    return false;
-                actor.facing=opening_heading(u16(actor.shot_aim->yaw));actor.upper_body_yaw=0;
-                return true;
-            };
             // Marker emission samples the action pose synchronously. Apply this
             // visit's aim before that sample and only once across render views.
-            if(!package_interrupted[i]&&action.move<moves.size()&&moves[action.move].shot_aim&&
-               !aim_shot(unsigned(action.frame)+1)){ready_=false;return false;}
+            if(!package_interrupted[i]&&action.move<moves.size()&&moves[action.move].shot_aim){
+                const auto& move=moves[action.move];
+                if(!advance_joint_aim(i,*move.shot_aim,action.frame+1<move.pose_segments[1].start,false,terrain,before)){
+                    ready_=false;return false;
+                }
+            }
              action.visit(*config_.packages[i],fly_owns_input[i]||actor.neutral_chain?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
                 [&](const auto& shot,u8 move,u8 return_stock){
                     apply_turn();return emit_package(i,move,shot,return_stock,origins);
@@ -3495,7 +3483,8 @@ private:
                         // 6A104 / 6BDA8 retain that selection on action entry.
                         if(kind!=BorgBattleEventKind::Completed&&kind!=BorgBattleEventKind::Interrupted&&
                            actor.package_target_visible&&move<moves.size()&&
-                           moves[move].uses_socket_guidance(config_.packages[i]->projectiles)){
+                           ((moves[move].rush&&moves[move].rush->aim)||
+                             moves[move].uses_socket_guidance(config_.packages[i]->projectiles))){
                             if(const auto selected=selected_target(i);selected&&selected->target.id.seat==package_target){
                                 actor.socket_target=selected->target.id;
                                 actor.socket_target_distance=selected->distance();
@@ -3571,8 +3560,16 @@ private:
                 },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
-            if(action.move>=moves.size()||!moves[action.move].shot_aim)actor.shot_aim.reset();
-            else if(!action.frame&&!aim_shot(0)){ready_=false;return false;}
+            if(action.move>=moves.size()||!moves[action.move].joint_aim())actor.joint_aim.reset();
+            else if(!action.frame){
+                const auto& current=moves[action.move];
+                auto& aim=actor.joint_aim.emplace();
+                if(!source_heading_s16(actor.facing.x,actor.facing.z,&aim.yaw)||
+                   !advance_joint_aim(i,*current.joint_aim(),true,bool(current.rush),terrain,before,
+                                      current.rush?current.rush->aim->range:0.f)){
+                    ready_=false;return false;
+                }
+            }
             actor.rush_rest_frame=0;
             if(action.move<moves.size()){
                 const auto& current=moves[action.move];
@@ -3585,11 +3582,19 @@ private:
                 }
                 if(const auto& r=current.rush;r){
                     actor.rush_rest_frame=u16(action.rush_rest(*r));
+                    if(r->aim&&action.frame==r->start){
+                        // 80164DAC sets both speed components at the mark.
+                        // The first displacement is on the following visit.
+                        f32 sine=0,cosine=0;
+                        source_heading_xz(actor.joint_aim->pitch,&sine,&cosine);
+                        actor.strike_speed=r->speed*cosine;actor.vertical_speed=-r->speed*sine;
+                    }
                     if(action.rush_hit_frame&&action.frame==action.rush_hit_frame){
                         actor.vertical_speed=actor.vertical_speed*r->hit_share+r->lift;
                         if(actor.vertical_speed>0)actor.grounded=false;
-                    }
-                    if(action.frame==actor.rush_rest_frame)actor.vertical_speed=0;
+                    }else if(!action.rush_hit_frame&&action.frame==r->start+r->travel)
+                        actor.vertical_speed*=r->share;
+                    if(action.frame==actor.rush_rest_frame)actor.vertical_speed=actor.strike_speed=0;
                 }
                 if(const auto& drive=moves[action.move].move_drive;
                    drive&&!actor.package_drive_active&&action.frame==drive->first){
@@ -3638,7 +3643,7 @@ private:
                 if(!action.frame)actor.package_action_born=tick_;
             }
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
-            if(actor.walk_aim||actor.package_throw||actor.shot_aim)actor.upper_body_yaw=0;
+            if(actor.walk_aim||actor.package_throw||actor.joint_aim)actor.upper_body_yaw=0;
             if(action.move<moves.size()&&(moves[action.move].rush||moves[action.move].strike_slide))
                 actor.upper_body_yaw=0;
         }
@@ -3776,7 +3781,7 @@ private:
                     record_package(BorgBattleEventKind::Interrupted,i,actor.package_move,actor.package_frame,0,0);
                      package_actions_[i].cancel_action();
                      actor.socket_target={};actor.socket_target_distance=0;
-                     actor.shot_aim.reset();
+                     actor.joint_aim.reset();
                      actor.strike_speed=0;actor.rush_rest_frame=0;
                      actor.package_move=BorgBattleActionState::none;actor.package_frame=0;actor.package_throw=false;
                      actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.upper_body_yaw=0;
@@ -5837,6 +5842,39 @@ private:
         if(!aim_eligible(owner,seat)||source.volley_generation!=actor_generation(seat)||
            !(actors_[seat].volley_members&(1u<<owner)))return 255;
         return seat;
+    }
+    bool advance_joint_aim(unsigned seat,const BorgShotAim& spec,bool aiming,bool yaw_only,
+                           const IBattleMvpTerrain* terrain,const std::array<BattleMvpVec,kBattleMvpMaxActors>& before,
+                           f32 entry_range=0){
+        auto& actor=actors_[seat];
+        const auto id=actor.socket_target;
+        std::optional<BattleMvpVec> point;
+        BattleMvpVec joint{};
+        if(aiming&&aim_eligible(seat,id.seat)&&actor_generation(id.seat)==id.generation){
+            if(id.shape){
+                if(const auto ref=retained_target(presentation_scope(),id))point=ref->center64;
+            }else{
+                point=before[id.seat];(*point)[1]+=config_.actor_height*.5f;
+            }
+            // 80066838: ordinary status, horizontal distance, entry only.
+            if(point&&entry_range){
+                const auto scale=recipient_size(seat).value_or(BattleMvpSizeSample{}).applied;
+                if(std::hypot((*point)[0]-actor.position[0],(*point)[2]-actor.position[2])>entry_range*scale)
+                    point.reset();
+            }
+            if(point&&!yaw_only){
+                const auto* pose=terrain?terrain->previous_reaction_pose(*this,seat):nullptr;
+                if(!pose||spec.joint>=pose->matrices.size())return false;
+                const auto& m=pose->matrices[spec.joint];
+                if(!mat4_affine_bounded(m))return false;
+                joint=source_basis_detail::column(m,3);
+            }
+        }
+        if(aiming&&!point)actor.socket_target={};
+        if(!actor.joint_aim||!actor.joint_aim->advance(spec,aiming,actor.position,&joint,point?&*point:nullptr,yaw_only))
+            return false;
+        actor.facing=opening_heading(u16(actor.joint_aim->yaw));actor.upper_body_yaw=0;
+        return true;
     }
     BattleMvpVec package_aim_point(u8 target)const{
         auto point=actors_[target].position;

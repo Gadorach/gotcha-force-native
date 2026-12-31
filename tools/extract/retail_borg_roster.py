@@ -1536,7 +1536,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             battle_receipt["sonic_samurai_moves"] = {
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "retail_behavior_verified":False,
-                "scope":"posed sword contacts, placed swing spheres, rush operands, joint aim and guided wave with two capsules and team material; native timing, rush heading and receiver capsule; alternate close-B contexts unbound",
+                "scope":"posed sword contacts, placed swing spheres, pitched rush, marker-driven rest, joint aim and guided wave with two capsules and team material; native contact and movement adapters; alternate close-B contexts unbound",
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"
