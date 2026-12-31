@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path
 import re
 from shutil import copy2, copytree
+from struct import iter_unpack
 from subprocess import run
 from tempfile import TemporaryDirectory
 
@@ -182,6 +183,38 @@ def split_hud(native, root):
     assert not matches(480, 630, 140, 42, (137, 205, 246))
 
 
+def split_star(native, root):
+    # Keep the CPU shooter in seat 2 and switch its team, so neither
+    # the shooter index nor the camera index predicts the palette.
+    rules = (root / "borgs/sasuke/gameplay.txt").read_text().splitlines()
+    legacy = not any(row.startswith("projectile-team-material=") for row in rules)
+    if not legacy:
+        assert "projectile-team-material=shot|0|1" in rules
+    for team in (0, 1):
+        (root / "star.roster").write_text(
+            "GFROSTER 1\nlocals=2\nstage=example:workshop\n"
+            "fighter=0|gg4e08:0208|normal|dash\nfighter=1|gg4e08:0107|normal|target\n"
+            f"fighter={team}|gg4e08:000a|normal|standby\n", encoding="ascii")
+        result = run([native, "--battle-roster", "star.roster", "--split-battle", "--size", "960", "720",
+                      "--no-audio", "--frames", "20", "--demo-package-battle", "--trace-package-battle",
+                      "--benchmark-battle", "--capture-frame", "19", "--screenshot", "star.ppm"],
+                     cwd=root, capture_output=True, text=True, timeout=30)
+        assert not result.returncode, result.stderr[-2000:]
+        assert re.findall(r"tick=(\d+) actor=(\d+) move=\S+ event=socket-launch ", result.stderr) == [("10", "2")]
+        header, _, pixels = (root / "star.ppm").read_bytes().partition(b"\n255\n")
+        assert header == b"P6\n960 720" and len(pixels) == 960 * 720 * 3
+        half = len(pixels)//2
+        for viewer in (0, 1):
+            colors = Counter(iter_unpack("BBB", pixels[viewer*half:(viewer+1)*half]))
+            def layer(rgb):
+                return sum(n for color, n in colors.items() if all(abs(a-b) <= 4 for a, b in zip(color, rgb)))
+            blue = (layer((0, 75, 255)), layer((0, 255, 255)))
+            red = (layer((255, 0, 101)), layer((255, 255, 101)))
+            visible, absent = (blue, red) if legacy or viewer == team else (red, blue)
+            assert min(visible) > 40 and not any(absent), (team, viewer, blue, red)
+    print("Workshop: one CPU shuriken across opposing views on both teams passed", "(legacy)" if legacy else "")
+
+
 def target_combinations(native, root, roster, hud):
     # Both selectors use the same target. Only the viewer's outer range
     # and the teammate's distance to it change across these four captures.
@@ -282,6 +315,7 @@ def main():
             if args.opengl:
                 assert team_match(native, root, True) == match
                 split_hud(native, root)
+                split_star(native, root)
             print("Four converted fighters: 1027 ticks, 61 hits, two KOs and team result passed")
             if args.target_hud:
                 target_combinations(native, root, args.air_points_roster, args.target_hud)

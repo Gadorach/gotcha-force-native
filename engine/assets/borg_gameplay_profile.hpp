@@ -53,6 +53,7 @@ struct BorgProjectileRecordLook {
     u16 record=0,scale_percent=100;
     s16 spin_y=0; // signed binary angle per simulation visit
     bool launch_yaw=false; // start at the owner's heading instead of the velocity basis
+    std::optional<std::array<u16,2>> team_material{}; // material times: friendly, opposing
 };
 inline constexpr unsigned kBorgProjectileTrailSamples=5;
 struct BorgProjectileRecordTrail {u16 record=0,scale_percent=100;u8 count=0,interval=0;};
@@ -1361,6 +1362,10 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                 r->end_scale>400||(r->end_scale&&r->ticks<2)))return false;
         if(!a.launch_sound.empty()&&!borg_package_asset_path_valid(a.launch_sound))return false;
         if(const auto& r=a.record_look;r){
+            if(r->team_material){
+                const auto [friendly,opposing]=*r->team_material;
+                if(friendly>255||opposing>255||friendly==opposing)return false;
+            }
             if(!r->record||r->record>=32||!r->scale_percent||r->scale_percent>400||a.look||a.animation||a.sustained)
                 return false;
             if(r->launch_yaw&&!r->spin_y)return false;
@@ -1878,6 +1883,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct SocketRef {unsigned line;std::string projectile;BorgBattleSocket spec;};
     struct LookRef {unsigned line;std::string projectile;BorgProjectileLook spec;};
     struct RecordLookRef {unsigned line;std::string projectile;BorgProjectileRecordLook spec;};
+    struct TeamMaterialRef {unsigned line;std::string projectile;std::array<u16,2> times;};
     struct RecordTrailRef {unsigned line;std::string projectile;BorgProjectileRecordTrail spec;};
     struct ImpactRecordRef {unsigned line;std::string projectile;BorgImpactRecord spec;};
     struct ImpactRecordGrowthRef {unsigned line;std::string projectile;u16 end;};
@@ -2008,6 +2014,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::pair<unsigned,std::string>> body_launches;
     std::vector<LookRef> looks;
     std::vector<RecordLookRef> record_looks;
+    std::vector<TeamMaterialRef> team_materials;
     std::vector<RecordTrailRef> record_trails;
     std::vector<ImpactRecordRef> impact_records;
     std::vector<ImpactRecordGrowthRef> impact_record_growth;
@@ -3337,6 +3344,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid projectile record trail");
             spec.count=u8(count);spec.interval=u8(interval);
             record_trails.push_back({line,std::string(a[0]),spec});
+        }else if(key=="projectile-team-material"){
+            std::array<std::string_view,3> a;std::array<u16,2> times;
+            if(team_materials.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],0,255,&times[0])||!number(a[2],0,255,&times[1])||times[0]==times[1])
+                return fail("invalid friendly/opposing projectile material times");
+            team_materials.push_back({line,std::string(a[0]),times});
         }else if(key=="projectile-spin-record"||key=="projectile-yaw-record"){
             std::array<std::string_view,4> a;BorgProjectileRecordLook spec;
             spec.launch_yaw=key=="projectile-yaw-record";
@@ -4053,6 +4066,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         line=r.line;const auto pi=index(next.projectiles,r.projectile);
         if(pi==next.projectiles.size()||next.projectiles[pi].record_look)return fail("unknown projectile or duplicate record");
         next.projectiles[pi].record_look=r.spec;
+    }
+    for(const auto& r:team_materials){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].record_look||next.projectiles[pi].record_look->team_material)
+            return fail("projectile team material needs a unique record binding");
+        next.projectiles[pi].record_look->team_material=r.times;
     }
     for(const auto& r:record_trails){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);

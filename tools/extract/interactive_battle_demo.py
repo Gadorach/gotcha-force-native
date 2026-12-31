@@ -69,6 +69,13 @@ def practice_ground_rules(source, evidence, data):
             raise ValueError("practice throw presentation conflict")
         data = b"".join(row+b"\n" for row in target if row not in replace)
         data += throw_rows("shuriken-test", "shuriken", 24)
+        material = values(lines, b"projectile-team-material=")
+        flight = evidence["basic_shot_battle_test"].get("star_flight", {})
+        if material or "viewer_material" in flight:
+            if (material != [b"projectile-team-material=shot|0|1"] or flight.get("viewer_material") != [0, 1] or
+                    flight.get("record") != 15 or values(target, b"projectile-team-material=")):
+                raise ValueError("unqualified practice star palette")
+            data += b"projectile-team-material=shuriken|0|1\n"
         if "star_flight" in evidence["basic_shot_battle_test"]:
             source_rows = [b"projectile=shot|shuriken|1|40|0|0|0|12|599|8|stop-on-stage",
                            b"origin=shot|7|-50|0|20|target-height", b"release=basic-shot|9|shot-stock|1|shot",

@@ -62,9 +62,16 @@ void ground_walk(){
         const std::string spin="projectile-spin-record=shot|15|100|-4096\n";
         const auto valid=rules+aim+spin+"pose-both=x-volley|3\n";
         auto bound=parse(valid);
+        const std::string palette="projectile-team-material=shot|0|1\n";
+        auto tinted=parse(rules+palette+spin);
+        check(!bound->projectiles[0].record_look->team_material&&
+              tinted->projectiles[0].record_look->team_material==std::array<u16,2>{0,1},
+              "optional friendly and opposing material times resolve independent of line order");
         check(bound->projectiles[0].record_look->spin_y==-4096&&bound->moves[0].walk_aim->turn==2048&&
               bound->moves[1].both_blend==3,"signed record spin and lane policies");
         for(const auto& bad:{valid+aim,valid+spin,valid+"pose-both=b-shot|3\n",valid+"pose-both=x-volley|3\n",
+                valid+palette+palette,rules+palette,valid+"projectile-team-material=missing|0|1\n",
+                valid+"projectile-team-material=shot|0|256\n",valid+"projectile-team-material=shot|1|1\n",
                 valid+"projectile-animation=shot|0.36|0|0\n",valid+"look=shot|10|1|2|3\n",
                 rules+"pose-both=x-volley|6\n",rules+"pose-walk-aim=b-shot|3:6|3:5|3:7|6|10|16|2048|18432\n",
                 rules+"pose-walk-aim=b-shot|3:6|3:5|3:7|6|4|16|2048|16383\n",

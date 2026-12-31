@@ -20,7 +20,18 @@ ORDER = bytes((*range(2, 13), 0, 1, *range(13, 20)))
 MIRROR = bytes.fromhex("0001020308090a0b040506070c0d1112130e0f10")
 
 
-def bind_star(image, model, actor, binding, gameplay, receipt):
+STAR_ART = {
+    0: (15, BODY[0]),
+    2: (13, "521a4c6f697cd5704a8b476d22ec4662aa44a152817a2592d43ed704746cf20c"),
+    3: (15, "dc4b67d275378cca2b79d457f76e2822c08f6aa50094a20079a1a57bab1d77b2"),
+    8: (2, "8a0eb63ec00f33b970d6530633e58586015ddab4239b618f8200405ba953cb64"),
+    10: (15, BODY[10]),
+    11: (13, "ef4e299e12c8d6865420b28281c15dce0de7b04ca68843489af7a88ebb5ad085"),
+    12: (3, "58a5da568676b9444bad4dddecf3f8652846a6e525537cd0968bdbc2dcd600c1"),
+}
+
+
+def bind_star(image, model, actor, binding, gameplay, receipt, body):
     """Qualify the primary type-14 launch, excluding the optional clone."""
     key = THROW_KEYS[model]
     if (image.sha256 != SOURCE_SHA256 or receipt.get("source_normal_factory_family") != "type-14" or
@@ -32,6 +43,9 @@ def bind_star(image, model, actor, binding, gameplay, receipt):
     for at, size, digest in (
         (0x8006EE14, 0x5D8, "74c390bc70e341d21d84bea65bbfd76ed297e312b9d7219773e20ae4b32adb1c"),
         (0x8003ECB8, 0x8C, "ebb87e8412a555cd1103d43c2bf77b026157aae3745899f05b11dbeaf21e070e"),
+        (0x8006F448, 0xB0, "6ab53f0daa2c872e1749e133e71316bc5a3744fe5f767386243558a7d57437a1"),
+        (0x8000726C, 0xCC, "2cd2179ba4d407b0f5e11d39542df2aad38ebee11cbf6f381a459c3c208f3b9f"),
+        (0x800086B8, 0x8C, "73bbbd92c9fb08a6508e0240ad5419c354152291a624d283a0f1c5b120d42c64"),
     ):
         if sha256(image.read(at, size, "text")).hexdigest() != digest:
             raise ValueError("star flight or stage query mismatch")
@@ -51,6 +65,22 @@ def bind_star(image, model, actor, binding, gameplay, receipt):
     # The portable projectile counts completed segments.
     lines[lines.index(old)] = f"projectile=shot|shuriken|1|{speed:g}|0|0|0|12|599|8|stop-on-stage".encode()
     flight = dict(key=key, speed=speed, segments=599, stage_call="8006F388", retail_behavior_verified=False)
+    # 6F1D0 indexes by the low model byte, independently of the throw key.
+    record, digest = STAR_ART[model]
+    if (image.read(0x802D3AB4+model, 1) != bytes((record,)) or sha256(body).hexdigest() != digest or
+            image.read(0x8006F2A8, 4) != bytes.fromhex("3804f000")):
+        raise ValueError("star record, bank or spin mismatch")
+    art = record_receipts(body, (record,))["records"][record]
+    spin = f"projectile-spin-record=shot|{record}|100|-4096".encode()
+    existing = [line for line in lines if line.startswith((b"projectile-spin-record=shot|", b"projectile-record=shot|",
+                b"projectile-yaw-record=shot|", b"projectile-team-material=shot|", b"look=shot|", b"projectile-animation=shot|"))]
+    if (art["empty_static"] or art["joint_table_offset"] is not None or art["shape_table_offset"] is not None or
+            art["material_table_offset"] is None or existing != ([spin] if model in PILOTS else [])):
+        raise ValueError("star requires its own material-only record and unambiguous presentation")
+    if not existing:
+        lines.append(spin)
+    lines.append(b"projectile-team-material=shot|0|1")
+    flight.update(record=record, viewer_material=[0, 1])
     if model in PILOTS:
         for at, size, digest in (
             (0x8006C334, 0x10C, "0c7e49897b7236010b1ff1c7114ee1912f85e2e6d6cee825194e0a12a9f2a3ef"),

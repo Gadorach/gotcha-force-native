@@ -29,6 +29,12 @@ struct BorgBattleVisualAssets {
     std::array<ByteView,kBorgBattleMoves> field_texture{};
     ByteView impact_record_bank{};
 };
+// Stand-in colours for procedural shots only. Authored looks keep their RGB.
+inline Tint battle_projectile_colour(const BattleMvpProjectile& shot,bool friendly){
+    if(shot.package_look.size)return {shot.package_look.rgb[0],shot.package_look.rgb[1],shot.package_look.rgb[2],255};
+    if(shot.from_package&&shot.landed)return {255,210,80,255};
+    return friendly?Tint{120,180,255,255}:Tint{255,100,65,255};
+}
 inline bool borg_impact_record_fade_supported(const HsdMeshProperties& mesh){
     if(mesh.hidden)return true;
     const u32 alpha=(mesh.render_mode>>13)&3u;
@@ -500,9 +506,14 @@ private:
         impact_record_scenes_={};
         u32 next_projectile_texture=118000;
         const auto bind_record=[&](AnimatedModelScene& scene,const HsdRecordAnimationBank& bank,u16 record,
-                                   bool fade=false,bool material_zero=false){
-            if(material_zero){
-                if(!scene.load_compact_textures(bank,record,2,0,0,error)||!scene.request_selectors(0,0,error))return false;
+                                   bool fade=false,bool material_zero=false,std::optional<u16> team_time={}){
+            if(material_zero||team_time){
+                if(!scene.load_compact_textures(bank,record,2,0,0,error))return false;
+                if(team_time&&!scene.supports_material_window(*team_time)){
+                    if(error)*error="Borg Battle Test: projectile material selector outside clip";
+                    return false;
+                }
+                if(!scene.request_selectors(0,team_time.value_or(0),error))return false;
             }else if(!scene.load_compact_static(bank,record,error)||!scene.request(0,0,error))return false;
             const auto& meshes=scene.asset()->meshes;
             if(fade&&!std::all_of(meshes.begin(),meshes.end(),borg_impact_record_fade_supported)){
@@ -582,7 +593,13 @@ private:
                 if(!look)continue;
                 if(!projectile_bank.records()&&!projectile_bank.load(a.model,error,true))return false;
                 auto& entry=projectile_records_[i][j];entry.look=*look;
-                if(!bind_record(entry.scene,projectile_bank,look->record))return false;
+                if(look->team_material){
+                    // Keep two requested instances. A second viewport must
+                    // never advance or overwrite the first view's palette.
+                    const auto [friendly,opposing]=*look->team_material;
+                    if(!bind_record(entry.scene,projectile_bank,look->record,false,false,friendly)||
+                       !bind_record(entry.opposing.emplace(),projectile_bank,look->record,false,false,opposing))return false;
+                }else if(!bind_record(entry.scene,projectile_bank,look->record))return false;
                 if(const auto& t=definitions[i]->projectiles[j].record_trail;t){
                     entry.trail.emplace();entry.trail_scale=t->scale_percent;entry.trail_capacity=t->count;
                     if(!bind_record(*entry.trail,projectile_bank,t->record))return false;
@@ -1338,6 +1355,11 @@ public:
                 continue;
             }
             if(!shot.active)continue;
+            if(shot.owner>=world.actor_count()){
+                if(error)*error="Battle projectile: invalid owner seat";
+                render.state()=state;return 0;
+            }
+            const bool friendly=world.actors()[shot.owner].team==world.actors()[viewer].team;
             if(shot.from_package&&shot.owner<projectile_records_.size()){
                 auto& records=projectile_records_[shot.owner];
                 if(auto it=records.find(shot.package_projectile);it!=records.end()){
@@ -1356,23 +1378,22 @@ public:
                         projectile_trail_draws_+=submitted;draws+=submitted;
                     }
                     const auto& look=visual.look;
+                    auto& scene=(!friendly&&visual.opposing)?*visual.opposing:visual.scene;
                     if(look.spin_y){
                         Mat4 root;
-                        if(!spinning_record_world(shot,world.tick(),look,&root)||!visual.scene.set_root_world(root,error)){
+                        if(!spinning_record_world(shot,world.tick(),look,&root)||!scene.set_root_world(root,error)){
                             render.state()=state;return 0;
                         }
-                    }else if(!position_record(visual.scene,shot.position,look.scale_percent)){
+                    }else if(!position_record(scene,shot.position,look.scale_percent)){
                         render.state()=state;
                         return 0;
                     }
-                    const auto submitted=visual.scene.draw(render,camera);
+                    const auto submitted=scene.draw(render,camera);
                     projectile_record_draws_+=submitted;draws+=submitted;
                     continue; // A declared record never falls back to a procedural orb.
                 }
             }
-            const Tint colour=shot.package_look.size?Tint{shot.package_look.rgb[0],shot.package_look.rgb[1],shot.package_look.rgb[2],255}:
-                shot.from_package&&shot.landed?Tint{255,210,80,255}:
-                shot.owner?Tint{120,180,255,255}:Tint{255,100,65,255};
+            const Tint colour=battle_projectile_colour(shot,friendly);
             const auto visual=borg_projectile_visual_sample(shot,world.tick());
             const f32 base_size=shot.package_look.size?f32(shot.package_look.size):
                 shot.weapon==BattleMvpWeapon::Bomb?28:shot.weapon==BattleMvpWeapon::EnergyBeam?18:12;
@@ -2385,7 +2406,7 @@ private:
     std::weak_ptr<const NativeBorgMotionScope> camera_round_;
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,
          provisional_glide_view_=false,provisional_cruise_view_=false;
-    struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail;
+    struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail,opposing;
                                  BorgProjectileRecordLook look;u16 trail_scale=100;u8 trail_capacity=0;};
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
     struct ImpactRecordDraw {

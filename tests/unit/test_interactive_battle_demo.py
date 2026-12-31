@@ -111,6 +111,17 @@ class InteractiveDemoTest(TestCase):
         self.assertIn(b"throw-aim=shuriken-test|-x|85|4864|30\n", result)
         self.assertIn(b"release=shuriken-test|9|shuriken-stock|1|shuriken\n", result)
         self.assertIn(b"repeat=shuriken-test|5\n", result)
+        self.assertNotIn(b"projectile-team-material=", result)
+        flight = self.index["basic_shot_battle_test"]["star_flight"]
+        flight.update(record=15, viewer_material=[0, 1])
+        palette = b"projectile-team-material=shot|0|1\n"
+        self.bind(rows+palette)
+        self.assertIn(b"projectile-team-material=shuriken|0|1\n", self.generate())
+        for bad in (b"", palette+palette, palette.replace(b"0|1", b"1|0")):
+            self.bind(rows+bad)
+            with self.assertRaisesRegex(ValueError, "palette"):
+                self.generate()
+        flight.clear()
         for old, new in ((b"stop-on-stage", b"ignore-floor"), (b"|85|", b"|60|"), (b"|9|shot-stock", b"|6|shot-stock")):
             self.bind(rows.replace(old, new))
             with self.assertRaisesRegex(ValueError, "star flight"):

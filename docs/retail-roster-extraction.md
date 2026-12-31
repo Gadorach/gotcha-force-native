@@ -952,9 +952,24 @@ that the exported move matches retail combat.
 The `0615` test is an authored grounded profile, not the separate exact
 G-Red practice movement profile; do not install both versions of that
 stable ID in the same root. The same separation applies to the new `000a`
-profile and the earlier Sasuke test package. The seven type-14 tests use the
-exact indexed joint points and the existing native shuriken visual;
-retained-actor branching and source projectile behavior are not reproduced.
+profile and the earlier Sasuke test package. The seven primary type-14
+throws use the indexed joint points and each model's own spinning star
+record. `8006F1D0` indexes `802D3AB4` by model independently of the throw
+key. `8000726C` passes the owner team to the material selector, with a
+separate scene-3 override to zero. `800086B8` requests the first material
+clip at that time. The native versus presentation uses the observed
+viewer-relative rule: blue/cyan for a teammate or the viewer, red/yellow
+for opponents. The white centre stays unchanged.
+
+`projectile-team-material=PROJECTILE|FRIENDLY_TIME|OPPOSING_TIME` is optional.
+It requires one record binding and two distinct times from 0 through 255
+within its material clip. The star bindings use `0|1`. Each viewport
+selects an independently prepared instance. Older packages without this
+row retain the record's default materials. Explicit procedural RGB and
+fixed artwork such as the Ninja bomb keep their colours. Unstyled
+procedural shots use provisional blue/red colours. This does not add
+Flame Ninja breath or Witch status effects. The straight flight path
+still omits conditional retained-target guidance.
 Double Ninja (`0003`) uses its scoped zero-seed `3:0` throw and the
 primary key-0 release. The separate key-2 call remains in the evidence
 index: it requires a nonzero clone state and adds an owner-tracked world

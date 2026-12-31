@@ -75,8 +75,10 @@ def check_stars(root):
     # Check the rendered pixels, including the two thin layers. Allow a
     # few codes for blending and framebuffer quantization.
     with TemporaryDirectory() as directory:
-        for ident, outer, inner in (("gg4e08:0000", (255, 0, 102), (255, 255, 102)),
-                                    ("gg4e08:000a", (0, 76, 255), (0, 255, 255))):
+        for ident in ("gg4e08:0000", "gg4e08:000a"):
+            rules = (root/"borgs"/ident.replace(":", "-")/"gameplay.txt").read_bytes()
+            legacy_red = ident.endswith("0000") and b"projectile-team-material=" not in rules
+            outer, inner = ((255, 0, 102), (255, 255, 102)) if legacy_red else ((0, 75, 255), (0, 255, 255))
             widths = []
             for sample in (17, 18):
                 capture = Path(directory)/f"{ident[-4:]}-{sample}.ppm"

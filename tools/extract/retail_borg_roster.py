@@ -1735,7 +1735,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                                        role_mapping["profiles"], parts, clips, timing, joints, dragon_impact_art)
     if shot_pilot and row.model in retail_ninja_presentation.THROW_KEYS:
         files["gameplay.txt"] = retail_ninja_presentation.bind_star(
-            dol, row.model, actor, operands["class_installer_binding"], files["gameplay.txt"], battle_receipt)
+            dol, row.model, actor, operands["class_installer_binding"], files["gameplay.txt"], battle_receipt,
+            files["visual/body.hsd"])
     if cpu_scan_radius is not None and "gameplay.txt" in files:
         files["gameplay.txt"] += f"cpu-scan-radius={cpu_scan_radius:.9g}\n".encode("ascii")
         if cpu_pursuit:

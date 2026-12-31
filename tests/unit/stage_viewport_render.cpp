@@ -143,6 +143,15 @@ int main(int argc,char** argv){
     }
     {
         BattleMvpProjectile shot{};
+        const auto colour=[&](bool friendly){
+            const auto c=battle_projectile_colour(shot,friendly);return std::array<u8,3>{c.r,c.g,c.b};
+        };
+        shot.owner=3;shot.from_package=true;
+        check(colour(true)==std::array<u8,3>{120,180,255}&&colour(false)==std::array<u8,3>{255,100,65},
+              "procedural tint depends on viewer relation, independent of owner seat");
+        shot.package_look={18,{255,150,60}};
+        check(colour(true)==shot.package_look.rgb&&colour(false)==shot.package_look.rgb,"authored colour stays fixed");
+        shot={};
         shot.velocity={0,0,32};shot.position={11,12,13};shot.born_tick=50;
         BorgProjectileRecordLook look{15,100,-4096};
         Mat4 first,other;
