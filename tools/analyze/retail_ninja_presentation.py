@@ -269,8 +269,8 @@ def bind_split_explosion_bank(files, archive):
     files[path] = archive
 
 
-def bind_ground_pulses(image, files, receipt):
-    """Type 11, ordinary parent, kinds 0 and 2. No ascent or air-dash trigger."""
+def bind_ground_pulses(image, files, receipt, *, trail=True):
+    """Type 11, ordinary parent. No ascent or air-dash trigger."""
     for at, size, pin in (
         (0x80029434, 320, "6b951fb1955f3acb931beff0831af002d9b6ff9b108a15796a3114b5020b1b6c"),
         (0x80053A2C, 104, "1a8719769697cc0f7a8a1a711983175c6b9823e6c5e080885fa83dd1430cb177"),
@@ -304,7 +304,33 @@ def bind_ground_pulses(image, files, receipt):
     divisor, = struct.unpack(">f", image.read(0x80437620, 4))
     rows = [f"ground-pulse={height:.9g}|{max(height, width)/divisor:.9g}"]
     records = []
-    for name, kind, segment in (("dash", 0, 0), ("tail", 0, 1), ("landing", 2, 0)):
+    segments = [("dash", 0, 0), ("tail", 0, 1), ("landing", 2, 0)]
+    if trail:
+        for at, size, pin in (
+            (0x800055E0, 80, "6e89b4d8edf58361603d7faf323192aee6488d889aeac88779aa3b1b7e00e393"),
+            (0x800457D4, 100, "5834ba9c6bf11389b74fe25a13eaaf04a90d4aa5e6ba376d7a0ea3004613a2e5"),
+            (0x80060EC4, 1052, "7eb4d327ffd867f40aebce1965931d0ba96d4522701f746ad9cddb496fac91db"),
+            (0x800FED6C, 0x550, "70793d70c16cdc12ad60cb5b4e162b17fe98a6aed559a22dbab1e50eb143887a"),
+            (0x800B22F4, 296, "92839d39a3dc0dbb8c3adfd4de5404009199c1766339d20a45020060f767eba7"),
+            (0x8020BC88, 40, "a5dc9dd558d92f78fdebc97036e9c4e9b250a0f57eed1b449a8515f13c029e74"),
+            (0x802FC588, 72, "cb0ade743e32f898cc78c51e4e386badb51a12c64fae23cef2eb540a7fb1733d"),
+            (0x80438368, 52, "a7078f162051b23c645c365fd0477d93c7b9d84f1cef22841c1168331f835c2e"),
+        ):
+            if sha256(image.read(at, size)).hexdigest() != pin:
+                raise ValueError("Ninja ground trail source mismatch")
+        # Both beq instructions skip the call with +4B0->+8 bit 2 clear.
+        # The neutral melee handlers instead test current +44 strictly > 3.
+        if (any(image.read(config+8, 4) != bytes(4) for config in CONFIGS) or
+                any(image.read(at, 8) != bytes.fromhex("5400077b4182000c") for at in (0x80060F3C, 0x800610B4)) or
+                image.read(0x804392C8, 4) != struct.pack(">f", 3) or
+                image.read(0x80437078, 4) != bytes.fromhex("38c90fdb")):
+            raise ValueError("Ninja trail handler gates or angle unit changed")
+        interval, distance, offset = (struct.unpack(">f", image.read(addr, 4))[0]
+                                      for addr in (0x8043836C, 0x80438380, 0x80438398))
+        segments.append(("trail", 1, 0))
+    for name, kind, segment in segments:
+        if kind == 1:
+            rows.append(f"ground-pulse-trail=melee|{interval:.9g}|{distance:.9g}|{offset:.9g}")
         base, = struct.unpack(">I", image.read(0x802FC794+kind*4, 4))
         record, end, scale, alpha = struct.unpack(">hhII", image.read(base+segment*12, 12))
         records.append(record)
@@ -313,9 +339,10 @@ def bind_ground_pulses(image, files, receipt):
             at, opacity = struct.unpack(">if", image.read(alpha+8*j, 8)) if alpha else (frame, 1.)
             if frame == at == -1:
                 break
-            if at != frame or not 0 <= frame <= end or x != y or y != z:
+            if at != frame or not 0 <= frame <= end or (kind != 1 and not x == y == z):
                 raise ValueError("Ninja ground effect curve mismatch")
-            rows.append(f"ground-pulse-key={name}|{record}|{frame}|{x:.9g}|{opacity:.9g}")
+            axes = f"{x:.9g}|{y:.9g}|{z:.9g}" if kind == 1 else f"{x:.9g}"
+            rows.append(f"ground-pulse-key={name}|{record}|{frame}|{axes}|{opacity:.9g}")
         if frame != -1 or at != -1 or not rows[-1].startswith(f"ground-pulse-key={name}|{record}|{end}|"):
             raise ValueError("Ninja ground effect duration mismatch")
     for slot, path in enumerate(("visual/impact.hsd", "visual/impact-split.hsd"), 1):
@@ -328,6 +355,9 @@ def bind_ground_pulses(image, files, receipt):
     files["gameplay.txt"] += ("\n".join(rows)+"\n").encode("ascii")
     receipt["ground_pulses"] = dict(records=records, unit_rate=True, native_movement=True,
                                     archives=["common-single", "common-split"])
+    if trail:
+        receipt["ground_pulses"]["trail"] = dict(trigger="melee", interval=interval, distance=distance, offset=offset,
+                                                rng="native round cosmetic stream", retail_phase_verified=False)
 
 
 def explosion_rows(image, archive, *, key=0):

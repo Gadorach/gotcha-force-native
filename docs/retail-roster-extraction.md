@@ -1730,9 +1730,11 @@ The dash command stands in for `+5AE`: `80060C94` seeds camera forward,
 then `80065EB0` applies the coarse sector and target distance before
 travel. The Ninja record's side thresholds are 800 and 2000. Full
 steering still needs the live selected shape. Normal Ninja retains the
-native jump and landing timing. Changed owner clocks, masked seats,
-original pool contention and the separate randomized kind-1 trail
-(`800B22F4`) remain outside the ordinary package test.
+native jump and landing timing. Both Ninja configurations skip the
+kind-1 travel trail on dashes. The `melee` declaration binds that
+record for the [controlled chain](borg-attack-pipeline-recovery.md).
+Changed owner clocks, masked seats, original random stream phase and
+original pool contention remain outside the ordinary package test.
 The practice Sasuke override retains its own effects.
 
 To compare it against the same extraction without the flag and

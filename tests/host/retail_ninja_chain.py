@@ -451,7 +451,7 @@ def check_model(image, archive, model, native, roster, effects, recovery):
         if b"ground-pulse=" in gameplay:
             base = b"".join(line for line in gameplay.splitlines(True) if not line.startswith(b"ground-pulse"))
             files = {"gameplay.txt": base, "visual/impact.hsd": effects[0], "visual/impact-split.hsd": effects[1]}
-            bind_ground_pulses(image, files, {})
+            bind_ground_pulses(image, files, {}, trail=b"ground-pulse-trail=" in gameplay)
             rows = files["gameplay.txt"][len(base):]
             assert gameplay.count(rows) == 1 and gameplay.replace(rows, b"") == base
             inputs.append(gameplay)

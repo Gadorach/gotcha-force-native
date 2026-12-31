@@ -57,6 +57,11 @@ ground-pulse-key=landing|5|0|1|1
 ground-pulse-key=landing|5|5|1.25|1
 ground-pulse-key=landing|5|25|1.5|0
 """
+            if "trail" in data["basic_shot_battle_test"]["ground_pulses"]:
+                pulses += b"""ground-pulse-trail=melee|8|100|50
+ground-pulse-key=trail|69|0|1|1|1|1
+ground-pulse-key=trail|69|20|1.25|2.5|1.25|0
+"""
             assert current.count(SPLIT_BANK+pulses) == 1
             current = current.replace(pulses, b"")
         if SPLIT_BANK in current:

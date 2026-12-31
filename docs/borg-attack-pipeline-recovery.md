@@ -266,9 +266,19 @@ least `100 × +B4 × +7FC` from the saved position at `+800`. It resets
 the timer and saves the point before allocation, then adds `+768`.
 Static record 69 has a 20-visit nonuniform scale curve ending at
 `(1.25, 2.5, 1.25)`. `800B2924` consumes a shared `800055FC` random
-byte for yaw and offsets the anchor along travel before floor selection.
-The native pulse binding leaves that trail out until the shared RNG
-order and caller gates are qualified.
+byte for yaw and offsets the anchor 50 scaled units along travel before
+floor selection. `800FEEAC` clears the timer once on entry. Continuing
+the chain retains the earlier mark. Both moving-root fixtures request
+record 69 on visit 2, then again on 35 for the buffered two-swing case.
+The fixture supplies a deterministic stream; the intervening draws in
+an original battle are unverified.
+
+`80060F3C` and `800610B4` test `config+8 & 4`. The following `beq`
+skips the call in **both** Ninja configurations. Ordinary Ninja dashes
+therefore only request kind 0. The bit-set control samples spacing after
+active travel but before recovery travel, with the constructor reading
+the later accepted parent in both cases. It uses a separate authored
+declaration to test record 69 in both split viewports.
 
 With unit steps, fixed opposing roots 120 units apart, a rest-pose entry,
 and visit 0 as the first request, both banks give these native results:

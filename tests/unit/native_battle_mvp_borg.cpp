@@ -26,6 +26,42 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
         check(pool.request(0,p,{0,4,0},3,2,s16(123))&&pool.slots[j].state.scale[0]==2&&
               pool.slots[j].state.position[1]==3,"scaled pulse snaps to accepted floor");
     check(!pool.request(1,p,{},0,1,{})&&!pool.slots[0].state.visible,"full pool keeps previous entries");
+    if(p.trail){
+        check(!p.trail->dash&&p.entries[3].record==69&&p.entries[3].duration==20&&p.trail->interval==8&&
+              p.trail->distance==100&&p.trail->offset==50,"converted travel trail");
+        for(const auto& row:{"ground-pulse-trail=dash|8|100|50","ground-pulse-key=trail|69|21|1|0",
+                             "ground-pulse-key=trail|69|21|1|5|1|0","ground-pulse-key=trail|70|21|1|1|1|0"}){
+            BorgGameplayProfile bad;std::string error;
+            check(!borg_read_gameplay_profile(text+row+"\n",&bad,&error),"invalid travel key or duplicate gate");
+        }
+        auto bad=p;bad.trail.reset();check(!bad.valid(),"orphaned trail art refuses");
+        bad=p;bad.entries[3]={};check(!bad.valid(),"trail gate requires art");
+        BattleGroundTrail mark;
+        check(mark.visit(*p.trail,{},1,1),"zero timer emits");
+        for(int i=1;i<8;++i)check(!mark.visit(*p.trail,{0,0,99.99f},1,1),"below distance and time");
+        check(mark.visit(*p.trail,{},1,1)&&mark.elapsed80c==1,"inclusive time before increment");
+        check(!mark.visit(*p.trail,{60,80,0},2,1)&&mark.visit(*p.trail,{120,160,0},2,.5f)&&
+              mark.elapsed80c==.5f,"inclusive XYZ distance scales with owner");
+        SourceByteRngState rng{195,1};
+        const auto floor=[](const BattleMvpVec&)->std::optional<f32>{return 0;};
+        check(!pool.request_trail(0,p,{},1,0,rng,floor)&&rng==SourceByteRngState{195,1},
+              "full pool cannot consume yaw");
+        BattleGroundPulses probe;
+        check(probe.request_trail(0,p,{1,3,4},2,0,rng,[&](const BattleMvpVec& at)->std::optional<f32>{
+                  check(at==BattleMvpVec{1,3,104},"forward offset before floor query");return 2;
+              })&&rng==SourceByteRngState{200,5},"one shared byte for accepted trail");
+        auto& slot=probe.slots[0];const auto& effect=slot.state;
+        check(effect.kind==1&&effect.entry==3&&effect.position==BattleMvpVec{1,2,104}&&u16(effect.yaw)==0xc800,
+              "random artwork yaw independent of placement");
+        check(slot.advance(p,10)&&effect.scale==BattleMvpVec{2.25f,3.5f,2.25f}&&effect.alpha==.5f&&
+              slot.advance(p,10)&&effect.scale==BattleMvpVec{2.5f,5,2.5f}&&effect.visible&&!effect.alpha&&
+              slot.advance(p,1)&&!effect.visible&&effect.allocated&&slot.advance(p,1)&&!effect.allocated,
+              "nonuniform trail growth, terminal sample, hide and release");
+        check(probe.request_trail(0,p,{1,p.height,4},1,0,rng,floor)&&!effect.visible&&effect.phase==2&&
+              rng==SourceByteRngState{217,17},"floor rejection still consumes a draw");
+        check(probe.request_trail(1,p,{},1,0,rng,[](auto)->std::optional<f32>{return {};})&&
+              !probe.slots[1].state.visible&&probe.slots[1].state.phase==2,"unresolved offset floor stays hidden");
+    }
     struct Floor final:IBattleMvpTerrain {
         bool height(f32,f32,f32,f32* out)const override{*out=12;return true;}
         bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{out->height=12;return true;}
@@ -39,6 +75,20 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
         [](const auto& pulse){return pulse.state.allocated;});};
     auto step=[&]{check(world.step(pads,false,&floor),"pulse world tick");};
     pads[0].l=pads[0].dpad_right=pads[1].l=pads[1].dpad_left=true;
+    if(p.trail){
+        step();pads={};
+        for(int age=1;age<=27;++age){
+            step();
+            check(live()==(age<27?2:0)&&!world.actors()[0].package_ground_trail.elapsed80c,
+                  "Ninja dash skips both travel calls with configuration bit 2 clear");
+        }
+        // Exercise the bit-set path with a separate authored declaration.
+        auto authored=std::make_shared<BorgGameplayProfile>(*profile);
+        authored->ground_pulse->trail->dash=true;
+        config.packages[0]=config.packages[1]=authored;
+        check(world.start(config,&floor),"authored dash-trail control");
+        pads[0].l=pads[0].dpad_right=pads[1].l=pads[1].dpad_left=true;
+    }
     step();
     const auto& dash=world.ground_pulses()[0].state;
     const auto anchor=world.actors()[0].position;
@@ -46,9 +96,26 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
           std::abs(int(dash.yaw))==16384&&world.ground_pulses()[1].state.yaw==-dash.yaw&&
           world.ground_pulses()[1].owner==1,"independent directional entry after accepted travel");
     pads={};
-    for(int age=1;age<=27;++age){
+    for(int age=1;age<=33;++age){
+        const auto previous=world.actors()[0].position;
         step();
-        check(dash.position==anchor&&live()==(age<27?2:0)&&dash.visible==(age<=25),"frozen anchor, hide then release");
+        int expected=age<27?2:0;
+        if(p.trail){
+            for(int birth:{1,5,11})if(age>=birth&&age<birth+22)expected+=2;
+            if(age==1||age==5||age==11){
+                const auto& actor=world.actors()[0];
+                const auto& mark=actor.package_ground_trail;
+                check(mark.position800==(age==11?previous:actor.position)&&mark.elapsed80c==1,
+                      "drive marks after movement, recovery marks before movement");
+                const auto& trail=world.ground_pulses()[age==1?2:age==5?4:6].state;
+                check(trail.kind==1&&trail.time==0&&trail.visible&&
+                      std::abs(trail.position[0]-actor.position[0]-actor.dash_direction.x*50)<.001f,
+                      "construction always anchors to the moved fighter");
+                if(age==1)check(u16(trail.yaw)==0xc800&&u16(world.ground_pulses()[3].state.yaw)==0xd900,
+                                "seat-ordered stream across both fighters");
+            }
+        }
+        check(dash.position==anchor&&live()==expected&&dash.visible==(age<=25),"frozen anchor, hide then release");
         if(age==9)check(dash.entry==0&&dash.scale[0]==1.225f,"last first-segment sample");
         if(age==10)check(dash.entry==1&&!dash.time&&dash.scale[0]==1.225f&&dash.alpha==1,"transition preserves prior scale");
         if(age==25)check(dash.entry==1&&dash.scale[0]==1.225f*1.25f&&!dash.alpha,"transparent final tail");
@@ -70,6 +137,10 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
     }
     check(!dust.alpha&&dust.scale[0]==1.5f,"last landing sample");
     pads[0].y=true;step();check(!live(),"restart clears pending return");
+    if(p.trail){
+        pads={};pads[0].l=pads[0].dpad_right=true;step();pads={};step();
+        check(live()==2&&u16(world.ground_pulses()[1].state.yaw)==0xc800,"restart resets cosmetic stream");
+    }
 }
 void ninja_walk_poses(const std::string& root){
     using namespace gf;

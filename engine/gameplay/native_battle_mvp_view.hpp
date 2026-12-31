@@ -571,7 +571,7 @@ private:
                     (!split_layers||bind_record(entry.split.emplace(),split_area_bank,record,fade,material_zero));
             };
             if(const auto& pulse=definitions[i]->ground_pulse;pulse){
-                for(unsigned k=0;k<pulse->entries.size();++k){
+                for(unsigned k=0;k<pulse->artwork().size();++k){
                     const auto& e=pulse->entries[k];
                     const bool fade=std::any_of(e.alpha.begin(),e.alpha.end(),[](const auto& key){return key.value[0]!=1;});
                     if(!bind_layer(impact_record_scenes_[i][pulse_binding+k],e.record,fade,false))return false;

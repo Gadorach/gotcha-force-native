@@ -101,6 +101,25 @@ def ground_pulse_pixels(native, root):
             gameplay.write_bytes(b"".join(r for r in rules.splitlines(True) if not r.startswith(b"ground-pulse")))
             assert capture(frame, False) != solo, frame
             gameplay.write_bytes(rules)
+        if b"ground-pulse-trail=" in rules:
+            # Ninja +4B0->+8 has bit 2 clear. Verify the skipped drive
+            # and recovery calls, then isolate record 69 in an authored control.
+            assert rules.count(b"ground-pulse-trail=melee|") == 1
+            baseline = capture(58, True)
+            records = record_receipts(original, (5, 69))["records"]
+            a, b = (32 + records[k]["descriptor_offset"] for k in (69, 5))
+            trail_probe = bytearray(original)
+            trail_probe[a:a+4] = original[b:b+4]
+            bank.write_bytes(trail_probe)
+            assert capture(58, True) == baseline
+            gameplay.write_bytes(rules.replace(b"ground-pulse-trail=melee|", b"ground-pulse-trail=dash|"))
+            altered = capture(58, True)
+            bank.write_bytes(original)
+            authored = capture(58, True)
+            assert authored != baseline
+            half = len(authored)//2
+            assert authored[:half] != altered[:half] and authored[half:] != altered[half:]
+            print("Ninja dash gate: no trail; authored control selects record 69 in both views")
     finally:
         bank.write_bytes(original)
         gameplay.write_bytes(rules)

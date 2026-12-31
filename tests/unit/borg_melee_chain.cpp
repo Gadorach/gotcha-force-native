@@ -1383,7 +1383,8 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
     BorgGroundMelee action;BorgGroundMeleeVisit in;BorgGroundMeleeResult result;
     auto begin=[&](s16 heading=0){
         in={};in.members.fill(3);in.root=b.root;in.scale=1;in.retained=b.selected;
-        check(action.begin(b,spec,asset,driver,heading,{},&in.members,&error)&&
+        const auto& art=slashes.pairs.recovery.dust;
+        check(action.begin(b,spec,asset,driver,heading,{},&in.members,&error,art?&*art:nullptr)&&
               in.members==BorgMeleeMembers{2,2,2,3,2,2},"exclusive target membership");
     };
     auto visit=[&](bool accept=true){
@@ -1394,6 +1395,8 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
     for(int pulse:{-1,2,3}){
         begin();unsigned swings=0;
         BattleGroundPulses effects;
+        SourceByteRngState cosmetic{195,1};
+        std::vector<int> births;
         unsigned starts=0;
         for(int tick=0;tick<100;++tick){
             in.pressed=tick==pulse;
@@ -1402,7 +1405,8 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
                 ground.grids[1]=nullptr;
                 check(!visit()&&!result.requests.move,"missing grid refuses movement");
                 ground.grids[1]=&empty;
-                check(!visit(false)&&!result.requests.move&&action.chain().remaining()==20&&
+                check(!visit(false)&&!result.requests.move&&!result.trail_yaw&&!action.trail().elapsed80c&&
+                      action.chain().remaining()==20&&
                       action.chain().animation().lanes[0].clock==clock&&action.chain().speed()==16,
                       "downstream refusal rolls back VM, travel, timer and requests");
             }
@@ -1412,7 +1416,7 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
                 for(auto& slot:effects.slots)if(slot.state.allocated)
                     check(slot.advance(*art,1),"approach pulse playback");
                 // 800FEF6C and 800FF124 request kind 0. The independent
-                // 800B22F4 travel trail requests kind 1 and owns its own RNG.
+                // 800B22F4 travel trail requests kind 1 from the same pool.
                 if(result.requests.start_effect){
                     f32 height=0;
                     check(tick==(starts?32:1)&&ground.height(in.root,&height,&error)&&
@@ -1420,9 +1424,32 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
                           "one directional pulse on each accepted approach");
                     ++starts;
                 }
+                if(result.trail_yaw){
+                    check(result.requests.travel_effect&&*result.trail_yaw==action.chain().heading()&&
+                          effects.request_trail(0,*art,in.root,in.scale,*result.trail_yaw,cosmetic,
+                            [&](const auto& point)->std::optional<f32>{
+                                f32 height=0;check(ground.height(point,&height,&error),"offset trail floor");
+                                return height;
+                            }),"admitted melee travel trail");
+                    births.push_back(tick);
+                }
                 const auto& effect=effects.slots[0].state;
                 if(tick==2)check(effect.visible&&effect.position==b.root&&effect.position!=in.root,
                                  "melee approach leaves its pulse behind");
+                if(tick==2&&art->trail){
+                    const auto& trail=effects.slots[1].state;
+                    check(trail.visible&&trail.position[2]==in.root[2]+50&&u16(trail.yaw)==0xc800&&
+                          action.trail().position800==in.root,"first trail uses accepted travel and independent random yaw");
+                }
+                if(result.requests.finish&&art->trail){
+                    std::printf("trail: edge %d, births",pulse);
+                    for(const auto birth:births)std::printf(" %d",birth);
+                    std::puts("");
+                    check(births==(pulse==3?std::vector<int>{2,35}:std::vector<int>{2}),
+                          "continued approach retains previous mark until next interval");
+                    check(std::none_of(effects.slots.begin(),effects.slots.end(),[](const auto& s){return s.state.allocated;}),
+                          "trail pool drained by chain completion");
+                }
                 if(result.requests.finish)check(starts==swings&&!effect.allocated,"all approach pulses retired");
             }
             check(action.chain().animation().actor.control0[2]==0,"both swings retain the hand dagger");

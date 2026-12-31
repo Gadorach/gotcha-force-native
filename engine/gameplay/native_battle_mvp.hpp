@@ -139,6 +139,7 @@ struct BattleMvpActor {
     std::optional<BorgGroundBrakeState> walk_brake;
     bool package_ground_jump=false;
     std::optional<u16> package_dash_frame;
+    BattleGroundTrail package_ground_trail{};
     std::optional<f32> package_air_dash_speed;
     std::optional<BattleMvpAirDashWindup> package_air_dash_windup;
     std::optional<BattleMvpAirDashRecovery> package_air_dash_recovery;
@@ -580,6 +581,9 @@ struct BattleMvpConfig {
     bool local_aim_cycle=false; // standalone authored rosters
     u8 roster_local_players=2; // the first one or two actor slots
     u8 impact_shape_slots=max_impact_shape_slots; // opt-in carriers and impact areas only
+    // Native cosmetic stand-in. Use the initializer bytes as an explicit
+    // round inlet; the intervening retail stream consumers are unjoined.
+    SourceByteRngState cosmetic_seed{0xc3,1};
     // Native seat policy for the +3F3 branch and opponent labels. The
     // duel has a practice/CPU opponent even with two input buffers.
     unsigned human_seats()const{return declared_actors>2?roster_local_players:1u;}
@@ -983,6 +987,7 @@ public:
                 for(unsigned i=1;i<count;++i)if(config.packages[i]->movement!=BorgBattleMovement::Stationary)return false;
         }
         NativeBattleMvp next;next.config_=config;next.team_force_=config.team_force;
+        next.cosmetic_stream_=config.cosmetic_seed;
         next.size_contact_round_=has_size_contact;
         next.ordered_area_amount_=battle_mvp_has_ordered_area_amount(config);
         next.ground_pose_terrain_=has_ground_pose?terrain:nullptr;
@@ -2318,6 +2323,8 @@ private:
         child_request_count_=0;
         std::array<bool,kBattleMvpMaxActors> previously_grounded{},airborne_jump{},package_interrupted{},pulled{},fly_owns_input{};
         std::array<bool,kBattleMvpMaxActors> ground_dash_entry{},landing_entry{};
+        std::array<bool,kBattleMvpMaxActors> dash_drive{};
+        std::array<std::optional<BattleMvpVec>,kBattleMvpMaxActors> settle_probe{};
         std::array<f32,kBattleMvpMaxActors> walk_distance{};
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
         for(unsigned i=0;i<actor_count();++i){
@@ -2534,6 +2541,7 @@ private:
                             actor.dash_ticks=actor.dash_duration=timing->duration();
                             actor.package_dash_frame=0;
                             ground_dash_entry[i]=true;
+                            actor.package_ground_trail.reset_timer();
                         }
                     }
                     if(actor.dash_airborne){
@@ -2681,7 +2689,10 @@ private:
                         const auto sample=timing.settle.size()-actor.dash_ticks;
                         actor.package_dash_frame=u16(timing.cue+sample+1);
                         dash_speed=timing.settle[sample]*slo;
+                        // 80061084 tests positive +44 and calls before 800670DC.
+                        if(dash_speed>0)settle_probe[i]=actor.position;
                     }else{
+                        dash_drive[i]=!ground_dash_entry[i];
                         actor.package_dash_frame=u16(std::min<unsigned>(actor.dash_duration-actor.dash_ticks,timing.cue));
                         if(*actor.package_dash_frame==timing.cue&&!dash_held)
                             actor.dash_ticks=unsigned(timing.settle.size())+1;
@@ -2863,6 +2874,20 @@ private:
                     const auto yaw=area_heading_word(actor.dash_direction);
                     if(yaw)ground_pulses_.request(u8(i),*pulse,actor.position,support,size,yaw);
                 }
+            }
+            if(pulse&&pulse->trail&&pulse->trail->dash&&(dash_drive[i]||settle_probe[i])){
+                const auto size=recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
+                // 80060EC4 samples after travel. The recovery probe is earlier,
+                // but both constructors see the later accepted parent position.
+                const auto& probe=settle_probe[i]?*settle_probe[i]:actor.position;
+                if(!actor.package_ground_trail.visit(*pulse->trail,probe,size*pulse->factor,1))continue;
+                const auto yaw=area_heading_word(actor.dash_direction);
+                if(yaw)ground_pulses_.request_trail(u8(i),*pulse,actor.position,size,*yaw,cosmetic_stream_,
+                    [&](const BattleMvpVec& point)->std::optional<f32>{
+                        f32 y=0;
+                        if(!floor(terrain,point[0],point[2],point[1],&y))return {};
+                        return y;
+                    });
             }
         }
         for(unsigned j=0;j<prior_pulses.size();++j)if(prior_pulses[j]){
@@ -6440,6 +6465,7 @@ private:
     std::array<BattleMvpImpact,16> impacts_{};std::array<GamePadState,kBattleMvpMaxActors> previous_{};unsigned impact_cursor_=0;u32 tick_=0,next_id_=0,shots_=0,hits_=0;
     std::array<BattleMvpImpactRecord,16> impact_records_{};
     BattleGroundPulses ground_pulses_{};
+    SourceByteRngState cosmetic_stream_{};
     std::array<ImpactPattern<BorgImpactTrail>,8> impact_trails_{};
     std::array<ImpactPattern<BorgImpactHazard>,8> hazard_patterns_{};
     std::array<ImpactHazard,32> impact_hazards_{};

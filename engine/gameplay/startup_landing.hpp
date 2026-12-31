@@ -1,6 +1,8 @@
 #pragma once
-// B2190/B2290/B2708/B2B20/B2CB0/B2CC4 kinds0/2 only. Explicit ground/parent
-// observations; no allocation-pool parity, source placement producer or audio.
+// B2190/B2290/B2708/B2B20/B2CB0/B2CC4. Startup snapshots admit kinds 0/2;
+// portable packages may additionally bind the fourth entry for kind 1.
+// Explicit ground/parent observations; no allocation-pool parity or audio.
+#include <optional>
 #include "engine/assets/startup_landing.hpp"
 #include "engine/gameplay/stage_ground.hpp"
 #include "engine/graphics/transform.hpp"
@@ -14,7 +16,7 @@ namespace startup_landing_detail {
 // Shared by validated startup snapshots and portable ground-pulse packages.
 // Each caller supplies its own floor query and resource admission.
 struct Curves {
-    const std::array<StartupLandingEntry,3>& entries;
+    std::span<const StartupLandingEntry> entries;
     f32 rejection_fraction=.5f,one=1,angle_unit=bits_to_f32(0x38c90fdb);
 };
 inline Curves from_profile(const StartupLandingProfile& p){
@@ -33,22 +35,28 @@ inline bool curves(const Curves& p,StartupLandingState* s,bool initialize){
     for(unsigned k=0;k<3;++k)s->scale[k]=f32(scale[k]*s->base_scale[k]);
     s->alpha=alpha[0];return std::isfinite(s->alpha)&&s->alpha>=0&&s->alpha<=1;
 }
-inline bool construct(const Curves& p,f32 y,const StartupLandingRequest& input,StartupLandingState* out,std::string* error){
+inline bool construct(const Curves& p,std::optional<f32> y,const StartupLandingRequest& input,StartupLandingState* out,std::string* error){
     if(out)*out={};
     auto fail=[&](const char* why){if(error)*error=std::string("startup landing construct: ")+why;return false;};
-    if(!out||!stage_ground_detail::number(y)||(input.kind!=0&&input.kind!=2)||!stage_ground_detail::vector(input.anchor)||!stage_ground_detail::number(input.factor)||input.factor<=0||!stage_ground_detail::number(input.height668)||input.height668<=0)return fail("profile/request domain");
-    StartupLandingState s;s.allocated=true;s.phase=1;s.kind=input.kind;s.entry=input.kind==2?2:0;s.duration=p.entries[s.entry].duration;s.position=input.anchor;s.yaw=input.kind==2?0:input.yaw5ae;
-    const f32 distance=std::abs(f32(input.anchor[1]-y));
-    if(f32(input.height668*p.rejection_fraction)<=distance){s.phase=2;*out=s;if(error)error->clear();return true;}
-    s.position[1]=y;s.registered=s.visible=true;s.base_scale.fill(input.factor);
+    if(!out||(y&&!stage_ground_detail::number(*y))||input.kind>2||p.entries.size()<3||
+       (input.kind==1&&p.entries.size()!=4)||!stage_ground_detail::vector(input.anchor)||
+       !stage_ground_detail::number(input.factor)||input.factor<=0||!stage_ground_detail::number(input.height668)||
+       input.height668<=0)return fail("profile/request domain");
+    StartupLandingState s;s.allocated=true;s.phase=1;s.kind=input.kind;s.entry=input.kind==1?3:input.kind;
+    s.duration=p.entries[s.entry].duration;s.position=input.anchor;s.yaw=input.kind==2?0:input.yaw5ae;
+    if(!y||f32(input.height668*p.rejection_fraction)<=std::abs(f32(input.anchor[1]-*y))){
+        s.phase=2;*out=s;if(error)error->clear();return true;
+    }
+    s.position[1]=*y;s.registered=s.visible=true;s.base_scale.fill(input.factor);
     if(!startup_landing_detail::curves(p,&s,true)||!startup_landing_detail::world(p,&s))return fail("initial curve/world domain");
     *out=s;if(error)error->clear();return true;
 }
 inline bool step(const Curves& p,f32 scene_delta,const StartupLandingState& input,StartupLandingState* out,std::string* error){
     if(out)*out={};
     auto fail=[&](const char* why){if(error)*error=std::string("startup landing step: ")+why;return false;};
-    if(!out||!stage_ground_detail::number(scene_delta)||scene_delta<0||scene_delta>8192||input.phase<1||input.phase>3||input.entry>2||(input.kind!=0&&input.kind!=2))return fail("profile/state/delta domain");
-    if((input.kind==2?input.entry!=2:input.entry>1)||input.duration!=p.entries[input.entry].duration||!std::isfinite(input.time)||input.time<0||input.time>8192||!stage_ground_detail::vector(input.position)||!stage_ground_detail::vector(input.scale)||!stage_ground_detail::vector(input.base_scale)||!std::isfinite(input.alpha)||input.alpha<0||input.alpha>1||(input.visible&&!input.registered))return fail("state coherence/domain");
+    if(!out||!stage_ground_detail::number(scene_delta)||scene_delta<0||scene_delta>8192||input.phase<1||input.phase>3||
+       p.entries.size()<3||input.entry>=p.entries.size()||input.kind>2)return fail("profile/state/delta domain");
+    if((input.kind==0?input.entry>1:input.entry!=(input.kind==1?3:2))||input.duration!=p.entries[input.entry].duration||!std::isfinite(input.time)||input.time<0||input.time>8192||!stage_ground_detail::vector(input.position)||!stage_ground_detail::vector(input.scale)||!stage_ground_detail::vector(input.base_scale)||!std::isfinite(input.alpha)||input.alpha<0||input.alpha>1||(input.visible&&!input.registered))return fail("state coherence/domain");
     auto s=input;if(!s.allocated){*out=s;if(error)error->clear();return true;}
     if(s.phase==1){s.time=f32(s.time+scene_delta);if(!std::isfinite(s.time)||s.time>8192)return fail("time budget");
         bool changed=false;

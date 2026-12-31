@@ -810,6 +810,19 @@ release=arc-twin|6|arc-stock|1|arc
   independently. Both effects sample their final key, hide on the next
   simulation tick and release one tick later. The native eight-slot
   cosmetic pool drops requests when full.
+- `ground-pulse-trail=melee/dash|interval|distance|offset` adds one
+  optional travel trail. Use 1–120 visits, spacing 1–4000 and forward
+  offset 0–4000. `ground-pulse-key=trail|record|age|x|y|z|alpha` supplies
+  three independent scale components with the same limits as the burst.
+  Only eligible movement visits advance the timer. A zero timer, reaching
+  the interval or travelling at least the scaled XYZ spacing requests
+  an instance. The saved point and timer update even if the pool is full.
+  Successful allocation consumes one byte for artwork yaw before floor
+  rejection. The travel heading determines the offset. Native battles
+  use a deterministic cosmetic stream shared across seats, initialized
+  on restart. Its phase in original matches is unknown. The `melee`
+  trigger belongs to `BorgGroundMelee` and does not activate a close-B
+  action or enable trails on ordinary dashes.
 - `area-visual-split-bank=path` optionally selects a second package-local
   archive for `area-visual-key` layers and `ground-pulse-key` records
   in both split viewports. A normal profile must declare at least one

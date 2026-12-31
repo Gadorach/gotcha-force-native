@@ -113,13 +113,16 @@ class RetailNinjaBombTest(unittest.TestCase):
                 return bytes(size) if at == site else image.read(at, size)
 
         for site in (0x80060228, 0x80060BE8, 0x80065EB0, 0x800B26CC, 0x802FC510, 0x802FC5D0,
-                     0x802FC740, 0x8043838C, 0x80437620, 0x802D3EE0+76):
+                     0x802FC740, 0x8043838C, 0x80437620, 0x802D3EE0+76, 0x800055E0, 0x80060EC4,
+                     0x800B22F4, 0x802FC588, 0x80438368, 0x80437078):
             with self.subTest(site=hex(site)), self.assertRaises(ValueError):
                 presentation.bind_ground_pulses(Changed(), files, {})
             self.assertEqual(files["gameplay.txt"], rules)
         receipt = {}
         presentation.bind_ground_pulses(image, files, receipt)
-        self.assertEqual(receipt["ground_pulses"]["records"], [31, 32, 5])
+        self.assertEqual(receipt["ground_pulses"]["records"], [31, 32, 5, 69])
+        self.assertIn(b"ground-pulse-trail=melee|8|100|50\n", files["gameplay.txt"])
+        self.assertIn(b"ground-pulse-key=trail|69|20|1.25|2.5|1.25|0\n", files["gameplay.txt"])
         self.assertIn(b"ground-pulse-key=tail|32|15|1.25|0\n", files["gameplay.txt"])
         self.assertIn(b"ground-pulse-key=landing|5|5|1.25|1\n", files["gameplay.txt"])
         with self.assertRaises(ValueError):

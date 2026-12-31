@@ -11,6 +11,7 @@
 #include "engine/assets/startup_landing.hpp"
 #include "engine/assets/battle_damage_indices.hpp"
 #include <optional>
+#include <span>
 #include "engine/assets/borg_catalog_profile.hpp"
 #include <cmath>
 
@@ -66,21 +67,31 @@ struct BorgMovementFx {
     std::string id;BorgMovementCue event=BorgMovementCue::Takeoff;BorgMovementLook style=BorgMovementLook::Puff;
     u8 bone=0,duration=0;u16 size=0;std::array<f32,3> local{};
 };
-// Two successive dash records and one independent landing record. Durations
+// Two successive dash records, independent landing and optional travel trail. Durations
 // are local to each record; a dash tail inherits the preceding sampled scale.
+struct BorgGroundTrail {
+    f32 interval=0,distance=0,offset=0;
+    bool dash=false;
+    bool valid()const{return interval>=1&&interval<=120&&distance>=1&&distance<=4000&&offset>=0&&offset<=4000;}
+};
 struct BorgGroundPulse {
     f32 height=0,factor=0;
-    std::array<StartupLandingEntry,3> entries{};
+    std::array<StartupLandingEntry,4> entries{};
+    std::optional<BorgGroundTrail> trail;
+    std::span<const StartupLandingEntry> artwork()const{return {entries.data(),trail?4u:3u};}
     bool valid()const{
         if(!(height>=1&&height<=4000&&factor>=.01f&&factor<=4))return false;
-        for(const auto& e:entries){
+        const auto& last=entries[3];
+        if(trail?!trail->valid():(last.record||last.duration||!last.scale.empty()||!last.alpha.empty()))return false;
+        for(const auto& e:artwork()){
             if(!e.record||e.record>255||e.scale.size()<2||e.scale.size()>16||
                e.scale.size()!=e.alpha.size()||e.scale.front().time||e.scale.back().time!=e.duration||
                e.duration>119)return false;
             for(unsigned i=0;i<e.scale.size();++i){
                 const auto& k=e.scale[i];const auto& a=e.alpha[i];
                 if((i&&k.time<=e.scale[i-1].time)||k.time!=a.time||!(a.value[0]>=0&&a.value[0]<=1)||
-                   !(k.value[0]>=.001f&&k.value[0]<=4&&k.value[0]==k.value[1]&&k.value[1]==k.value[2]))return false;
+                   (&e!=&last&&(k.value[0]!=k.value[1]||k.value[1]!=k.value[2])))return false;
+                for(f32 v:k.value)if(!(v>=.001f&&v<=4))return false;
             }
         }
         return true;
@@ -2593,17 +2604,36 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(next.ground_pulse||!split_fields(value,&a)||!scalar(a[0],1,4000,&pulse.height)||
                !scalar(a[1],.01f,4,&pulse.factor))return fail("invalid or duplicate ground pulse");
             next.ground_pulse=pulse;
+        }else if(key=="ground-pulse-trail"){
+            std::array<std::string_view,4> a;
+            BorgGroundTrail trail;
+            if(!next.ground_pulse||next.ground_pulse->trail||!split_fields(value,&a)||
+               (a[0]!="melee"&&a[0]!="dash")||!scalar(a[1],1,120,&trail.interval)||!scalar(a[2],1,4000,&trail.distance)||
+               !scalar(a[3],0,4000,&trail.offset))return fail("invalid or duplicate ground pulse trail");
+            trail.dash=a[0]=="dash";
+            next.ground_pulse->trail=trail;
         }else if(key=="ground-pulse-key"){
-            std::array<std::string_view,5> a;
-            u16 record=0,time=0;f32 scale=0,alpha=0;
-            if(!next.ground_pulse||!split_fields(value,&a)||(a[0]!="dash"&&a[0]!="tail"&&a[0]!="landing")||
-               !number(a[1],1,255,&record)||!number(a[2],0,119,&time)||
-               !scalar(a[3],.001f,4,&scale)||!scalar(a[4],0,1,&alpha))return fail("invalid ground pulse key");
-            auto& e=next.ground_pulse->entries[a[0]=="dash"?0:a[0]=="tail"?1:2];
+            if(!next.ground_pulse)return fail("missing ground pulse");
+            u16 record=0,time=0;std::array<f32,3> scale{};f32 alpha=0;
+            unsigned segment=3;
+            if(value.starts_with("trail|")){
+                std::array<std::string_view,7> a;
+                if(!next.ground_pulse->trail||!split_fields(value,&a)||!number(a[1],1,255,&record)||
+                   !number(a[2],0,119,&time)||!scalar(a[6],0,1,&alpha))return fail("invalid ground trail key");
+                for(unsigned j=0;j<3;++j)if(!scalar(a[3+j],.001f,4,&scale[j]))return fail("invalid ground trail scale");
+            }else{
+                std::array<std::string_view,5> a;
+                if(!split_fields(value,&a)||(a[0]!="dash"&&a[0]!="tail"&&a[0]!="landing")||
+                   !number(a[1],1,255,&record)||!number(a[2],0,119,&time)||
+                   !scalar(a[3],.001f,4,&scale[0])||!scalar(a[4],0,1,&alpha))return fail("invalid ground pulse key");
+                segment=a[0]=="dash"?0:a[0]=="tail"?1:2;
+                scale.fill(scale[0]);
+            }
+            auto& e=next.ground_pulse->entries[segment];
             if(e.scale.size()>=16||(e.record&&(e.record!=record||time<=e.duration)))
                 return fail("conflicting ground pulse keys");
             e.record=record;e.duration=time;
-            e.scale.push_back({time,{scale,scale,scale}});e.alpha.push_back({time,{alpha}});
+            e.scale.push_back({time,scale});e.alpha.push_back({time,{alpha}});
         }else if(key=="ground-dash-timing"){
             constexpr std::array<std::string_view,4> directions{"forward","back","left","right"};
             std::array<std::string_view,4> a;

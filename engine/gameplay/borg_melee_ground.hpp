@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/gameplay/battle_reaction_playback.hpp"
+#include "engine/gameplay/battle_ground_pulse.hpp"
 #include "engine/gameplay/borg_melee_chain.hpp"
 #include "engine/gameplay/character_movement_motion.hpp"
 #include "engine/graphics/source_intersection.hpp"
@@ -87,6 +88,7 @@ struct BorgGroundMeleeResult {
     CharacterMotionVector position{};
     f32 saved_distance=20000;
     std::optional<f32> moved_distance;
+    std::optional<s16> trail_yaw; // accepted kind-1 allocation request, before the group-24 random draw
 };
 class BorgGroundMelee {
 public:
@@ -94,13 +96,18 @@ public:
     // the same probe without binding a VM or writing any membership.
     bool begin(const BorgNeutralB& input,const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,
                const CharacterMotionDriver& driver,s16 heading,BorgMeleeSecondary secondary,
-               BorgMeleeMembers* members,std::string* error){
+               BorgMeleeMembers* members,std::string* error,const BorgGroundPulse* effects=nullptr){
         BorgNeutralProbe probe;
         if(!members||chain_.phase()!=BorgMeleePhase::Finished||!borg_neutral_b_probe(input,&probe)||
-           probe.route!=BorgNeutralRoute::Close)return false;
+           probe.route!=BorgNeutralRoute::Close||(effects&&!effects->valid()))return false;
         BorgMeleeChain next;
         if(!next.bind(spec,asset,driver,heading,secondary,error))return false;
         chain_=std::move(next);target_=probe.retained;bit_=input.attacker3e5;reach_=input.reach;
+        trail_rule_.reset();
+        if(effects&&effects->trail&&!effects->trail->dash){
+            trail_rule_=effects->trail;
+            trail_scale_=effects->factor;
+        }
         for(auto& mask:*members)mask&=u8(~bit_);
         if(target_)(*members)[target_->seat]|=bit_;
         return true;
@@ -141,8 +148,14 @@ public:
             }
             return true;
         };
+        const bool entry=chain_.phase()==BorgMeleePhase::Entry;
         if(!chain_.visit_with_motion(input,&result.requests,error,travel,
                                     [&](){return accept(in.root,result.position);}))return false;
+        // 800FEEAC clears the timer on entry. The continuation at 800FF124
+        // only requests the directional burst; it retains the travel mark.
+        if(entry)trail_.reset_timer();
+        if(result.requests.travel_effect&&trail_rule_&&trail_.visit(*trail_rule_,result.position,in.scale*trail_scale_,1))
+            result.trail_yaw=chain_.heading();
         if(chain_.detached()||result.requests.finish)target_.reset();
         *out=result;return true;
     }
@@ -164,9 +177,13 @@ public:
     }
     void interrupt(){*this={};}
     const BorgMeleeChain& chain()const{return chain_;}
+    const BattleGroundTrail& trail()const{return trail_;}
     const std::optional<BorgMeleeTargetId>& target()const{return target_;}
 private:
     BorgMeleeChain chain_;
+    BattleGroundTrail trail_;
+    std::optional<BorgGroundTrail> trail_rule_;
+    f32 trail_scale_=1;
     std::optional<BorgMeleeTargetId> target_;
     u8 bit_=0;
     f32 reach_=0;
