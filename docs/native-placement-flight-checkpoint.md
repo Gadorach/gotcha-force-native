@@ -3,8 +3,9 @@
 `placement-flight=parent|speed-first-bob-v1|0.1|0|384|40|150|0.125`
 selects an [authored motion policy](borg-gameplay-api.md#paid-placement).
 The numbers above are the reviewed Bomber motion operands with an
-explicit initial phase of zero. Neither extracted package declares the
-row. Undeclared placements still use their existing velocity and timing.
+explicit initial phase of zero. The original placement-only packages
+omit it. The [integrated Remote opt-in](native-remote-bomber-battle.md)
+declares it. Undeclared placements still use their existing velocity and timing.
 
 ## Ownership and refusals
 

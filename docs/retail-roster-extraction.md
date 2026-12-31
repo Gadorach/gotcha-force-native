@@ -1861,6 +1861,13 @@ not bind X, terminal areas, or non-normal variants on its own.
 and adds a [separate close-only command](remote-bomber-x-close-package-checkpoint.md)
 without requesting a terminal area.
 
+`--remote-bomber-battle-test` includes the normal placement and adds
+[stock-driven shoulder mounts, flight and detonation](native-remote-bomber-battle.md).
+It requires the same pace and clip options and conflicts with the
+close-only command. The integrated profile is selectable in the demo.
+Its CPU command decision, release timing, receiver proxies and damage
+amounts are provisional.
+
 `shared-grounded-close-b.json` adds six exact normal openings:
 Imperial Knight (`1:1`, frame 8), Barrier Girl and Command Girl (`1:0`),
 Cyber Hero (`1:30`), and Pop Honey and Death Borg Iota (`1:6`).

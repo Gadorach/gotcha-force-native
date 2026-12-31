@@ -21,8 +21,12 @@ struct Record {u32 root=0,joint_table=0,material_table=0,shape_table=0;std::vect
 struct Bank {std::vector<u8> bytes;hsd_detail::Reader reader;HsdScene scene;std::vector<Record> records;u32 hash=0,scene_export=0;};
 struct Object {enum Kind{Joint,Material,Texture} kind=Joint;u32 target=0;std::vector<u32> meshes;f32 end=0;std::vector<HsdAnimTrack> tracks;u32 path_reference=0;HsdAnimSpline path;HsdTextureState texture;bool retain_tev1=false;};
 struct Instance {std::shared_ptr<const Bank> bank;HsdScene scene;std::vector<Object> objects;u16 record=0;};
-inline bool object(const hsd_detail::Reader& r,u32 at,bool material,Object* out,std::size_t* bytes,bool paths=false,bool texture=false,bool retain_tev1=false){
-    if(!r.has(at,16)||r.block.be32(at)!=0)return false; // nonloop/default source AObj only
+inline bool object(const hsd_detail::Reader& r,u32 at,bool material,Object* out,std::size_t* bytes,bool paths=false,bool texture=false,bool retain_tev1=false,u16 loop_period=0){
+    if(!r.has(at,16))return false;
+    // Only the caller that explicitly restarts at this end frame may
+    // sample looping material tracks. Other AObj flags remain unsupported.
+    if(const auto flags=r.block.be32(at);flags&&
+       (!material||flags!=0x20000000u||!loop_period||r.block.bef32(at+4)!=loop_period))return false;
     u32 track=0,reference=0;if(!optional(r,at+8,&track)||!track||!optional(r,at+12,&reference)||(reference&&(!paths||material)))return false;
     out->end=r.block.bef32(at+4);if(!std::isfinite(out->end)||out->end<=0||out->end>hsd_anim_detail::kMaxFrame)return false;
     std::vector<u32> seen;
@@ -105,7 +109,7 @@ public:
     bool select_textures(u16 record,u8 channels,u16 joint_clip,u16 material_clip,HsdRecordAnimationBinding* out,std::string* error)const{
         return select_impl(record,channels,joint_clip,material_clip,out,error,false,true);
     }
-    bool select_compact_textures(u16 record,u8 channels,u16 joint_clip,u16 material_clip,HsdRecordAnimationBinding* out,std::string* error)const{return select_impl(record,channels,joint_clip,material_clip,out,error,false,true,true);}
+    bool select_compact_textures(u16 record,u8 channels,u16 joint_clip,u16 material_clip,HsdRecordAnimationBinding* out,std::string* error,u16 loop_period=0)const{return select_impl(record,channels,joint_clip,material_clip,out,error,false,true,true,false,loop_period);}
     //Explicit complete default TObj constants for the existing reviewed colour
     //expression. TEV1 is retained but not an input to that expression. Legacy
     //selectors still refuse20..23 and retain their16-track work bound.
@@ -152,7 +156,7 @@ public:
         return true;
     }
 private:
-    bool select_impl(u16 record,u8 channels,u16 joint_clip,u16 material_clip,HsdRecordAnimationBinding* out,std::string* error,bool paths,bool textures=false,bool compact=false,bool retain_tev1=false)const{
+    bool select_impl(u16 record,u8 channels,u16 joint_clip,u16 material_clip,HsdRecordAnimationBinding* out,std::string* error,bool paths,bool textures=false,bool compact=false,bool retain_tev1=false,u16 loop_period=0)const{
         if(out)out->data_.reset();
         auto fail=[&](const char* why){if(error)*error=std::string("hsd record selection: ")+why;return false;};
         if(!data_||!out||record>=data_->records.size()||(channels&~3u)||(!(channels&1)&&joint_clip)||(!(channels&2)&&material_clip))return fail("bank/record/channel domain");
@@ -213,7 +217,7 @@ private:
                     if(aobj){if(!r.has(mobj,24)||!hsd_record_detail::optional(r,mobj,&klass)||klass||!hsd_record_detail::optional(r,mobj+12,&material)||!material)return fail("default material object required");
                         hsd_record_detail::Object object;object.kind=hsd_record_detail::Object::Material;object.target=mobj;
                         for(u32 i=0;i<selected.meshes.size();++i)if(selected.mesh_joint[i]==slot&&selected.meshes[i].dobj_offset==dobj){if(selected.meshes[i].material_offset!=mobj)return fail("material descriptor identity");object.meshes.push_back(i);}
-                        if(object.meshes.empty()||!hsd_record_detail::object(r,aobj,true,&object,&payload))return fail("material AObj/track subset");
+                        if(object.meshes.empty()||!hsd_record_detail::object(r,aobj,true,&object,&payload,false,false,false,loop_period))return fail("material AObj/track subset");
                          result->objects.push_back(std::move(object));}
                     if(texture){
                         u32 tobj=0,tnext=0,images=0,palettes=0,taobj=0,tev=0;

@@ -296,6 +296,112 @@ void installed_remote_package(const char* root,const char* art){
     std::puts("Installed Remote Bomber B: both paid poses, empty stock, unbound X, refusal retry and no terminal area PASS");
 }
 
+void installed_remote_battle(const char* root,const char* art,const char* grids){
+    const auto catalog=pc::scan_borg_packages(root);
+    pc::BorgBattlePackageFiles remote,tau;
+    std::string error;
+    if(!pc::load_borg_battle_package(root,catalog,"gg4e08:0107","normal",&remote,&error)||
+       !pc::load_borg_battle_package(root,catalog,"gg4e08:0807","normal",&tau,&error))check(false,error.c_str());
+    const auto& p=*remote.definition;
+    check(p.part_slots.size()==4&&p.placement_command&&p.part_slots[2].placement&&p.part_slots[3].placement&&
+          p.projectiles.size()==1&&p.projectiles[0].placement_terminal_area&&
+          p.projectiles[0].placement_terminal_area->layers.size()==3,"mounted and deployed records plus layered terminal area");
+    Files files;headless::Render back;RenderEngine render(back);
+    NativeBattleMvpView view;
+    NativeBattleMvp world;
+    BattleMvpConfig c;
+    c.spawn={BattlePoint{0,0},BattlePoint{0,800}};
+    c.packages={remote.definition,tau.definition};
+    const std::array visuals{remote.visuals(),tau.visuals()};
+    HsdRecordAnimationBank bank;
+    HsdRecordAnimationBinding light;
+    check(bank.load(visuals[0].model,&error,true,HsdStaticMaterialPolicy::ImmutableHighlight)&&
+          !bank.select_compact_textures(5,2,0,0,&light,&error)&&
+          !bank.select_compact_textures(5,2,0,0,&light,&error,9)&&
+          bank.select_compact_textures(5,2,0,0,&light,&error,10),
+          "looping shoulder material requires the matching external period");
+    if(!render.initialize({},nullptr,&error)||!view.load_packages(files,art,render,std::span(c.packages).first(2),visuals,&error,grids))
+        check(false,error.c_str());
+    view.set_split_battle(true);
+    PoseProvider provider(view);
+    const auto stock=[&]{return world.package_action(0).stocks[0].current;};
+    const auto scales=[&]{return world.actors()[0].placement_part_scale;};
+    const auto open=[&]{
+        check(world.start(c,&view)&&view.update(world,&error)&&stock()==8&&scales()==std::array{.05f,.05f},"reset stock mounts");
+    };
+    const auto tick=[&](BorgBattleInputs input={}){
+        if(!world.step({},false,&view,nullptr,nullptr,nullptr,{input,{}},&provider)||!view.update(world,&error))
+            check(false,error.c_str());
+    };
+    const auto draw=[&]{
+        const auto before=scales();
+        render.begin_frame({world.tick(),0,0,0});render.reset_arena();
+        if(!view.draw_battle(render,world,960,672,&error,false,nullptr)||!render.end_frame())check(false,error.c_str());
+        check(before==scales(),"viewport submission does not grow either shoulder");
+        return view.package_part_draws(0);
+    };
+    const auto count=[&](Event kind){
+        return std::count_if(world.package_events().begin(),world.package_events().end(),[&](const auto& e){return e.kind==kind;});
+    };
+    constexpr auto b=BorgBattleInputs::b,x=BorgBattleInputs::x;
+    open();
+    for(unsigned i=0;i<19;++i)tick();
+    check(scales()==std::array{1.f,1.f},"initialization plus 19 visits saturates both shoulders");
+    const auto full=draw();
+    for(unsigned i=0;i<8;++i){
+        tick({b,b,0});tick();
+        check(stock()==7-int(i)&&scales()[(7-i)&1]==0&&count(Event::PlacementPublished)==1&&
+              std::any_of(world.package_events().begin(),world.package_events().end(),[&](const auto& e){
+                  return e.kind==Event::PlacementPoseLaunch&&e.value==(i%2?2049:1025);
+              }),"post-debit parity drives both the mount and the actual pose request");
+        if(!i)check(scales()[0]==1&&draw()<full&&view.projectile_record_draws(),"first release draws one shoulder and one bomb");
+        if(i<7){
+            tick();
+            check(scales()[(7-i)&1]==(i==6?0.f:.05f),"regrowth respects the one-credit threshold");
+            tick();tick();
+        }
+    }
+    check(scales()==std::array{0.f,0.f}&&draw()<full&&provider.accepted==8,"eight paid mounts exhausted");
+    tick();tick();tick();tick({b,b,0});
+    check(count(Event::EntryStockRefused)&&!stock(),"no ninth launch");
+    for(unsigned i=0;i<60;++i)tick();
+    const auto anchor=world.projectiles()[0].position;
+    for(unsigned i=0;i<8;++i)tick();
+    const auto& first=world.projectiles()[0];
+    check(first.placement_published()&&first.placement_motion->bobbing&&first.position[0]==anchor[0]&&
+          first.position[2]==anchor[2]&&first.position[1]!=anchor[1]&&!stock(),"floating parent holds X/Z and retains debit");
+    tick({x,x,0});
+    check(!stock()&&count(Event::PlacementCommand)==1&&count(Event::PlacementAreaBound)==1&&
+          first.placement==BattlePlacementPhase::StockDue,"oldest parent closes before credit return");
+    draw();check(view.impact_record_draws()>0&&!view.placement_area_draws(),"admitted explosion artwork");
+    unsigned children=1;
+    for(unsigned i=1;i<=80;++i){
+        tick({0,x,0});children+=count(Event::PlacementAreaBound);
+        check(!count(Event::PlacementCommand),"held X cannot transfer");
+        if(i==1)check(stock()==1&&count(Event::StockReturned)==1,"first credit returned on next visit");
+        if(i==2)check(first.slot_free()&&scales()[0]==.05f&&scales()[1]==0,"cell return and first restored mount");
+    }
+    check(children==8&&stock()==8&&scales()==std::array{1.f,1.f}&&draw()==full,"cascade returns all eight and restores both shoulders");
+    open();
+    tick({b,b,0});tick();
+    for(unsigned i=0;i<599;++i)tick();
+    check(stock()==7&&world.projectiles()[0].life==1,"no passive refill");
+    const auto last_root=first.position;
+    tick();check(count(Event::PlacementAreaBound)==1&&stock()==7&&world.projectiles()[1].position==last_root,
+                 "expiry requests the same child before movement");
+    for(unsigned age=0;age<=50;++age){
+        if(age)tick();
+        if(age==1)check(stock()==8,"expiry return is also delayed");
+        draw();
+        check(bool(view.impact_record_draws())==(age<48)&&!view.placement_area_draws(),
+              "layered records cover ages 0 through 47 without a procedural ring");
+        check(world.projectiles()[1].placement_area_published()==(age>=1&&age<=16)&&
+              world.projectiles()[1].slot_free()==(age==50),"independent shape and carrier lifetimes");
+    }
+    render.shutdown();
+    std::puts("Remote: split mounts, eight parity launches, bob, X, cascade, restart and expiry PASS");
+}
+
 void installed_time_package(const char* root,const char* art){
     const auto catalog=pc::scan_borg_packages(root);
     pc::BorgBattlePackageFiles time,tau;
@@ -1692,6 +1798,7 @@ void installed_area_receivers(const char* root,const char* art,bool inspect_basi
 
 int main(int argc,char** argv){
     math();
+    if(argc==5&&std::string_view(argv[1])=="--installed-remote-battle"){installed_remote_battle(argv[2],argv[3],argv[4]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed"){installed(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-time-package"){installed_time_package(argv[2],argv[3]);return 0;}
     if(argc==4&&std::string_view(argv[1])=="--installed-remote-package"){installed_remote_package(argv[2],argv[3]);return 0;}

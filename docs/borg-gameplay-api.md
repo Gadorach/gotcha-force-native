@@ -785,12 +785,15 @@ release=arc-twin|6|arc-stock|1|arc
   pitch the model. The first step is visible on the allocation tick.
 - `area-visual-key=projectile|record|static/material-zero|age|x|y|z|alpha`
   supplies up to 16 ordered scale and opacity samples per layer of an
-  impact area. Up to three records from `impact-record-bank` share one
-  cosmetic lifetime. Ages are 0–119, scales 0.001–4 and alpha 0–1.
+  impact area or a paid placement's terminal area. Up to three records
+  from `impact-record-bank` share one cosmetic lifetime. Ages are
+  0–119, scales 0.001–4 and alpha 0–1.
   Interpolation is linear between keys. Each layer is hidden outside
   its own inclusive interval. `material-zero` binds the zero selector.
   Successful placement starts the effect. The last key determines its
-  lifetime independently of damage queries.
+  lifetime independently of damage queries. A terminal area starts its
+  artwork only after shape admission. If the cosmetic pool is full, the
+  existing procedural ring remains available and damage is unaffected.
 - `projectile-record-trail=projectile|record|count|interval|scale percent`
   optionally draws another exact static record behind a `projectile-record`
   shot. It retains 1–5 previous positions on the projectile, sampled
@@ -865,6 +868,16 @@ release=arc-twin|6|arc-stock|1|arc
   rotations are degrees (±180). The renderer keeps the bone basis,
   transforms the offset through it, then concatenates local X, Y and
   Z rotations in that order. It does not modify the parent pose.
+- `part-placement=slot|odd/even|growth` binds a fixed, nonzero part
+  to the paid parent selected by `placement-command`. Both launch
+  rows are required. The bone must match the odd (base) or even
+  point bone. Each parity is unique and the slot cannot be swapped.
+  The display offset stays independent of the launch offset.
+  Scale starts at one growth step (0.001–1) and increases once per
+  simulation visit up to 1. A debit resets the selected parity to zero.
+  Stock below 2 hides odd; zero stock hides both. The mount visit
+  precedes the carrier refund. Drawing additional views never advances
+  growth. See the [Remote Bomber example](native-remote-bomber-battle.md).
 - `part-basis=slot|world-zyx` keeps the mount point in the bone's
   local space, but uses world axes and unit scale for the record.
   It applies the configured rotations as `Rz * Ry * Rx`, without
@@ -961,7 +974,12 @@ release=arc-twin|6|arc-stock|1|arc
   record, and restarts if that slot changes away and comes back.
   Redrawing the same update does not advance the clip. Instances on
   different slots have separate clocks even when they use the same
-  record. This uses the shared MObj/TObj evaluator, not a source child
+  record. Stock-hidden placement slots continue sampling. A declared
+  loop starting at zero can bind MObj AObj flag `0x20000000` when the
+  stored end equals the period. A commanded projectile using the same
+  mounted record and clip-zero loop samples it from its own birth tick
+  unless it has an explicit team selector.
+  This uses the shared MObj/TObj evaluator, not a source child
   lifecycle or a joint-animation override.
 - `on-hit=projectile|walk-speed|percent|recipient updates` is optional.
   This walks through the accepted hit's actual recipient, never through
@@ -2231,7 +2249,8 @@ emits `placement-flight-floor-refused`: the parent closes and follows
 its usual stock and cell returns without requesting a terminal area.
 This unit-visit policy cannot share a battle with shot-speed or shot-pull
 fields. The existing native contact proxy, command ordering, and normal
-expiry policy still apply. It does not select a shape policy.
+expiry policy still apply unless `command-damage-expiry` is selected.
+Flight does not select a shape policy.
 
 `placement-shape=projectile|swept-sphere-v1|threshold` opts a paid
 dual-role placement into [swept publication](native-placement-swept-shape-checkpoint.md),
@@ -2298,12 +2317,14 @@ Initial radius is 0–1200, gain 0.01–100, cap greater than the initial
 radius and at most 1200, queries 1–60, damage 1–10000. The child
 publishes on the next visit and grows once per query. It uses the
 shared opposing-body area query, gives each opponent one hit or
-block, and has no receiving role or stock token. Its procedural ring
-is not a terminal art binding. This is separate from `impact-area`
+block, and has no receiving role or stock token. It uses a procedural ring
+unless `area-visual-key` artwork was admitted. This is separate from `impact-area`
 and the existing `blast`/`detonate` policies.
 
-`placement-area-requested` names the parent. Allocated, bound,
-published, closed and retired events name the child.
+`placement-area-requested` names the parent. Its value identifies
+expiry **0**, command **1**, owned area destruction **2**, outgoing
+body contact **3**, direct destruction **4**, or stage contact **5**.
+Allocated, bound, published, closed and retired events name the child.
 `placement-area-refused` names the parent for no carrier (**1**)
 or the allocated child for no shape (**2**).
 
@@ -2344,6 +2365,18 @@ Refusals and stock return use
 the existing placement schedule. `placement-area-hit` names the
 receiver in `object`, the attacking area in `source`, and the HP
 removed in `value`.
+
+`command-damage-expiry` combines the two triggers above with direct
+destruction, outgoing contact, expiry and optional stage impact. It
+requires a matching command and a source of owned area hits. A fresh
+accepted command takes priority over the preceding visit's outgoing
+latch, bounds check and depleted HP. Survivors decrement lifetime before
+moving, starting the visit after publication. The zero visit uses the
+previous root. Only this policy with `placement-flight` can bind
+`stop-on-stage` on a paid parent. A stage hit requests the child at
+the clipped point immediately. A surviving parent retains its completed
+root through a body hit and reads the outgoing latch next visit.
+Unknown terrain, owner loss and bounds exits request no child.
 
 `placement-terminal-area-friendly=parent|self base|ally base`
 adds independent [friendly body recipients](native-placement-area-friendly-checkpoint.md)

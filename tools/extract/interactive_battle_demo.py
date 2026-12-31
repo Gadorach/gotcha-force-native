@@ -196,6 +196,16 @@ def prepare(roster, executable, stage, output, *, practice=None, source_ground_a
     if ledger.get("revision")!="GG4E08" or not all(isinstance(group,list) for group in (shots,melee,short_range,held)):
         raise ValueError("expected a qualified local roster ledger")
     ids = shots+melee+held
+    remote = ledger.get("remote_bomber_placement_test")
+    if remote is not None:
+        if (not isinstance(remote, dict) or remote.get("borg") != "gg4e08:0107" or
+                remote.get("variant") != "normal" or not isinstance(remote.get("native_policy"), dict)):
+            raise ValueError("unexpected Remote placement identity")
+        policy = remote["native_policy"]
+        if policy.get("terminal_area") is True:
+            if policy.get("x") is not True or "x_close_only" in policy:
+                raise ValueError("inconsistent Remote placement command")
+            ids.append(remote["borg"])
     if (not 1<=len(ids)<=206 or any(not isinstance(id,str) or not re.fullmatch(r"gg4e08:[0-9a-f]{4}",id) for id in ids) or
             len(set(ids))!=len(ids)):
         raise ValueError("playable roster ID extent or identity")

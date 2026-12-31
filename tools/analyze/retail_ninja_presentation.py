@@ -216,7 +216,7 @@ def qualify(image, model, profiles, parts, clips, timing, bomb):
                 raise ValueError("Ninja bomb heading or matrix callback mismatch")
 
 
-def explosion_rows(image, archive):
+def explosion_rows(image, archive, *, key=0):
     # 80085E00 allocates type 5. The first successful bind starts both
     # 80086504 draws; 80086350 exchanges the primary model on unlink.
     for at, size, pin in (
@@ -226,10 +226,14 @@ def explosion_rows(image, archive):
     ):
         if sha256(image.read(at, size)).hexdigest() != pin:
             raise ValueError("Ninja explosion callback or key table mismatch")
-    if (image.read(0x802DA0B8, 36) != bytes.fromhex(
-            "00160003 00040000 3c23d70a 3fa00000 3dcccccd 41100000 3ca3d70a 00000000 0000000c") or
+    carrier, group = {0: ("ninja-bomb", 3), 20: ("parent", 180)}.get(key, (None, None))
+    if not carrier:
+        raise ValueError("unsupported type-5 explosion")
+    row = image.read(0x802DA0B8+36*key, 36)
+    if (row != struct.pack(">HH", 22, group) + bytes.fromhex(
+            "00040000 3c23d70a 3fa00000 3dcccccd 41100000 3ca3d70a 00000000 0000000c") or
             not archive or sha256(archive).hexdigest() != EFFECT_BLOCKS[1][1]):
-        raise ValueError("Ninja explosion needs type-5 row zero and common single-view records")
+        raise ValueError("explosion needs the exact type-5 row and common single-view records")
     records = record_receipts(archive, {18, 22, 23})["records"]
     if any(r["empty_static"] or r["joint_table_offset"] or r["shape_table_offset"] or
            (r["material_table_offset"] is not None) != (key == 22) for key, r in records.items()):
@@ -239,11 +243,11 @@ def explosion_rows(image, archive):
     def emit(record, age, xyz, alpha):
         mode = "material-zero" if record == 22 else "static"
         values = "|".join(f"{x:.9g}" for x in (*xyz, alpha))
-        rows.append(f"area-visual-key=ninja-bomb|{record}|{mode}|{age}|{values}")
+        rows.append(f"area-visual-key={carrier}|{record}|{mode}|{age}|{values}")
 
     # Unit parent scale. Preserve the repeated single-precision addition,
     # including the last shortened step. 8008658C reads +70, not +72.
-    _, _, hold, _, scale, cap, gain = struct.unpack(">4h3f", image.read(0x802DA0B8, 20))
+    _, _, hold, _, scale, cap, gain = struct.unpack_from(">4h3f", row)
     for age in range(14):
         emit(22, age, (scale,)*3, 1)
         if scale == cap:

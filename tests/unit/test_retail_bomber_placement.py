@@ -1,5 +1,6 @@
 """Restrict the authored placement recipes to two qualified normal packages."""
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.analyze import retail_bomber_placement as placement
+from tools.extract import retail_borg_roster as roster
 from tools.extract.retail_borg_roster import convert
 
 
@@ -17,7 +19,7 @@ MAPS = Path(__file__).resolve().parents[2] / "docs/api-map"
 
 class BomberPlacementTest(unittest.TestCase):
     def test_source_scope_is_not_a_bomber_family_or_close_b_alias(self):
-        for name, digest in placement.RECEIPTS.items():
+        for name, digest in (placement.RECEIPTS | placement.REMOTE_BATTLE_RECEIPTS).items():
             self.assertEqual(sha256((MAPS / name).read_bytes()).hexdigest(), digest)
         contexts = json.loads((MAPS / "gg4e08-bomber-b-context.json").read_bytes())["witnesses"]
         self.assertEqual(set(placement.SCOPES), {"gg4e08:0106", "gg4e08:0107"})
@@ -33,6 +35,10 @@ class BomberPlacementTest(unittest.TestCase):
             root = Path(tmp)
             with self.assertRaisesRegex(ValueError, "--remote-bomber-x-close-test requires --remote-bomber-placement-test"):
                 convert(None, None, None, root/"out", remote_bomber_x_close_test=True)
+            with self.assertRaisesRegex(ValueError, "conflicts with --remote-bomber-x-close-test"):
+                convert(None, None, None, root/"out", remote_bomber_battle_test=True, remote_bomber_x_close_test=True)
+            with self.assertRaisesRegex(ValueError, "requires --source-pace and --action-clips"):
+                convert(None, None, None, root/"out", remote_bomber_battle_test=True)
             with self.assertRaisesRegex(ValueError, "requires --source-pace and --action-clips"):
                 convert(None, None, None, root/"out", time_bomber_placement_test=True)
             with self.assertRaisesRegex(ValueError, "--remote-bomber-placement-test requires --source-pace and --action-clips"):
@@ -43,6 +49,9 @@ class BomberPlacementTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, time_bomber_placement_test=True)
             with patch("tools.extract.retail_borg_roster.read_catalog", return_value=()):
+                with self.assertRaisesRegex(ValueError, "requires normal Remote Bomber in the catalogue"):
+                    convert(None, None, None, root/"out", role_clips=True, source_pace=True,
+                            action_clips=True, remote_bomber_battle_test=True)
                 with self.assertRaisesRegex(ValueError, "requires normal Time Bomber in the catalogue"):
                     convert(None, None, None, root/"out", role_clips=True, source_pace=True,
                             action_clips=True, time_bomber_placement_test=True)
@@ -99,6 +108,38 @@ class BomberPlacementTest(unittest.TestCase):
         self.assertEqual(enabled["native_policy"]["x_close_only"]["terminal_child"], "not requested")
         self.assertFalse(enabled["native_policy"]["terminal_area"])
         self.assertFalse(enabled["retail_behavior_verified"])
+
+    @unittest.skipUnless(os.environ.get("GF_RETAIL_ROOT"), "requires a local qualified DOL and AFS")
+    def test_remote_battle_binds_exact_mounts_and_key_20_once(self):
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        s = placement.s
+        image = s.DolImage(s.read_bounded(root/"sys/main.dol", 8 << 20), s.SOURCE_SHA256)
+        source = placement.qualify(image, placement.REMOTE)
+        art = roster.dragon_art
+        with (root/"files/afs_data.afs").open("rb") as inp:
+            member = roster.RetailArchive(inp).payload(art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
+        archive = roster.PzzArchive(roster.RangeFile(BytesIO(member), 0, len(member)))
+        bank = archive.read(1, art.EFFECT_BLOCKS[1][0])[0]
+        files = {"gameplay.txt": b""}
+        with self.assertRaisesRegex(ValueError, "exact type-5"):
+            placement.bind_remote_battle(image, files, source, bank[:-1])
+        self.assertEqual(files, {"gameplay.txt": b""})
+        self.assertFalse(source["native_policy"]["x"])
+        placement.bind_remote_battle(image, files, source, bank)
+        rows = files["gameplay.txt"].decode("ascii").splitlines()
+        self.assertEqual(rows.count(placement.X_CLOSE_ROW), 1)
+        for line in ("part-record=left-bomb|4|5", "part-record=right-bomb|8|5", "part-material=5|0|0|9|loop",
+                     "part-placement=left-bomb|odd|0.05", "part-placement=right-bomb|even|0.05",
+                     "placement-flight=parent|speed-first-bob-v1|0.1|0|384|40|150|0.125",
+                     "placement-terminal-area-scaled=parent|command-damage-expiry|310|0.01|0.1|1.25|16|20",
+                     "placement-terminal-area-tail=parent|33"):
+            self.assertEqual(rows.count(line), 1)
+        self.assertEqual({r.split("|")[1] for r in rows if r.startswith("area-visual-key=parent|")}, {"18", "22", "23"})
+        self.assertIs(files["visual/impact.hsd"], bank)
+        self.assertFalse(source["retail_behavior_verified"])
+        self.assertTrue(source["native_policy"]["terminal_area"])
+        with self.assertRaisesRegex(ValueError, "unextended"):
+            placement.bind_remote_battle(image, files, source, bank)
 
     @unittest.skipUnless(os.environ.get("GF_RETAIL_ROOT"), "requires a local qualified DOL")
     def test_remote_qualified_recipe_is_b_only_and_keys_both_parities(self):

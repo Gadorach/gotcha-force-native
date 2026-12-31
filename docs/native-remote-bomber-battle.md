@@ -1,0 +1,97 @@
+# Remote Bomber: grounded placement and detonation
+
+`--remote-bomber-battle-test` selects the normal `gg4e08:0107` package
+during roster extraction. It requires `--source-pace --action-clips`
+with `--role-clips`. It implies `--remote-bomber-placement-test` and
+conflicts with `--remote-bomber-x-close-test`. The original placement
+and close-only options still work separately. The interactive demo
+includes the integrated package in its picker.
+
+The converter verifies member 505, the body, pose and motion inputs,
+callback ranges, placement tables and the linked receipts before it
+emits [portable declarations](borg-gameplay-api.md#paid-placement).
+The simulation and renderer use those declarations without a Borg ID
+check. The launch and display offsets are separate.
+
+| Stock after B payment | Part | Joint | Display X, Y | Launch X, Y | Direction joint 1 yaw |
+| --- | --- | ---: | --- | --- | ---: |
+| Odd, starting at 7 | Left | 4 | −32.6166, 25.574 | −32.116, 25.874 | −16384 |
+| Even, including 0 | Right | 8 | 32.6166, 25.574 | 32.116, 25.874 | 16384 |
+
+## Ownership and timing
+
+* `80130330 → 801C621C` creates keys 0 and 1 from `80389F68`.
+  `801C6380` immediately visits `801C64E0`. Each shoulder uses record 5
+  and grows by 0.05 to 1. `80130590` writes the post-payment bit in
+  `+15B` and requests pose token 12 or 11. Each mount consumes its own
+  reset. The left stays hidden below two units and the right at zero.
+  A refund before the next B can repeat a side. The ordinary draw uses
+  mask 1 (`801C6628`). The ten-frame material loop runs while hidden.
+* Eight units use return-only stock and a five-visit input gate.
+  The [flight](api-map/gg4e08-bomber-flight.json) starts at speed 5.
+  Subtract 0.1 in binary32 before each translation; the first stop
+  samples the floor once. The bomb then holds its horizontal position.
+  Its vertical phase advances by 384, amplitude is 40, and the anchor
+  can descend by 0.125 above the retained floor plus 150.
+* `80130620` arms the owner's command. On fresh X, the oldest published
+  paid bomb consumes it. `800E0A30` checks command, outgoing contact,
+  bounds and HP before decrementing the 600-count timer. A surviving
+  carrier moves and then checks the stage (`80084170`). A stage hit
+  uses the clipped point. The [parent contact cases](api-map/gg4e08-type41-parent-contact.json)
+  distinguish outgoing and incoming hits. Direct attacks need the
+  explicit `placement-hit` capability to damage a bomb.
+* The parent closes on the terminal visit. `800E0E7C` returns its
+  credit on the next visit. The cell becomes free one visit later.
+  Held X cannot select the next bomb. A [blast hitting a sibling](api-map/gg4e08-remote-area-cascade.json)
+  can independently deplete its HP and start another explosion.
+* `80085E00` requests type 5 key 20 (`802DA388`, group 180).
+  [The area clock](api-map/gg4e08-remote-area-policy.json) binds on
+  age 0, checks ages 1–16, returns the shape at 17 and the cell at 50.
+  Radius is 310 times a scale starting at 0.01, gaining 0.1 to 1.25.
+  The child needs a separate cell and shape before any artwork starts.
+  Failed allocation never borrows the parent's shape or retries.
+* `80086504` submits the ring and primary model. `80086350` exchanges
+  the primary on unlink. Record 18 runs at ages 0–10, record 22 at
+  0–16 and record 23 at 17–47, including zero-alpha endpoints.
+  `800086B8 → 80007C30 → 80007D40` requests, evaluates and detaches
+  the primary material at the row's selector zero. The cosmetic lifetime
+  is independent of the damage and cell clocks.
+
+## Scope and stand-ins
+
+The four-tick B action and frame-1 release are authored. The native
+input policy refuses simultaneous B+X and airborne commands. Pose
+timing during placement, non-unit clocks, the alternate translucent
+shoulder pass and sound 170 remain open. Bob starts at phase zero;
+`800055FC` normally supplies four random bits shifted left by 12.
+The bounds and body tests use the native arena and body proxies.
+The six type-7 scene slots for `80083714` are unavailable in this
+match. The ordinary stage requires three grids and retains its existing
+refusals. No full original stage or hardware comparison is claimed.
+
+Damage uses stand-in parent/area power 30/20 and friendly area power 5.
+The original isolated opponent case gives 26 on direct contact and
+14 on the subsequent blast, versus 17 for the isolated blast.
+Ordered amounts need the receiver bank, tier and round inputs.
+The CPU stand-in approaches within the maximum area radius and
+sends a fresh X at an available attack opportunity if the oldest
+bomb can reach its target or stock is empty. The ordinary input and
+simulation paths own selection, closure, damage and refunds.
+
+## Reproduce
+
+With an integrated roster and the matching stage inputs:
+
+```sh
+python3 -B tools/build_native.py --tests native_projectile_placement,bomber_placement_launch --jobs 2
+build/direct/bomber_placement_launch --installed-remote-battle \
+  "$ROSTER" "$BATTLE_ART" "$GROUND_ASSETS"
+python3 -B -m unittest tests.unit.test_retail_bomber_placement tests.unit.test_interactive_battle_demo
+```
+
+Set `GF_RETAIL_ROOT` to the local extracted disc root for the optional
+source checks. The installed test uses two viewports, eight successive
+paid launches, empty stock, a fresh and then held X, a cascade, restart
+and isolated expiry. It checks all 48 artwork ages and the separate
+child lifetime. The direct fixture covers command priority over both
+contact causes, a clipped stage impact, and shape refusal.

@@ -506,9 +506,9 @@ private:
         impact_record_scenes_={};
         u32 next_projectile_texture=118000;
         const auto bind_record=[&](AnimatedModelScene& scene,const HsdRecordAnimationBank& bank,u16 record,
-                                   bool fade=false,bool material_zero=false,std::optional<u16> team_time={}){
-            if(material_zero||team_time){
-                if(!scene.load_compact_textures(bank,record,2,0,0,error))return false;
+                                   bool fade=false,bool material_zero=false,std::optional<u16> team_time={},u16 period=0){
+            if(material_zero||team_time||period){
+                if(!scene.load_compact_textures(bank,record,2,0,0,error,period))return false;
                 if(team_time&&!scene.supports_material_window(*team_time)){
                     if(error)*error="Borg Battle Test: projectile material selector outside clip";
                     return false;
@@ -570,12 +570,12 @@ private:
                 return bind_record(entry.scene,impact_bank,record,end_scale!=0);
             };
             for(u8 j=0;j<definitions[i]->projectiles.size();++j){
-                if(const auto& area=definitions[i]->projectiles[j].impact_area;area&&!area->layers.empty()){
+                if(const auto* layers=definitions[i]->projectiles[j].area_layers();layers&&!layers->empty()){
                     if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
-                    for(unsigned k=0;k<area->layers.size();++k){
+                    for(unsigned k=0;k<layers->size();++k){
                         auto& entry=impact_record_scenes_[i][borg_area_visual_binding(j,k)];
-                        entry.layer=area->layers[k];entry.ticks=area->visual_ticks();
-                        entry.layer_count=u8(area->layers.size());
+                        entry.layer=(*layers)[k];entry.ticks=borg_area_visual_ticks(*layers);
+                        entry.layer_count=u8(layers->size());
                         const auto& layer=entry.layer;
                         const bool fade=std::any_of(layer.keys.begin(),layer.keys.end(),[](const auto& key){return key.alpha!=1;});
                         if(!bind_record(entry.scene,impact_bank,layer.record,fade,layer.material_zero))return false;
@@ -599,7 +599,16 @@ private:
                     const auto [friendly,opposing]=*look->team_material;
                     if(!bind_record(entry.scene,projectile_bank,look->record,false,false,friendly)||
                        !bind_record(entry.opposing.emplace(),projectile_bank,look->record,false,false,opposing))return false;
-                }else if(!bind_record(entry.scene,projectile_bank,look->record))return false;
+                }else{
+                    const auto& profile=*definitions[i];
+                    if(profile.placement_command&&profile.placement_command->projectile==j&&
+                       std::any_of(profile.part_slots.begin(),profile.part_slots.end(),[&](const auto& part){
+                           return part.placement&&part.record==look->record;
+                       }))for(const auto& m:profile.part_materials)
+                        if(m.record==look->record&&!m.clip&&!m.first&&m.playback==BorgPartMaterialPlayback::Loop)
+                            entry.period=m.last+1;
+                    if(!bind_record(entry.scene,projectile_bank,look->record,false,false,{},entry.period))return false;
+                }
                 if(const auto& t=definitions[i]->projectiles[j].record_trail;t){
                     entry.trail.emplace();entry.trail_scale=t->scale_percent;entry.trail_capacity=t->count;
                     if(!bind_record(*entry.trail,projectile_bank,t->record))return false;
@@ -1268,7 +1277,8 @@ public:
             if(count>=instances.size())return false;
             instances[count++]={kind,owner,slot};
             const bool actor=kind==Kind::Body||kind==Kind::Part;
-            return queue.register_model(count,actor?0x47:0x0f,true);
+            const bool mounted=kind==Kind::Part&&borgs_[model_slot(world,owner)].package_profile_->part_slots[slot].placement;
+            return queue.register_model(count,mounted?1:actor?0x47:0x0f,true);
         };
         if(!enqueue(Kind::Stage,0)||(!replace_default&&!enqueue(Kind::Stage,1)))return 0;
         for(unsigned i=0;i<stage_fades_.size();++i)if(!enqueue(Kind::Obstacle,i))return 0;
@@ -1277,7 +1287,7 @@ public:
             if(!borg.drawable())continue;
             if(!enqueue(Kind::Body,i))return 0;
             for(unsigned j=0;j<borg.active_parts_.size();++j)
-                if(borg.active_parts_[j].record&&!enqueue(Kind::Part,i,j))return 0;
+                if(borg.active_parts_[j].record&&!borg.active_parts_[j].hidden&&!enqueue(Kind::Part,i,j))return 0;
         }
         std::vector<ModelPassVisit> visits;
         if(!queue.plan(&visits))return 0;
@@ -1344,8 +1354,7 @@ public:
         const auto state=render.state();render.state()={};render.state().depth_test=true;render.state().depth_write=false;render.state().cull_backface=false;render.state().blend=true;render.state().blend_src=5;render.state().blend_dst=6;Mat4 identity;render.upload_matrix(0,identity.m);geometry_.clear();
         for(const auto& shot:world.projectiles()){
             if(shot.placement_area_published()){
-                // Shared procedural geometry: no legacy parent record or
-                // original terminal effect is sampled for this child.
+                if(shot.placement_area_art)continue;
                 const auto before=geometry_.size();
                 std::size_t first=0,count=0;
                 ScreenDraw::disc(camera,shot.position.data(),shot.package_radius,24,{255,172,86,42},geometry_,&first,&count);
@@ -1379,6 +1388,9 @@ public:
                     }
                     const auto& look=visual.look;
                     auto& scene=(!friendly&&visual.opposing)?*visual.opposing:visual.scene;
+                    if(visual.period&&!scene.request_again_selectors(0,(world.tick()-shot.born_tick)%visual.period,error)){
+                        render.state()=state;return 0;
+                    }
                     if(look.spin_y){
                         Mat4 root;
                         if(!spinning_record_world(shot,world.tick(),look,&root)||!scene.set_root_world(root,error)){
@@ -2407,7 +2419,7 @@ private:
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,
          provisional_glide_view_=false,provisional_cruise_view_=false;
     struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail,opposing;
-                                 BorgProjectileRecordLook look;u16 trail_scale=100;u8 trail_capacity=0;};
+                                 BorgProjectileRecordLook look;u16 trail_scale=100,period=0;u8 trail_capacity=0;};
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
     struct ImpactRecordDraw {
         AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;

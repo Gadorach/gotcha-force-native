@@ -88,6 +88,10 @@ def restart_pixels(native, root):
     assert images[0] != images[1], "tick zero control failed to distinguish the first motion sample"
 
 
+def has_remote_placement(root):
+    return "\npart-placement=" in (root / "borgs/0107/gameplay.txt").read_text(encoding="ascii")
+
+
 def cpu_trace(native, root, model, opengl, finish=False):
     log = cpu_battle(native, root, model, opengl, 100 if finish else 430)
     commands = [line for line in log.splitlines() if "borg-cpu:" in line]
@@ -100,6 +104,19 @@ def cpu_trace(native, root, model, opengl, finish=False):
     starts = re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=\S+ event=start ", log)
     hits = re.findall(r"borg-api: round=0 tick=(\d+) actor=2 move=\S+ event=hit .* recipient=1 ", log)
     expected = {"0001": (58, 67), "0000": (1, 21), "000a": (1, 21), "0107": (40, 49)}
+    if model == "0107" and has_remote_placement(root):
+        expected[model] = (21, 62)
+        # In this layout the CPU commands the first parent before placing
+        # another. Each return restores eight, so the next debit is odd again.
+        pulses = re.findall(r"tick=(\d+) actor=2 move=- event=placement-command frame=0 object=(\d+) ", log)
+        assert len(pulses) == 7 and "opening-slash" not in log
+        for i, (tick, parent) in enumerate(pulses):
+            at = 51 + 60*i
+            assert int(tick) == at and "pressed=2 held=2" in commands[at-1]
+            assert "pressed=0 held=0 released=2" in commands[at]
+            for when, event, value in ((at-29, "placement-pose-launch", 1025), (at+1, "stock-returned", 8)):
+                assert (f"tick={when} actor=2 move=set-bomb event={event} frame={int(when < at)} "
+                        f"object={parent} recipient=255 value={value}") in log
     assert len(starts) >= 2 and len(hits) >= 2 and (int(starts[0]), int(hits[0])) == expected[model]
     for tick in starts:
         assert "pressed=1 " in commands[int(tick) - 1], (model, tick)
@@ -143,20 +160,23 @@ def sweep(native, root, roster):
 def team_match(native, root, opengl):
     # The three CPUs have ordinary movement, ammo and action constraints.
     # Leave the result on screen for six frames to catch post-KO updates.
+    remote = has_remote_placement(root)
+    end = 2063 if remote else 1027
     args = [native, "--battle-roster", "workshop-solo.roster", "--no-audio",
-            "--frames", "1033", "--demo-package-battle", "--continuous-battle-demo",
+            "--frames", str(end+6), "--demo-package-battle", "--continuous-battle-demo",
             "--trace-package-battle", "--size", "640", "448"]
     if not opengl:
         args.append("--headless")
     result = run(args, cwd=root, capture_output=True, text=True, timeout=150)
     log = result.stderr + result.stdout
-    assert not result.returncode and "frames=1033 actors=4 restarts=0" in log, log[-3000:]
-    assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == [("615", "2"), ("1027", "0")]
-    assert "borg-roster-round: round=0 tick=1027 result=team1 alive=0xa" in log
-    assert re.findall(r"borg-roster-state: round=0 tick=1027 actor=(\d+) hp=(\d+)", log) == [
-        ("0", "0"), ("1", "150"), ("2", "0"), ("3", "100")]
-    assert Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=(\d+) move=\S+ event=hit ", log)) == {
-        "1": 23, "2": 10, "3": 28}
+    assert not result.returncode and f"frames={end+6} actors=4 restarts=0" in log, log[-3000:]
+    kos = [("524", "3"), ("951", "2"), ("2063", "0")] if remote else [("615", "2"), ("1027", "0")]
+    assert re.findall(r"borg-roster-ko: round=0 tick=(\d+) actor=(\d+)", log) == kos
+    assert f"borg-roster-round: round=0 tick={end} result=team1 alive=0x{'2' if remote else 'a'}" in log
+    assert re.findall(rf"borg-roster-state: round=0 tick={end} actor=(\d+) hp=(\d+)", log) == [
+        ("0", "0"), ("1", "104" if remote else "150"), ("2", "0"), ("3", "0" if remote else "100")]
+    counts = {"1": 46, "2": 18, "3": 18} if remote else {"1": 23, "2": 10, "3": 28}
+    assert Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=(\d+) move=\S+ event=hit ", log)) == counts
     return [line for line in log.splitlines() if any(tag in line for tag in
             ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
 
@@ -316,7 +336,7 @@ def main():
                 assert team_match(native, root, True) == match
                 split_hud(native, root)
                 split_star(native, root)
-            print("Four converted fighters: 1027 ticks, 61 hits, two KOs and team result passed")
+            print("Four converted fighters: KO order, damage, final HP and team result passed")
             if args.target_hud:
                 target_combinations(native, root, args.air_points_roster, args.target_hud)
 

@@ -571,6 +571,26 @@ public:
         }
         if(tick<state.next_start||self.hit_flash||self.dash_ticks||action.move!=BorgBattleActionState::none)
             return state.output;
+        // CPU stand-in for the unqualified command decision. Use the
+        // existing attack cadence and send an ordinary fresh X edge. Only
+        // the simulation may choose, close or refund a published carrier.
+        if(self.grounded&&command_area(*profile)){
+            const auto [stock,projectile]=*profile->placement_command;
+            const BattleMvpProjectile* first=nullptr;
+            for(const auto& shot:world.projectiles())
+                if(shot.placement_published()&&shot.owner==slot&&shot.package_projectile==projectile&&
+                   shot.package_return_stock==stock&&(!first||shot.id<first->id))first=&shot;
+            const auto& clock=command_area(*profile)->clock;
+            if(first&&(!action.stocks[stock].current||
+               std::hypot(first->position[0]-enemy.position[0],first->position[1]-enemy.position[1]-body_height*.5f,
+                          first->position[2]-enemy.position[2])<=clock.radius(clock.cap))){
+                state.button=attack.pressed=attack.held=BorgBattleInputs::x;
+                state.release_window=false;
+                state.release_at=u64(tick)+1;
+                state.next_start=u64(tick)+30;
+                return state.output;
+            }
+        }
         if(!candidate){
             if(self.grounded&&profile->movement!=BorgBattleMovement::Stationary&&
                (jump_for_melee||(!current_reach&&air_in_range))){
@@ -987,8 +1007,17 @@ private:
         // unimpeded flight must cover little of the blast radius.
         return shot.speed*shot.lifetime<=shot.blast->radius*.25f?&shot:nullptr;
     }
+    static const BorgPlacementTerminalArea* command_area(const BorgGameplayProfile& profile){
+        if(!profile.placement_command)return nullptr;
+        const auto& area=profile.projectiles[profile.placement_command->projectile].placement_terminal_area;
+        return area&&area->trigger==BorgPlacementAreaTrigger::CommandDamageExpiry?&*area:nullptr;
+    }
     static f32 attack_reach(const BorgGameplayProfile& profile,const BorgBattleMove& move,f32 body_radius,f32 body_height){
         f32 reach=move.entry_range?move.entry_range:std::numeric_limits<f32>::infinity();
+        // Stand-in approach budget for an untargeted lateral placement.
+        if(const auto* area=command_area(profile);area&&move.releases.size()==1&&
+           move.releases.front().projectile==profile.placement_command->projectile)
+            reach=std::min(reach,area->clock.radius(area->clock.cap));
         if(move.melee)reach=std::min(reach,move.melee->reach+move.melee->radius+body_radius);
         else if(!move.held_fire&&move.releases.empty()&&damaging_field(move))
             reach=std::min(reach,move.field->core_damage->radius+std::max(0.f,move.field->forward));

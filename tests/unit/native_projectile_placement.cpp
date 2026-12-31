@@ -269,6 +269,14 @@ void parser(){
     canary.projectiles[0].placement_terminal_area->retire_delay=121;
     check(!borg_gameplay_profile_valid(canary),"an in-memory tail cannot evade its visit budget");
     const auto owned_hit=profile(paid+carrier+area_owned_hit+combo_area+command);
+    const auto mounts=paid+carrier+command+launch+even+
+        "part-placement=left|odd|0.05\npart-record=left|8|5\npart-record=right|4|5\npart-placement=right|even|0.05\n";
+    check(profile(mounts)->part_slots[1].placement->parity==0,"stock mounts resolve forward references");
+    for(const auto& bad:{changed(mounts,"right|even","right|odd"),changed(mounts,"left|8","left|4"),
+                         changed(mounts,"|odd|0.05","|odd|0"),changed(mounts,command,""),changed(mounts,even,""),
+                         changed(mounts,"left|odd","missing|odd"),mounts+"part-swap=place|left|1|2|1\n"}){
+        check(!borg_read_gameplay_profile(bad,&canary,nullptr),"stock mount requires a unique, fixed matching paid bone");
+    }
     check(owned_hit->projectiles[0].placement_terminal_area->owned_placement_damage==4&&
           owned_hit->projectiles[0].placement_terminal_area->trigger==BorgPlacementAreaTrigger::CommandOrAreaDestroyed,
           "owned placement HP and command-or-zero trigger bind independently of row order");
@@ -773,6 +781,59 @@ void command_refusals_and_owner(){
     check(!event(world,Event::PlacementCommand)&&world.placement_shape(active),"airborne refusal does not queue");
 }
 
+void command_damage_expiry(){
+    using Cause=BattlePlacementAreaCause;
+    const auto recipe=paid+changed(carrier,"|7\n","|1\n")+command+area_owned_hit+
+        changed(combo_area,"command-or-area-destroyed","command-damage-expiry")+
+        "impact-record-bank=effects.hsd\narea-visual-key=parent|18|static|0|1|1|1|1\n";
+    NativeBattleMvp world;
+    for(bool incoming:{false,true})for(bool fresh:{false,true}){
+        check(world.start(setup(recipe,probe+receive,incoming?220:100)),"open contact latch test");
+        tick(world,true);tick(world);
+        const auto& parent=world.projectiles()[0];
+        if(incoming){tick(world,false,true);tick(world);}
+        check(event(world,incoming?Event::PlacementHit:Event::Hit,parent.id)&&parent.placement_published()&&
+              parent.placement_contact_pending==!incoming&&parent.placement_hp==unsigned(!incoming)&&
+              !event(world,Event::PlacementAreaRequested),"contact writes one pending exit without closing early");
+        const auto root=parent.position;
+        command_tick(world,fresh?command_press:BorgBattleInputs{});
+        const auto* request=event(world,Event::PlacementAreaRequested,parent.id);
+        check(request&&request->value==u16(fresh?Cause::Command:incoming?Cause::DirectDestroyed:Cause::Outgoing)&&
+              event(world,Event::PlacementAreaBound)&&world.shots_spawned()==(incoming?3:2)&&
+              world.impact_records()[0].position==root&&world.impact_records()[0].ticks==1&&
+              parent.placement==Phase::StockDue,"X beats either contact and only one child binds at the retained root");
+        tick(world);
+        check(event(world,Event::StockReturned,parent.id)&&!world.impact_records()[0].ticks,
+              "short artwork can expire before the child shape");
+    }
+    struct Wall final:IBattleMvpTerrain {
+        bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+        bool supports_projectile_stage()const override{return true;}
+        bool projectile_stage(const BattleMvpVec& a,const BattleMvpVec& b,NativeBorgStageProjectileHit* out)const override{
+            *out={a!=b,.25f,1,7};return true;
+        }
+    } wall;
+    const auto staged=changed(recipe,"ignore-floor","stop-on-stage");
+    BorgGameplayProfile rejected;
+    check(!borg_read_gameplay_profile(staged,&rejected,nullptr),"stage exit requires placement flight");
+    for(bool full:{false,true}){
+        auto c=setup(staged+"placement-flight=parent|speed-first-bob-v1|0.1|0|384|40|150|0.125\n",probe,800);
+        if(full)c.impact_shape_slots=1;
+        check(!world.start(c)&&world.start(c,&wall),"stage placement needs a supported terrain");
+        tick(world,true,false,&wall);tick(world,false,false,&wall);
+        const auto& parent=world.projectiles()[0];
+        const auto start=parent.position;
+        tick(world,false,false,&wall);
+        const auto* request=event(world,Event::PlacementAreaRequested,parent.id);
+        check(request&&request->value==u16(Cause::Stage)&&event(world,Event::StageImpact,parent.id)&&
+              std::abs(parent.position[2]-start[2]-4.9f*.25f)<.001f&&world.projectiles()[1].position==parent.position&&
+              event(world,full?Event::PlacementAreaRefused:Event::PlacementAreaBound)&&
+              bool(world.impact_records()[0].ticks)==!full,"stage contact clips the root; refused shape cannot start artwork");
+        tick(world,false,false,&wall);
+        check(event(world,Event::StockReturned,parent.id),"either shape outcome preserves stock timing");
+    }
+}
+
 void terminal_area_lifecycle(bool via_command){
     const auto route=via_command?paid+command+command_area:changed(paid,"|28|60|","|28|3|")+expiry_area;
     NativeBattleMvp world;
@@ -974,7 +1035,7 @@ void owned_area_hit_lethal(bool fresh_x,bool full_shapes){
     gated_tick(world,poses,fresh_x?command_press:BorgBattleInputs{});
     const auto* requested=event(world,Event::PlacementAreaRequested,sibling_id);
     const auto* allocated=event(world,Event::PlacementAreaAllocated);
-    check(requested&&allocated&&requested->value==u16(fresh_x?BorgPlacementAreaTrigger::Command:BorgPlacementAreaTrigger::AreaDestroyed)&&
+    check(requested&&allocated&&requested->value==u16(fresh_x?BattlePlacementAreaCause::Command:BattlePlacementAreaCause::AreaDestroyed)&&
           bool(event(world,Event::PlacementCommand,sibling_id))==fresh_x&&
           ordered(world,{Event::PlacementAreaRequested,Event::PlacementAreaAllocated,Event::PlacementClosed})&&
           event(world,Event::PlacementClosed,sibling_id)&&!event(world,Event::PlacementAreaHit,sibling_id)&&
@@ -1734,6 +1795,7 @@ int main(){
     gated_refunds();
     command_order();
     command_refusals_and_owner();
+    command_damage_expiry();
     terminal_area_lifecycle(false);terminal_area_lifecycle(true);
     terminal_area_no_shape(false);terminal_area_no_shape(true);
     terminal_area_no_shape(true,true);

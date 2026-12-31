@@ -56,6 +56,26 @@ class InteractiveDemoTest(TestCase):
     def generate(self):
         return demo.source_movement_rules(self.source, self.ident, self.practice, generated=True)
 
+    def test_only_integrated_remote_enters_picker(self):
+        bank = self.source/"borgs"
+        bank.mkdir()
+        remote = dict(borg="gg4e08:0107", variant="normal")
+
+        def check_receipt(policy, error):
+            receipt = dict(revision="GG4E08", remote_bomber_placement_test=dict(remote, native_policy=policy))
+            (bank/"roster-extraction.json").write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, error):
+                demo.prepare(self.source, self.source/"gameplay.txt", self.source, self.source/"out")
+            self.assertFalse((self.source/"out").exists())
+
+        check_receipt(dict(x=False, terminal_area=False), "playable roster ID")
+        check_receipt(dict(x=True, terminal_area=False, x_close_only={}), "playable roster ID")
+        check_receipt(dict(x=True, terminal_area=True), "owned package directory: gg4e08:0107")
+        check_receipt(dict(x=True, terminal_area=True, x_close_only={}), "inconsistent Remote")
+        check_receipt([], "unexpected Remote")
+        remote["variant"] = "edited"
+        check_receipt(dict(x=True, terminal_area=True), "unexpected Remote")
+
     def test_owned_clips_and_jump_pair_precede_preview_roles(self):
         self.assertEqual(demo.source_movement_rules(self.source, self.ident, self.rules), self.rules)
         partial = self.rules.replace(b"dash-left=0:4\n", b"").replace(b"landing-clip=0:9\n", b"")

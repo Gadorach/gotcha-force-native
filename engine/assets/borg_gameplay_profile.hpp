@@ -118,32 +118,36 @@ inline std::optional<BorgAreaVisualKey> borg_area_visual_sample(const BorgAreaVi
     for(unsigned i=0;i<3;++i)result.scale[i]=interpolate(lo.scale[i],hi->scale[i]);
     return result;
 }
+inline u16 borg_area_visual_ticks(const std::vector<BorgAreaVisualLayer>& layers){
+    u16 ticks=0;
+    for(const auto& layer:layers)if(!layer.keys.empty())ticks=std::max(ticks,u16(1+layer.keys.back().age));
+    return ticks;
+}
 struct BorgImpactArea {
     BorgBlastTrigger trigger=BorgBlastTrigger::Stage;
     f32 initial_radius=0,gain=0,cap=0;
     u16 queries=0,damage=0;
     bool shared_shape=false;
     std::vector<BorgAreaVisualLayer> layers{};
-    u16 visual_ticks()const{
-        u16 ticks=0;
-        for(const auto& layer:layers)if(!layer.keys.empty())ticks=std::max(ticks,u16(1+layer.keys.back().age));
-        return ticks;
-    }
+    u16 visual_ticks()const{return borg_area_visual_ticks(layers);}
 };
-enum class BorgPlacementAreaTrigger:u8 {Expiry,Command,AreaDestroyed,CommandOrAreaDestroyed};
+enum class BorgPlacementAreaTrigger:u8 {Expiry,Command,AreaDestroyed,CommandOrAreaDestroyed,CommandDamageExpiry};
 inline std::optional<BorgPlacementAreaTrigger> borg_placement_area_trigger(std::string_view name){
     using Trigger=BorgPlacementAreaTrigger;
     if(name=="expiry")return Trigger::Expiry;
     if(name=="command")return Trigger::Command;
     if(name=="area-destroyed")return Trigger::AreaDestroyed;
     if(name=="command-or-area-destroyed")return Trigger::CommandOrAreaDestroyed;
+    if(name=="command-damage-expiry")return Trigger::CommandDamageExpiry;
     return {};
 }
 inline bool borg_placement_area_needs_command(BorgPlacementAreaTrigger trigger){
-    return trigger==BorgPlacementAreaTrigger::Command||trigger==BorgPlacementAreaTrigger::CommandOrAreaDestroyed;
+    return trigger==BorgPlacementAreaTrigger::Command||trigger==BorgPlacementAreaTrigger::CommandOrAreaDestroyed||
+           trigger==BorgPlacementAreaTrigger::CommandDamageExpiry;
 }
 inline bool borg_placement_area_on_damage(BorgPlacementAreaTrigger trigger){
-    return trigger==BorgPlacementAreaTrigger::AreaDestroyed||trigger==BorgPlacementAreaTrigger::CommandOrAreaDestroyed;
+    return trigger==BorgPlacementAreaTrigger::AreaDestroyed||trigger==BorgPlacementAreaTrigger::CommandOrAreaDestroyed||
+           trigger==BorgPlacementAreaTrigger::CommandDamageExpiry;
 }
 struct BorgPlacementAreaClock {
     // Value/gain/cap are world radii unless a scale base is declared.
@@ -224,6 +228,7 @@ struct BorgPlacementTerminalArea {
     bool pose_receivers=false; // no fallback to the authored body proxy
     std::optional<BorgPlacementAreaReaction> reaction_flight{};
     std::optional<BorgPlacementAreaAmount> ordered_amount{};
+    std::vector<BorgAreaVisualLayer> layers{};
 };
 struct BorgBattleRewindHit {u8 set=0,speed=0,fallback=255;};
 struct BorgProjectileSpeedRamp {
@@ -318,6 +323,9 @@ struct BorgBattleProjectileDefinition {
     s8 size_contact_steps=0; // zero-HP direct cast, using the opted receiver sphere
     std::optional<BorgSizeCarrier> size_carrier; // authored swept-sphere receiver lane
     std::optional<BorgSizeRecipientEffect> size_recipient_effect;
+    const std::vector<BorgAreaVisualLayer>* area_layers()const{
+        return impact_area?&impact_area->layers:placement_terminal_area?&placement_terminal_area->layers:nullptr;
+    }
 };
 inline constexpr u8 kBorgActorContactReturnLimit=8;
 inline bool borg_has_scoped_actor_contact(const BorgBattleProjectileDefinition& a){
@@ -499,12 +507,14 @@ struct BorgBattlePartMotion {u8 bone=0;BorgBattleClip clip;u16 first=0,count=0;}
 struct BorgBattlePartScroll {u8 bone=0,axis=0;u16 period=0;bool reverse=false;};
 struct BorgBattlePartPose {std::array<f32,3> offset{},degrees{};};
 enum class BorgPartBasis:u8 {Bone,WorldZyx,BoneZyx,ParentAligned,ParentAverage};
+struct BorgPlacementPart {u8 parity=0;f32 growth=0;};
 struct BorgBattlePartSlot {
     std::string id;u8 bone=0;u16 record=0;std::optional<BorgBattlePartPose> pose;
     std::array<u16,3> turn_step{}; // binary angle units per visible pose update; zero snaps
     BorgPartBasis basis=BorgPartBasis::Bone;
     std::optional<BorgBattlePartSpin> mount_spin; // only axis, period and direction are used
     std::array<s16,3> turn_start{};
+    std::optional<BorgPlacementPart> placement{};
 };
 struct BorgBattlePartSwap {
     u8 slot=0;u16 first=0,last=0,record=0;
@@ -1301,7 +1311,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        !q->damage||q->damage>10000))return false;
     if(p.movement==BorgBattleMovement::Stationary&&(!p.stocks.empty()||!p.projectiles.empty()))return false;
     const bool needs_impact_bank=std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
-        return a.impact_record||a.size_recipient_effect||(a.impact_area&&!a.impact_area->layers.empty());
+        return a.impact_record||a.size_recipient_effect||(a.area_layers()&&!a.area_layers()->empty());
     })||
         std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return !m.contact_impacts[0].empty()||!m.contact_impacts[1].empty();});
     if(needs_impact_bank?!borg_package_asset_path_valid(p.impact_record_bank):!p.impact_record_bank.empty())
@@ -1318,7 +1328,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         if(!borg_size_carrier_valid(a)||!borg_size_recipient_effect_valid(a))return false;
         if((a.placement_hp||a.hits_placements)&&(!borg_plain_placement_projectile(a)||p.variant!="normal"||
            p.movement!=BorgBattleMovement::Grounded||p.cruise||a.placement_hp>kBorgPlacementHpMax||
-           (a.placement_hp&&(a.hits_placements||a.floor!=BorgProjectileFloor::Ignore))))return false;
+           (a.placement_hp&&(a.hits_placements||(a.floor!=BorgProjectileFloor::Ignore&&
+            !(a.floor==BorgProjectileFloor::StageRetire&&a.placement_flight&&a.placement_terminal_area&&
+              a.placement_terminal_area->trigger==BorgPlacementAreaTrigger::CommandDamageExpiry))))))return false;
         if(a.placement_launch&&(!a.placement_hp||a.rise||a.launch_body_heading||
                                 !borg_placement_launch_valid(*a.placement_launch)))return false;
         if(a.placement_launch_even&&(!a.placement_launch||
@@ -1327,7 +1339,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            (!a.placement_hp||a.rise||a.gravity||!borg_placement_flight_valid(*f)||f->deceleration>a.speed))return false;
         if(const auto& n=a.placement_sweep_threshold;n&&(!a.placement_hp||!finite(*n,.01f,32.f)))return false;
         if(const auto& area=a.placement_terminal_area;area&&(
-           !a.placement_hp||unsigned(area->trigger)>unsigned(BorgPlacementAreaTrigger::CommandOrAreaDestroyed)||
+           !a.placement_hp||unsigned(area->trigger)>unsigned(BorgPlacementAreaTrigger::CommandDamageExpiry)||
            (borg_placement_area_needs_command(area->trigger)&&
             (!p.placement_command||p.placement_command->projectile!=&a-p.projectiles.data()))||
            (borg_placement_area_on_damage(area->trigger)&&!can_start_area_hits)||
@@ -1377,12 +1389,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                          (a.floor!=BorgProjectileFloor::Ignore&&a.floor!=BorgProjectileFloor::StageRetire))return false;
             }else if(a.visual!=BorgAttackVisual::Orb)return false;
         }
-        if(const auto& area=a.impact_area;area){
-            if(area->layers.size()>kBorgAreaLayers)return false;
-            for(unsigned i=0;i<area->layers.size();++i){
-                const auto& layer=area->layers[i];
+        if(const auto* layers=a.area_layers()){
+            if(layers->size()>kBorgAreaLayers)return false;
+            for(unsigned i=0;i<layers->size();++i){
+                const auto& layer=(*layers)[i];
                 if(!layer.record||layer.record>=256||layer.keys.empty()||layer.keys.size()>16)return false;
-                for(unsigned j=0;j<i;++j)if(area->layers[j].record==layer.record)return false;
+                for(unsigned j=0;j<i;++j)if((*layers)[j].record==layer.record)return false;
                 int last=-1;
                 for(const auto& key:layer.keys){
                     if(key.age<=last||key.age>=120||!finite(key.alpha,0,1)||(layer.material_zero&&key.alpha!=1))return false;
@@ -1524,6 +1536,14 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             if(part.turn_step[axis]>8192||(part.turn_start[axis]&&!part.turn_step[axis]))return false;
         if(part.mount_spin&&(!part.record||part.mount_spin->axis>2||part.mount_spin->period<2||part.mount_spin->period>240))
             return false;
+        if(const auto& rule=part.placement){
+            if(!part.record||rule->parity>1||!finite(rule->growth,.001f,1)||!p.placement_command||
+               p.placement_command->projectile>=p.projectiles.size())return false;
+            const auto& shot=p.projectiles[p.placement_command->projectile];
+            const auto& launch=rule->parity?shot.placement_launch:shot.placement_launch_even;
+            if(!launch||!shot.placement_launch_even||part.bone!=launch->point_bone)return false;
+            for(unsigned j=0;j<i;++j)if(const auto& other=p.part_slots[j].placement;other&&other->parity==rule->parity)return false;
+        }
         for(unsigned j=0;j<i;++j)if(p.part_slots[j].id==part.id)return false;
     }
     if(p.static_part_hierarchies.size()>kBorgBattlePartRecords)return false;
@@ -1660,7 +1680,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         }
         u32 swapped=0;
         for(const auto& swap:m.part_swaps){
-            if(swap.slot>=p.part_slots.size()||swap.first>swap.last||swap.last>=m.duration||
+            if(swap.slot>=p.part_slots.size()||p.part_slots[swap.slot].placement||swap.first>swap.last||swap.last>=m.duration||
                swap.record>255||(swapped&(1u<<swap.slot))||(swap.pose&&(!swap.record||!part_pose_valid(swap.pose)))||
                (swap.bone&&(!swap.record||*swap.bone>=32)))return false;
             swapped|=1u<<swap.slot;
@@ -2080,6 +2100,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PartScrollRef> scrolls;
     std::vector<PartSwapRef> swaps;
     std::vector<PartPoseRef> part_poses;
+    struct PlacementPartRef {unsigned line;std::string slot;BorgPlacementPart rule;};
+    std::vector<PlacementPartRef> placement_parts;
     std::vector<PartTurnRef> part_turns;
     struct TurnStartRef {unsigned line;std::string slot;std::array<s16,3> start;};
     std::vector<TurnStartRef> turn_starts;
@@ -3248,6 +3270,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             for(unsigned i=0;i<3;++i)if(!signed_half(a[i+1],&start[i]))return fail("invalid turn start angle");
             if(start==std::array<s16,3>{})return fail("redundant turn start");
             turn_starts.push_back({line,std::string(a[0]),start});
+        }else if(key=="part-placement"){
+            std::array<std::string_view,3> a;BorgPlacementPart rule;
+            if(placement_parts.size()>=2||!split_fields(value,&a)||!id(a[0])||(a[1]!="odd"&&a[1]!="even")||
+               !scalar(a[2],.001f,1,&rule.growth))return fail("invalid part-placement binding");
+            rule.parity=u8(a[1]=="odd");
+            placement_parts.push_back({line,std::string(a[0]),rule});
         }else if(key=="part-turn"){
             std::array<std::string_view,4> a;std::array<u16,3> step{};
             if(part_turns.size()>=kBorgBattlePartSlots||!split_fields(value,&a)||!id(a[0]))return fail("invalid part-turn slot");
@@ -3792,19 +3820,6 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             return fail("unknown projectile or duplicate impact area");
         next.projectiles[pi].impact_area=r.spec;
     }
-    for(const auto& r:area_keys){
-        line=r.line;const auto pi=index(next.projectiles,r.projectile);
-        if(pi==next.projectiles.size()||!next.projectiles[pi].impact_area)return fail("area visual needs an impact area");
-        auto& layers=next.projectiles[pi].impact_area->layers;
-        auto it=std::find_if(layers.begin(),layers.end(),[&](const auto& layer){return layer.record==r.record;});
-        if(it==layers.end()){
-            if(layers.size()>=kBorgAreaLayers)return fail("too many area layers");
-            layers.push_back({r.record,r.material_zero,{}});it=layers.end()-1;
-        }
-        if(it->material_zero!=r.material_zero||it->keys.size()>=16||(!it->keys.empty()&&r.key.age<=it->keys.back().age))
-            return fail("conflicting or unordered area visual keys");
-        it->keys.push_back(r.key);
-    }
     for(const auto& [at,carrier]:impact_area_shapes){
         line=at;const auto pi=index(next.projectiles,carrier);
         if(pi==next.projectiles.size()||!next.projectiles[pi].impact_area||next.projectiles[pi].impact_area->shared_shape)
@@ -4142,6 +4157,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(*target)return fail("duplicate part pose");
         *target=r.spec;
     }
+    for(const auto& r:placement_parts){
+        line=r.line;const auto si=index(next.part_slots,r.slot);
+        if(si==next.part_slots.size()||next.part_slots[si].placement)return fail("unknown or duplicate part-placement slot");
+        next.part_slots[si].placement=r.rule;
+    }
     for(const auto& r:part_turns){
         line=r.line;const auto si=index(next.part_slots,r.slot);
         if(si==next.part_slots.size()||next.part_slots[si].turn_step!=std::array<u16,3>{})
@@ -4310,6 +4330,20 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             (!next.placement_command||next.placement_command->projectile!=pi)))
             return fail("terminal area needs one declared paid parent and a matching command for the command trigger");
         next.projectiles[pi].placement_terminal_area=ref.spec;
+    }
+    for(const auto& r:area_keys){
+        line=r.line;const auto pi=index(next.projectiles,r.projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].area_layers())return fail("area visual needs an area");
+        auto& shot=next.projectiles[pi];
+        auto& layers=shot.impact_area?shot.impact_area->layers:shot.placement_terminal_area->layers;
+        auto it=std::find_if(layers.begin(),layers.end(),[&](const auto& layer){return layer.record==r.record;});
+        if(it==layers.end()){
+            if(layers.size()>=kBorgAreaLayers)return fail("too many area layers");
+            layers.push_back({r.record,r.material_zero,{}});it=layers.end()-1;
+        }
+        if(it->material_zero!=r.material_zero||it->keys.size()>=16||(!it->keys.empty()&&r.key.age<=it->keys.back().age))
+            return fail("conflicting or unordered area visual keys");
+        it->keys.push_back(r.key);
     }
     for(const auto& ref:placement_area_tails){
         line=ref.line;const auto pi=index(next.projectiles,ref.projectile);

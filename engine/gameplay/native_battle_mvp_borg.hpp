@@ -324,7 +324,8 @@ public:
                     if(animated_parts_.contains(key))return true;
                     if(!under_budget())return false;
                     auto& part=animated_parts_[key];part.clip=*material;
-                    if(!part.scene.load_compact_textures(animations,record,2,0,material->clip,error)||
+                    const u16 period=material->playback==BorgPartMaterialPlayback::Loop&&!material->first?material->last+1:0;
+                    if(!part.scene.load_compact_textures(animations,record,2,0,material->clip,error,period)||
                        !part.scene.supports_material_window(material->last))return false;
                     part.scene.set_enabled(true);
                     return true;
@@ -707,6 +708,7 @@ private:
     }
     unsigned draw_part(RenderEngine& render,const Camera& camera,unsigned i){
         const auto& slot=active_parts_[i];
+        if(slot.hidden)return 0;
         if(const auto entry=static_parts_.find(slot.record);entry!=static_parts_.end())
             return entry->second.set_root_world(slot.transform.world,nullptr)?entry->second.draw(render,camera):0;
         if(const auto animated=animated_parts_.find({u8(i),slot.record});animated!=animated_parts_.end())
@@ -1079,7 +1081,7 @@ private:
                 }
                 view=&visual;
             }
-            if(!present_package_parts(move,move?actor.package_frame:0,tick,*view,error)||
+            if(!present_package_parts(actor,move,move?actor.package_frame:0,tick,*view,error)||
                !scene_.set_world_pose(*view,{},error,scrolls))return false;
             trailing_chain_=next;return true;
         };
@@ -1119,7 +1121,7 @@ private:
         return character_pose_direct_world(scene_.rig(),decorative,appearance,&cosmetic,error)&&
             present(&move,cosmetic,offsets);
     }
-    bool present_package_parts(const BorgBattleMove* move,u16 frame,u32 tick,const CharacterWorldPose& pose,std::string* error){
+    bool present_package_parts(const BattleMvpActor& actor,const BorgBattleMove* move,u16 frame,u32 tick,const CharacterWorldPose& pose,std::string* error){
         for(unsigned i=0;i<package_profile_->part_slots.size();++i){
             const auto& slot=package_profile_->part_slots[i];
             const auto* swap=borg_part_active_swap(u8(i),move,frame);
@@ -1153,6 +1155,11 @@ private:
                    attachment_mount_transform(mount_bones,mount_bone,placement->offset,degrees,&transform,error,
                                               slot.basis==BorgPartBasis::BoneZyx)))return false;
             auto& active=active_parts_[i];
+            const auto scale=slot.placement?actor.placement_part_scale[slot.placement->parity]:1.f;
+            if(scale>0&&scale<1){
+                const f32 xyz[]{scale,scale,scale};
+                transform.world=mat4_multiply(transform.world,mat4_scale(xyz));
+            }
             const bool enter=active.record!=record||tick<active.tick;
             const u32 born=enter?tick:active.born;
             if(const auto animated=animated_parts_.find({u8(i),record});animated!=animated_parts_.end()){
@@ -1170,7 +1177,8 @@ private:
                 for(;prior<phase;++prior)if(!part.scene.advance(1,error))return false;
                 if(!part.scene.set_root_world(transform.world,error))return false;
             }
-            active={record,transform,born,tick};
+            // Continue the material clock while stock hides the geometry.
+            active={record,transform,born,tick,scale==0};
         }
         return true;
     }
@@ -1298,7 +1306,7 @@ private:
     std::array<std::array<HsdBoneMotionClip,3>,kBorgBattleMoves> package_aim_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_followups_;
     std::array<std::vector<HsdBoneMotionClip>,kBorgBattleMoves> package_parts_;
-    struct PresentPart {u16 record=0;AttachmentBoneTransform transform;u32 born=0,tick=0;};
+    struct PresentPart {u16 record=0;AttachmentBoneTransform transform;u32 born=0,tick=0;bool hidden=false;};
     struct AnimatedPart {BorgBattlePartMaterial clip;AnimatedModelScene scene;};
     std::array<PresentPart,kBorgBattlePartSlots> active_parts_;
     std::array<AttachmentMountTurn,kBorgBattlePartSlots> mount_turns_;

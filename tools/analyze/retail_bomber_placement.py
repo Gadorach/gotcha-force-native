@@ -1,6 +1,7 @@
 """Emit exact normal Bomber placement profiles through the shared native rows."""
 from dataclasses import dataclass
 from hashlib import sha256
+import struct
 
 from tools.analyze import retail_bomber_pose_binding as binding
 from tools.analyze import retail_world_b_placement as placement
@@ -85,6 +86,13 @@ REMOTE = Scope("Remote Bomber", placement.REMOTE, (220, 8, 8, 2, 0, 0, 0, 1, 0),
     ("dash", "ground-dash-forward", 0, 2, 15840, 45.),
 ), 0x80336430, Launch(12, 4, -32.116, -16384), Launch(11, 8, 32.116, 16384), "immutable-highlight")
 SCOPES = {scope.borg: scope for scope in (TIME, REMOTE)}
+REMOTE_BATTLE_RECEIPTS = {
+    REMOTE_X_RECEIPT: REMOTE_X_SHA256,
+    "gg4e08-type41-parent-contact.json": "2934423345d6d87e948edd1336fef00869c5c3bfec5a25678381a0c858c28a28",
+    "gg4e08-bomber-flight.json": "d366554b680d22c73f6f820ddb2bf8cd049f69a01f47d0284a998043e0b1df3b",
+    "gg4e08-remote-area-policy.json": "306aec75b93b86738fb13d84988e172999cb38743e7964c5b76bdd03b05dc4af",
+    "gg4e08-remote-area-cascade.json": "af460b0f739a63496f5a91a0ebbb4d78d840dd70eb14d35ad6065cf9c84c07f5",
+}
 
 
 def verify_remote_x_close():
@@ -219,8 +227,64 @@ def qualify(image, scope, *, x_close_test=False):
     return source
 
 
+def bind_remote_battle(image, files, source, archive):
+    """Extend the exact B-only profile after the original rig and stock checks."""
+    from tools.analyze.retail_ninja_presentation import explosion_rows
+    if (source["borg"] != REMOTE.borg or source["source_receipts"] != RECEIPTS or
+            source["native_policy"]["x"] or source["native_policy"]["terminal_area"] or "visual/impact.hsd" in files):
+        raise ValueError("Remote battle needs the unextended normal B placement")
+    verify_remote_x_close()
+    for at, size, digest in (
+            (0x80130330, 0x308, "7226dd4d0fbd15658e7c2d6fbac5c92f4b6ce31bc4a09afb9bfb8f162f86aa1a"),
+            (0x801C621C, 0x484, "951a35a04e77205a8d25b4c2e92000e3281bd37c297e9c3767f56c86129770de"),
+            (0x800E058C, 0x8F0, "6af437b468b2ecab434423ac2144dcdf8f3ac952b5d1d164d28c6e13ab2ba985")):
+        if sha256(image.read(at, size)).hexdigest() != digest:
+            raise ValueError("Remote placement or mount callback mismatch")
+    reports = {k: s.read_metadata(s.MAPS / k, pin) for k, pin in REMOTE_BATTLE_RECEIPTS.items()}
+    flight = reports["gg4e08-bomber-flight.json"]["shared_operands"]
+    policy = reports["gg4e08-remote-area-policy.json"]
+    clock = policy["shape_clock"]
+    area = policy["static_area_rows"][1]
+    if (area != reports["gg4e08-remote-area-cascade.json"]["area_row"] or
+            (area["key"], area["group"], area["raw_power"]) != (20, 180, 20) or
+            image.read(0x803170A0, 20) != bytes.fromhex("10000258 00010102 40a00000 bdcccccd 00000014") or
+            image.read(0x8043BC90, 16) != bytes.fromhex("00000000 3ecccccd 3d4ccccd 3f800000")):
+        raise ValueError("Remote flight, area or growth operands changed")
+    lines = [X_CLOSE_ROW, "part-material=5|0|0|9|loop"]
+    for i, (slot, parity, bone) in enumerate((("right-bomb", "even", 8), ("left-bomb", "odd", 4))):
+        row = image.read(0x80389F68+20*i, 20)
+        record, joint, reset, yaw, x, y, z = struct.unpack(">4h3f", row)
+        if ((record, joint, reset, yaw) != (5, bone, i, 0) or
+                row[8:] != bytes.fromhex(("c2027766" if i else "42027766")+"41cc978d00000000")):
+            raise ValueError("Remote shoulder mount mismatch")
+        lines += [f"part-record={slot}|{joint}|{record}", f"part-pose={slot}|{x:.9g}|{y:.9g}|{z:g}|0|0|0",
+                  f"part-placement={slot}|{parity}|0.05"]
+    queries = clock["shape_return"]-clock["first_publish"]
+    tail = clock["carrier_and_view_return"]-clock["shape_return"]
+    lines += [
+        "# Stand-ins: fixed bob phase, native body contact and raw power damage; unit visits only.",
+        f"placement-flight=parent|speed-first-bob-v1|0.1|0|{int(flight['post_stop_angle_step'], 16)}|"
+        f"{flight['bob_amplitude']:g}|{flight['floor_margin']:g}|{flight['anchor_fall_step']:g}",
+        f"placement-shape=parent|swept-sphere-v1|{flight['swept_shape_distance_threshold']:g}",
+        f"placement-terminal-area-scaled=parent|command-damage-expiry|{clock['raw_radius']}|0.01|0.1|1.25|{queries}|20",
+        f"placement-terminal-area-tail=parent|{tail}", "placement-terminal-area-hit=parent|owned|20",
+        "placement-terminal-area-friendly=parent|5|5",
+        "impact-record-bank=visual/impact.hsd",
+    ]
+    art = explosion_rows(image, archive, key=20)
+    files["gameplay.txt"] += ("\n".join(lines)+"\n").encode("ascii")+b"\n".join(art)+b"\n"
+    files["visual/impact.hsd"] = archive
+    source["source_receipts"].update(REMOTE_BATTLE_RECEIPTS)
+    source["scope"] = "normal grounded paid placement, stock mounts, unit flight, fresh X and type-5 key 20"
+    source["native_policy"].update(
+        x=True, terminal_area=True, flight="speed-first; fixed phase zero stand-in", visual="record 5; material loop",
+        damage="stand-in: raw power with quarter friendly area; native body proxies and no indexed modifiers")
+
+
 def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, joints, parts, mounts,
-                candidates, pace, level, clips, timing, source, scope):
+                candidates, pace, level, clips, timing, source, scope, remote_battle=False):
+    if remote_battle and (scope != REMOTE or source.get("native_policy", {}).get("x")):
+        raise ValueError("Remote battle requires the normal B placement")
     native = source.get("native_policy", {}) if source else {}
     enabled = native.get("x") is True
     receipts = RECEIPTS | {REMOTE_X_RECEIPT: REMOTE_X_SHA256} if enabled else RECEIPTS
@@ -250,6 +314,7 @@ def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, join
                 or rows[0].get("strict_metadata_refusals")):
             raise ValueError(f"{scope.name} placement normal locomotion clip changed")
     _, capacity, _, _, lifetime, record, _, _ = placement.SCOPE[model]
+    floor = "stop-on-stage" if remote_battle else "ignore-floor"
     lines = [
         "GFBORG-GAMEPLAY 1", "# Scoped placement with unit-rate input gate. Not retail combat or pose timing.",
         "variant=normal", f"health={scope.level[0]}", "movement=grounded-v1|5.00|13|15",
@@ -257,7 +322,7 @@ def battle_test(model, member, digest, *, prefix, body, motion, actor, hit, join
         *([f"body-material={scope.body_material}"] if scope.body_material else []),
         *(f"{field}={g}:{c}" for field, _, g, c, _, _ in scope.roles),
         "part-record=right-hand|7|1", "part-record=left-hand|11|2", "air-action-budget=3",
-        f"stock=placement-stock|{capacity}|on-return", f"projectile=parent|orb|1|5|0|0|0|20|{lifetime}|30|ignore-floor",
+        f"stock=placement-stock|{capacity}|on-return", f"projectile=parent|orb|1|5|0|0|0|20|{lifetime}|30|{floor}",
         "projectile-placement=parent|dual-role-v1|1", f"projectile-record=parent|{record}|100",
         scope.base.row("placement-launch"),
         *([scope.even.row("placement-launch-even")] if scope.even else []),

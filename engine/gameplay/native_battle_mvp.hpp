@@ -185,6 +185,8 @@ struct BattleMvpActor {
     bool source_ground_motion=false; //historical name: source-owned motion requires an explicit source-pose consumer
     u8 package_move=BorgBattleActionState::none;
     u16 package_frame=0;
+    std::array<f32,2> placement_part_scale{};
+    u8 placement_part_reset=0;
     bool package_volley_blending=false;
     bool package_throw=false;
     std::optional<u16> package_opening_idle_frame{};
@@ -381,6 +383,8 @@ struct BattleMvpBallisticFlight {
 };
 enum class BattlePlacementPhase:u8 {None,Opening,Published,StockDue,CellDue};
 enum class BattlePlacementAreaPhase:u8 {None,Bound,Published,ShapeRefused,CellDue,Tail};
+// Trace actual exits separately from the policy that permits them.
+enum class BattlePlacementAreaCause:u16 {Expiry=0,Command=1,AreaDestroyed=2,Outgoing=3,DirectDestroyed=4,Stage=5};
 struct BattleMvpPlacementShape {
     u32 object=0;
     u8 owner=0;
@@ -436,6 +440,7 @@ struct BattleMvpProjectile {
     u16 placement_hp=0,placement_exit=0;
     u32 placement_closed_tick=0;
     bool placement_area_zero_pending=false;
+    bool placement_contact_pending=false;
     // Terminal areas occupy a shared carrier cell but are not travelling shots
     // or receivers. The paid parent's identity outlives its storage slot.
     BattlePlacementAreaPhase placement_area=BattlePlacementAreaPhase::None;
@@ -444,6 +449,7 @@ struct BattleMvpProjectile {
     u16 placement_area_tail_left=0,placement_area_owned_damage=0;
     BorgPlacementAreaFriendly placement_area_friendly{};
     bool placement_area_pose_receivers=false;
+    bool placement_area_art=false;
     std::optional<BorgPlacementAreaReaction> placement_area_reaction{};
     std::optional<BorgPlacementAreaAmount> placement_area_ordered_amount{};
     std::optional<NativePlacementFlight> placement_motion{};
@@ -2983,6 +2989,20 @@ private:
             if(actor.walk_aim||actor.package_throw)actor.upper_body_yaw=0;
         }
         if(package){
+            // Visit each mounted part once after the paying actor, before
+            // the carrier return pass. A refund never undoes a debit pulse.
+            for(unsigned i=0;i<actor_count();++i){
+                const auto& p=*config_.packages[i];
+                if(!p.placement_command||!actor_participating(i))continue;
+                auto& actor=actors_[i];
+                const auto stock=package_actions_[i].stocks[p.placement_command->stock].current;
+                for(const auto& part:p.part_slots)if(const auto& rule=part.placement){
+                    auto& scale=actor.placement_part_scale[rule->parity];
+                    scale=std::min(1.f,scale+rule->growth);
+                    if((actor.placement_part_reset&(1u<<rule->parity))||stock<=rule->parity)scale=0;
+                }
+                actor.placement_part_reset=0;
+            }
             for(auto& field:fields_)if(field.id&&field.spec.follow){
                 const auto& source=actors_[field.owner];
                 if(!source.health){field={};continue;}
@@ -3003,7 +3023,7 @@ private:
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_detonation(i,terrain);
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_placement_command(i,package_input[i],package_interrupted[i]);
-        if(package)resolve_package_placement_area_zeroes();
+        if(package)resolve_package_placement_exits();
         // Admit a complete set of placement shapes before either contact role
         // can query them. A failed Opening is still carrier custody only.
         if(package)for(auto& shot:projectiles_){
@@ -3340,6 +3360,9 @@ private:
         actor.damage_target_mask=package.damage_target_mask;
         actor.damage_immunity=package.damage_immunity;
         actor.health=package.health;
+        for(const auto& part:package.part_slots)if(const auto& rule=part.placement)
+            if(package.stocks[package.placement_command->stock].capacity>rule->parity)
+                actor.placement_part_scale[rule->parity]=rule->growth;
         if(package.fly_toggle)actor.package_fly.meter.value736=s16(package.fly_toggle->capacity);
     }
     bool resolve_native_body_motion(unsigned owner,unsigned legacy_peer,BattlePoint delta,bool grounded,
@@ -4719,7 +4742,11 @@ private:
                 record_package(BorgBattleEventKind::PlacementPoseRefused,owner,move,frame,0,0);
                 return 0;
             }
-            if(package_actions_[owner].stocks[return_stock].current%2==0)launch=&*definition.placement_launch_even;
+            const auto parity=package_actions_[owner].stocks[return_stock].current&1;
+            if(!parity)launch=&*definition.placement_launch_even;
+            const auto& p=*config_.packages[owner];
+            if(p.placement_command&& &definition==&p.projectiles[p.placement_command->projectile])
+                actors_[owner].placement_part_reset|=u8(1u<<parity);
         }
         if(launch){
             BattleMvpPlacementLaunch sample;
@@ -5177,7 +5204,7 @@ private:
         }
     }
     void request_package_placement_area(const BattleMvpProjectile& parent,const BorgPlacementTerminalArea& spec,
-                                        BorgPlacementAreaTrigger cause){
+                                        BattlePlacementAreaCause cause){
         record_package(BorgBattleEventKind::PlacementAreaRequested,parent.owner,parent.package_move,0,parent.id,u16(cause));
         const auto slot=std::find_if(projectiles_.begin(),projectiles_.end(),[](const auto& shot){return shot.slot_free();});
         if(slot==projectiles_.end()||next_id_==std::numeric_limits<u32>::max()){
@@ -5202,8 +5229,17 @@ private:
         // its shape can be borrowed. Bind now or refuse, never retry.
         area.package_impact_shape=reserve_package_impact_shape(area.id);
         area.placement_area=area.package_impact_shape?BattlePlacementAreaPhase::Bound:BattlePlacementAreaPhase::ShapeRefused;
+        if(area.package_impact_shape)area.placement_area_art=start_area_visual(parent,spec.layers);
         record_package(area.package_impact_shape?BorgBattleEventKind::PlacementAreaBound:BorgBattleEventKind::PlacementAreaRefused,
                        area.owner,area.package_move,0,area.id,area.package_impact_shape?0:u16(BorgPlacementAreaRefusal::NoShape));
+    }
+    bool start_area_visual(const BattleMvpProjectile& parent,const std::vector<BorgAreaVisualLayer>& layers){
+        if(layers.empty())return false;
+        for(auto& slot:impact_records_)if(!slot.ticks){
+            slot={parent.position,borg_area_visual_ticks(layers),parent.owner,borg_area_visual_binding(parent.package_projectile,0)};
+            return true;
+        }
+        return false;
     }
     static u16 debit_package_placement_hp(BattleMvpProjectile& receiver,u16 damage){
         const u16 removed=std::min(receiver.placement_hp,damage);
@@ -5234,18 +5270,25 @@ private:
                            removed,target.owner,area.id);
         }
     }
-    void resolve_package_placement_area_zeroes(){
-        // A fresh command gets its existing selection pass first. Remaining
-        // zero-HP placements close in creation order, independent of cell reuse.
+    bool outside_package_arena(const BattleMvpVec& point)const{
+        // Native bounds stand-in until the stage supplies the full 83244 box.
+        return std::abs(point[0])>config_.arena_half+300||std::abs(point[2])>config_.arena_half+300||point[1]<-10000;
+    }
+    void resolve_package_placement_exits(){
+        // Fresh command first, then the outgoing latch, bounds and HP.
+        // Sort by creation order so recycled carrier cells cannot win ties.
         std::array<BattleMvpProjectile*,max_projectiles> pending;
         unsigned count=0;
-        for(auto& shot:projectiles_)if(shot.placement_published()&&shot.placement_area_zero_pending)pending[count++]=&shot;
+        for(auto& shot:projectiles_)if(shot.placement_published()&&
+            (!shot.placement_hp||shot.placement_contact_pending))pending[count++]=&shot;
         if(!count)return;
         std::sort(pending.begin(),pending.begin()+count,[](const auto* a,const auto* b){return a->id<b->id;});
         for(unsigned i=0;i<count;++i){
             auto& shot=*pending[i];
-            retire_package_shot(shot,actor_participating(shot.owner)?PackageRetirement::PlacementAreaDestroyed:
-                                                                    PackageRetirement::OwnerEnded);
+            const auto cause=shot.placement_contact_pending?PackageRetirement::Actor:
+                outside_package_arena(shot.position)?PackageRetirement::Outside:
+                shot.placement_area_zero_pending?PackageRetirement::PlacementAreaDestroyed:PackageRetirement::PlacementDestroyed;
+            retire_package_shot(shot,actor_participating(shot.owner)?cause:PackageRetirement::OwnerEnded);
         }
     }
     struct PoseAreaBody {
@@ -5424,18 +5467,24 @@ private:
             if(shot.placement_published()&&actor_participating(shot.owner)){
                 const auto& area=config_.packages[shot.owner]->projectiles[shot.package_projectile].placement_terminal_area;
                 using Trigger=BorgPlacementAreaTrigger;
+                using Cause=BattlePlacementAreaCause;
                 if(area){
-                    if(reason==PackageRetirement::Expired&&area->trigger==Trigger::Expiry)
-                        request_package_placement_area(shot,*area,Trigger::Expiry);
+                    if(reason==PackageRetirement::Expired&&(area->trigger==Trigger::Expiry||area->trigger==Trigger::CommandDamageExpiry))
+                        request_package_placement_area(shot,*area,Cause::Expiry);
                     else if(reason==PackageRetirement::Remote&&borg_placement_area_needs_command(area->trigger))
-                        request_package_placement_area(shot,*area,Trigger::Command);
+                        request_package_placement_area(shot,*area,Cause::Command);
                     else if(reason==PackageRetirement::PlacementAreaDestroyed&&borg_placement_area_on_damage(area->trigger))
-                        request_package_placement_area(shot,*area,Trigger::AreaDestroyed);
+                        request_package_placement_area(shot,*area,Cause::AreaDestroyed);
+                    else if(area->trigger==Trigger::CommandDamageExpiry){
+                        if(reason==PackageRetirement::Actor)request_package_placement_area(shot,*area,Cause::Outgoing);
+                        if(reason==PackageRetirement::Stage)request_package_placement_area(shot,*area,Cause::Stage);
+                        if(reason==PackageRetirement::PlacementDestroyed)request_package_placement_area(shot,*area,Cause::DirectDestroyed);
+                    }
                 }
             }
             if(std::exchange(shot.package_impact_shape,false))defer_package_impact_shape(shot.id,false);
             shot.placement_publication.reset();
-            shot.active=shot.placement_area_zero_pending=false;
+            shot.active=shot.placement_area_zero_pending=shot.placement_contact_pending=false;
             shot.placement_exit=u16(reason);shot.placement_closed_tick=tick_;
             shot.placement=BattlePlacementPhase::StockDue;
             record_package(BorgBattleEventKind::PlacementClosed,shot.owner,shot.package_move,0,shot.id,u16(reason));
@@ -5468,10 +5517,7 @@ private:
                 .gain=area->gain,.cap=area->cap,.shared_shape=area->shared_shape},shot.id);
             // One cosmetic lifetime for all layers. The shape can retire
             // while the last layer is still visible.
-            if(placed&&!area->layers.empty())for(auto& slot:impact_records_)if(!slot.ticks){
-                slot={shot.position,area->visual_ticks(),shot.owner,borg_area_visual_binding(shot.package_projectile,0)};
-                break;
-            }
+            if(placed)start_area_visual(shot,area->layers);
         }
         // Allocation above never borrows the parent's pending slot. Terrain
         // keeps occupancy for an extra visit, without keeping the shot damaging.
@@ -5634,7 +5680,12 @@ private:
         const u16 removed=debit_package_placement_hp(*receiver,shot.package_damage);
         record_package(BorgBattleEventKind::PlacementHit,shot.owner,shot.package_move,0,receiver->id,removed);
         retire_package_shot(shot,PackageRetirement::PlacementContact);
-        if(!receiver->placement_hp)retire_package_shot(*receiver,PackageRetirement::PlacementDestroyed);
+        if(!receiver->placement_hp){
+            const auto& area=config_.packages[receiver->owner]->projectiles[receiver->package_projectile].placement_terminal_area;
+            // A commanded fuse reads the depleted HP on its next visit.
+            if(!area||area->trigger!=BorgPlacementAreaTrigger::CommandDamageExpiry)
+                retire_package_shot(*receiver,PackageRetirement::PlacementDestroyed);
+        }
         return true;
     }
     static bool package_stage_crossing(const BattleMvpProjectile& shot,const BattleMvpVec& delta,const IBattleMvpTerrain* terrain,NativeBorgStageProjectileHit* out){
@@ -5841,6 +5892,14 @@ private:
         const auto& ramp=definition.speed_ramp;
         const bool spatial=ramp&&ramp->spatial;
         const bool opening=spatial&&shot.born_tick==tick_;
+        // The commanded placement tests the contact latch and HP before
+        // the countdown, then expires at its previous root before moving.
+        const bool command_fuse=definition.placement_terminal_area&&
+            definition.placement_terminal_area->trigger==BorgPlacementAreaTrigger::CommandDamageExpiry;
+        if(command_fuse&&shot.born_tick!=tick_){
+            if(outside_package_arena(shot.position)){retire_package_shot(shot,PackageRetirement::Outside);return;}
+            if(!--shot.life){retire_package_shot(shot,PackageRetirement::Expired);return;}
+        }
         if(shot.size_carrier){step_package_size_carrier(shot,definition,size_receivers);return;}
         if(definition.impact_area&&definition.impact_area->shared_shape&&!shot.package_impact_shape){
             if(!reserve_package_impact_shape(shot.id)){
@@ -5958,7 +6017,9 @@ private:
                 retire_package_shot(shot,PackageRetirement::UnknownStage);
                 return;
             }
-            if(surface_hit.hit&&(!hit||surface_hit.fraction<=t)){
+            // The placement callback completes its stage query before a
+            // surviving shape can enter the actor contact pass.
+            if(surface_hit.hit&&(command_fuse||!hit||surface_hit.fraction<=t)){
                 t=surface_hit.fraction;hit=false;retire=PackageRetirement::Stage;stage_layer=surface_hit.layer;
             }
         }else if(shot.package_floor!=BorgProjectileFloor::Ignore){
@@ -5982,7 +6043,10 @@ private:
             return;
         }
         if(retire!=PackageRetirement::UnknownFloor){
-            const bool terminal=hit||retire!=PackageRetirement::None;
+            // A placement's outgoing latch is consumed next visit. Keep
+            // the completed root for the child instead of clipping to the
+            // native body proxy's entry fraction.
+            const bool terminal=(hit&&!command_fuse)||retire!=PackageRetirement::None;
             const f32 limit=terminal?t:1.f;
             power_package_shot(shot,step,limit,terminal);
             break_package_guidance_in_fields(shot,step,limit,terminal);
@@ -6044,11 +6108,12 @@ private:
                                shot.package_contact_return_left,recipient);
                 return;
             }
+            else if(command_fuse)shot.placement_contact_pending=true;
             else retire=PackageRetirement::Actor;
         }else if(retire==PackageRetirement::Stage){
             record_package(BorgBattleEventKind::StageImpact,shot.owner,shot.package_move,0,shot.id,stage_layer);
             plant_package_anchor(shot);
-            impact(shot.position,false);
+            if(!command_fuse)impact(shot.position,false);
         }else if(retire==PackageRetirement::Floor){
             if(shot.package_floor==BorgProjectileFloor::Land){
                 f32 support=0;
@@ -6060,8 +6125,8 @@ private:
                 }
             }else impact(shot.position,false);
         }
-        if(retire==PackageRetirement::None){
-            if(std::abs(shot.position[0])>config_.arena_half+300||std::abs(shot.position[2])>config_.arena_half+300||shot.position[1]<-10000)
+        if(retire==PackageRetirement::None&&!command_fuse){
+            if(outside_package_arena(shot.position))
                 retire=PackageRetirement::Outside;
             else if(!opening&&(!shot.placement_published()||shot.born_tick!=tick_)&&!--shot.life){
                 expire_package_fuse(shot,definition);return;

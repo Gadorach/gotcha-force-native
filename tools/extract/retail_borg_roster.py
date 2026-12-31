@@ -1155,7 +1155,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    sasuke_air_source=None,p125_air_source=None,blue_striker_boost_source=None,cruise_boost_cohort_source=None,
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
-                  bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None):
+                  bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1715,11 +1715,14 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 (row.model==time_bomber_reserve.MODEL and time_bomber_reserve_source is not None)):
             raise ValueError(f"{scope.name} placement needs the exact normal body without another gameplay or reserve binding")
         hit,_=member.read(2,reaction_emit.HIT_BYTES)
+        remote_battle=remote_bomber_battle_test and scope==bomber_placement.REMOTE
         gameplay,pose,battle_receipt=bomber_placement.battle_test(
             row.model,member_index,member_digest,prefix=prefix,body=model,motion=motion,actor=actor,hit=hit,
             joints=joints,parts=parts,mounts=mounts,candidates=candidates,pace=pace,level=level[0],
-            clips=clips,timing=timing,source=placement_source,scope=scope)
+            clips=clips,timing=timing,source=placement_source,scope=scope,remote_battle=remote_battle)
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
+        if remote_battle:
+            bomber_placement.bind_remote_battle(dol,files,battle_receipt,dragon_impact_art)
         manifest+="gameplay=gameplay.txt\n"
     if "gameplay.txt" in files:
         movement_rows = battle_camera_and_drive(
@@ -1896,7 +1899,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                    cruise_boost_cohort_test=False,conditional_cruise_boost_test=False,ground_drop_limit_test=False,
                    ground_drop_short_ledge_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
-                  remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False):
+                  remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
+                  remote_bomber_battle_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -1948,6 +1952,10 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--time-bomber-reserve-test requires --ko-force-cost-test")
     if time_bomber_placement_test and time_bomber_reserve_test:
         raise ValueError("--time-bomber-placement-test conflicts with --time-bomber-reserve-test")
+    if remote_bomber_battle_test:
+        if remote_bomber_x_close_test:
+            raise ValueError("--remote-bomber-battle-test conflicts with --remote-bomber-x-close-test")
+        remote_bomber_placement_test=True
     if remote_bomber_x_close_test and not remote_bomber_placement_test:
         raise ValueError("--remote-bomber-x-close-test requires --remote-bomber-placement-test")
     if (time_bomber_placement_test or remote_bomber_placement_test) and not (source_pace and action_clips):
@@ -2294,6 +2302,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                                 ko_force_source=ko_force_source,
                                                  time_bomber_reserve_source=time_bomber_reserve_source,
                                                   bomber_placements=bomber_placements,cpu_scan_radius=cpu_scan_radius,
+                                                  remote_bomber_battle_test=remote_bomber_battle_test,
                                                   cpu_pursuit=cpu_pursuit)
             if contact_tail_source is not None and row.model in contact_tail_source and (
                     "projectile_contact_tail_test" not in summary.get("basic_shot_battle_test", {})):
@@ -2536,6 +2545,8 @@ def main():
                          help="use the scoped normal Remote Bomber B placement instead of melee; requires --source-pace and --action-clips")
     parser.add_argument("--remote-bomber-x-close-test", action="store_true",
                          help="enable normal Remote Bomber X closure without a child or area; requires --remote-bomber-placement-test")
+    parser.add_argument("--remote-bomber-battle-test", action="store_true",
+                         help="normal Remote Bomber mounts, grounded placement, flight and X explosions; requires --source-pace and --action-clips")
     parser.add_argument("--contact-scale-test", action="store_true",
                          help="use the authored paired settings-7/rank-0 damage snapshot in Battle Test packages")
     parser.add_argument("--contact-index-test", action="store_true",
@@ -2592,7 +2603,8 @@ def main():
                                                  time_bomber_reserve_test=args.time_bomber_reserve_test,
                                                   time_bomber_placement_test=args.time_bomber_placement_test,
                                                   remote_bomber_placement_test=args.remote_bomber_placement_test,
-                                                  remote_bomber_x_close_test=args.remote_bomber_x_close_test)
+                                                  remote_bomber_x_close_test=args.remote_bomber_x_close_test,
+                                                  remote_bomber_battle_test=args.remote_bomber_battle_test)
     except (ValueError, OSError) as exc:
         parser.exit(1, f"retail roster extraction: {exc}\n")
     print(f"GG4E08: {normal} normal asset packages, {previews} preview declarations (not runtime-validated)")
