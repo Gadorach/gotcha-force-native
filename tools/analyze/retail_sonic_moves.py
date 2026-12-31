@@ -10,6 +10,7 @@ import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
 from tools.analyze.lane_descriptors import descriptor_lanes
+from tools.analyze.retail_dragon_art import record_receipts
 from tools.analyze.retail_swing import flight_rows, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
@@ -23,6 +24,7 @@ PROJECTILE_TYPE_A = 0x8031EA50
 PROJECTILE_TYPE_B = 0x8031E978
 SLASH_TABLE = 0x802C81F8
 PLACED_SWING = 0x803501E0
+BODY_SHA256 = "2eaecc827f54ea98ea0b59e09940f4ed04cbc1a4280b1492426387b122ba272a"
 
 DEFAULT_NATIVE_WALK = 4.58
 DEFAULT_SOURCE_WALK = 11.0
@@ -107,7 +109,16 @@ def verify_dol(dol):
             any(dol.read(site, 8, "text") != bytes.fromhex("388000c138a00001")
                 for site in (0x801488F8, 0x801489A0))):
         raise ValueError("Sonic Samurai shot pitch wrapper or aim selector changed")
+    # 800FBE58 passes the signed owner team (+88) to 8000726C. Its first
+    # material clip is requested by 800086B8 at the selected time.
+    if (dol.read(0x800FBF98, 20, "text") != bytes.fromhex("88dc008880630600809c00e07cc60774a8bb0000") or
+            sha256(dol.read(0x8000726C, 0xCC, "text")).hexdigest() !=
+            "2cd2179ba4d407b0f5e11d39542df2aad38ebee11cbf6f381a459c3c208f3b9f" or
+            sha256(dol.read(0x800086B8, 0x8C, "text")).hexdigest() !=
+            "73bbbd92c9fb08a6508e0240ad5419c354152291a624d283a0f1c5b120d42c64"):
+        raise ValueError("Sonic Samurai projectile material selector changed")
     for site, target in ((0x80164590, 0x8006DBE0), (0x801645A4, 0x800FBC64),
+                         (0x800FBFAC, 0x8000726C),
                          (0x801488F0, 0x8006D144), (0x80148900, 0x8006E1AC),
                          (0x801489A8, 0x8006E1AC), (0x801489B4, 0x8006D144),
                          (0x8006E1BC, 0x8006E1D0), (0x8006E298, 0x800452A0),
@@ -303,6 +314,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "projectile-speed-ramp=shinkuu-giri|4|80",
         "socket-guidance=shinkuu-giri|3|4|200|5500",
         "projectile-heading-record=shinkuu-giri|3|100",
+        "projectile-team-material=shinkuu-giri|0|1",
         "origin=shinkuu-giri|1|0|50|150|fixed",
         "launch-heading=shinkuu-giri|socket",
         # 80148F4C: fresh B latch and signed link; no hit test.
@@ -368,8 +380,14 @@ def verify_statistics(member):
             raise ValueError(f"Sonic Samurai range statistic at {offset:#x} changed")
 
 
-def bind(dol, member, gameplay, clips, timing, *, pace=None):
+def bind(dol, member, gameplay, clips, timing, *, body, pace=None):
     verify_dol(dol)
+    if sha256(body).hexdigest() != BODY_SHA256:
+        raise ValueError("Sonic Samurai body archive changed")
+    art = record_receipts(body, (3,))["records"][3]
+    if (art["empty_static"] or art["material_table_offset"] is None or
+            art["joint_table_offset"] is not None or art["shape_table_offset"] is not None):
+        raise ValueError("Sonic Samurai wave requires a material-only model record")
     verify_programs(dol, clips)
     block = verify_collision(dol, member)
     verify_statistics(member)

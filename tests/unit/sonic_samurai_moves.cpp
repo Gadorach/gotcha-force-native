@@ -30,6 +30,7 @@ socket-guidance=shinkuu-giri|3|4|200|5500
 flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20
 flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20
 projectile-heading-record=shinkuu-giri|3|100
+projectile-team-material=shinkuu-giri|0|1
 origin=shinkuu-giri|1|0|50|150|fixed
 launch-heading=shinkuu-giri|socket
 pose-segment=shinkuu-giri|0|3:0|0
@@ -184,6 +185,7 @@ int main(){
           shinkuu.flight_capsules.size()==2&&shinkuu.flight_capsules[1].last[0]==-100&&
           !shinkuu.launch_body_heading&&shinkuu.record_look&&shinkuu.record_look->record==3&&
           shinkuu.record_look->velocity_basis&&shinkuu.record_look->scale_percent==100&&
+          shinkuu.record_look->team_material==std::array<u16,2>{0,1}&&
           shinkuu.damage==30&&p.stocks[0].add_on_debit&&p.stocks[0].refill_ticks==300&&
           p.moves[shot].slash_arcs.size()==2&&p.moves[shot].slash_arcs[0].segments==8,
           "Shinkuu Giri stock, release, speed ramp, emission heading and source record");

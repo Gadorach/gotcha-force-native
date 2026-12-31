@@ -50,6 +50,14 @@ up hint from the last frame's Y column. The native recipient capsule,
 contact ordering, post-turn callback and pool return schedule remain
 incomplete.
 
+`800FBFAC` requests record 3 using the owner's team byte. The first
+material clip selects the blue/white wave at time 0 and the opposing
+palette at time 1. Extraction checks the body archive and material-only
+record. Native versus uses the existing viewer-relative team selection.
+The original scene-3 override to time 0 is outside this battle binding.
+An offscreen OpenGL capture confirmed the blue friendly wave seen in
+the supplied video; loading the static default had produced pink.
+
 ## Alternate close-B dispatch
 
 The GG4E08 group 1 lookup uses mode 0. `80069FE0` selects a flat row,

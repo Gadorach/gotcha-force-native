@@ -1364,6 +1364,7 @@ class RosterFormatTests(unittest.TestCase):
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
             "projectile-speed-ramp=shinkuu-giri|4|80",
             "socket-guidance=shinkuu-giri|3|4|200|5500",
+            "projectile-team-material=shinkuu-giri|0|1",
             "shot-aim=shinkuu-giri|1|3072|0.9",
             "shot-aim=shinkuu-giri-air|1|3072|0.9",
             "origin=shinkuu-giri|1|0|50|150|fixed",
@@ -1419,7 +1420,10 @@ class RosterFormatTests(unittest.TestCase):
         with (root / "files/afs_data.afs").open("rb") as stream:
             archive = roster.RetailArchive(stream)
             member, _ = archive.member(609, 0x0703)
-            bound = sonic_moves.bind(dol, member, base, clips, timing)
+            _, body = roster.wrapper_model(member.read(4, roster.BLOCK_LIMIT)[0])
+            bound = sonic_moves.bind(dol, member, base, clips, timing, body=body)
+            with self.assertRaisesRegex(ValueError, "body archive"):
+                sonic_moves.bind(dol, member, base, clips, timing, body=body[:-1])
             effect = archive.payload(roster.dragon_art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
             pack = roster.PzzArchive(roster.RangeFile(roster.BytesIO(effect), 0, len(effect)))
             atlas, _ = pack.read(0, roster.dragon_art.EFFECT_BLOCKS[0][0])
@@ -1434,6 +1438,7 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             roster.retail_trails.bind(dol, atlas[:-1], bound, {})
         self.assertEqual(bound.count(b"swing-volume="), 14)
+        self.assertIn(b"projectile-team-material=shinkuu-giri|0|1\n", bound)
         self.assertEqual(bound.count(b"flight-capsule="), 2)
         self.assertIn(b"flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20\n", bound)
         self.assertIn(b"flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20\n", bound)
