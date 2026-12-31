@@ -607,6 +607,49 @@ def bind_battle_idle(gameplay, movement, receipt):
     return b"\n".join(rows)+b"\n"
 
 
+def actor_display_classification(spec):
+    """Source character-data labels; presentation metadata, not movement policy."""
+    if len(spec) < 0x1A4:
+        raise ValueError("actor specification too short for display labels")
+    role_labels = ("long-range", "short-range", "speed", "all-round", "support")
+    combat_role = role_labels[spec[0x1A0]] if spec[0x1A0] < len(role_labels) else "unresolved"
+    feature = spec[0x1A3]
+    display_jump = ("boost" if feature == 0 else f"air:{feature}" if 1 <= feature <= 4 else
+                    "none" if feature == 255 else "unresolved")
+    return combat_role, display_jump
+
+
+def default_hand_rules(gameplay, model, parts, joints):
+    """Bind each used default hand/weapon group without guessing alternates."""
+    if b"\nbody-record=0\n" not in gameplay or not parts.get("default_candidates"):
+        return b"", []
+    used = set()
+    for line in gameplay.decode("ascii").splitlines():
+        key, _, value = line.partition("=")
+        fields = value.split("|")
+        if key in ("body-mount", "part-hierarchy"):
+            used.add(int(fields[0]))
+        elif key == "part-record":
+            used.add(int(fields[2]))
+        elif key == "part-swap":
+            used.add(int(fields[4]))
+    choices = [(c["joint"], c["record"]) for c in parts["default_candidates"]
+               if c["record"] not in used and c["joint"] < len(joints)]
+    if not choices:
+        return b"", []
+    receipts = dragon_art.record_receipts(model, {record for _, record in choices})["records"]
+    lines, bound = [], []
+    for joint, record in choices:
+        if receipts[record]["empty_static"]:
+            continue
+        slot = "right-hand" if joint == 7 else "left-hand" if joint == 11 else f"default-part-{joint}"
+        lines.append(f"part-record={slot}|{joint}|{record}")
+        lines.append(f"part-hierarchy={record}")
+        bound.append({"slot": slot, "joint": joint, "record": record,
+                      "empty_static": False, "hierarchy": True})
+    return "".join(line + "\n" for line in lines).encode("ascii"), bound
+
+
 def battle_dependent_parts(dol, gameplay, parts, joints):
     """Mount the normal fixed rows from the qualified axis/average cohorts."""
     rows = [row for row in parts["raw_rows"] if row[2] in (2, 3, 4)]
@@ -1274,6 +1317,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     ratings = list(spec[0x1A4:0x1A8])
     if any(value > 10 for value in ratings) or any(values[0] <= 0 for values in level):
         raise ValueError(f"{row.id}: unrecognized stats")
+    combat_role, display_jump = actor_display_classification(spec)
     prefix, model = wrapper_model(wrapper)
     dragon_visuals=dragon_art.caster_art(model,dragon_carrier) if dragon_carrier is not None else None
     files = {"visual/body.prefix": prefix, "visual/body.hsd": model}
@@ -1319,6 +1363,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     _, catalog = package_text(row)
     changes = {
         "description": "Extracted normal assets and stats. Preview support varies; no executable gameplay.",
+        "combat-role": combat_role,
+        "display-jump": display_jump,
         "hp": f"{level[0][0]}|{level[-1][0]}",
         "ratings": "|".join(map(str, ratings)),
     }
@@ -1890,6 +1936,12 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if air_dash_audio is not None and "gameplay.txt" in files:
         dash_request = retail_air_dash.bind_sound(dol, role_mapping["profiles"], operands["class_installer_binding"],
                                                   files, air_dash_audio)
+    default_parts_bound = []
+    if "gameplay.txt" in files:
+        default_parts, default_parts_bound = default_hand_rules(files["gameplay.txt"], model, parts, joints)
+        files["gameplay.txt"] += default_parts
+        if default_parts_bound and battle_receipt is not None:
+            battle_receipt["default_hand_parts"] = default_parts_bound
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1898,6 +1950,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         "ratings_def_sht_atk_spd": ratings,
         "raw_level_rows": level,
         "raw_jump_display": list(spec[0x1A0:0x1A3]),
+        "raw_actor_display": {"combat_role_byte": spec[0x1A0], "jump_feature_byte": spec[0x1A3]},
         "raw_move_display_slots": list(spec[0x1A8:0x1AD]),
         "move_display_map": moves,
         "motion_index": motion_status, "raw_animation_slots": clips,

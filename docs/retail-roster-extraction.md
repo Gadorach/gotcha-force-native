@@ -1492,6 +1492,41 @@ uninterrupted requests, all transformed joints and sockets with the
 motion VM. The VM test splits the primary joints into two lanes; the
 installed body retains its whole-body binding.
 
+##### Default hand parts and source flight labels (V43)
+
+The roster extractor now binds each non-empty `model_parts` default hand/weapon
+record that was previously omitted from generic Battle Test profiles. The
+default selector bytes and record groups come from `source_parts`, the same
+source table used by the melee pilots. Forty-five packages gain their own
+`right-hand`/`left-hand` records as static hierarchies. Seven cases remain
+deliberately unchanged: `0006`, `0619` and `0625` have exact authored empty
+records; `0202` and `020b` already assemble their defaults through their
+fifteen body mounts; `061e` and `0623` use non-body-record one-shot profiles.
+Examples gaining visible parts include Arrow Ninja `0002`, Revolver Gunman
+`0100`, Machine Red `0600`, Angel Nurse `0900`, and the Robot/Victory family.
+The rule is recorded in the source index as `default_hand_parts` and is limited
+to source default selectors 0/1; it does not invent alternate weapon states.
+
+`catalog.txt` now fills `combat-role` from actor specification byte `+0x1A0`
+(Long range, Short range, Speed, All-round, Support) and `display-jump` from
+`+0x1A3` (`0` = boost jump, `1..4` = air-jump level, `255` = none). These are
+display metadata, not movement admission. The generated
+[flight/jump classification table](borg-flight-types.md) lists all 206 source
+packages, separates display labels from source movement candidates, and marks
+the current support boundary: ordinary grounded jump/air budgets, the 12
+metered Knight/Robot profiles, the 19 opt-in Wing/Valkyrie Fly profiles, and
+the six static-cruise Fortress profiles. Type-2 glide/type-5 alternate
+movement and a separate hover contact controller remain unqualified.
+
+The generated [roster visual/battle audit](borg-visual-audit.md) records every
+source package in tribe/number order, its display labels, bound/repaired parts
+and unbound secondary source rows. It is a work queue, not a claim of complete
+retail visual parity: child objects and states such as Cyber Girl
+Super/Hyper rear deployment, Claw Robot missiles, Alien Insect wing states,
+and general flames, halos, boosters and effects still require their own
+recovered runtime bindings. The auditor also does not treat the source
+`model_parts` handler-2 rows as fixed mounts without recovered transforms.
+
 ##### Metered air-dash evidence
 
 Of the other 68 ordinary dash sound bindings, `0304` and `0308` have

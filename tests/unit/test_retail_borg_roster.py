@@ -409,6 +409,37 @@ class RosterFormatTests(unittest.TestCase):
         self.assertEqual(prior,files)
         self.assertEqual(pilot[p125.KEY],known)
 
+    def test_display_labels_and_default_part_binding_use_exact_source_rows(self):
+        from tools.extract import retail_borg_roster as roster
+        spec = bytearray(0x1A4)
+        for feature, role, jump in (
+                (3, 3, "air:3"), (0, 1, "boost"),
+                (255, 4, "none"), (1, 5, "air:1"),
+                (2, 0, "air:2"), (4, 2, "air:4")):
+            spec[0x1A0] = role
+            spec[0x1A3] = feature
+            expected = (("long-range", "short-range", "speed", "all-round", "support")[role]
+                        if role < 5 else "unresolved", jump)
+            self.assertEqual(roster.actor_display_classification(spec), expected)
+        with self.assertRaisesRegex(ValueError, "too short"):
+            roster.actor_display_classification(b"short")
+        parts = {"default_candidates": [
+            {"joint": 7, "record": 1}, {"joint": 11, "record": 4}]}
+        receipts = {"records": {1: {"empty_static": False}, 4: {"empty_static": False}}}
+        gameplay = b"variant=normal\nbody-record=0\nmove=shot|b|1|grounded|1|0:0\n"
+        with patch.object(roster.dragon_art, "record_receipts", return_value=receipts) as read:
+            rules, bound = roster.default_hand_rules(gameplay, b"body", parts, list(range(16)))
+        read.assert_called_once_with(b"body", {1, 4})
+        self.assertEqual(rules, b"part-record=right-hand|7|1\npart-hierarchy=1\n"
+                               b"part-record=left-hand|11|4\npart-hierarchy=4\n")
+        self.assertEqual([row["record"] for row in bound], [1, 4])
+        with patch.object(roster.dragon_art, "record_receipts",
+                          return_value={"records": {1: {"empty_static": True}, 4: {"empty_static": False}}}):
+            rules, _ = roster.default_hand_rules(gameplay, b"body", parts, list(range(16)))
+        self.assertEqual(rules, b"part-record=left-hand|11|4\npart-hierarchy=4\n")
+        bound_gameplay = gameplay + b"part-record=right-hand|7|1\npart-record=left-hand|11|4\n"
+        self.assertEqual(roster.default_hand_rules(bound_gameplay, b"body", parts, list(range(16))), (b"", []))
+
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_metered_air_requires_matching_policy_costs_and_programs(self):
         from tools.analyze import retail_metered_air as powered
