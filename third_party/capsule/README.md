@@ -20,7 +20,8 @@ Adapted source at that revision:
   `tests/unit/borg_gameplay.cpp`: `crates/capsule_simulation/src/input/stick_push.rs`,
   `content/definitions/rules/battle.toml` and
   `content/definitions/actions/dash{,_hold,_end,_rest}.toml`.
-* `engine/gameplay/borg_planned_strike.hpp`: the driven and step attacks of
+* `engine/gameplay/borg_planned_strike.hpp` and `borg_gameplay.hpp`: the
+  buffered chain, landing and step attacks of
   `planned_strike.toml`, `land.toml`, `content/definitions/rules/battle.toml`,
   and `crates/capsule_simulation/src/unit/{sequence_state,layer_state,animation_state,body_motion}.rs`.
   The engine uses its own signed angles, pose and collision providers.

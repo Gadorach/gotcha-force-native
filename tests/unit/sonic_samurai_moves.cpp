@@ -58,23 +58,23 @@ reaction-mode=shinkuu-giri-air|2
 reaction-offset=shinkuu-giri-air|0|24
 slash-arc=shinkuu-giri-air|17|31|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 slash-arc=shinkuu-giri-air|17|31|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-move=opening-slash|b|20|grounded|56|1:1
+move=opening-slash|b|20|grounded|57|1:1
 range=opening-slash|1000
 melee=opening-slash|11|16|185|40|60|80|30
 reaction-mode=opening-slash|4
 reaction-offset=opening-slash|0|24
 combo-next=opening-slash|nitoryu-2|19
 full-body-action=opening-slash
-strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0
+chain-strike=opening-slash|2560|60|20|2.5|1|50|150|0.92|0.8|0|0
 swing-volume=opening-slash|11|16|capsule|11|0|0|5|0|0|185|20
 swing-volume=opening-slash|11|13|sphere|0|0|60|50|0|0|0|80
 swing-volume=opening-slash|11|13|sphere|0|0|60|150|0|0|0|80
-slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-move=nitoryu-2|b|19|grounded|58|1:2
+slash-arc=opening-slash|10|19|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+move=nitoryu-2|b|19|grounded|59|1:2
 chain-only=nitoryu-2
 range=nitoryu-2|1000
 full-body-action=nitoryu-2
-strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0
+chain-strike=nitoryu-2|2560|0|20|2.5|1|50|150|0.92|0.8|0|0
 swing-volume=nitoryu-2|17|22|capsule|11|0|0|5|0|0|185|20
 swing-volume=nitoryu-2|17|20|sphere|0|0|60|60|0|0|0|80
 swing-volume=nitoryu-2|17|20|sphere|0|0|60|180|0|0|0|80
@@ -82,12 +82,12 @@ melee=nitoryu-2|17|22|185|40|60|80|30
 reaction-mode=nitoryu-2|4
 reaction-offset=nitoryu-2|0|24
 combo-next=nitoryu-2|nitoryu-3|27
-slash-arc=nitoryu-2|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-move=nitoryu-3|b|18|grounded|78|1:3
+slash-arc=nitoryu-2|11|27|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+move=nitoryu-3|b|18|grounded|79|1:3
 chain-only=nitoryu-3
 range=nitoryu-3|1000
 full-body-action=nitoryu-3
-strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27
+chain-strike=nitoryu-3|2560|0|20|2.5|1|50|150|0.92|0.8|44|28
 swing-volume=nitoryu-3|22|30|capsule|11|0|0|5|0|0|185|20
 swing-volume=nitoryu-3|38|44|capsule|7|0|0|5|0|0|185|20
 swing-volume=nitoryu-3|22|25|sphere|0|0|100|100|0|0|0|120
@@ -96,8 +96,8 @@ melee=nitoryu-3|22|30|185|40|60|80|30
 melee-window=nitoryu-3|38|44|185|40|60|80|30
 reaction-mode=nitoryu-3|4
 reaction-offset=nitoryu-3|0|24
-slash-arc=nitoryu-3|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-slash-arc=nitoryu-3|34|42|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=nitoryu-3|11|27|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=nitoryu-3|35|43|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 move=x-musou|x|30|grounded|121|4:0
 pose-segment=x-musou|0|4:0|0|hold|6
 pose-segment=x-musou|20|4:1|0
@@ -212,9 +212,9 @@ int main(){
           p.moves[n2].combo_next&&p.moves[n2].combo_next->next==u8(n3)&&p.moves[n2].combo_next->open==27&&
           !p.moves[n2].combo_next->requires_hit&&!p.moves[n3].combo_next&&p.moves[n2].chain_only&&p.moves[n3].chain_only&&
           !p.moves[opening].chain_only&&p.moves[opening].entry_range==1000&&
-          p.moves[opening].strike_slide&&p.moves[n2].strike_slide&&p.moves[n3].strike_slide&&
-          p.moves[opening].strike_slide->cap==50&&p.moves[n3].strike_slide->renew==27&&
-          p.moves[opening].strike_slide->near_distance==150&&p.moves[opening].melee->volumes.size()==3,
+          p.moves[opening].chain_strike&&p.moves[n2].chain_strike&&p.moves[n3].chain_strike&&
+          p.moves[opening].chain_strike->cap==50&&p.moves[n3].chain_strike->renew==28&&
+          p.moves[opening].chain_strike->near_reach==150&&p.moves[opening].melee->volumes.size()==3,
           "three-stage close-B source chain, near range and driven slide");
     check(p.moves[n3].extra_melee.size()==1&&p.moves[n3].extra_melee[0].first==38&&p.moves[n3].extra_melee[0].last==44,
           "third Nitoryu keeps its second source hit window");
@@ -287,6 +287,18 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    for(const auto* row:{"combo-next=nitoryu-3|nitoryu-2|30","strike-slide=nitoryu-2|0.125|50|14|150|0.92|0.8|0",
+                         "chain-strike=nitoryu-2|2560|0|20|2.5|1|50|150|0.92|0.8|0|0"}){
+        check(!borg_read_gameplay_profile(std::string(profile_text)+row+"\n",&refused,nullptr),
+              "chain cycles, mixed controllers and duplicate stages refuse");
+    }
+    for(const auto* replacement:{"2560|60|20|2.5|1|50|150|0.92|0.8|44|28","2560|0|20|2.5|1|50|150|0.92|0.8|44|44",
+                                 "2560|0|20|2.5|1|50|150|0.92|0.8|79|28"}){
+        auto invalid=std::string(profile_text);
+        const auto at=invalid.find("2560|0|20|2.5|1|50|150|0.92|0.8|44|28");
+        invalid.replace(at,invalid.find('\n',at)-at,replacement);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid continuation clock refuses");
+    }
     check(!borg_read_gameplay_profile(std::string(profile_text)+"move=overflow|x|60|any|8|1:2\nmelee=overflow|1|2|40|5|20|10|5\n",
                                       &refused,nullptr),"move capacity remains bounded");
     for(const auto* row:{"step-dash=", "ground-dash-timing=left", "dash-right=", "full-body-action=nitoryu-step",
@@ -369,19 +381,50 @@ int main(){
     auto emit=[](const BorgBattleProjectileDefinition&,u8,u8){return 1u;};
     const std::optional<f32> near=f32(90);
     BorgBattleInputs press{};press.pressed=press.held=BorgBattleInputs::b;
-    state.visit(p,press,true,false,emit,trace,near);
-    check(state.move==opening&&state.frame==0,"fresh close B enters opening-slash");
     BorgBattleInputs none{};BorgBattleInputs buffered{};buffered.pressed=BorgBattleInputs::b;
-    for(unsigned stage=0;stage<2;++stage){
-        state.visit(p,none,true,false,emit,trace,near);
-        state.visit(p,buffered,true,false,emit,trace,near);
-        check(!state.hit_latched,"a whiff can still chain on a negative link");
-        check(state.combo_latched,"fresh B latches the next Nitoryu request");
-        for(unsigned i=0;i<70&&state.move!=u8(opening+stage+1);++i)state.visit(p,none,true,false,emit,trace,near);
-        check(state.move==u8(opening+stage+1)&&state.frame==0&&has(BorgBattleEventKind::Chained,u8(opening+stage+1)),
-              "buffered B advances through the three-stage Nitoryu chain");
+    BorgVolleyVisit ground;
+    const auto ground_visit=[&](BorgBattleInputs input){
+        state.visit(p,input,true,false,emit,trace,near,0,nullptr,{},&ground);
+    };
+    for(const auto gap:{-1.f,1001.f}){
+        state.reset(p);ground.strike_gap=gap;ground_visit(press);
+        check(state.move==shot,"near planar range cannot replace the prepared 3D admission");
     }
-    check(state.move==n3,"chain reaches the third Nitoryu strike");
+    ground.strike_gap=450;ground.strike_aim={0,0,450,450};
+    state.reset(p);
+    for(unsigned t=0;t<=128;++t){
+        ground_visit(t==0?press:t==1||t==2||t==48?buffered:none);
+        const auto& plan=state.planned_strike;
+        if(t==128)break;
+        const auto expected=t<21?opening:t<49?n2:n3;
+        const unsigned frame=t<21?(t?t-1:0):t<49?t-21:t-49;
+        check(state.move==expected&&state.frame==frame&&!state.hit_latched,"all chain visits, including a miss");
+        if(t==1)check(!state.combo_latched&&plan.starts_drive(),"alignment ignores fresh B");
+        if(t==2)check(state.combo_latched,"first driven visit accepts fresh B");
+        if(t==21||t==49)check(plan.starts_drive()&&!plan.travel&&!state.combo_latched,
+                              "link changes sequence without turning or moving");
+        if(t==2||t==22||t==50||t==77)check(plan.travel==46,"first drive or frame 28 renews before damping");
+        if(t==76)check(plan.travel<6,"third strike cannot renew on the frame 27 sample");
+    }
+    check(state.move==255&&has(BorgBattleEventKind::Chained,u8(n2))&&has(BorgBattleEventKind::Chained,u8(n3))&&
+          has(BorgBattleEventKind::Completed,u8(n3)),"terminal wait observes the last sample");
+    for(bool last_press:{false,true}){
+        state.reset(p);ground_visit(press);
+        for(unsigned t=1;t<=58;++t)ground_visit(t==1||(last_press&&t==58)?buffered:BorgBattleInputs{0,1,0});
+        check(state.move==(last_press?n2:255),"aim press and held B cannot chain; final link beats completion");
+    }
+    {
+        BorgPlannedStrikeState phase;
+        const auto& plan=*p.moves[n3].chain_strike;
+        phase.link();
+        phase.tick(plan,{0,0,149},1000,0);
+        check(phase.travel==149*.125f*.8f*.92f,"strict near damping before ordinary damping");
+        phase.tick(plan,{},1000,27);
+        check(phase.travel==46,"blind renewal uses range, cap and damping");
+        phase.tick(plan,{0,100,150},1000,42);
+        phase.tick(plan,{0,200,150},1000,43);
+        check(phase.facing==100,"third sequence clears aim on visit 44");
+    }
     {
         using Stage=BorgStepStrikeState::Stage;
         const auto& move=p.moves[step];
@@ -486,9 +529,11 @@ int main(){
     }
     BorgPlannedStrikeState turn;
     const auto& spec=*land_move.landing_strike;
-    for(unsigned i=0;i<=60;++i){
+    for(unsigned i=0;i<=61;++i){
         const s16 moving=source_heading_wrap(int(turn.facing)+16384);
-        check(turn.tick(spec,{0,moving,200},1000,0)==(i==60),"aim timeout counts entry");
+        const auto prior=turn.facing;
+        check(turn.tick(spec,{0,moving,200},1000,0)==(i==61),"aim timer starts after entry");
+        if(i==60)check(turn.facing==prior&&turn.starts_drive(),"timeout bypasses the final turn");
     }
     const s16 heading=turn.facing;
     turn.tick(spec,{0,s16(heading+100),200},1000,11);

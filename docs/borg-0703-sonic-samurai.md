@@ -15,18 +15,50 @@ tables and source trail rows before emitting portable profile declarations.
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
 | Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Aligned segments at 0/17/37; marker, debit and joint-1 launch at 23. Unfinished yaw can delay the release. Speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Initial velocity, floor, lock admission, aim radius and receiving bodies use native adapters. |
-| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. |
+| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; one alignment, then fresh B and a negative link after samples 19/27, including on a miss. Clip ends 56/58/78. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Ordinary unit-rate path. Native input, floor and vertical receiver capsule. |
 | Stepping close B `nitoryu-step` | `3:6` → `3:7`, clip `1:18`, group 6 | Range 1000; advancing blend, aimed approach, looping swing and braking exit. Power 8, repeat 6, reaction 4 / pitch 24. | Constant-speed non-sliding step. Native input, solid contact, floor and receiving bodies. |
 | Landing close B `nitoryu-land` | `3:4`, clip `1:14`, collision group 5 | Capsule `near_landing`, range 1000; one 30-power strike on frames 12–14, reaction 4 / pitch 32. | Ordinary non-sliding landing; native floor, input and receiving bodies. |
 | Airborne close B `nitoryu-air` | `3:3`, clips `1:6` and `0:24`, collision group 4 | Glides into a pitched approach, then two 30-power strikes, reaction 4 / pitch 24. The pose can stall while travel continues. | Ordinary ascent and flight only. Native movement history, solids and floor. |
 | Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in root axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Stage, body contacts, child capacity and root axes use native adapters. |
 
-`80148F4C` sets the slide from the gap times `40 × 1/16 × .05`, capped
-at 50. It applies `.8` below 150 and `.92` each visit. Stage three renews
-the drive at frame 27. `80164E8C` advances the rush before checking contact.
+`80164E8C` advances the rush before checking contact.
 On a miss it travels for 20 visits, halves speed and brakes for 30 visits.
 The hit branch halves speed again, adds 3 vertically and brakes for 60
 visits. Both use `.9` damping.
+
+### Grounded Nitoryu
+
+The offline compiler resolves the `near` opening and two inherited stages
+from Capsule's `samurai_strikes.toml`. It checks the complete US programs
+and both descriptor lanes before lowering their drive, link and trail
+commands. Each move includes frame zero and its end sample. A terminal
+wait observes completion on the following visit.
+
+`80148DC4` clears the press latch and speed, turns once and selects the
+first clip. All three sequences use mode zero: `8004871C` clears the
+blend byte at lane offset `+2F` (`+1B03` for lane zero). `80148EA8`
+therefore holds the opening pose while aiming. The 60-visit budget starts
+after entry. Expiry skips the final turn. An aligned opening still waits
+one visit. Presses during alignment do not queue another attack.
+
+`80148F4C` advances the sequence before reading fresh B. A buffered
+press and negative link together request the next clip, clear the latch
+and return before turning or moving. The original target stays bound
+across both links. A missing or recycled shape cannot transfer that
+binding to another fighter. Arrival at the driven stage and both links
+request a kind-0 ground pulse when the saved planar distance exceeds 150.
+
+`8006B2E4` saves the horizontal gap at `+764`; `80059068` scales it
+before the handler. With a target, each positive drive uses that distance
+times `40 × 1/16 × .05`, capped at 50. Loss of the target uses reach times
+`.05` with the same cap. Speed takes `.8` strictly below 150 and `.92`
+each moving visit. The final wait moves before returning to idle.
+
+| Clip | White trail samples (inclusive) | Control changes |
+| --- | --- | --- |
+| `1:1` | 10–19, joint 11 | Link opens when the wait observes 19 |
+| `1:2` | 11–27, joint 11 | Link opens when the wait observes 27 |
+| `1:3` | 11–27, joint 11; 35–43, joint 7 | Renew drive at 28; stop aiming at 44 |
 
 ### X aim and recovery
 
@@ -357,8 +389,13 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 ## Verification performed
 
 - `tests/unit/sonic_samurai_moves.cpp` covers ten declared moves,
-  the three-stage buffered close-B chain, strike slide, projectile
+  the three-stage buffered close-B chain, aligned and timed-out aim, projectile
   stock/debit/ramp, extended source trail fields and X recovery clocks.
+- A three-fighter authored fixture in `tests/unit/borg_gameplay.cpp`
+  switches the selected rival before a link and removes the retained
+  shape in a separate run. Both check the link pause, next drive and
+  terminal displacement. Changing any of the three US clip lengths by
+  one sample in separate local profiles refused asset binding.
 - `tools/analyze/retail_sonic_moves.py` revision tests pass with
   `GF_RETAIL_ROOT` set. Tests perturb individual landing, dash and strike
   commands in memory and verify refusal. A separate native package with
@@ -387,8 +424,10 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   `gg4e08:0615`. Both missed with only the native root sphere. Removing
   the declared UV file from a separate test fixture refused package load.
 - `--demo-package-battle --continuous-battle-demo --trace-package-battle`
-  for 300 frames at 450 against `test:target` produced four hits for 30
-  each at action frames 11, 17, 22 and 38. Air B began on tick 162.
+  for 300 frames at 450 against G-Red and `test:target` produced four hits
+  for 30 each at action frames 11, 17, 22 and 38 (ticks 19, 45, 78 and 94).
+  The opening started at 7, the two links changed clips at 28 and 56,
+  and recovery finished at 135. Air B began on tick 162.
   At 450 the two swings hit for 30 each on ticks 179 and 191, without
   spending wave stock. The training-target run landed at the negative
   mark on tick 213; the G-Red run exited airborne on tick 229. At 1200
@@ -426,7 +465,7 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Verify the grounded chain clock, step wall response, special airborne
+- Verify step wall response, special airborne
   conditions, solid-contact latch, approach effect and movement handoffs.
 - Verify the shot's incoming movement, speed-gated ground effects,
   stage contacts and flight cleanup.

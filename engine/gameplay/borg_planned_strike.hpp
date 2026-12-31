@@ -91,39 +91,45 @@ struct BorgPlannedStrikeState {
     enum class Stage:u8 {Aim,Driven,Brake};
     Stage stage=Stage::Aim;
     u16 stage_ticks=0;
-    bool aimed=false;
     s16 facing=0;
     f32 speed=0,acceleration=0,travel=0;
 
-    // Returns whether the held sequence plays this tick. The turn result
-    // is observed next tick; a drive signal instead moves at once.
-    bool tick(const BorgLandingStrike& plan,const BorgStrikeAim& target,f32 range,u16 frame){
-        if(!stage_ticks)facing=target.body;
+    // 80148FA0..FEC selects the next clip and returns before turning or
+    // integrating. Its positive drive is pending until the next visit.
+    void link(){
+        stage=Stage::Driven;stage_ticks=0;travel=0;
+    }
+    bool starts_drive()const{return stage==Stage::Driven&&!stage_ticks;}
+
+    // Capsule near and near_landing share the US unblended entry,
+    // alignment and driven handler. Return whether the clip advances.
+    bool tick(const BorgDrivenStrike& plan,const BorgStrikeAim& target,f32 range,u16 frame){
         const bool follows=target.heading.has_value();
-        const auto wanted=target.heading.value_or(facing);
-        const bool was_aimed=aimed;
-        aimed=std::abs(int(source_heading_wrap(int(wanted)-facing)))<=plan.turn;
-        const bool sets_off=stage==Stage::Aim&&((was_aimed&&stage_ticks>1)||stage_ticks>=plan.aim_ticks);
-        if(sets_off){
-            stage=Stage::Driven;stage_ticks=0;
-        }else if(stage==Stage::Driven&&frame+1==plan.brake){
+        const auto turn=[&]{
+            facing=BorgJointAimState::approach(facing,target.heading.value_or(facing),plan.turn);
+            return !follows||facing==*target.heading;
+        };
+        if(stage==Stage::Aim){
+            // 80148DC4 performs an entry turn before selecting frame zero.
+            // 80148EA8 debits only subsequent visits. With no blend, hold
+            // the clip even on the last turn. Timeout skips that turn.
+            if(!stage_ticks){facing=target.body;turn();++stage_ticks;return false;}
+            if(stage_ticks++>=plan.aim_ticks||turn())link();
+            return false;
+        }
+        if(!plan.stop_aim||frame+1<plan.stop_aim)turn();
+        if(starts_drive()||(plan.renew&&frame+1==plan.renew)){
+            // 80149038..B8 applies the signed drive and then the reciprocal
+            // travel time. The blind path starts from reach, without drive.
+            const f32 way=follows?target.distance*plan.drive:range*plan.blind_share;
+            speed=std::min(way*(1.f/plan.way_ticks),plan.cap);
+        }else if(plan.brake&&stage==Stage::Driven&&frame+1==plan.brake){
             // GG4E08 801490BC samples the incoming speed before damping.
             // Capsule's acceleration assignment follows its speed write.
             stage=Stage::Brake;stage_ticks=0;
             acceleration=speed*plan.acceleration_share;
         }
         ++stage_ticks;
-        if(follows&&(stage==Stage::Aim||(stage==Stage::Driven&&frame+1<plan.stop_aim)))
-            facing=BorgJointAimState::approach(facing,wanted,plan.turn);
-        if(stage==Stage::Aim)return false;
-
-        // memory.way, memory.speed, memory.near_share. Positive sequence
-        // drive is consumed once. Losing sight never binds another target.
-        if(sets_off){
-            const f32 way=follows?target.distance:range;
-            const f32 share=follows?plan.drive:plan.blind_share;
-            speed=std::min(way*share/plan.way_ticks,plan.cap);
-        }
         const f32 near_share=follows&&target.distance<plan.near_reach?plan.near_damping:1.f;
         travel=speed*near_share*plan.damping;
         // BodyMotion::follow_speeds moves with the old speed, then updates

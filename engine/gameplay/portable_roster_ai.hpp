@@ -169,10 +169,11 @@ public:
             return move.button==BorgBattleButton::B&&supported(move);
         })?BorgBattleButton::B:BorgBattleButton::X;
         const auto fits_context=[&](const auto& move){
+            if(move.chain_only)return false;
             const auto stance=BorgLand::stance(profile->landing_end,self.landing_ticks);
             if(move.landing_strike)return self.grounded&&stance==BorgLand::Stance::Landing;
             if(move.step_strike)return self.stepping(*profile);
-            if(move.strike_slide&&(stance==BorgLand::Stance::Landing||self.stepping(*profile)))return false;
+            if((move.strike_slide||move.chain_strike)&&(stance==BorgLand::Stance::Landing||self.stepping(*profile)))return false;
             const bool grounded=self.grounded&&stance!=BorgLand::Stance::Airborne;
             return move.context==BorgBattleContext::Any||(move.context==BorgBattleContext::Grounded)==grounded;
         };

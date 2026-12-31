@@ -39,6 +39,15 @@ TONE_DIGESTS = {
 
 DEFAULT_NATIVE_WALK = 4.58
 DEFAULT_SOURCE_WALK = 11.0
+CHAIN_STRIKES = (
+    ("0a0100ff", "0103000000000000", "0200000000000000", "0328010000000000",
+     "00020009", "11000100", "00020013", "02ffffff00000000", "11000400", "0001ffff"),
+    ("0a0200ff", "0103010000000000", "0200000000000000", "0328010000000000",
+     "0002000a", "11000100", "0002001b", "02ffffff00000000", "11000400", "0001ffff"),
+    ("0a037fff", "0103020000000000", "0200000000000000", "0328010000000000",
+     "0002000a", "11000100", "0002001b", "032801000000ffff", "11000400", "00020022",
+     "11000200", "0002002b", "02ffff0000000000", "030000000000ffff", "11000400", "0001ffff"),
+)
 LANDING_STRIKE = (
     "0a0500ff", "0103040000000000", "0200000000000000", "0328010000000000",
     "00020006", "11000200", "0002000c", "030000000000ffff", "00020011",
@@ -210,6 +219,9 @@ def verify_dol(dol):
             (0x8006AE60, 0x5F0, "6b725b93ac0755d146b4a67fe61ec81127d98afccc77ca5c3fcd990fa199b50a"),
             (0x80164664, 0xEC, "41645629319cdb9e37efaa49bfad0af5b2bd4db009ce1256c5ff3851494fe97d"),
             (0x80164750, 0x3C0, "5b9734dfd3d4a43d96728c621a1a5a4a5568058f89149097e37a9cb18382b495"),
+            # Mode zero clears the lane blend byte tested by the shared
+            # ground/landing aligner. Its timer starts after clip selection.
+            (0x8004871C, 0xD0, "ed37e8d151614f6a73f92005849ef40d58ee6dd328e75914c862c4c6c9db29e4"),
             (0x80148D74, 0x404, "30bde295c70f5e57d6f4212787dda4fa8a5967d955e6ec6358971bdd511b47a7"),
             (0x80149178, 0x590, "9573463c88f8897bbd506949bc65336d9cea74af00ea91371cbcc3c76cf4557b"),
             (0x8006E514, 0x1B0, "043a6671f55c6816839f31bd536d3d3f7b4990db52b31cf49c3c349db9d5b468"),
@@ -377,15 +389,12 @@ def verify_programs(dol, clips):
         if groups != group_rows:
             raise ValueError(f"Sonic Samurai close-B contact events changed for program {i}")
         if i < 3:
-            ops = [bytes.fromhex(c["raw"]) for c in p["commands"]]
-            drive = [op[1] for op in ops if op[0] == 3]
-            links = [ops[j-1] for j, op in enumerate(ops) if op[0] == 2 and op[3] == 255]
-            if drive != ([40] if i < 2 else [40, 40, 0]) or links != (
-                    [struct.pack(">HH", 2, (19, 27)[i])] if i < 2 else []):
-                raise ValueError("Sonic Samurai strike drive or chain link changed")
-            if i == 2 and not any(a == bytes.fromhex("0002001b") and b[0:2] == bytes([3, 40])
-                                  for a, b in zip(ops, ops[1:])):
-                raise ValueError("Sonic Samurai second strike drive changed")
+            table = signed_table(dol.read, DESCRIPTOR_ROOT, 16)[3]
+            lane = bytes((1, i+1, 1, 0))
+            pair = b"\xff\0\0\0"+lane+bytes(((19, 7, 8)[i], 255, 255, 0))+lane+b"\xff\0\x05\x01"
+            if (tuple(c["raw"] for c in p["commands"]) != CHAIN_STRIKES[i] or
+                    dol.read(signed_table(dol.read, table)[i], 20) != pair):
+                raise ValueError("Sonic Samurai grounded strike sequence or lanes changed")
         if i == 3:
             if [op["raw"] for op in p["commands"]] != [
                     "0a0400ff", "0103030105000000", "0200000000000000", "0300010000000040",
@@ -514,6 +523,21 @@ def verify_collision(dol, member):
     return block
 
 
+def chain_rows(strikes):
+    names = ("opening-slash", "nitoryu-2", "nitoryu-3")
+    trails = {1: "11|-22.6|0|264.2|6.3|0|24.232", 2: "7|22.6|0|264.2|-6.3|0|24.232"}
+    rows = []
+    for i, (name, program) in enumerate(zip(names, CHAIN_STRIKES, strict=True)):
+        successor = names[i+1] if i+1 < len(names) else None
+        stage, signals = strikes.chain_strike(name, i, program, successor)
+        rows.extend(stage)
+        for (first, key), (stop, clear) in zip(signals[::2], signals[1::2], strict=True):
+            if clear != 4 or key not in trails or not 0 < first < stop:
+                raise ValueError("Sonic Samurai chain trail signals changed")
+            rows.append(f"slash-arc={name}|{first}|{stop-1}|{trails[key]}|240|240|240|8|0.5|1|additive|1|0")
+    return rows
+
+
 def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_WALK):
     if not (1.0 < native_walk < 8.0 and 4.0 < source_walk < 30.0):
         raise ValueError("Sonic Samurai walk conversion operands")
@@ -524,7 +548,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         raise ValueError("Sonic Samurai landing trail callbacks changed")
     lines = [
         "# Sonic Samurai source routes: B Shinkuu Giri, close-B Onsoku Nitoryu chain, X Onsoku Musou Ken.",
-        "# Native movement handoff, grounded close-B timing and receiver capsule are stand-ins.",
+        "# Native movement handoff and receiver capsule are stand-ins.",
         "# With swing volumes, melee extents are AI hints. Speeds use world units.",
         # 80148968: 5 held visits + clip end 11 + the previous-sample
         # check. Failed turns can hold that sample. Frame waits 5/14
@@ -560,30 +584,20 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "projectile-team-material=shinkuu-giri|0|1",
         "origin=shinkuu-giri|1|0|50|150|fixed",
         "launch-heading=shinkuu-giri|socket",
-        # 80148F4C: fresh B latch and signed link; no hit test.
-        # Positive drive 40 * (1/16) * .05 sets the initial distance share.
-        "combo-next=opening-slash|nitoryu-2|19",
-        strikes.slide("opening-slash", 0, 40),
-        "slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "move=nitoryu-2|b|19|grounded|58|1:2",
+        *chain_rows(strikes),
+        "move=nitoryu-2|b|19|grounded|59|1:2",
         "chain-only=nitoryu-2",
         "range=nitoryu-2|1000",
-        strikes.slide("nitoryu-2", 1, 40),
         "melee=nitoryu-2|17|22|185|40|60|80|30",
         "reaction-mode=nitoryu-2|4",
         "reaction-offset=nitoryu-2|0|24",
-        "combo-next=nitoryu-2|nitoryu-3|27",
-        "slash-arc=nitoryu-2|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "move=nitoryu-3|b|18|grounded|78|1:3",
+        "move=nitoryu-3|b|18|grounded|79|1:3",
         "chain-only=nitoryu-3",
         "range=nitoryu-3|1000",
-        strikes.slide("nitoryu-3", 2, 40, renew=27),
         "melee=nitoryu-3|22|30|185|40|60|80|30",
         "melee-window=nitoryu-3|38|44|185|40|60|80|30",
         "reaction-mode=nitoryu-3|4",
         "reaction-offset=nitoryu-3|0|24",
-        "slash-arc=nitoryu-3|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "slash-arc=nitoryu-3|34|42|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         # 3:3: +5 for contact clock, +6 for old-frame waits. Selecting
         # 0:24 resets elapsed; the terminal test sees 15 on visit 16.
         "move=nitoryu-air|b|17|airborne|67|1:6",
@@ -799,7 +813,7 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
     replaced_move = replaced_melee = replaced_range = False
     for row in rows:
         if row.startswith("move=opening-slash|"):
-            row = "move=opening-slash|b|20|grounded|56|1:1"
+            row = "move=opening-slash|b|20|grounded|57|1:1"
             replaced_move = True
         elif row.startswith("melee=opening-slash|"):
             row = "melee=opening-slash|11|16|185|40|60|80|30"

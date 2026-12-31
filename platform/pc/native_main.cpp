@@ -2209,7 +2209,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     [](const auto& move){return move.button==BorgBattleButton::X&&move.rush.has_value();});
     const bool demo_slide=options.continuous_battle_demo&&!options.exercise_battle_mobility&&
         std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
-                    [](const auto& move){return move.button==BorgBattleButton::B&&move.strike_slide&&move.combo_next;});
+                    [](const auto& move){return move.button==BorgBattleButton::B&&
+                        (move.strike_slide||move.chain_strike)&&move.combo_next;});
     const bool demo_wire_carrier=std::any_of(config.packages[0]->projectiles.begin(),config.packages[0]->projectiles.end(),
         [](const auto& shot){return shot.rewind_hit.has_value();});
     const bool demo_anchor_projectile=std::any_of(config.packages[0]->projectiles.begin(),config.packages[0]->projectiles.end(),

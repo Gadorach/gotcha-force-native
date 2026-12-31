@@ -1350,7 +1350,18 @@ class RosterFormatTests(unittest.TestCase):
     def test_capsule_shared_strikes_lower_only_reviewed_stages(self):
         from tools.analyze import capsule_strikes as capsule
         plans = capsule.SamuraiStrikes(turn=1024, strike_speed=35)
-        self.assertEqual(plans.slide("other", 2, 16), "strike-slide=other|0.05|35|5.625|150|0.92|0.8|0")
+        rows, signals = plans.chain_strike("other", 0, sonic_moves.CHAIN_STRIKES[0], "next")
+        self.assertEqual(rows, ["chain-strike=other|1024|60|20|2.5|1|35|150|0.92|0.8|0|0",
+                                "combo-next=other|next|19"])
+        self.assertEqual(signals, [(10, 1), (20, 4)])
+        rows, signals = plans.chain_strike("last", 2, sonic_moves.CHAIN_STRIKES[2])
+        self.assertEqual(rows, ["chain-strike=last|1024|0|20|2.5|1|35|150|0.92|0.8|44|28"])
+        self.assertEqual(signals, [(11, 1), (28, 4), (35, 2), (44, 4)])
+        for index, broken in ((1, "0103020102000000"), (7, "030801000000ffff"), (12, "02ffffff00000000")):
+            program = list(sonic_moves.CHAIN_STRIKES[2])
+            program[index] = broken
+            with self.assertRaises(ValueError):
+                plans.chain_strike("other", 2, program)
         controls, signals = capsule.driven_steps(sonic_moves.LANDING_STRIKE)
         self.assertEqual(controls, [(0, 2.5, True), (13, 0, False), (18, -.125, False)])
         self.assertEqual(signals, [(7, 2), (20, 4)])
@@ -1382,12 +1393,12 @@ class RosterFormatTests(unittest.TestCase):
             "pose-segment=shinkuu-giri|37|3:22|0",
             "release=shinkuu-giri|23|shot-stock|1|shinkuu-giri",
             "release=shinkuu-giri-air|23|shot-stock|1|shinkuu-giri",
-            "move=nitoryu-2|b|19|grounded|58|1:2",
-            "move=nitoryu-3|b|18|grounded|78|1:3",
+            "move=nitoryu-2|b|19|grounded|59|1:2",
+            "move=nitoryu-3|b|18|grounded|79|1:3",
             "range=nitoryu-2|1000",
-            "strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0",
-            "strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0",
-            "strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27",
+            "chain-strike=opening-slash|2560|60|20|2.5|1|50|150|0.92|0.8|0|0",
+            "chain-strike=nitoryu-2|2560|0|20|2.5|1|50|150|0.92|0.8|0|0",
+            "chain-strike=nitoryu-3|2560|0|20|2.5|1|50|150|0.92|0.8|44|28",
             "move=nitoryu-air|b|17|airborne|67|1:6",
             "air-strike=nitoryu-air|3|2560|60|20|50|150|0.25|0.92|0.95|8|27|40|0.8|40|175|1",
             "pose-segment=nitoryu-air|51|0:24|0|hold|15",
@@ -1417,7 +1428,7 @@ class RosterFormatTests(unittest.TestCase):
             "combo-next=opening-slash|nitoryu-2|19",
             "combo-next=nitoryu-2|nitoryu-3|27",
             "melee-window=nitoryu-3|38|44|185|40|60|80|30",
-            "slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+            "slash-arc=opening-slash|10|19|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
             "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
             "pose-segment=x-musou|0|4:0|0|hold|6",
             "pose-segment=x-musou|20|4:1|0",
@@ -1611,7 +1622,13 @@ class RosterFormatTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "step strike dispatch"):
             sonic_moves.verify_dol(Changed(0x80164A4C))
+        with self.assertRaisesRegex(ValueError, "battle handler changed at 80148D74"):
+            sonic_moves.verify_dol(Changed(0x80148F78))
+        with self.assertRaisesRegex(ValueError, "battle handler changed at 8004871C"):
+            sonic_moves.verify_dol(Changed(0x800487A4))
         for group, choice, offset, why in ((0, 8, 22, "lower movement"), (0, 27, 27, "lower movement"),
+                                           (3, 0, 31, "grounded strike"), (3, 1, 43, "grounded strike"),
+                                           (3, 2, 41, "grounded strike"),
                                            (3, 3, 8, "air strike blend"), (3, 4, 21, "landing strike"),
                                            (3, 6, 55, "step loop"), (3, 7, 7, "step loop")):
             with self.assertRaisesRegex(ValueError, why):
@@ -1674,7 +1691,7 @@ class RosterFormatTests(unittest.TestCase):
                     b"projectile-speed-ramp=shinkuu-giri|4|80\n",
                     b"move=x-musou|x|30|grounded|121|4:0\n",
                     b"reaction-offset=x-musou|0|64\n",
-                    b"move=opening-slash|b|20|grounded|56|1:1\n",
+                     b"move=opening-slash|b|20|grounded|57|1:1\n",
                     b"range=opening-slash|1000\n",
                     b"melee=opening-slash|11|16|185|40|60|80|30\n"):
             self.assertIn(row, bound)

@@ -16,17 +16,20 @@ and [Sonic's plan](../third_party/capsule/pl0703.toml) with Python 3.11's
 `tomllib`. It bounds each read and checks the reviewed file digest before
 interpreting any fields. The importer resolves `like`
 references for the grounded chain, binds `strike_speed` from the importing
-Borg, and lowers the air, landing and step stages into portable move properties.
+Borg, and lowers the grounded, air, landing and step stages into portable move properties.
 The signed drive conversion comes from Capsule's `clip_writer.rs` and
 the frame-wait order from `sequence_state.rs`. No Rhai interpreter or
 external checkout is needed to load or play the generated package.
 
 `BorgLand` ports the non-sliding path of `land.toml`, including the
 airborne stance during the initial transition check. `BorgPlannedStrikeState`
-ports the three stages used by `near_landing` in `planned_strike.toml`:
-hold the sequence while turning, consume a drive once, then brake on a
-negative drive. It uses Capsule's previous aim test, current clip signal,
-blind distance share, near damping and post-movement speed update. Native
+shares the unblended opening and driven stages of `near` and `near_landing`.
+The `near` continuation consumes a buffered press when a negative link
+opens. The linked clip keeps the retained target and starts at rest for
+one visit (`stays = true`). The US `80148F4C` handler returns before turning
+or moving on that visit. The final clip renews its positive drive and later
+disables aiming. `near_landing` uses a negative drive to start braking.
+Both use Capsule's blind distance share and near damping. Native
 heading, body contact, floor, effects and presentation stay with their
 existing owners. GG4E08 sets the braking change **before** this tick's
 damping at `801490BC`; Capsule assigns acceleration after updating speed.
@@ -46,8 +49,8 @@ Conversion pins the complete US handler group as well as its operands.
 
 The port covers these stages and the ordinary landing transition. It does
 not import the full scripting language, all possible stage fields, or
-Capsule's complete locomotion and collision systems. Existing ground
-chain and air-strike clocks retain their own adapters.
+Capsule's complete locomotion and collision systems. Authored `strike-slide`
+and the airborne attack retain their own clocks.
 
 ## Source trail records and ribbon geometry
 

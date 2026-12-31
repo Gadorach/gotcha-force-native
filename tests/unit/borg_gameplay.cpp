@@ -142,6 +142,59 @@ swing-volume=spin|5|7|sphere|1|0|0|0|0|0|0|90|4
               world.actors()[0].package_move==(jump?255:0),"jump then attack then step priority");
     }
 }
+void driven_chain(){
+    // A short authored chain, with the actual target distinct from the
+    // second fighter that becomes selected during the opening.
+    const auto moves=parse(std::string(player)+R"(move=first|b|30|grounded|9|2:1
+range=first|600
+full-body-action=first
+chain-strike=first|4096|6|10|1|1|60|150|1|0.5|0|0
+combo-next=first|second|3
+melee=first|2|3|100|20|0|40|8
+swing-volume=first|2|3|sphere|1|0|0|0|0|0|0|90
+move=second|b|25|grounded|6|2:2
+range=second|600
+chain-only=second
+full-body-action=second
+chain-strike=second|4096|0|20|1|1|60|150|1|0.5|0|0
+melee=second|2|3|100|20|0|40|8
+swing-volume=second|2|3|sphere|1|0|0|0|0|0|0|90
+)");
+    struct Shapes final:IBattleMvpTerrain {
+        bool drop=false;
+        bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+        bool target_anchor_point(const NativeBattleMvp& duel,unsigned seat,std::optional<BattleMvpVec>* out)const override{
+            if(drop&&seat==1&&duel.tick()==5)out->reset();
+            else *out=seat==1?BattleMvpVec{0,60,400}:BattleMvpVec{400,60,0};
+            return true;
+        }
+    } shapes;
+    const auto rival=parse(std::string(player)+"body-record=0\ntarget-anchor=7|3|0|1|0\n");
+    BattleMvpConfig config;
+    config.packages={moves,rival,rival};
+    config.declared_actors=3;config.local_aim_cycle=config.teams_declared=true;
+    config.teams={0,1,1};config.spawn={BattlePoint{0,0},BattlePoint{0,650},BattlePoint{800,0}};
+    for(bool drop:{false,true}){
+        shapes.drop=drop;
+        NativeBattleMvp world;
+        check(world.start(config,&shapes),"authored chain world");
+        for(unsigned i=0;i<=11;++i){
+            std::array<GamePadState,3> pads{};pads[0].dpad_right=true;
+            std::array<BorgBattleInputs,3> input{};
+            if(i==0||i==2)input[0].pressed=BorgBattleInputs::b;
+            check(world.step_roster(pads,input,false,&shapes,{},nullptr,nullptr,nullptr,{},
+                                    {nullptr,u8(i==3),{}}),"chain through target change");
+            const auto& actor=world.actors()[0];
+            const bool locked=i<11&&(!drop||i<5);
+            check(world.aim_target_of(0)==(i<3?1:2)&&actor.socket_target.seat==(locked?1:255),
+                  "link retains the original target; lost shape cannot rebind");
+            check(actor.package_move==(i<5?2:i<11?3:255)&&actor.facing==BattlePoint{0,1}&&
+                  std::abs(actor.position[0])<.001f,"entry, link and exit own movement");
+            const float z=i<2?0.f:i<5?40.f*(i-1):120.f+(drop?30.f:14.f)*(i-5);
+            check(std::abs(actor.position[2]-z)<.001f,"planar drive, stationary link and terminal travel");
+        }
+    }
+}
 void ground_walk(){
     const std::string row="ground-walk=10|9.5|9|8.5|8|12|0.0399999991|11|19|clear\n";
     const auto base=std::string(player)+row;
@@ -4325,6 +4378,7 @@ release=toss|1|ball|1|ball
 }
 int main(){
     step_dash();
+    driven_chain();
     ground_walk();
     throw_cases();
     if(const auto* root=std::getenv("GF_WALK_ROSTER"))roster_walks(root);

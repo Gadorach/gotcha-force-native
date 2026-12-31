@@ -228,10 +228,10 @@ struct BorgBattleActionState {
         auto range_matches=[&](const BorgBattleMove& action){
             // Capsule battle.toml: the ordinary near role is closed while
             // landing. near_landing does not consult memory.can_attack.
-            if(target&&(target->landing||target->stepping)&&action.strike_slide)return false;
+            if(target&&(target->landing||target->stepping)&&(action.strike_slide||action.chain_strike))return false;
             if(action.landing_strike&&(!target||!target->landing))return false;
             if(action.step_strike&&(!target||!target->stepping||target->landing))return false;
-            if(action.air_strike||action.landing_strike||action.step_strike){
+            if(action.air_strike||action.ground_strike()){
                 return target&&target->strike_gap&&*target->strike_gap>=0&&std::isfinite(target->strike_scale)&&
                     target->strike_scale>0&&battle_target_close(*target->strike_gap,action.entry_range,target->strike_scale);
             }
@@ -334,12 +334,13 @@ struct BorgBattleActionState {
             const auto& action=p.moves[move];
             if(interrupted){
                 combo_latched=false;hit_latched=false;
-            }else if(action.combo_next){
+            }else if(action.combo_next&&(!action.chain_strike||planned_strike.stage==BorgPlannedStrikeState::Stage::Driven)){
                 if(input.pressed&BorgBattleInputs::button(action.button))combo_latched=true;
                 if(combo_latched&&frame>=action.combo_next->open&&
                    (!action.combo_next->requires_hit||hit_latched)){
                     const auto next=action.combo_next->next;
                     if(next>=p.moves.size()){combo_latched=false;return;}
+                    if(action.chain_strike)planned_strike.link();
                     move=next;frame=0;++cycle;combo_latched=hit_latched=false;
                     trace(BorgBattleEventKind::Chained,move,0,0,cycle);
                     return;
@@ -437,7 +438,7 @@ struct BorgBattleActionState {
                                                 action.entry_range,frame,action.pose_segments.back().start);
                 if(next<=frame){frame=next;return;}
             }
-            if(const auto& s=action.landing_strike;s&&!interrupted){
+            if(const auto* s=action.driven_strike();s&&!interrupted){
                 if(!planned_strike.tick(*s,target?target->strike_aim:BorgStrikeAim{},action.entry_range,frame))return;
             }
             if(const auto& s=action.air_strike;s&&!interrupted){
@@ -529,9 +530,9 @@ struct BorgBattleActionState {
                 step_strike={};
                 step_strike.tick(*chosen.step_strike,target->strike_aim,chosen.entry_range,0,chosen.pose_segments.back().start);
             }
-            if(chosen.landing_strike){
+            if(const auto* s=chosen.driven_strike()){
                 planned_strike={};
-                planned_strike.tick(*chosen.landing_strike,target->strike_aim,chosen.entry_range,0);
+                planned_strike.tick(*s,target->strike_aim,chosen.entry_range,0);
             }
             recovery_left=0;
             shot_turn_left=chosen.shot_phases?chosen.shot_phases->turn_budget:0;

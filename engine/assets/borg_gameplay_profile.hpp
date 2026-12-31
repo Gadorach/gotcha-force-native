@@ -375,10 +375,12 @@ struct BorgStrikeSlide {
     f32 gain=0,cap=0,turn=0,near_distance=0,damping=0,near_damping=0;
     u16 renew=0;
 };
-struct BorgLandingStrike {
+struct BorgDrivenStrike {
     u16 turn=0,aim_ticks=0,way_ticks=0,stop_aim=0,brake=0;
     f32 drive=0,blind_share=0,cap=0,near_reach=0,damping=0,near_damping=0,acceleration_share=0;
+    u16 renew=0;
 };
+using BorgLandingStrike=BorgDrivenStrike;
 // Two segments of one clip. The first repeats on a sequence branch,
 // the second is a single terminal play starting at its authored offset.
 struct BorgStepStrike {
@@ -798,8 +800,13 @@ struct BorgBattleMove {
     std::optional<BorgBattleMoveApproach> move_approach{};
     std::optional<BorgStrikeSlide> strike_slide{};
     std::optional<BorgLandingStrike> landing_strike{};
+    std::optional<BorgDrivenStrike> chain_strike{};
     std::optional<BorgStepStrike> step_strike{};
     std::optional<BorgAirStrike> air_strike{};
+    const BorgDrivenStrike* driven_strike()const{
+        return landing_strike?&*landing_strike:chain_strike?&*chain_strike:nullptr;
+    }
+    bool ground_strike()const{return driven_strike()||step_strike;}
     std::optional<BorgRush> rush{};
     std::optional<BorgAttachedSwing> attached_swing{};
     std::optional<BorgShotAim> joint_aim()const{
@@ -2339,7 +2346,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            unsigned(d->decay_ticks)>m.duration||(!finite(d->decay_share,.01f,.99f)&&d->decay_share!=1)))return false;
         if(const auto& a=m.move_approach;a&&(!a->ticks||!finite(a->speed,.01f,140)||unsigned(a->first)+unsigned(a->ticks)>m.duration||
            !finite(a->stop_distance,0,2000)||!finite(a->turn,0,3.141593f)))return false;
-        if((m.strike_slide||m.rush||m.air_strike||m.landing_strike||m.step_strike)&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
+        if((m.strike_slide||m.rush||m.air_strike||m.ground_strike())&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
             m.move_drive||m.charge||p.air_meter||p.cruise||p.fly_toggle||p.neutral_chain||p.flight_ticks))return false;
         if(const auto& s=m.step_strike;s){
             if(!p.step_dash||m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
@@ -2362,16 +2369,37 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                std::any_of(m.slash_arcs.begin(),m.slash_arcs.end(),
                            [&](const auto& arc){return arc.first!=s->mark||arc.last+1!=tail.start;}))return false;
         }
-        if(const auto& s=m.landing_strike;s){
-            if(!p.landing_end||m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
-               m.strike_slide||m.air_strike||m.rush||m.attached_swing||m.chain_only||m.combo_next||m.guard||
+        if(const auto* s=m.driven_strike()){
+            if(m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
+               m.strike_slide||m.air_strike||m.step_strike||m.rush||m.attached_swing||m.guard||
                m.pose_start||m.pose_followup||m.pose_authored_loop_window||!m.pose_segments.empty()||
-               m.melee->volumes.empty()||!m.entry_range||!s->turn||s->turn>16384||s->aim_ticks<2||s->aim_ticks>120||
-               !s->way_ticks||s->way_ticks>120||!s->stop_aim||s->stop_aim>=s->brake||s->brake>=m.duration||
+               m.melee->volumes.empty()||!m.entry_range||!s->turn||s->turn>16384||s->aim_ticks>120||
+               !s->way_ticks||s->way_ticks>120||s->stop_aim>=m.duration||
                !finite(s->drive,.01f,8)||!finite(s->blind_share,0,8)||!finite(s->cap,.01f,140)||
-               !finite(s->near_reach,0,m.entry_range)||!finite(s->damping,0,1)||!finite(s->near_damping,0,1)||
-               !finite(s->acceleration_share,-1,-.001f))return false;
+               !finite(s->near_reach,0,m.entry_range)||!finite(s->damping,0,1)||!finite(s->near_damping,0,1))return false;
+            if(m.landing_strike){
+                if(m.chain_strike||!p.landing_end||m.chain_only||m.combo_next||s->aim_ticks<2||s->renew||
+                   !s->stop_aim||s->stop_aim>=s->brake||s->brake>=m.duration||
+                   !finite(s->acceleration_share,-1,-.001f))return false;
+            }else{
+                if((m.chain_only?s->aim_ticks!=0:s->aim_ticks<2)||s->brake||s->acceleration_share!=0||
+                   s->renew==1||s->renew>=m.duration||(s->stop_aim&&s->renew>=s->stop_aim)||
+                   std::any_of(m.extra_melee.begin(),m.extra_melee.end(),[](const auto& hit){return hit.volumes.empty();}))
+                    return false;
+                // A continuation inherits its target and turn state. Do not
+                // enter the middle of a plan from another controller or loop.
+                const auto* link=&m;
+                for(unsigned depth=0;link->combo_next;++depth){
+                    const auto& next=*link->combo_next;
+                    if(depth>=p.moves.size()||next.next>=p.moves.size()||!next.open)return false;
+                    link=&p.moves[next.next];
+                    if(!link->chain_strike||!link->chain_only||link->button!=m.button||link->entry_range!=m.entry_range)
+                        return false;
+                }
+            }
         }
+        if(m.combo_next&&(m.combo_next->next>=p.moves.size()||
+           (p.moves[m.combo_next->next].chain_strike&&!m.chain_strike)))return false;
         if(const auto& s=m.air_strike;s){
             if(m.strike_slide||m.rush||m.attached_swing||m.context!=BorgBattleContext::Airborne||
                p.movement!=BorgBattleMovement::Grounded||m.activation!=BorgBattleActivation::Press||
@@ -2716,7 +2744,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgShotPhases>> shot_phases;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgAirStrike>> air_strikes;
-    std::vector<std::tuple<unsigned,std::string,BorgLandingStrike>> landing_strikes;
+    std::vector<std::tuple<unsigned,std::string,BorgDrivenStrike,bool>> driven_strikes;
     std::vector<std::tuple<unsigned,std::string,BorgStepStrike>> step_strikes;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
@@ -4562,17 +4590,24 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[11],1,599,&spec.restart)||!number(a[12],1,599,&spec.brake))
                 return fail("invalid step strike");
             step_strikes.emplace_back(line,std::string(a[0]),spec);
-        }else if(key=="landing-strike"){
-            std::array<std::string_view,13> a;BorgLandingStrike spec;
-            if(landing_strikes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
-               !number(a[1],1,16384,&spec.turn)||!number(a[2],2,120,&spec.aim_ticks)||
+        }else if(key=="landing-strike"||key=="chain-strike"){
+            const bool landing=key=="landing-strike";
+            std::array<std::string_view,13> a{};BorgDrivenStrike spec;
+            if(!landing){
+                std::array<std::string_view,12> fields;
+                if(!split_fields(value,&fields))return fail("invalid chain strike");
+                std::copy(fields.begin(),fields.end(),a.begin());
+            }
+            if(driven_strikes.size()>=kBorgBattleMoves||(landing&&!split_fields(value,&a))||!id(a[0])||
+               !number(a[1],1,16384,&spec.turn)||!number(a[2],0,120,&spec.aim_ticks)||
                !number(a[3],1,120,&spec.way_ticks)||!scalar(a[4],.01f,8,&spec.drive)||
                !scalar(a[5],0,8,&spec.blind_share)||!scalar(a[6],.01f,140,&spec.cap)||
                !scalar(a[7],0,1200,&spec.near_reach)||!scalar(a[8],0,1,&spec.damping)||
-               !scalar(a[9],0,1,&spec.near_damping)||!number(a[10],1,599,&spec.stop_aim)||
-               !number(a[11],1,599,&spec.brake)||!scalar(a[12],-1,-.001f,&spec.acceleration_share))
-                return fail("invalid landing strike");
-            landing_strikes.emplace_back(line,std::string(a[0]),spec);
+               !scalar(a[9],0,1,&spec.near_damping)||!number(a[10],0,599,&spec.stop_aim)||
+               (landing?(!number(a[11],1,599,&spec.brake)||!scalar(a[12],-1,-.001f,&spec.acceleration_share)):
+                        !number(a[11],0,599,&spec.renew)))
+                return fail("invalid driven strike");
+            driven_strikes.emplace_back(line,std::string(a[0]),spec,landing);
         }else if(key=="air-strike"){
             std::array<std::string_view,17> a;BorgAirStrike spec;u16 joint=0;
             if(air_strikes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -5580,10 +5615,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||next.moves[mi].step_strike)return fail("unknown or duplicate step strike");
         next.moves[mi].step_strike=spec;
     }
-    for(const auto& [at,move,spec]:landing_strikes){
+    for(const auto& [at,move,spec,landing]:driven_strikes){
         line=at;const auto mi=index(next.moves,move);
-        if(mi==next.moves.size()||next.moves[mi].landing_strike)return fail("unknown or duplicate landing strike");
-        next.moves[mi].landing_strike=spec;
+        if(mi==next.moves.size()||next.moves[mi].driven_strike())return fail("unknown or duplicate driven strike");
+        (landing?next.moves[mi].landing_strike:next.moves[mi].chain_strike)=spec;
     }
     for(const auto& [at,move,spec]:air_strikes){
         line=at;const auto mi=index(next.moves,move);

@@ -42,7 +42,7 @@ def _row(key, name, *values):
     return key + "=" + name + "|" + "|".join(f"{v:g}" for v in values)
 
 
-def driven_steps(commands):
+def _sequence(commands):
     """ClipWriter::step and SequenceState::follow for finite frame waits.
 
     Commands come from the verified single-clip program, with no branches
@@ -51,7 +51,8 @@ def driven_steps(commands):
     if not 1 <= len(commands) <= 40 or commands[-1] != "0001ffff":
         raise ValueError("driven strike extent or terminal wait")
     frame = 0
-    controls, signals = [], []
+    controls, signals, links = [], [], []
+    selected = False
     for command in commands[:-1]:
         if len(command) not in (8, 16):
             raise ValueError("invalid driven strike operation")
@@ -64,14 +65,27 @@ def driven_steps(commands):
                 raise ValueError("unsupported driven strike wait")
             # A step reads the old frame, then plays one sample.
             frame = threshold + 1
-        elif op[0] == 1 and (frame or any(op[3:])):
-            raise ValueError("driven strike requires a single unblended clip")
+        elif op[0] == 1:
+            if frame or selected or any(op[3:]):
+                raise ValueError("driven strike requires a single unblended clip")
+            selected = True
+        elif op[0] == 2 and op[3]:
+            if op[3] < 128 or not frame:
+                raise ValueError("unsupported strike link")
+            links.append(frame-1)  # combo-next tests the preceding clip sample
         elif op[0] == 3:
             drive, aims = struct.unpack_from(">bB", op, 1)
             controls.append((frame, drive * DRIVE_UNIT, bool(aims)))
         elif op[0] == 17:
             signals.append((frame, op[2]))
-    if (len(controls) != 3 or len(signals) != 2 or controls[0][0] or
+    if not selected:
+        raise ValueError("missing driven strike clip")
+    return controls, signals, links
+
+
+def driven_steps(commands):
+    controls, signals, links = _sequence(commands)
+    if (links or len(controls) != 3 or len(signals) != 2 or controls[0][0] or
             controls[0][1] <= 0 or not controls[0][2] or controls[1][1:] != (0, False) or
             controls[2][1] >= 0 or controls[2][2] or not 0 < controls[1][0] < controls[2][0] or
             not 0 < signals[0][0] < signals[1][0]):
@@ -85,7 +99,7 @@ class SamuraiStrikes:
         plans = samurai_plans()
         self.extra = {"strike_speed": strike_speed}
         self.turn = turn
-        _, *self.chain = _stages(plans["near"])
+        self.aim, *self.chain = _stages(plans["near"])
         self.landing = tuple(_stages(plans["near_landing"]))
         self.air = tuple(_stages(plans["near_in_air"]))
 
@@ -107,12 +121,31 @@ class SamuraiStrikes:
                     approach["exits"][1]["reach"], spin["start"]["speed"], spin["damping"],
                     spin["exits"][0]["ticks"], slow["start"]["speed_share"], mark, restart, brake)
 
-    def slide(self, name, index, drive, renew=0):
+    def chain_strike(self, name, index, commands, successor=None):
+        """Resolve the signed link, drive renewals and event waits from the clip."""
         stage = self.chain[index]
         start = stage["start"]
-        return _row("strike-slide", name, drive * DRIVE_UNIT / start["way_ticks"],
-                    self.extra[start["highest_speed"]], self.turn * 360 / 65536, stage["near_reach"],
-                    stage["damping"], stage["near_damping"], renew)
+        sequence = stage if index else self.aim
+        controls, signals, links = _sequence(commands)
+        if (sequence["sequence"] != f"near_{index}" or not stage["listens"] or
+                not stage["exits"][0]["stays"] or stage["exits"][0]["link"] != "negative" or
+                not controls or controls[0][0] or not controls[0][2] or controls[0][1] <= 0 or
+                len(links) != int(successor is not None)):
+            raise ValueError("unsupported strike chain")
+        renew = stop = 0
+        for frame, drive, aims in controls[1:]:
+            if drive == controls[0][1] and aims and not renew and not stop and frame > 1:
+                renew = frame
+            elif drive == 0 and not aims and not stop and frame > renew:
+                stop = frame
+            else:
+                raise ValueError("unsupported chain drive change")
+        rows = [_row("chain-strike", name, self.turn, 0 if index else self.aim["exits"][1]["ticks"],
+                     start["way_ticks"], controls[0][1], start["blind_share"], self.extra[start["highest_speed"]],
+                     stage["near_reach"], stage["damping"], stage["near_damping"], stop, renew)]
+        if successor is not None:
+            rows.append(f"combo-next={name}|{successor}|{links[0]}")
+        return rows, signals
 
     def landing_strike(self, name, controls):
         aim, slide, slow = self.landing

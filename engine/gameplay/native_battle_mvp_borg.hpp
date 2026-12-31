@@ -422,8 +422,8 @@ public:
                (move.pose_segments.empty()&&package_moves_[i].end_frame<f32(required_end))))
                  return fail("Borg gameplay: unavailable action clip or active frame outside clip for "+move.id);
             package_segments_[i].clear();
-            if(move.landing_strike&&package_moves_[i].end_frame!=move.duration-1)
-                return fail("Borg gameplay: landing strike differs from its clip end for "+move.id);
+            if(move.driven_strike()&&package_moves_[i].end_frame!=move.duration-1)
+                return fail("Borg gameplay: driven strike differs from its clip end for "+move.id);
             if(move.step_strike&&package_moves_[i].end_frame!=move.duration-2)
                 return fail("Borg gameplay: step strike differs from its clip end for "+move.id);
             for(const auto& segment:move.pose_segments){

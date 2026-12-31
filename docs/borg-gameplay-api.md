@@ -1321,12 +1321,26 @@ release=arc-twin|6|arc-stock|1|arc
   drives a grounded strike from the initial gap, renewing at the optional
   nonzero frame. `combo-next=move|next|open` buffers a fresh press;
   `combo-next-hit` also requires an accepted hit.
+- `chain-strike=move|turn|aim ticks|way ticks|drive|blind share|cap|near reach|damping|near damping|stop aim|renew`
+  binds a grounded full-body press with a positive range, one unblended
+  clip and posed volumes for every hit window. Entry requires a prepared
+  target within scaled 3D range. Alignment and drive use the same units
+  as `landing-strike`. The opening has 2–120 aim ticks after its entry
+  turn. Subsequent `chain-only` stages require zero aim ticks. All links
+  must share button, context and range, use this controller, and terminate
+  without a cycle. A fresh press can latch only after alignment. The
+  `combo-next` open value is the preceding sample tested before advancing.
+  A successful link spends the press and holds position while selecting
+  the next clip. The next visit consumes its drive against the retained
+  target. `renew` optionally reapplies that drive on the given sample.
+  Zero disables renewal; zero `stop aim` keeps turning through the end.
+  Duration is the clip end plus one. The terminal wait moves before exit.
 - `landing-strike=move|turn|aim ticks|way ticks|drive|blind share|cap|near reach|damping|near damping|stop aim|brake|acceleration share`
   requires `landing-sequence`, a grounded full-body press action, a positive
   `range` and direct swing volumes. Admission uses the prepared 3D gap and
   owner scale. The grounded slide is closed in the landing stance. The
   `turn` limit uses 65536 units per revolution. The opening holds frame
-  zero until a previous turn succeeded or the aim budget expires. The first
+  zero through the alignment visit or timeout. The first
   drive uses `min(cap, planar distance × drive / way ticks)`; after target
   loss it uses range and blind share instead. Near damping applies strictly
   below `near reach` before regular damping. `stop aim` is the first
