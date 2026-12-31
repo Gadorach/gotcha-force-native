@@ -23,6 +23,7 @@
 #include "engine/gameplay/battle_neutral_contacts.hpp"
 #include "engine/gameplay/battle_neutral_impact.hpp"
 #include "engine/gameplay/actor_sound_events.hpp"
+#include "engine/gameplay/actor_fade.hpp"
 #include "engine/gameplay/battle_neutral_duel.hpp"
 #include "engine/gameplay/borg_projected_slash.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
@@ -164,6 +165,15 @@ struct BattleMvpActor {
     bool package_ground_jump=false;
     std::optional<u16> package_dash_frame;
     BattleGroundTrail package_ground_trail{};
+    struct Flash {
+        BorgRushFlash spec;
+        u16 age=0;
+        bool material(ActorFadeMaterial* out)const{
+            if(!out||!actor_fade_detail::sample(spec.rgb,{},spec.duration,age,&out->rgb))return false;
+            out->source_class=true;return true;
+        }
+    };
+    std::optional<Flash> package_flash;
     bool package_untimed_dash=false;
     std::optional<f32> package_air_dash_speed;
     std::optional<CharacterMovementTurn> package_air_dash_turn;
@@ -245,6 +255,7 @@ struct BattleMvpActor {
     f32 package_approach_speed=0,package_approach_stop=0,package_approach_turn=0;
     f32 strike_speed=0;
     u16 rush_rest_frame=0;
+    bool rush_pass_bodies=false;
     u32 package_damage_serial=0;
     u32 package_last_hit_tick=0;
     u32 package_look_reset_tick=0; // only an actual HP debit on an opted body
@@ -2485,6 +2496,7 @@ private:
         std::array<bool,kBattleMvpMaxActors> previously_grounded{},airborne_jump{},package_interrupted{},pulled{},fly_owns_input{};
         std::array<bool,kBattleMvpMaxActors> ground_dash_entry{},landing_entry{};
         std::array<bool,kBattleMvpMaxActors> dash_drive{};
+        std::array<bool,kBattleMvpMaxActors> rush_entry{},rush_travel{};
         std::array<std::optional<BattleMvpVec>,kBattleMvpMaxActors> settle_probe{};
         std::array<f32,kBattleMvpMaxActors> walk_distance{};
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
@@ -2498,6 +2510,7 @@ private:
             if(actors_[i].health&&previously_grounded[i]&&config_.packages[i]&&config_.packages[i]->air_points_reset_next_grounded)
                 actors_[i].package_air_points_used=0;
             package_interrupted[i]=actors_[i].hit_flash!=0;
+            if(package_interrupted[i])actors_[i].rush_pass_bodies=false;
             before[i]=actors_[i].position;
         }
         if(package)expire_package_fence_anchors();
@@ -2651,6 +2664,10 @@ private:
             const auto* rush=attack&&attack->rush?&*attack->rush:nullptr;
             const bool rushing=rush&&active.frame<active.rush_rest(*rush);
             const bool braking=rushing&&(active.rush_hit_frame||active.frame>=rush->start+rush->travel);
+            if(rushing&&rush->pulses){
+                rush_entry[i]=active.frame+1==rush->start;
+                rush_travel[i]=active.frame>=rush->start;
+            }
             if(rush&&rush->aim){
                 if(!actor.joint_aim){ready_=false;return false;}
                 // Entry turns once. The following aim visits read the last
@@ -3337,6 +3354,9 @@ private:
             // Damage flight has its own landing and voice requests. It
             // does not borrow the player's jump/rise/landing audio.
             actor.package_movement_cues=actor.neutral_reaction?0:cues;
+            // An actor color request survives interruption of its source
+            // action. The mark below replaces it after the previous visit.
+            if(auto& flash=actor.package_flash;flash&&++flash->age>=flash->spec.duration)flash.reset();
             const auto& pulse=config_.packages[i]->ground_pulse;
             if(actor.neutral_chain){
                 const auto& result=actor.neutral_chain->result;
@@ -3350,25 +3370,26 @@ private:
                             return y;
                         });
             }
-            if(pulse&&actor.grounded&&(ground_dash_entry[i]||landing_entry[i])){
+            if(rush_entry[i])actor.package_ground_trail.reset_timer();
+            if(pulse&&(rush_entry[i]||(actor.grounded&&(ground_dash_entry[i]||landing_entry[i])))){
                 // 800B2708 snapshots the parent after actor travel. The native
                 // dash command stands in for 80065EB0's +5AE steering result.
                 f32 support=0;
                 if(!floor(terrain,actor.position[0],actor.position[2],actor.position[1],&support))continue;
                 const auto size=recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
-                if(landing_entry[i])ground_pulses_.request(u8(i),*pulse,actor.position,support,size,{});
-                if(ground_dash_entry[i]){
-                    const auto yaw=area_heading_word(actor.dash_direction);
+                if(actor.grounded&&landing_entry[i])ground_pulses_.request(u8(i),*pulse,actor.position,support,size,{});
+                if(rush_entry[i]||ground_dash_entry[i]){
+                    const auto yaw=area_heading_word(rush_entry[i]?actor.facing:actor.dash_direction);
                     if(yaw)ground_pulses_.request(u8(i),*pulse,actor.position,support,size,yaw);
                 }
             }
-            if(pulse&&pulse->trail&&pulse->trail->dash&&(dash_drive[i]||settle_probe[i])){
+            if(pulse&&pulse->trail&&(rush_travel[i]||(pulse->trail->dash&&(dash_drive[i]||settle_probe[i])))){
                 const auto size=recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
                 // 80060EC4 samples after travel. The recovery probe is earlier,
                 // but both constructors see the later accepted parent position.
                 const auto& probe=settle_probe[i]?*settle_probe[i]:actor.position;
                 if(!actor.package_ground_trail.visit(*pulse->trail,probe,size*pulse->factor,1))continue;
-                const auto yaw=area_heading_word(actor.dash_direction);
+                const auto yaw=area_heading_word(rush_travel[i]?actor.facing:actor.dash_direction);
                 if(yaw)ground_pulses_.request_trail(u8(i),*pulse,actor.position,size,*yaw,cosmetic_stream_,
                     [&](const BattleMvpVec& point)->std::optional<f32>{
                         f32 y=0;
@@ -3581,6 +3602,7 @@ private:
                 }
             }
             actor.rush_rest_frame=0;
+            actor.rush_pass_bodies=false;
             if(action.move<moves.size()){
                 const auto& current=moves[action.move];
                 if(!action.frame&&(current.strike_slide||current.rush)){
@@ -3592,6 +3614,10 @@ private:
                 }
                 if(const auto& r=current.rush;r){
                     actor.rush_rest_frame=u16(action.rush_rest(*r));
+                    // +272 mask 0x04 removes the solid role only. Track the
+                    // move's contribution separately from timed protection.
+                    actor.rush_pass_bodies=r->pass_bodies&&action.frame>=r->start&&action.frame<actor.rush_rest_frame;
+                    if(r->flash&&action.frame==r->start)actor.package_flash=BattleMvpActor::Flash{*r->flash};
                     if(r->aim&&action.frame==r->start){
                         // 80164DAC sets both speed components at the mark.
                         // The first displacement is on the following visit.
@@ -3793,7 +3819,7 @@ private:
                      package_actions_[i].cancel_action();
                      actor.socket_target={};actor.socket_target_distance=0;
                      actor.joint_aim.reset();
-                     actor.strike_speed=0;actor.rush_rest_frame=0;
+                     actor.strike_speed=0;actor.rush_rest_frame=0;actor.rush_pass_bodies=false;
                      actor.package_move=BorgBattleActionState::none;actor.package_frame=0;actor.package_throw=false;
                      actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.upper_body_yaw=0;
                 }
@@ -4084,8 +4110,11 @@ private:
                                     std::optional<f32> vertical_end={},std::optional<f32> verified_airborne_floor={},
                                     std::optional<f32> ground_drop_limit={})const{
         const auto& actor=actors_[owner];const auto& other=actors_[legacy_peer];
+        const auto solid=[&](const BattleMvpActor& peer){
+            return peer.health&&!actor.rush_pass_bodies&&!peer.rush_pass_bodies;
+        };
         NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
-             config_.actor_height,config_.step_height,grounded,other.health!=0,vertical_end,verified_airborne_floor,ground_drop_limit};
+             config_.actor_height,config_.step_height,grounded,solid(other),vertical_end,verified_airborne_floor,ground_drop_limit};
         // Native contact uses collider heights. Keep the unshifted root for
         // pose publication, without rounding it through a second subtraction.
         const f32 offset=grounded||vertical_end?0:actor.package_floor_offset;
@@ -4102,7 +4131,7 @@ private:
         static_assert(kBattleMvpMaxActors-1<=kNativeBorgContactPeerLimit);
         std::array<BattleMvpVec,kBattleMvpMaxActors-1> bodies;
         unsigned count=0;
-        for(unsigned i=0;i<actor_count();++i)if(i!=owner&&actors_[i].health){
+        for(unsigned i=0;i<actor_count();++i)if(i!=owner&&solid(actors_[i])){
             bodies[count]=actors_[i].position;
             bodies[count++][1]+=actors_[i].package_floor_offset;
         }

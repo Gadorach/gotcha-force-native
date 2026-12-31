@@ -1287,6 +1287,18 @@ release=arc-twin|6|arc-stock|1|arc
   The declared clip end must match the final segment's asset. Both exits
   start a recovery timer of `recovery + 1` visits. The ordinary scheduler
   may select a new action during that timer.
+- `rush-pass-bodies=move` disables solid peer contact from the thrust
+  mark through braking. Damage, targeting, partition walls, floor and
+  arena bounds remain active. Rest and interruption end the pass.
+- `rush-flash=move|ticks|red|green|blue` starts an additive actor color at
+  the thrust mark. The RGB bytes fade to zero over 1–600 simulation ticks,
+  including after interruption. Supports a skinned body and rigid parts.
+  Animated part materials, static part hierarchies and texture scrolling
+  cannot be combined with this actor channel.
+- `rush-pulses=move` uses the package's `ground-pulse` and
+  `ground-pulse-trail` assets. The thrust mark requests the directional
+  dash effect and resets the travel timer. Travel and braking check the
+  distance and interval after movement. The floor gate applies in air.
 - A full-body `pose-segment=move|start|clip|start frame` may append
   `|hold|ticks` or `|advance|ticks`. Both blend from the preceding live
   pose. Hold keeps the target's first frame during the transition; advance

@@ -110,11 +110,25 @@ def verify_dol(dol):
             dol.read(0x800563B4, 12, "text") != bytes.fromhex("807f04acc003014cd01f0880") or
             dol.read(0x8043A9C4, 4) != struct.pack(">f", 4)):
         raise ValueError("Sonic Samurai rush table, range source or recovery changed")
+    # The thrust mark requests a kind-0 ground pulse, clears the travel
+    # timer and requests channel 1, curve 17. 80006284 reads RGB only.
+    if (dol.read(0x80164E40, 4, "text") != bytes.fromhex("38800000") or
+            dol.read(0x80164E6C, 8, "text") != bytes.fromhex("38800011d01f080c") or
+            dol.read(0x80436A20, 4) != bytes(4) or
+            dol.read(0x802C3770+17*4, 4) != struct.pack(">I", 0x802C3680) or
+            dol.read(0x802C3680, 24) != struct.pack(">fIIfII", 0, 0xffffffff, 0, 30, 0, 0xf0000000)):
+        raise ValueError("Sonic Samurai thrust presentation changed")
+    if (dol.read(0x80164E54, 12, "text") != bytes.fromhex("a81f027260000004b01f0272") or
+            dol.read(0x80165054, 12, "text") != bytes.fromhex("a81f0272540007b8b01f0272")):
+        raise ValueError("Sonic Samurai rush solid-role mask changed")
     for at, size, digest in (
+            (0x800061A8, 0x90, "f1a0941aa2ce27962b30db6375917ea93462b874ba38df979c2d67d4cbbce865"),
+            (0x80006284, 0x250, "0a500f1d0852bb5e754b1f1f742e1e4db3fba8d7162831e4c45d11882b52d429"),
             (0x80164B9C, 0x5E8, "18e426149df4970979d39ae40e98cf3f76f519a77439ed9d44c84b0cf13bef49"),
             (0x80066838, 0x94, "c78ea72055e3f72c69bc19d9db2f1268122b947bb384c1aac9d4c803428716fe"),
             (0x8016C7EC, 0x438, "97c4ee1e2e18297d8fe96708a2dd0b0a5ba7893d649b39e24b2417a7bc0f14bf"),
             (0x8002E53C, 0xDC, "e4f8cb4a559f5ded5c9a513ec65ef60ed33ecf15540d0cc231946fce1ee58409"),
+            (0x8002D35C, 0x230, "00140178bfbc1b8045e667ea10990ca28bee61ff1f64a27caac64fd0960242c0"),
             (0x80084000, 0xB8, "bd6cd7c06f97c3beecc085fc63a52bb16cd991f35c49f0cca34b562a382a5138"),
             (0x8008997C, 0x118, "3d628d2b7b32b3cd2c7e0816370547898bb863673bd68351246c797720e57eab"),
             (0x80089A94, 0x58, "dcb8bf7edce7313e0e258ee526af82153e5e35eac0987938a42cccc6a270dde4"),
@@ -156,7 +170,10 @@ def verify_dol(dol):
     for site, target in ((0x80164590, 0x8006DBE0), (0x801645A4, 0x800FBC64),
                          (0x800FBFF4, 0x800F036C), (0x8016CB60, 0x800F036C),
                          (0x800294A4, 0x80089A94), (0x800294F0, 0x80089AEC), (0x800294F4, 0x8002BB14),
+                         (0x8002BD9C, 0x8002D35C), (0x8002D510, 0x80030420),
                          (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
+                         (0x80164E60, 0x800B2190), (0x80164E74, 0x800061A8),
+                         (0x80164F80, 0x800B22F4), (0x80165090, 0x800B22F4), (0x8005418C, 0x80006284),
                          (0x8016CA74, 0x8016CA94), (0x8016CAFC, 0x80083244),
                          (0x800FBFAC, 0x8000726C),
                          (0x801488F0, 0x8006D144), (0x80148900, 0x8006E1AC),
@@ -295,6 +312,19 @@ def verify_collision(dol, member):
     block, _ = member.read(2, COLLISION_BYTES)
     if len(block) != COLLISION_BYTES or sha256(block).hexdigest() != COLLISION_SHA256:
         raise ValueError("Sonic Samurai collision bank extent or digest changed")
+    # The ordinary solid descriptors retain their receiver bit with
+    # +272 & 4 set. The independent child uses a separate attack bank.
+    solids = []
+    for index in block[:32]:
+        if index & 0x80:
+            break
+        if index >= 32:
+            raise ValueError("invalid Sonic Samurai body index")
+        flags, = struct.unpack_from(">H", block, 32+80*index+2)
+        if flags & 4:
+            solids.append((index, flags))
+    if solids != [(4, 0x406), (5, 0x406), (6, 0x406), (7, 0x606), (9, 6)]:
+        raise ValueError("Sonic Samurai solid body roles changed")
     def group_ids(g):
         out = []
         for i in range(4):
@@ -401,6 +431,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
         "rush-aim=x-musou|1|1000",
         "rush-rest=x-musou|22|42|0.8|4",
+        "rush-flash=x-musou|30|255|255|255",
+        "rush-pass-bodies=x-musou",
         "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "move=x-musou-air|x|29|airborne|121|4:3",
@@ -414,12 +446,27 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
         "rush-aim=x-musou-air|1|1000",
         "rush-rest=x-musou-air|22|42|0.8|4",
+        "rush-flash=x-musou-air|30|255|255|255",
+        "rush-pass-bodies=x-musou-air",
         "slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
     ]
     lines.extend("full-body-action="+name for name in (
         "opening-slash", "nitoryu-2", "nitoryu-3", "x-musou", "x-musou-air", "shinkuu-giri", "shinkuu-giri-air"))
     return lines
+
+
+def bind_rush_pulses(gameplay):
+    """Called only after the ordinary ground art and both banks qualified."""
+    rows = gameplay.splitlines()
+    if (rows.count(b"ground-pulse-trail=dash|8|100|50") != 1 or
+            any(r.startswith(b"rush-pulses=") for r in rows)):
+        raise ValueError("missing or duplicate Sonic Samurai rush pulse binding")
+    for move in (b"x-musou", b"x-musou-air"):
+        if sum(r.startswith(b"rush="+move+b"|") for r in rows) != 1:
+            raise ValueError("missing or ambiguous Sonic Samurai rush")
+        rows.append(b"rush-pulses="+move)
+    return b"\n".join(rows)+b"\n"
 
 
 def sound_keys(banks):

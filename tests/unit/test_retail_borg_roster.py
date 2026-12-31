@@ -1380,8 +1380,12 @@ class RosterFormatTests(unittest.TestCase):
             "pose-segment=x-musou|77|4:2|0|advance|2",
             "rush-aim=x-musou|1|1000",
             "rush-rest=x-musou|22|42|0.8|4",
+            "rush-flash=x-musou|30|255|255|255",
+            "rush-pass-bodies=x-musou",
             "rush-aim=x-musou-air|1|1000",
             "rush-rest=x-musou-air|22|42|0.8|4",
+            "rush-flash=x-musou-air|30|255|255|255",
+            "rush-pass-bodies=x-musou-air",
             "melee-sphere=x-musou|25|35|100|40|100|80",
             "attached-swing=x-musou|10|none",
             "attached-swing=x-musou-air|10|none",
@@ -1390,6 +1394,12 @@ class RosterFormatTests(unittest.TestCase):
             self.assertIn(expected, lines)
         self.assertIn("rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95", lines)
         self.assertNotIn("combo-next-hit=", joined)
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_rush_pulses(joined.encode("ascii"))
+        with_pulses = sonic_moves.bind_rush_pulses((joined+"\nground-pulse-trail=dash|8|100|50\n").encode("ascii"))
+        self.assertTrue(with_pulses.endswith(b"rush-pulses=x-musou\nrush-pulses=x-musou-air\n"))
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_rush_pulses(with_pulses)
         with self.assertRaisesRegex(ValueError, "walk conversion operands"):
             sonic_moves.source_lines(native_walk=0.0, source_walk=11.0)
 

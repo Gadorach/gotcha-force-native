@@ -37,6 +37,8 @@ swing-volume=cut|3|4|sphere|0|0|60|50|0|0|0|80
 )";
 struct Fixture:IBattleMvpTerrain {
     bool valid=true;
+    std::vector<StageBodyPartition> walls;
+    std::span<const StageBodyPartition> body_partitions()const override{return walls;}
     StageProjectileBounds bounds{{-1800,1800,-1800,1800,500,true},1000,true};
     bool neutral_chain_stage(CharacterMovementStaticGround*,StageProjectileBounds* out)const override{
         *out=bounds;return true;
@@ -218,7 +220,66 @@ int main(){
     }
     pool={};serial=std::numeric_limits<u32>::max();
     check(!Child::spawn(pool,serial,0,1,2,1,3)&&!pool[0].object,"object identifiers never wrap");
+    for(const auto* row:{"rush-pulses=charge","rush-pass-bodies=cut","rush-pass-bodies=charge\nrush-pass-bodies=charge",
+                         "rush-flash=cut|30|255|255|255","rush-flash=charge|0|0|0|0",
+                         "rush-flash=charge|30|256|0|0","rush-flash=charge|30|0|0|1\nrush-flash=charge|30|0|0|1"}){
+        BorgGameplayProfile bad;
+        check(!borg_read_gameplay_profile(std::string(text)+row+"\n",&bad,nullptr),row);
+    }
+    const auto pulse_rules=std::string(text)+
+        "ground-walk=10|9.5|9|8.5|8|12|0.0399999991|11|19|clear\n"
+        "impact-record-bank=visual/impact.hsd\narea-visual-split-bank=visual/split.hsd\n"
+        "ground-pulse=100|1\nground-pulse-key=dash|1|0|1|1\nground-pulse-key=dash|1|5|2|1\n"
+        "ground-pulse-key=tail|2|0|1|1\nground-pulse-key=tail|2|10|1|0\n"
+        "ground-pulse-key=landing|3|0|1|1\nground-pulse-key=landing|3|10|1|0\n"
+        "ground-pulse-trail=dash|8|100|50\nground-pulse-key=trail|4|0|1|1|1|1\n"
+        "ground-pulse-key=trail|4|20|1|2|1|0\n"
+        "rush-pulses=charge\nrush-flash=charge|30|255|127|60\nrush-pass-bodies=charge\n";
+    auto effects=std::make_shared<BorgGameplayProfile>();
+    const bool fx_ok=borg_read_gameplay_profile(pulse_rules,effects.get(),&error);
+    check(fx_ok,error.c_str());
+    c.packages={effects,p};terrain.offset=600;c.spawn[1].z=800;
+    start(BorgBattleInputs::x);advance(2);
+    check(!w.actors()[0].package_flash&&!w.ground_pulses()[0].state.allocated,"windup has no thrust effects");
+    step();
+    ActorFadeMaterial color;
+    const auto& flash=w.actors()[0].package_flash;
+    check(flash&&flash->material(&color)&&color.rgb==std::array<u8,3>{255,127,60}&&
+          w.ground_pulses()[0].state.visible&&w.ground_pulses()[0].state.kind==0&&
+          !w.actors()[0].package_ground_trail.elapsed80c,"mark samples the first color and requests the ground pulse");
+    step();
+    check(w.ground_pulses()[1].state.visible&&w.ground_pulses()[1].state.kind==1&&
+          w.ground_pulses()[1].state.position[2]==80&&w.actors()[0].package_ground_trail.elapsed80c==1,
+          "first travel uses the displaced root and forward offset");
+    advance(6);
+    const auto elapsed=w.actors()[0].package_ground_trail.elapsed80c;
+    advance(8);
+    check(elapsed>0&&w.actors()[0].package_ground_trail.elapsed80c==elapsed&&
+          w.package_action(0).move==255&&flash&&flash->material(&color)&&color.rgb==std::array<u8,3>{127,63,30},
+          "trail ends at rest while the actor color continues beyond action completion");
+    advance(15);check(!flash,"terminal frame restores ordinary material");
+    c.packages[1]=defender;c.spawn[1].z=200;
+    check(w.start(c,&terrain),"interrupt during flash");
+    step(BorgBattleInputs::x,BorgBattleInputs::b);advance(5);
+    check(w.actors()[0].health==230&&!w.actors()[0].rush_pass_bodies&&w.package_action(0).move==255&&flash&&
+          flash->age==2,"rush accepts damage and interruption restores solidity while the flash continues");
+    start(0);check(!flash&&!w.ground_pulses()[0].state.allocated,"restart drops all move effects");
+    c.packages[1]=p;c.spawn[1].z=100;
+    start(BorgBattleInputs::x);advance(2);
+    check(!w.actors()[0].rush_pass_bodies,"windup retains body contacts");
+    step();check(w.actors()[0].rush_pass_bodies&&!w.actors()[0].ordinary_protected(),
+                 "mark suppresses only the solid role");
+    advance(4);
+    check(w.actors()[0].position[2]==120&&w.actors()[0].rush_pass_bodies,"rush passes a nearby body");
+    advance(2);check(w.actors()[0].rush_pass_bodies,"braking keeps the body pass");
+    step();check(!w.actors()[0].rush_pass_bodies,"rest restores body contacts");
+    c.spawn[1].z=200;terrain.walls.push_back({"wall",-100,100,100,110,true});
+    start(BorgBattleInputs::x);advance(7);
+    check(w.actors()[0].position[2]>57&&w.actors()[0].position[2]<=58,"body pass keeps walls solid");
+    terrain.walls.clear();c.spawn[1].z=100;
     c.packages[0]=p;
+    start(BorgBattleInputs::x);advance(7);
+    check(w.actors()[0].position[2]<17,"legacy rush still stops at a body");
     c.packages[1]=p;terrain.offset=220;
     c.spawn[1].z=450;start(BorgBattleInputs::b);step();
     check(std::abs(w.actors()[0].position[2]-46)<.001f,"strike caps speed before damping");

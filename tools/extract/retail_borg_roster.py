@@ -1904,6 +1904,9 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if ground_pulse_test and "gameplay.txt" in files and not ninja_bomb_pilot:
         ordinary_art = bind_ordinary_ground_art(dol, role_mapping["profiles"], operands["class_installer_binding"],
                                                 files, dragon_impact_art, split_impact_art)
+        if ordinary_art and battle_receipt and "sonic_samurai_moves" in battle_receipt:
+            files["gameplay.txt"] = sonic_moves.bind_rush_pulses(files["gameplay.txt"])
+            ordinary_art["rush_moves"] = ["x-musou", "x-musou-air"]
     anchor = None
     if target_anchor_test and "gameplay.txt" in files:
         from tools.analyze.retail_target_hud import preferred_anchor

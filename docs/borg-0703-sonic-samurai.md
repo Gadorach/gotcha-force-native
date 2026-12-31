@@ -49,6 +49,34 @@ The native floor probe and ordinary landing/fall controllers stand in
 for the subsequent source callbacks. Boosts, status exceptions and the
 exact entry displacement are outside this conversion.
 
+### X travel and presentation
+
+`80164E54` sets `+272 & 4` at the thrust mark and `80165054` clears
+that bit on entry to rest. Sonic's ordinary descriptors 4, 5, 6, 7 and
+9 carry the solid role. `8008A2BC` excludes them from `3B7C` while the
+bit is set. This removes them from the solid pair pass at `8002D35C`,
+including the separation callbacks reached via `80030420`. Their
+`417C` receiver role remains. The native motion adapter therefore omits
+the peer collision proxy in both directions during travel and braking.
+Interruption restores ordinary movement. The existing stage walls, bounds
+and floor still apply; the bit grants no damage immunity.
+
+At the mark `80164E60` requests ground effect kind 0 and clears the
+travel timer. Both the thrust and braking callbacks call `800B22F4`
+after moving, including the transition to rest. Packages extracted with
+`--ground-pulse-test` reuse the verified dash, tail and travel records
+31, 32 and 69 and the ordinary height gate for airborne requests.
+Native floor sampling, the eight-slot effect pool and cosmetic random
+stream remain adapters.
+
+`80164E74` requests curve 17 through `800061A8` on actor channel 1.
+The two keys at `802C3680` go from white to black over 30 visits.
+`8005418C` calls `80006284` after the actor handler. It samples RGB
+before advancing and forces alpha to 255, including when the last key
+has a zero alpha byte. The shared renderer applies additive RGB to the
+body and rigid swords. The native clock advances once per simulation
+tick, independently of any interrupted action or extra view draws.
+
 ### X child and battle sounds
 
 `8016C7EC` requests a zero-delay child. `8016C810` asks for class 3,
@@ -170,22 +198,27 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   close-B selection still needs separate recovery.
 - Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
   The continuous mobility demo hit for 80 on grounded X at action frame
-  31 and airborne X at frame 29. Their last active frames were 115 and
-  113. At 1200 ground X missed and its last active frame was 100.
+  31 and airborne X at frame 30. Their last active frames were 115 and
+  114. At 1200 both missed and their last active frame was 100.
   Both X routes submitted two textured ribbons.
 - In 300-tick audio-enabled traces against both opponents at 450, ground X
   hit on tick 38, sounded on 39, retired its shapes on 40 and released on 41.
   At 1200 ground X retired silently on 43 and released on 44. Both X
   hits at 450 produced two cue starts total and 210 mixed blocks per fight.
-  Both B launches at 1200 produced two
-  starts and 172 mixed blocks. The mixer reported nonzero PCM for each
+  Both B launches at 1200 produced two starts and 172 mixed blocks.
+  The mixer reported nonzero PCM for each
   cue type. These are native trace checks; no original execution or GX
   capture has been compared.
+- Offscreen OpenGL captures at 450 against G-Red show the initial flash,
+  the two swords and body recovering their colors, and Sonic passing
+  G-Red. Horizontal speed at tick 38 changed from 70.37 to 98.54 when
+  the native body stop was removed. The ordinary follow camera still
+  rotates overhead as the actors cross.
 
 ## Remaining work before Sonic is finished
 
-- Verify X child axes, pool pressure, wall response, scene masks, glow,
-  camera requests and the landing/fall controller handoffs.
+- Verify X child axes, pool pressure, wall response, scene masks, material
+  coverage, camera requests and the landing/fall controller handoffs.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
 - Verify the shot's moving, airborne and recovery transitions, including

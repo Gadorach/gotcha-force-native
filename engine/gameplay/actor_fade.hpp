@@ -7,6 +7,19 @@ struct ActorFadeChannel {u8 curve=255,loops=0;f32 time=0;u32 rgba=0;bool active=
 struct ActorFadeState {std::array<ActorFadeChannel,2> channels{};u32 material_rgba=0x000000ffu,profile_binding=0;bool initialized=false;};
 struct ActorFadeMaterial {std::array<u8,3> rgb{};bool source_class=false;};
 namespace actor_fade_detail {
+// 80006284 computes each RGB component with a single-precision slope,
+// fused multiply-add and truncation. Alpha is always 255.
+inline bool sample(const std::array<u8,3>& first,const std::array<u8,3>& last,
+                   f32 end,f32 time,std::array<u8,3>* out){
+    if(!out||!(end>=1&&end<=8192&&time>=0&&time<end))return false;
+    for(unsigned k=0;k<3;++k){
+        const f32 slope=f32(f32(s32(last[k])-s32(first[k]))/end);
+        const f32 value=std::fma(time,slope,f32(first[k]));
+        if(!std::isfinite(value)||value<-256||value>511)return false;
+        (*out)[k]=u8(s32(value));
+    }
+    return true;
+}
 inline const ActorFadeCurve* curve(const ActorFadeProfile& p,u8 id){for(unsigned i=0;i<p.curve_count();++i)if(p.curves[i].id==id)return &p.curves[i];return nullptr;}
 inline bool state(const ActorFadeProfile& p,const ActorFadeState& s){
     if(!actor_fade_profile_valid(p)||!s.initialized||s.profile_binding!=p.binding||(s.material_rgba&255u)!=255)return false;
@@ -33,13 +46,12 @@ inline bool actor_fade_update(const ActorFadeProfile& p,const ActorFadeState& in
         unsigned budget=0;while(c.time>=curve->end){if(++budget>32)return false;
             if(!curve->loop){c.time=curve->end;c.active=false;break;}
             c.loops=u8(unsigned(c.loops)+1u);c.time=f32(f32(c.time-curve->end)+0.f);}
-        u32 rgb=0;
-        if(c.active){for(unsigned k=0;k<3;++k){const f32 slope=f32(f32(s32(curve->last[k])-s32(curve->first[k]))/curve->end);
-                const f32 value=std::fma(c.time,slope,f32(curve->first[k]));if(!std::isfinite(value)||value<-256||value>511)return false;
-                rgb=(rgb<<8)|u8(s32(value));}}
+        std::array<u8,3> rgb{};
+        if(c.active&&!actor_fade_detail::sample(curve->first,curve->last,curve->end,c.time,&rgb))return false;
         // At stop, sourceprev==next creates0/0; nontrapping fctiwz low bytes=0.
         // Model those resulting RGB bytes explicitly; never cast NaN in C++.
-        c.rgba=(rgb<<8)|255u;c.time=f32(c.time+delta);next.material_rgba=c.rgba;
+        c.rgba=(u32(rgb[0])<<24)|(u32(rgb[1])<<16)|(u32(rgb[2])<<8)|255u;
+        c.time=f32(c.time+delta);next.material_rgba=c.rgba;
     }
     *out=next;return true;
 }

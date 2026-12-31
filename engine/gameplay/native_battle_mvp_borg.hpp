@@ -792,7 +792,9 @@ private:
         // Multiple slots can share this record. Publish the transform for
         // the queued instance immediately before its own draw.
         auto& part=part_records_.at(slot.record);
-        return part.set_world_static(slot.transform,nullptr)?part.draw(render,camera):0;
+        const bool prepared=slot.flash?part.set_world_fade(slot.transform,*slot.flash,false,nullptr):
+                                       part.set_world_static(slot.transform,nullptr);
+        return prepared?part.draw(render,camera):0;
     }
     bool sample_release_world(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
                                const CharacterLocalPose* accepted_movement,CharacterWorldPose* out,
@@ -1254,8 +1256,13 @@ private:
                 }
                 view=&visual;
             }
-            if(!present_package_parts(actor,move,move?actor.package_frame:0,tick,*view,error)||
-               !scene_.set_world_pose(*view,{},error,scrolls))return false;
+            if(!present_package_parts(actor,move,move?actor.package_frame:0,tick,*view,error))return false;
+            if(actor.package_flash){
+                ActorFadeMaterial material;
+                if(!scrolls.empty()||!actor.package_flash->material(&material)||
+                   !scene_.set_world_pose_fade(*view,{.dynamic_material=true},material,error))return false;
+                for(auto& part:active_parts_)if(part.record)part.flash=material;
+            }else if(!scene_.set_world_pose(*view,{},error,scrolls))return false;
             trailing_chain_=next;return true;
         };
         if(actor.package_move==BorgBattleActionState::none)
@@ -1503,7 +1510,10 @@ private:
     std::array<std::array<HsdBoneMotionClip,3>,kBorgBattleMoves> package_aim_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_followups_;
     std::array<std::vector<HsdBoneMotionClip>,kBorgBattleMoves> package_parts_;
-    struct PresentPart {u16 record=0;AttachmentBoneTransform transform;u32 born=0,tick=0;bool hidden=false;};
+    struct PresentPart {
+        u16 record=0;AttachmentBoneTransform transform;u32 born=0,tick=0;bool hidden=false;
+        std::optional<ActorFadeMaterial> flash{};
+    };
     struct AnimatedPart {BorgBattlePartMaterial clip;AnimatedModelScene scene;};
     std::array<PresentPart,kBorgBattlePartSlots> active_parts_;
     std::array<AttachmentMountTurn,kBorgBattlePartSlots> mount_turns_;

@@ -107,6 +107,8 @@ full-body-action=x-musou
 rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
 rush-aim=x-musou|1|1000
 rush-rest=x-musou|22|42|0.8|4
+rush-flash=x-musou|30|255|255|255
+rush-pass-bodies=x-musou
 swing-volume=x-musou|25|35|placed-sphere|1|0|0|0|0|0|0|100
 swing-volume=x-musou|25|35|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
@@ -123,6 +125,8 @@ full-body-action=x-musou-air
 rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
 rush-aim=x-musou-air|1|1000
 rush-rest=x-musou-air|22|42|0.8|4
+rush-flash=x-musou-air|30|255|255|255
+rush-pass-bodies=x-musou-air
 swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|0|0|0|0|100
 swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
@@ -203,6 +207,9 @@ int main(){
           p.moves[x].melee&&p.moves[x].melee->centered&&p.moves[x].melee->first==25&&p.moves[x].melee->last==35&&
           p.moves[x].attached_swing&&p.moves[x].attached_swing->extra_visits==10&&
           p.moves[x].attached_swing->hit_sound=="audio/hit.pcm"&&p.moves[x_air].attached_swing->hit_sound.empty()&&
+          p.moves[x].rush&&p.moves[x].rush->flash&&p.moves[x].rush->flash->duration==30&&
+          p.moves[x_air].rush&&p.moves[x_air].rush->flash&&p.moves[x_air].rush->flash->rgb==std::array<u8,3>{255,255,255}&&
+          p.moves[x].rush->pass_bodies&&p.moves[x_air].rush->pass_bodies&&
           p.moves[x].melee->damage==80&&p.moves[x].reaction_mode==4&&
           p.moves[x].reaction_pitch_offset==64&&p.moves[x_air].melee&&p.moves[x_air].melee->damage==80&&
           p.moves[x].slash_arcs.size()==2&&p.moves[x].slash_arcs[0].first==25&&p.moves[x].slash_arcs[0].last==39&&

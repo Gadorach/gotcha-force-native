@@ -378,11 +378,14 @@ struct BorgStrikeSlide {
 struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
 struct BorgRushAim {u8 joint=0;f32 range=0;};
 struct BorgRushRest {u16 land_mark=0,end_frame=0,recovery=0;f32 gravity=0;};
+struct BorgRushFlash {u16 duration=0;std::array<u8,3> rgb{};};
 struct BorgRush {
     u16 start=0,travel=0,brake=0,through=0,aim_ticks=0;
     f32 speed=0,share=0,hit_share=0,lift=0,damping=0,turn=0,glide=0;
     std::optional<BorgRushAim> aim{};
     std::optional<BorgRushRest> tail{};
+    std::optional<BorgRushFlash> flash{};
+    bool pulses=false,pass_bodies=false;
     u16 turn_word()const{return u16(std::lround(turn*32768.f/3.14159265359f));}
     unsigned rest()const{return unsigned(start)+travel+brake;}
 };
@@ -2277,6 +2280,15 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                !finite(tail.gravity,.01f,8)||tail.recovery>120||
                r->rest()+segment.wait_visit(tail.end_frame)!=m.duration)return false;
         }
+        if(const auto& r=m.rush;r){
+            if(r->pulses&&(!p.ground_pulse||!p.ground_pulse->trail))return false;
+            // The actor channel can outlive its initiating action. Only the
+            // skinned body and rigid parts support this additive material.
+            if(r->flash&&(!r->flash->duration||r->flash->duration>600||p.static_body()||
+               !p.part_materials.empty()||!p.static_part_hierarchies.empty()||
+               std::any_of(p.moves.begin(),p.moves.end(),[](const auto& move){return !move.part_scrolls.empty();})))
+                return false;
+        }
         for(unsigned i=0;i<m.pose_segments.size();++i){
             const auto& s=m.pose_segments[i];
             if(!s.blend){if(s.hold)return false;continue;}
@@ -2571,6 +2583,9 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
     std::vector<std::tuple<unsigned,std::string,BorgRushRest>> rush_tails;
+    std::vector<std::tuple<unsigned,std::string,BorgRushFlash>> rush_flashes;
+    std::vector<std::pair<unsigned,std::string>> rush_pulses;
+    std::vector<std::pair<unsigned,std::string>> rush_passes;
     std::vector<std::tuple<unsigned,std::string,BorgAttachedSwing>> attached_swings;
     std::vector<ComboNextRef> combo_nexts;
     std::vector<std::tuple<unsigned,std::string,f32>> move_drive_shares;
@@ -4396,6 +4411,22 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],1,599,&spec.land_mark)||!number(a[2],spec.land_mark+1,600,&spec.end_frame)||
                !scalar(a[3],.01f,8,&spec.gravity)||!number(a[4],0,120,&spec.recovery))return fail("invalid rush rest");
             rush_tails.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="rush-flash"){
+            std::array<std::string_view,5> a;BorgRushFlash spec;
+            if(rush_flashes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,600,&spec.duration))return fail("invalid rush flash");
+            for(unsigned k=0;k<3;++k){
+                u16 component=0;
+                if(!number(a[2+k],0,255,&component))return fail("invalid rush flash color");
+                spec.rgb[k]=u8(component);
+            }
+            rush_flashes.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="rush-pulses"){
+            if(rush_pulses.size()>=kBorgBattleMoves||!id(value))return fail("invalid rush pulses");
+            rush_pulses.emplace_back(line,std::string(value));
+        }else if(key=="rush-pass-bodies"){
+            if(rush_passes.size()>=kBorgBattleMoves||!id(value))return fail("invalid rush body pass");
+            rush_passes.emplace_back(line,std::string(value));
         }else if(key=="move-approach"){
             std::array<std::string_view,6> a;BorgBattleMoveApproach spec;f32 turn=0;
             if(move_approaches.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -5349,6 +5380,24 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->tail)
             return fail("rush rest needs one declared rush");
         next.moves[mi].rush->tail=spec;
+    }
+    for(const auto& [at,move,spec]:rush_flashes){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->flash)
+            return fail("rush flash needs one declared rush");
+        next.moves[mi].rush->flash=spec;
+    }
+    for(const auto& [at,move]:rush_pulses){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->pulses)
+            return fail("rush pulses need one declared rush");
+        next.moves[mi].rush->pulses=true;
+    }
+    for(const auto& [at,move]:rush_passes){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->pass_bodies)
+            return fail("rush body pass needs one declared rush");
+        next.moves[mi].rush->pass_bodies=true;
     }
     for(const auto& [at,move,spec]:move_approaches){
         line=at;const auto mi=index(next.moves,move);
