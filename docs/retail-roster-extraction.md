@@ -2041,7 +2041,9 @@ X-charge context is exact: state `3`, selector `44`, class callback
 `800B0F18`, pose `4:0`, and program requests `800B1024` / `800B10B8`.
 The [segment census](retail-code-atlas.md#type-11-roster-census-six-parent-callbacks)
 joins both charged-X entry leaves to a type-71/key-0 carrier and
-its group-2 type-11 request. The
+its group-2 type-11 request. `source_parent_route.emission` records the
+[current joint, offset and scale operands](borg-attack-visual-recovery.md#ultimate-cannon-charged-beam-and-recipient-rotation)
+for the controlled emission test. The
 [bounded contact replay](retail-code-atlas.md#ultimate-cannon-type-71-segment-amount-versus-hp)
 measures the original HP write from a declared pose and owner gate,
 not the paid action schedule or whole-move damage. The native beam — length

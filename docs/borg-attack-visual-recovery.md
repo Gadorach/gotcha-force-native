@@ -239,11 +239,12 @@ is occluded. Preserve the reported close movement similarity
 between Neo G-Red and G-Black without treating their exact controllers,
 variants or attack tables as interchangeable.
 
-### Steerable sustained beams: Dragon Borgs and Ultimate Cannon
+### Sustained beams: Dragon Borgs and Ultimate Cannon
 
-The player distinguishes these from obstacle-pass-through committed-aim
-beams: initial aim determines launch direction, but the active beam can
-be steered slowly while firing. Apparent diameter and overlap time can
+The player reports slow steering during some Dragon attacks. The later
+[Ultimate Cannon clarification and footage](borg-video-reference.md#pop-honey-and-ultimate-cannon)
+identify a fixed-direction charged X and a separate externally induced
+sweep. Keep steering specific to the verified move. Apparent diameter and overlap time can
 affect how much damage is received; recovery invulnerability can prevent
 damage during overlap. These are recovery leads, not shared retail
 constants. Steering need not imply obstruction or target tracking;
@@ -263,6 +264,44 @@ declared separately.
   requests and a separate stockless hold-budget transfer. Those checks
   identify where to trace the active breath, not how it steers or deals
   repeated damage.
+
+#### Ultimate Cannon: charged beam and recipient rotation
+
+The [video example](borg-video-reference.md#pop-honey-and-ultimate-cannon)
+shows a rotating recipient during emission. GG4E08 has two distinct sources
+of rotation here:
+
+* The [recipient pose](borg-controller-audit.md#pop-honey-contact-delivered-targeting-status)
+  can add `timer × 1024` to root yaw. The stored heading stays intact.
+  `800EC394` reads `8031B1C0`: segment group 2, logical joint 2, local
+  offset `(0, 0, 585.5)`. On each emitting visit `800EC60C` reads the
+  **current** joint matrix from the owner, composes the offset and scale
+  and transforms two points on local +Z. The near coordinate is
+  `2222.080078125`; the far coordinate adds `16351.759765625` before
+  transformation. Rotating the socket carries both endpoints with it.
+* The carrier's own `+0x74` gains 4096. The display routine `800EC9F8`
+  applies this as a Z rotation at `800ECB94`. The endpoint calculations
+  at `800EC728` and `800EC748` omit this roll.
+
+`BorgBeamEmission` covers the live-owner warmup and emission calculations
+through the request at `800EC75C`. `800EC4A4` increments the clock before
+dispatch. The warmup and emission scale divisors are 60 and 15. The
+transition clears the clock. Gate 2 during emission still issues one
+request before handing off to the closing phase. The [original contact
+replay](retail-code-atlas.md#ultimate-cannon-type-71-segment-amount-versus-hp)
+uses the first near point and the **next** far point.
+
+```sh
+python3 -B tools/build_native.py --tests borg_beam_emission --jobs 2
+build/direct/borg_beam_emission --installed "$ROSTER"
+```
+
+The installed control holds frame 0 of clip `4:0`, drives a supplied
+recipient timer through one revolution, and compares both endpoints at
+quarter turns and expiry. The timer, gates and first pose pass are fixture
+inputs. Live Lovely Voice delivery, owner scheduling, child allocation,
+damage and beam visuals remain separate. The playable charged X still
+uses the authored beam. This test gives no result for Cyber Death Dragon.
 
 #### Type-46 contact child follow-up
 

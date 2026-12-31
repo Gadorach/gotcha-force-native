@@ -1,10 +1,13 @@
 """Keep Ultimate Cannon's raw power, requested amount, and removed HP distinct."""
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.analyze import retail_type71_contact as cannon
+from tools.analyze import retail_cannon_beam as beam, retail_type71_contact as cannon
+from tools.extract.battle_initial_target import SOURCE_SHA256
+from tools.extract.source_image import DolImage
 
 
 ARTIFACT = Path(__file__).resolve().parents[2] / "docs/api-map/gg4e08-type71-contact.json"
@@ -18,6 +21,24 @@ type71-contact: 4 1 0 0 0 0 0 0 0 0 0.00000 0.00000 0.00000
 
 
 class RetailType71ContactTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_emission_operands_and_phase_tables(self):
+        dol = DolImage((Path(os.environ["GF_RETAIL_ROOT"])/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        row = beam.emission_operands(dol)
+        self.assertEqual((row["logical_joint"], row["offset"], row["segment_group"]), (2, [0, 0, 585.5], 2))
+        self.assertEqual((row["warmup_scale_divisor"], row["emission_scale_divisor"]), (60, 15))
+        self.assertEqual((row["local_near_z"], row["local_length"]), (2222.080078125, 16351.759765625))
+        self.assertFalse(row["live_schedule_verified"])
+
+        class Altered:
+            def read(self, address, size, kind):
+                data = dol.read(address, size, kind)
+                return data[:-1] + bytes([data[-1] ^ 1]) if address == changed else data
+
+        for changed in (0x8031B1C0, 0x80438FC0, 0x8031B200, 0x80434408):
+            with self.subTest(address=hex(changed)), self.assertRaisesRegex(ValueError, "phase table"):
+                beam.emission_operands(Altered())
+
     def test_original_writer_and_both_ledgers_keep_the_calculated_amount(self):
         data = json.loads(ARTIFACT.read_bytes())
         self.assertEqual(data["cases"], cannon.decode_report(REPORT))

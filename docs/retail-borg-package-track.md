@@ -832,7 +832,7 @@ The source pre-projection +1000 operand is not a portable final height.
 Ice has no controller review row in this batch; it does not inherit
 Flame's movement from a matching bank or installer.
 
-The [type-46 and type-47 attack audits](borg-attack-visual-recovery.md#steerable-sustained-beams-dragon-borgs-and-ultimate-cannon)
+The [type-46 and type-47 attack audits](borg-attack-visual-recovery.md#sustained-beams-dragon-borgs-and-ultimate-cannon)
 separate B bomb contact/terrain tails from X breath contact children.
 The supplied terminal B path requests area key **3** for Flame and
 **23** for Ice, without the additional type-30 requests verified on
@@ -1344,7 +1344,7 @@ and observe which object and owner commit or retain target correction.
 
 ### Ultimate Cannon: ordinary X is not the charged beam
 
-The [source attack audit](borg-attack-visual-recovery.md#steerable-sustained-beams-dragon-borgs-and-ultimate-cannon)
+The [source attack audit](borg-attack-visual-recovery.md#sustained-beams-dragon-borgs-and-ultimate-cannon)
 separates the ordinary X fragment from charged X. Static inspection
 of the checked ordinary leaf `800B1918` finds that a zero local
 count is reset to **90** before trying a single channel-2 debit.
