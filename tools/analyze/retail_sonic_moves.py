@@ -74,14 +74,39 @@ SLASH_ARCS = {
 
 
 def rush_camera(dol):
-    """Retain the hit-only request without enabling an unverified view transition."""
-    if dol.read(0x80164F40, 4, "text") != bytes.fromhex("3880000d"):
+    """The selected X rows install both lanes. Both rest exits clear those bits."""
+    if (dol.read(0x80164F40, 4, "text") != bytes.fromhex("3880000d") or
+            dol.read(0x8034D8E0, 4) != struct.pack(">I", 0x8034D878) or
+            dol.read(0x8034D878, 24) != bytes.fromhex("2c0302002c0302022d0302032c0302012d0302042c030200") or
+            sha256(dol.read(0x8006A104, 0x2CC, "text")).hexdigest() !=
+            "476ca1cbad57dc6ad22dbe4c919646740f7d517f813bcc9f7da70ccb7474253f" or
+            any(dol.read(a, 12, "text") != bytes.fromhex("801f05e05400003a901f05e0")
+                for a in (0x80165110, 0x80165150))):
         raise ValueError("Sonic Samurai camera request changed")
     camera = duel_group(dol, 13)
     if (camera["choices"] != [26, 26, 27, 27] or
             [(s["pitch"], s["start"]) for s in camera["shots"]] != [(-2048, 12288), (-2048, -12288)]):
         raise ValueError("Sonic Samurai camera angles changed")
     return camera
+
+
+def bind_rush_camera(dol, gameplay):
+    camera = rush_camera(dol)
+    rows = gameplay.splitlines()
+    if any(r.startswith(b"rush-hit-camera=") for r in rows):
+        raise ValueError("duplicate Sonic Samurai camera binding")
+    if not all(sum(r.startswith(prefix) for r in rows) == 1 for prefix in
+               (b"camera-body=", b"target-anchor=", b"camera-follow=")):
+        return gameplay, camera
+    shots = {s["index"]: s for s in camera["shots"]}
+    angles = [shots[index]["start"] for index in camera["choices"]]
+    fields = (camera["default_ticks"], camera["reach_factor"], shots[26]["pitch"], *angles)
+    for move in ("x-musou", "x-musou-air"):
+        if sum(r.startswith(f"rush-aim={move}|".encode("ascii")) for r in rows) != 1:
+            raise ValueError("missing or ambiguous Sonic Samurai camera owner")
+        rows.append((f"rush-hit-camera={move}|"+"|".join(map(str, fields))).encode("ascii"))
+    camera["native_camera_bound"] = True
+    return b"\n".join(rows)+b"\n", camera
 
 
 def verify_dol(dol):

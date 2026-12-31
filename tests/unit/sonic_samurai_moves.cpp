@@ -226,6 +226,23 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    const auto camera_base=std::string(profile_text)+
+        "body-record=0\ntarget-anchor=7|3|0|3|0\ncamera-follow=165|430|500|0.02|0.045|0.02|0.045\n";
+    const std::string camera="rush-hit-camera=x-musou|600|10|-2048|12288|12288|-12288|-12288\n";
+    const auto with_camera=camera_base+"camera-body=175|67\n"+camera+
+        "rush-hit-camera=x-musou-air|600|10|-2048|12288|12288|-12288|-12288\n";
+    BorgGameplayProfile camera_profile;
+    check(borg_read_gameplay_profile(with_camera,&camera_profile,&error)&&camera_profile.camera_body&&
+          camera_profile.camera_body->width==67&&camera_profile.moves[x].rush->hit_camera&&
+          camera_profile.moves[x_air].rush->hit_camera->pitch==-2048,"duel camera on both qualified rushes");
+    check(!borg_read_gameplay_profile(camera_base+camera,&refused,nullptr)&&
+          !borg_read_gameplay_profile(with_camera+camera,&refused,nullptr),"unbound and duplicate cameras refuse");
+    for(const auto* row:{"camera-body=0|67","camera-body=175|4001","rush-hit-camera=opening-slash|4|2|0|1|2|3|4",
+                         "rush-hit-camera=x-musou|601|1|0|0|0|0|0","rush-hit-camera=x-musou|2|1|-16384|0|0|0|0",
+                         "rush-hit-camera=x-musou|2|1|0|-32768|0|0|0","rush-hit-camera=x-musou|2|1|0|1|2|3"}){
+        check(!borg_read_gameplay_profile(camera_base+"camera-body=175|67\n"+row+"\n",&refused,nullptr),
+              "invalid camera binding refuses");
+    }
     for(const auto* row:{"shot-aim=shinkuu-giri|2|3072|0.9","shot-aim=shinkuu-giri|1|0|0.9",
                          "shot-aim=shinkuu-giri|1|3072|1.1","shot-aim=x-musou|1|3072|0.9"}){
         auto invalid=std::string(profile_text);

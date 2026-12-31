@@ -2719,6 +2719,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             if(config.neutral_response_duel)for(const auto& hit:world.neutral_observations())
                 if(hit.applied&&!hit.owner)(restarts?after_restart_hit:first_hit)=true;
             moved|=before!=world.actors()[0].position;airborne|=!world.actors()[0].grounded;
+            if(options.trace_package_battle)if(const auto shot=view.duel_camera(world))
+                log_info(context,"borg-duel-camera","tick=%u eye=%.5f,%.5f,%.5f focus=%.5f,%.5f,%.5f",
+                         world.tick(),shot->eye[0],shot->eye[1],shot->eye[2],shot->target[0],shot->target[1],shot->target[2]);
             if(options.trace_package_battle&&config.packages[0]->walk_stop&&!explicit_roster){
                 const auto& a=world.actors()[0];
                 const auto& p=*config.packages[0];

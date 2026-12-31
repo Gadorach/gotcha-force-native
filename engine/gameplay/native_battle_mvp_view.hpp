@@ -8,6 +8,7 @@
 #include "engine/gameplay/animated_model_scene.hpp"
 #include "engine/gameplay/battle_camera_envelope.hpp"
 #include "engine/gameplay/battle_camera_follow.hpp"
+#include "engine/gameplay/battle_duel_camera.hpp"
 #include "engine/gameplay/battle_split_projection.hpp"
 #include "engine/gameplay/battle_target_hud.hpp"
 #include "engine/gameplay/battle_roster_series.hpp"
@@ -417,11 +418,43 @@ private:
             mark=next;
         }
     }
+    void visit_duel_camera(const NativeBattleMvp& world){
+        // Single-player normal duel. Keep the control camera running even
+        // while this non-steering shot owns the displayed view.
+        if(split_battle_||world.actor_count()!=2||world.result()!=BattleMvpResult::Fighting||
+           !world.actor_participating(0)||!world.actor_participating(1)){
+            duel_camera_={};return;
+        }
+        const auto& profile=*world.config().packages[0];
+        const auto& actor=world.actors()[0];
+        const auto& action=world.package_action(0);
+        const auto* move=action.move<profile.moves.size()?&profile.moves[action.move]:nullptr;
+        if(!move||!move->rush||!move->rush->hit_camera||!action.rush_hit_frame){
+            if(duel_camera_.remaining()&&!world.retained_target(world.presentation_scope(),duel_camera_.target()))
+                duel_camera_={};
+            else duel_camera_.release();
+            return;
+        }
+        const auto& peer=*world.config().packages[1];
+        const auto target=world.retained_target(world.presentation_scope(),actor.socket_target);
+        if(!profile.camera_body||!peer.camera_body||!target||target->id.seat!=1||!actor.joint_aim){
+            duel_camera_={};return;
+        }
+        const BattleDuelFrame in{actor.position,world.actors()[1].position,target->center64,
+            *profile.camera_body,*peer.camera_body,world.recipient_size(0).value_or(BattleMvpSizeSample{}).applied,
+            world.recipient_size(1).value_or(BattleMvpSizeSample{}).applied,actor.joint_aim->yaw,target->id,
+            actor.package_action_born};
+        duel_camera_.visit(*move->rush->hit_camera,in,action.frame==action.rush_hit_frame,duel_rng_);
+    }
     void publish_combat_cameras(const NativeBattleMvp& world){
         using namespace battle_camera_follow_detail;
         if(!world.owns_motion_scope(camera_round_)){
             camera_round_=world.presentation_scope();
             combat_cameras_={};
+            duel_camera_={};
+            // Native cosmetic stream: display choices never alter the
+            // simulation stream or depend on the number of draw passes.
+            duel_rng_=world.config().cosmetic_seed;
             marks_={};
             for(auto& obstacle:stage_fades_)obstacle.views={};
         }
@@ -493,7 +526,13 @@ private:
             std::copy(state.eye.begin(),state.eye.end(),camera.eye);
             std::copy(state.target.begin(),state.target.end(),camera.target);
             camera.fov_y_degrees=55;camera.near_plane=5;camera.far_plane=25000;
-            if(camera.basis(nullptr))published={generation,world.tick(),state,camera};
+            if(camera.basis(nullptr)){
+                if(!viewer){
+                    if(published.generation!=generation||published.tick+1!=world.tick())duel_camera_={};
+                    visit_duel_camera(world);
+                }
+                published={generation,world.tick(),state,camera};
+            }
         }
     }
 
@@ -1339,6 +1378,10 @@ public:
         if(split_battle_)battle_split_lens(camera);
         return camera;
     }
+    std::optional<Camera> duel_camera(const NativeBattleMvp& world)const{
+        if(split_battle_||!duel_camera_.selected()||!combat_camera(world,0,640,448))return {};
+        return duel_camera_.selected();
+    }
 private:
     Camera split_camera(const NativeBattleMvp& world,unsigned viewer,s32 width,s32 height)const{
         if(auto camera=combat_camera(world,viewer,width,height))return *camera;
@@ -1358,6 +1401,7 @@ private:
         auto camera=viewer_camera?*viewer_camera:roster_view?framing.camera:follow?*follow:
             source_practice_&&source_practice_close_camera_?close_practice_camera(world,width,height):
             viewer==1?camera_for_actors(world.actors()[1],world.actors()[0],width,height):camera_for(world,width,height);
+        if(!viewer&&follow)if(const auto shot=duel_camera(world))camera=*shot;
         camera.viewport_width=width;camera.viewport_height=height;
         if(provisional_walk_view_&&!viewer_camera&&!fit_walk_camera(camera,error))return {};
         if(!viewer_camera&&!follow&&world.package_battle()&&world.actor_count()==2){
@@ -2753,6 +2797,8 @@ private:
     std::unique_ptr<BattleTargetHud> target_hud_;
     std::array<BattleTargetMark,kBattleMvpMaxActors> marks_{};
     std::array<CombatCamera,2> combat_cameras_{};
+    BattleDuelCamera duel_camera_;
+    SourceByteRngState duel_rng_{};
     std::weak_ptr<const NativeBorgMotionScope> camera_round_;
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,
          provisional_glide_view_=false,provisional_cruise_view_=false;

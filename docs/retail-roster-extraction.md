@@ -1675,6 +1675,12 @@ The combined picker binds 179 targets (165 spheres, 10 capsules, four
 boxes). The 17 static profiles and two without the record-zero binding
 retain the body-bounds proxy.
 
+Anchored ordinary bodies also receive `camera-body` when every candidate
+configuration agrees on height and width. Sonic Samurai's X hit camera
+requires that declaration on both participants. Its two actions also
+require the ordinary `camera-follow` row on the owner. The camera uses
+the retained attack target and never borrows a newly selected HUD point.
+
 `8008AB30` walks signed body IDs. `8008A2BC` registers the `0x400`
 rows in `803C1D7C`. After finding an owner, `8006B850` prefers a row
 with `0x200` set on that same owner. `8006BA60` keeps that preferred

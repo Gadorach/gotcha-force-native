@@ -77,7 +77,7 @@ has a zero alpha byte. The shared renderer applies additive RGB to the
 body and rigid swords. The native clock advances once per simulation
 tick, independently of any interrupted action or extra view draws.
 
-### Hit camera (decoded only)
+### Hit camera
 
 The hit arm `80164F40 → 80164F78` requests group **13**. `800107A0`
 checks the current view mode via `80010514` and the scene flag at `+1F`
@@ -90,9 +90,27 @@ and distance scale 1. The zero duration uses a ceiling of 600 visits.
 `8000D990` checks distance to `+518` against ten times `+770` for
 these rows. The alternate touch gate is clear. `8000DF28` places the
 focus halfway toward that point in X/Z, with Y at the actor's root plus
-`0.7 × +668`. The extraction receipt preserves the choices separately
-from gameplay. Source camera ownership, visibility, early exit and return
-to the ordinary camera still need verification before playback.
+`0.7 × +668`. The horizontal fit uses root separation and both widths;
+the vertical fit uses Sonic's height. `80055DCC` reads the unscaled
+dimensions at configuration offsets `+4C/+50` (175 and 67 for Sonic).
+
+`80029464 → 8000BEF4` selects the view slot before the attack and
+`80029530 → 8000BDA4` visits the cameras. Mode 1 keeps the follow view;
+mode 2 selects the secondary slot on the next visit. `8000DCF0` follows
+the new focus, retaining four fifths of the previous eye. It tests the
+actor root and retained target point at the new focus height against the
+previous view. Either can end the shot. `8000D694` decrements the timer
+even during the range wait and ends this shot when `+5E0 & 3` clears.
+Both X exits clear these bits. On release `8000D46C` skips the matrix
+update, leaving the previous matrix for the already selected slot.
+
+With `--target-anchor-test`, qualifying packages declare `camera-body`.
+Both X moves bind `rush-hit-camera` when the ordinary camera and body
+are available. The player view uses the single-screen 41° lens. Input
+still follows the ordinary camera. A missing target anchor or ambiguous
+dimensions keep the normal view. Split screen, camera overrides, roll
+and shake are outside this path. A round-local cosmetic random stream
+supplies the two draws; the exact side in a retail replay is unverified.
 
 ### X child and battle sounds
 
@@ -229,13 +247,18 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 - Offscreen OpenGL captures at 450 against G-Red show the initial flash,
   the two swords and body recovering their colors, and Sonic passing
   G-Red. Horizontal speed at tick 38 changed from 70.37 to 98.54 when
-  the native body stop was removed. The ordinary follow camera still
-  rotates overhead as the actors cross.
+  the native body stop was removed.
+- The single-view G-Red duel at 450 selected the low-angle shot on ticks
+  40–123 and 194–277. Offscreen captures showed the crossing and return
+  to the follow view. Neither 1200-unit miss changed cameras. B attacks
+  and the `test:target` fixture without a qualified anchor kept their
+  normal views. Movement, targeting, battle events and audio traces
+  matched the preceding build in all eight 300-tick runs.
 
 ## Remaining work before Sonic is finished
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
-  coverage, camera transitions and the landing/fall controller handoffs.
+  coverage and the landing/fall controller handoffs.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
 - Verify the shot's moving, airborne and recovery transitions, including

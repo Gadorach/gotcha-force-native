@@ -379,12 +379,27 @@ struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
 struct BorgRushAim {u8 joint=0;f32 range=0;};
 struct BorgRushRest {u16 land_mark=0,end_frame=0,recovery=0;f32 gravity=0;};
 struct BorgRushFlash {u16 duration=0;std::array<u8,3> rgb{};};
+struct BorgDuelCamera {
+    u16 ticks=0;
+    f32 reach=0;
+    s16 pitch=0;
+    std::array<s16,4> starts{};
+    bool valid()const{
+        return ticks&&ticks<=600&&reach>=.01f&&reach<=100&&pitch>-16384&&pitch<16384&&
+            std::none_of(starts.begin(),starts.end(),[](s16 angle){return angle==-32768;});
+    }
+    s16 yaw(u8 pick,u8 mirror)const{
+        const auto angle=starts[pick&3];
+        return mirror&0x10?s16(-angle):angle;
+    }
+};
 struct BorgRush {
     u16 start=0,travel=0,brake=0,through=0,aim_ticks=0;
     f32 speed=0,share=0,hit_share=0,lift=0,damping=0,turn=0,glide=0;
     std::optional<BorgRushAim> aim{};
     std::optional<BorgRushRest> tail{};
     std::optional<BorgRushFlash> flash{};
+    std::optional<BorgDuelCamera> hit_camera{};
     bool pulses=false,pass_bodies=false;
     u16 turn_word()const{return u16(std::lround(turn*32768.f/3.14159265359f));}
     unsigned rest()const{return unsigned(start)+travel+brake;}
@@ -849,6 +864,10 @@ inline bool borg_area_reaction_recovery_valid(const BorgAreaReactionRecovery& p)
     // end visit. Same-frame idle and ground pose markers are allowed.
     return recovery.first<p.idle_frame&&p.idle_frame<=p.ground_frame&&p.ground_frame+2u<=recovery.last;
 }
+struct BorgCameraBody {
+    f32 height=0,width=0;
+    bool valid()const{return height>=1&&height<=4000&&width>=1&&width<=4000;}
+};
 struct BorgBattleCameraFollow {
     f32 height=0,minimum=0,maximum=0;
     std::array<f32,2> lower{},upper{}; // grounded, airborne
@@ -1060,6 +1079,7 @@ struct BorgGameplayProfile {
     }
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     std::optional<BorgBattleCameraFollow> camera_follow;
+    std::optional<BorgCameraBody> camera_body;
     std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
     std::optional<BorgTargetAnchor> target_anchor;
     std::shared_ptr<const BorgNeutralChain> neutral_chain;
@@ -1483,6 +1503,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.cpu_pursuit&&(!p.cpu_scan_radius||!p.cpu_pursuit->valid()||p.cpu_pursuit->arrival>*p.cpu_scan_radius||
        p.movement!=BorgBattleMovement::Grounded||p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.camera_follow&&!p.camera_follow->valid())return false;
+    if(p.camera_body&&(!p.camera_body->valid()||p.damage_kind||!p.target_anchor))return false;
     if(p.target_ranges)for(f32 range:*p.target_ranges)if(!(range>=0&&range<=40000))return false;
     if(p.target_anchor&&(!p.target_anchor->valid()||p.variant!="normal"||p.static_body()||
        p.movement!=BorgBattleMovement::Grounded||p.cruise||!p.record_zero_body))return false;
@@ -2282,6 +2303,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         }
         if(const auto& r=m.rush;r){
             if(r->pulses&&(!p.ground_pulse||!p.ground_pulse->trail))return false;
+            if(r->hit_camera&&(!r->hit_camera->valid()||!r->aim||!p.camera_follow||!p.camera_body))return false;
             // The actor channel can outlive its initiating action. Only the
             // skinned body and rigid parts support this additive material.
             if(r->flash&&(!r->flash->duration||r->flash->duration>600||p.static_body()||
@@ -2584,6 +2606,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
     std::vector<std::tuple<unsigned,std::string,BorgRushRest>> rush_tails;
     std::vector<std::tuple<unsigned,std::string,BorgRushFlash>> rush_flashes;
+    std::vector<std::tuple<unsigned,std::string,BorgDuelCamera>> rush_cameras;
     std::vector<std::pair<unsigned,std::string>> rush_pulses;
     std::vector<std::pair<unsigned,std::string>> rush_passes;
     std::vector<std::tuple<unsigned,std::string,BorgAttachedSwing>> attached_swings;
@@ -3107,6 +3130,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(next.target_ranges||!split_fields(value,&fields)||!scalar(fields[0],0,40000,&ranges[0])||
                !scalar(fields[1],0,40000,&ranges[1]))return fail("invalid or duplicate target ranges");
             next.target_ranges=ranges;
+        }else if(key=="camera-body"){
+            std::array<std::string_view,2> a;BorgCameraBody body;
+            if(next.camera_body||!split_fields(value,&a)||!scalar(a[0],1,4000,&body.height)||
+               !scalar(a[1],1,4000,&body.width))return fail("invalid or duplicate camera body");
+            next.camera_body=body;
         }else if(key=="camera-follow"){
             std::array<std::string_view,7> a;
             BorgBattleCameraFollow camera;
@@ -4421,6 +4449,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 spec.rgb[k]=u8(component);
             }
             rush_flashes.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="rush-hit-camera"){
+            std::array<std::string_view,8> a;BorgDuelCamera spec;
+            if(rush_cameras.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,600,&spec.ticks)||!scalar(a[2],.01f,100,&spec.reach)||
+               !signed_half(a[3],&spec.pitch))return fail("invalid rush hit camera");
+            for(unsigned k=0;k<4;++k)
+                if(!signed_half(a[4+k],&spec.starts[k]))return fail("invalid duel camera angle");
+            rush_cameras.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="rush-pulses"){
             if(rush_pulses.size()>=kBorgBattleMoves||!id(value))return fail("invalid rush pulses");
             rush_pulses.emplace_back(line,std::string(value));
@@ -5386,6 +5422,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->flash)
             return fail("rush flash needs one declared rush");
         next.moves[mi].rush->flash=spec;
+    }
+    for(const auto& [at,move,spec]:rush_cameras){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].rush||next.moves[mi].rush->hit_camera)
+            return fail("rush hit camera needs one declared rush");
+        next.moves[mi].rush->hit_camera=spec;
     }
     for(const auto& [at,move]:rush_pulses){
         line=at;const auto mi=index(next.moves,move);

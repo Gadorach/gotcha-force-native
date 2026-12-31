@@ -68,9 +68,11 @@ fields are available to new shared collision/action code and authored content.
 layout with the US tables at `802DD8E0` and `802DDE90`. It reads one
 fixed group at a time and preserves all four choices, including repeats.
 It admits only the distance-gated two-body records with no turn or drift
-used by Sonic Samurai's hit request. The GG4E08 selector, framing and
-request handlers are checked independently. The resulting `rush_hit_camera`
-receipt is for review; the native view still uses the ordinary camera.
+used by Sonic Samurai's hit request. The GG4E08 selector, framing,
+visibility, timing and lens are checked independently. The extraction
+receipt records whether the portable `rush-hit-camera` was bound.
+`BattleDuelCamera` supplies a temporary view to the shared renderer and
+leaves the ordinary camera in control of movement.
 
 ## Animation AObj loop flag
 

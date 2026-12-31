@@ -1538,7 +1538,6 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             battle_receipt["sonic_samurai_moves"] = {
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "sound_ids":[sonic_moves.SWING_SOUND,sonic_moves.WAVE_SOUND] if launch_pcm is not None else [],
-                "rush_hit_camera":sonic_moves.rush_camera(dol),
                 "retail_behavior_verified":False,
                 "scope":"posed sword contacts, single-strike socket child, pitched rush, marker-driven rest, joint aim and guided wave with two capsules and team material; native contact and movement adapters; alternate close-B contexts unbound",
             }
@@ -1920,6 +1919,15 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 if b"\ntarget-anchor=" in rules or len(rules)+len(anchor[0]) > 16 << 10:
                     raise ValueError("target anchor conflict or gameplay byte budget")
                 files["gameplay.txt"] += anchor[0]
+                if role_mapping:
+                    from tools.analyze.retail_camera_shots import bind_body
+                    configs = [int(p["config"], 16) for p in role_mapping["profiles"]]
+                    files["gameplay.txt"] = bind_body(dol, configs, files["gameplay.txt"])
+    if battle_receipt and "sonic_samurai_moves" in battle_receipt:
+        files["gameplay.txt"], camera = sonic_moves.bind_rush_camera(dol, files["gameplay.txt"])
+        battle_receipt["sonic_samurai_moves"]["rush_hit_camera"] = camera
+    if anchor and len(files["gameplay.txt"]) > 16 << 10:
+        raise ValueError("battle camera gameplay byte budget")
     if neutral_chain_preview and ninja_bomb_pilot:
         retail_ninja_presentation.bind_neutral_chain(dol, row.model, actor, files, battle_receipt, clips, timing,
                                                     member.read(2, reaction_emit.HIT_BYTES)[0])

@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <limits>
 #include "engine/gameplay/battle_camera_follow.hpp"
+#include "engine/gameplay/battle_duel_camera.hpp"
 #include "tests/unit/stage_ground_fixture.hpp"
 namespace {
 unsigned checks=0;
@@ -99,12 +100,85 @@ void compare_source_pivot(){
     std::printf("live camera: 1440 original pivots and joined orbits PASS max-errors=%08X/%08X/%08X\n",
                 std::bit_cast<u32>(maximum[0]),std::bit_cast<u32>(maximum[1]),std::bit_cast<u32>(maximum[2]));
 }
+void duel_shots(){
+    using namespace gf;
+    const BorgDuelCamera shot{600,10,-2048,{12288,12288,-12288,-12288}};
+    check(shot.valid()&&shot.yaw(0,0)==12288&&shot.yaw(5,16)==-12288&&
+          shot.yaw(2,16)==12288&&shot.yaw(255,0)==-12288,"weighted group and independent mirror draw");
+    const BattleDuelFrame base{{0,10,0},{0,5,200},{0,80,100},{175,67},{210,54.2f},1,1,0,{1,3,8},10};
+    BattleDuelCamera view;
+    SourceByteRngState rng{195,1};
+    view.visit(shot,base,false,rng);
+    check(!view.selected()&&!view.remaining()&&rng==SourceByteRngState{195,1},"no request, no camera draws");
+    view.visit(shot,base,true,rng);
+    check(!view.selected()&&view.remaining()==599&&rng==SourceByteRngState{217,17},
+          "camera prepared after slot selection; two random bytes consumed");
+    view.visit(shot,base,false,rng);
+    check(view.selected()&&view.remaining()==598,"prepared secondary view selected next visit");
+    const auto first=*view.selected();
+    check(first.target[0]==0&&first.target[1]==132.5f&&first.target[2]==50&&
+          first.viewport_height==448&&first.fov_y_degrees==41&&first.projection_aspect==4.f/3.f,
+          "focus uses retained point XZ and owner height with single-player lens");
+    const auto distance=525.f/.8693f;
+    check(std::abs(first.eye[0]+distance*source_angle_cos(2048)*source_angle_sin(12288))<.002f&&
+          std::abs(first.eye[1]-(132.5f-distance*source_angle_sin(2048)))<.002f&&
+          std::abs(first.eye[2]-(50+distance*source_angle_cos(2048)*source_angle_cos(12288)))<.002f,
+          "height fit, negative pitch and mirrored yaw");
+    auto moved=base;moved.aim[0]=100;moved.root[1]+=50;moved.aim[1]=5000;
+    view.visit(shot,moved,false,rng);
+    check(view.selected()&&view.selected()->target[0]==50&&view.selected()->target[1]==182.5f&&
+          std::abs(view.selected()->eye[0]-first.eye[0]-10)<.002f&&
+          std::abs(view.selected()->eye[1]-first.eye[1]-10)<.002f&&rng==SourceByteRngState{217,17},
+          "fixed direction after entry, live focus and 4:1 smoothing; no range retest");
+    const auto previous=view.selected()->cache_key();
+    moved.aim[2]=5000;
+    view.visit(shot,moved,false,rng);
+    check(!view.remaining()&&view.selected()&&view.selected()->cache_key()==previous,
+          "target outside the previous view leaves its last published matrix for one draw");
+    view.visit(shot,base,false,rng);
+    check(!view.selected(),"return to ordinary view without reacquiring the same request");
+    auto waiting=base;waiting.aim={0,11,670};
+    view.visit(shot,waiting,true,rng);view.visit(shot,waiting,false,rng);
+    check(!view.selected()&&view.remaining()==598,"distance gate includes vertical gap and charges waiting visits");
+    waiting.aim={0,10,670};waiting.other={0,5,700};
+    view.visit(shot,waiting,false,rng);
+    check(!view.selected(),"range equality activates only the next slot selection");
+    view.visit(shot,waiting,false,rng);
+    check(view.selected()&&std::abs(std::hypot(view.selected()->eye[0],view.selected()->eye[1]-132.5f,
+          view.selected()->eye[2]-335.f)-(700.f+1.5f*(67.f+54.2f)*.5f)/.8693f)<.002f,
+          "horizontal fit uses both widths and root gap, independently of focus");
+    view.release();check(view.selected()&&!view.remaining(),"end of attack releases the camera");
+    view.release();check(!view.selected(),"no stale view on next ordinary visit");
+    auto short_shot=shot;short_shot.ticks=2;
+    view.visit(short_shot,base,true,rng);view.visit(short_shot,base,false,rng);
+    check(!view.remaining()&&view.selected(),"timer expiry uses the already selected slot");
+    view.visit(short_shot,base,false,rng);check(!view.selected(),"expired view cannot repeat");
+    for(int change=0;change<4;++change){
+        view.visit(shot,base,true,rng);view.visit(shot,base,false,rng);
+        auto invalid=base;
+        if(!change)++invalid.target.generation;
+        if(change==1)++invalid.target.shape;
+        if(change==2)++invalid.action_born;
+        if(change==3)invalid.aim[0]=std::numeric_limits<f32>::quiet_NaN();
+        view.visit(shot,invalid,false,rng);
+        check(!view.remaining()&&!view.selected(),"lost ownership or invalid pose cannot publish a stale camera");
+    }
+    auto coincident=base;coincident.aim=base.root;coincident.heading=16384;
+    auto front=shot;front.starts={};front.pitch=0;
+    view.visit(front,coincident,true,rng);view.visit(front,coincident,false,rng);
+    check(view.selected()&&std::abs(view.selected()->eye[0]-distance)<.002f,
+          "coincident horizontal target uses the actor heading");
+    coincident.root[2]=5000;
+    view.visit(front,coincident,false,rng);
+    check(!view.remaining(),"owner leaving the frame ends the shot independently of the target");
+}
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source-height"){compare_source_height();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--source-orbit"){compare_source_orbit();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--source-pivot"){compare_source_pivot();return 0;}
     check(argc==1,"expected default or source-camera-height comparison");
+    duel_shots();
     using namespace gf;std::string error;std::array<u8,160> bytes{};
     const std::array<u32,40> words{0x47465646,1,160,0,0x8000bda4,0x8000c918,0x8000cb8c,0x8000cdc0,0x8000fc2c,0x800101c8,0x8001063c,0x80010664,0x8003dd34,0x8000fffc,0x8000c314,0x800452e4,0x800452a0,0x8004526c,0,0x3f800000,0x3f000000,0x3a83126f,0x38c90fdb,0x4622f983,0x40800000,0x40a00000,0x41100000,0x41200000,0x3fa66666,0x3f4ccccd,0x3fc00000,0x3e99999a,0x40400000,0x3e800000,1536,12288,0,1,2,0};
     for(unsigned i=0;i<words.size();++i)store_be32(bytes.data()+4*i,words[i]);

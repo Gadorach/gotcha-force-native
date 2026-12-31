@@ -1492,10 +1492,28 @@ class RosterFormatTests(unittest.TestCase):
         self.assertEqual([s["start"] for s in camera["shots"]], [12288, -12288])
         self.assertEqual(camera["default_ticks"], 600)
         self.assertFalse(camera["native_camera_bound"])
-        from tools.analyze.retail_camera_shots import duel_group
+        from tools.analyze.retail_camera_shots import bind_body, duel_group
         for group in (0, 29, 127, True):
             with self.assertRaises(ValueError):
                 duel_group(dol, group)
+        rules = (b"target-anchor=7|3|0|3|0\ncamera-follow=165|430|500|0.02|0.045|0.02|0.045\n"+
+                 ("\n".join(sonic_moves.source_lines())+"\n").encode("ascii"))
+        self.assertEqual(bind_body(dol, [0x8034D688, 0x80365AC8], rules), rules)
+        self.assertEqual(bind_body(dol, [0x8034D688], b""), b"")
+        self.assertEqual(sonic_moves.bind_rush_camera(dol, rules), (rules, camera))
+        self.assertTrue(bind_body(dol, [0x80365AC8, 0x80365BE0], rules).endswith(b"camera-body=210|54.2000008\n"))
+        body_rules = bind_body(dol, [0x8034D688], rules)
+        self.assertTrue(body_rules.endswith(b"camera-body=175|67\n"))
+        with self.assertRaises(ValueError):
+            bind_body(dol, [0x8034D688], body_rules)
+        framed, receipt = sonic_moves.bind_rush_camera(dol, body_rules)
+        self.assertTrue(receipt["native_camera_bound"])
+        self.assertTrue(framed.endswith(b"rush-hit-camera=x-musou|600|10|-2048|12288|12288|-12288|-12288\n"
+                                        b"rush-hit-camera=x-musou-air|600|10|-2048|12288|12288|-12288|-12288\n"))
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_rush_camera(dol, framed)
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_rush_camera(dol, body_rules.replace(b"rush-aim=x-musou-air", b"rush-aim=other"))
         clips = [(g, c, i) for i, (g, c) in enumerate(sonic_moves.EXPECTED_CLIPS)]
         sonic_moves.verify_programs(dol, clips)
         timing = [{"archive_offset": i, "authored_end_frames": [end], "strict_metadata_refusals": []}

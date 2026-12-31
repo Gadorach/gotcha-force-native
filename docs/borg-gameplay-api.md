@@ -565,6 +565,24 @@ follow camera. Heights and radii are world units; bands are projected
 vertical offsets. The camera follows the published actor root and uses a
 native target proxy. Shared roster framing continues to use posed bounds.
 
+`camera-body=height|width` declares unscaled dimensions (1–4000 each)
+for an ordinary animated body with a `target-anchor`. These dimensions
+are used only for framing a two-body shot.
+
+`rush-hit-camera=move|ticks|reach|pitch|yaw0|yaw1|yaw2|yaw3` enables a
+single-screen shot on the first hit response of an aimed rush. The owner
+needs `camera-follow`, `camera-body` and `rush-aim`. The opponent needs
+`camera-body` and the original retained anchor. Missing or replaced
+targets cannot supply a new focus. The timer (1–600 ticks) includes the
+wait for the target to come within `reach` (0.01–100) times the owner's
+scaled width. Angles are signed binary turns (65536 units per turn).
+Pitch must be strictly between −16384 and 16384. Each of the four
+starting yaws (−32767 to 32767) has equal weight before an independent
+mirror draw. Repeat a value to give it more weight. The shot keeps a
+fixed direction and distance, follows the midpoint in X/Z, and ends
+on expiry, loss of framing or action exit. Movement always uses the
+ordinary follow camera.
+
 For `grounded-v1` with `cruise-boost`, `body-motion=static-cruise` explicitly
 binds a static rig. Such a package declares no motion bank or locomotion clips,
 and uses `none` in each move's pose field. The usual move markers, collision
