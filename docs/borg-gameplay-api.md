@@ -2202,6 +2202,31 @@ projectile thickness against terrain, or blast occlusion.
 
 ### Projectile guidance
 
+`socket-guidance=projectile|turn degrees|period|clearance|lock range` selects 3D
+steering for a single, fixed-height `origin` with `launch-heading=...|socket`
+and `projectile-speed-ramp`. It excludes ordinary `guidance`. The emission
+visit captures the socket point and basis. Each subsequent visit applies
+the capped gain to spatial speed **before** travel. A retained lock turns
+at most the specified degrees every `period` visits (1–127). Clearance
+is centre distance minus the native aim radius. At or below the threshold
+the projectile continues straight without reacquiring.
+
+The host retains the selected anchor and generation at action entry, or a native
+centre-height stand-in for targets without an anchor declaration. Missing
+declared anchors, changed generations and lost targets cannot transfer
+the lock to another actor. The lock range checks the pre-movement 3D
+distance at entry. A field breaking guidance leaves the speed
+ramp active; a shot pull takes over velocity. Stage and damage checks
+remain in the ordinary projectile pass.
+
+`flight-capsule=projectile|ax|ay|az|bx|by|bz|radius` attaches up to four
+capsules in the projectile velocity frame to a `socket-guidance` shot.
+If a record is specified it must use the velocity basis at 100% scale.
+The group replaces the ordinary swept root for actor contact. It samples
+the current axes at the end of each flight visit, shares one contact
+across all capsules, and respects earlier stage crossings. The receiving
+body is the same vertical capsule stand-in used for posed melee.
+
 `guidance=projectile|snapshot|turn radians per tick|ticks` steers toward the
 opponent's X/Z captured when the shot was allocated. `tracking` instead
 reads the same live opponent's X/Z each update and stops if that actor is

@@ -10,7 +10,7 @@ import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
 from tools.analyze.lane_descriptors import descriptor_lanes
-from tools.analyze.retail_swing import swing_rows
+from tools.analyze.retail_swing import flight_rows, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
 MODEL = 0x0703
@@ -66,6 +66,18 @@ SLASH_ARCS = {
 def verify_dol(dol):
     if dol.sha256 != SOURCE_SHA256:
         raise ValueError("Sonic Samurai source DOL mismatch")
+    # 80069FE0 flat selector, group 1. These are raw source contexts;
+    # the native movement controller cannot yet supply every predicate.
+    if (dol.read(0x8034D688+0xb9, 1) != b"\x00" or
+            dol.read(0x8034D8D8+4, 4) != struct.pack(">I", 0x8034D860) or
+            list(struct.iter_unpack(">4B", dol.read(0x8034D860, 24))) !=
+            [(44, 3, 1, 0), (44, 3, 1, 2), (45, 3, 1, 3),
+             (44, 3, 1, 1), (45, 3, 1, 4), (44, 3, 1, 0)] or
+            struct.unpack(">5I", dol.read(0x8034D544, 20)) !=
+            (0x801646D8, 0x80164728, 0x80164750, 0x80164700, 0x80164700) or
+            dol.read(0x8034D56C, 24) != struct.pack(">II4f", 3, 20, 150, .25, .92, .95) or
+            dol.read(0x8034D584, 20) != struct.pack(">I4f", 4, 150, .05, .95, .5)):
+        raise ValueError("Sonic Samurai close-B contexts or seeds changed")
     if (struct.unpack(">4b3fh2b", dol.read(PLACED_SWING, 20)) != (1, 7, 10, 1, 0, 0, 0, 183, 1, 0)
             or struct.unpack(">4I", dol.read(0x80350280, 16)) != (0x8016C97C, 0x8016CA94, 0x8016CBDC, 0x8016CC04)
             or dol.read(0x8034D518+6*4, 4) != struct.pack(">I", 0x801645BC)
@@ -80,6 +92,15 @@ def verify_dol(dol):
             or dol.read(0x8043A9A8, 28) != struct.pack(">4fdf", .95, 100, 1, 30, .5, 3)):
         raise ValueError("Sonic Samurai strike or rush operands changed")
     # Projectile type-0x36 key 2: speed 20 -> cap 80, ramp 4, lifetime 600.
+    if (dol.read(0x801645A0, 4, "text") != struct.pack(">I", 0x38800002) or
+            dol.read(0x8006B0D8, 12, "text") != bytes.fromhex("5463103ac01e075838030814") or
+            dol.read(0x8006B0F4, 12, "text") != bytes.fromhex("881e07d260000004981e07d2")):
+        raise ValueError("Sonic Samurai projectile key or opponent lock gate changed")
+    for site, target in ((0x80164590, 0x8006DBE0), (0x801645A4, 0x800FBC64),
+                         (0x800FC0E4, 0x80083874), (0x800FC0F8, 0x80083AD4),
+                         (0x80083B50, 0x8006C440)):
+        if dol.read(site, 4, "text") != struct.pack(">I", 0x48000001 | ((target-site) & 0x03fffffc)):
+            raise ValueError("Sonic Samurai emission or guided flight call changed")
     a = dol.read(PROJECTILE_TYPE_A + 2 * 0x1c, 0x1c)
     b = dol.read(PROJECTILE_TYPE_B + 2 * 0x18, 0x18)
     if (struct.unpack(">4h", a[:8]) != (0, 600, 4, 10) or
@@ -166,6 +187,21 @@ def verify_programs(dol, clips):
         if got_descriptors != tuple(descriptors):
             raise ValueError(f"Sonic Samurai close-B descriptor chain changed for program {i}")
 
+    # The looping step and its two aliased exits share a clip. Keep the
+    # branch bounded and separate from the finite grounded chain.
+    if len(programs[3]) != 9 or programs[3][7] != programs[3][8]:
+        raise ValueError("Sonic Samurai step exit aliases changed")
+    loop = decode_program(dol.read, programs[3][6], max_commands=16, max_span=80)
+    exit_step = decode_program(dol.read, programs[3][7], max_commands=16, max_span=80)
+    ops = loop["commands"]
+    if (loop["status"] != "yielding_loop" or exit_step["status"] != "terminal_wait" or
+            len(ops) != 10 or ops[0]["raw"] != "0a0600ff" or
+            ops[-1]["target"] != ops[-3]["address"] or ops[-3]["raw"] != "00020013" or
+            ops[-2]["start_frame"] != 10 or exit_step["commands"][0]["start_frame"] != 20 or
+            any(_clip_of(dol, None, program, index) != (1, 18)
+                for program, index in ((loop, 0), (loop, 1), (exit_step, 0)))):
+        raise ValueError("Sonic Samurai step loop or exit changed")
+
     x_expected = (
         ((4, 0), []), ((4, 1), ["11000700", "11000600"]), ((4, 2), []),
         ((4, 3), []), ((4, 4), ["11000700", "11000600"]), ((4, 2), []),
@@ -249,7 +285,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "stock-clock=shot-stock|add-on-debit",
         "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
         "projectile-speed-ramp=shinkuu-giri|4|80",
-        "guidance=shinkuu-giri|tracking|0.013089969|600",
+        "socket-guidance=shinkuu-giri|3|4|200|5500",
         "projectile-heading-record=shinkuu-giri|3|100",
         "origin=shinkuu-giri|1|0|50|150|fixed",
         "launch-heading=shinkuu-giri|socket",
@@ -333,6 +369,7 @@ def bind(dol, member, gameplay, clips, timing, *, pace=None):
     else:
         native_walk, source_walk = DEFAULT_NATIVE_WALK, DEFAULT_SOURCE_WALK
     lines = source_lines(native_walk=native_walk, source_walk=source_walk)
+    lines.extend(flight_rows(block, 0, "shinkuu-giri", 0))
     lines.extend(swing_rows(block, 1, "opening-slash", {1: (11, 16)}))
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
     lines.extend(swing_rows(block, 3, "nitoryu-3", {3: (22, 30), 17: (38, 44)}))

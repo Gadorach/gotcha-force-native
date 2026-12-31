@@ -5,6 +5,24 @@
 #include "engine/graphics/affine.hpp"
 
 namespace gf {
+// The model and attached attack shapes must use the same velocity frame.
+inline bool borg_flight_frame(const std::array<f32,3>& point,const std::array<f32,3>& velocity,
+                              const std::array<f32,3>& hint,Mat4* out){
+    if(!out)return false;
+    auto frame=mat4_translation(point.data());
+    bool built=false;
+    constexpr f32 threshold=bits_to_f32(0x2edbe6feu);
+    if(!source_basis_detail::basis(5,velocity,hint,threshold,&frame,&built))return false;
+    if(!built){
+        // 80048288 retries a permuted hint. A failed retry cannot publish
+        // an attack frame; the source moves the collapsed model out of view.
+        const std::array<f32,3> alternate=hint[0]==hint[1]&&hint[1]==hint[2]?
+            std::array<f32,3>{hint[1]+10,hint[0],hint[2]}:std::array<f32,3>{hint[1],hint[2],hint[0]};
+        if(!source_basis_detail::basis(5,velocity,alternate,threshold,&frame,&built)||!built)return false;
+    }
+    *out=frame;return true;
+}
+
 // Each melee slot owns this history. The first pose seeds both endpoints;
 // subsequent sphere updates sweep the previous centre to the current one.
 struct BorgSwingSample {
@@ -13,9 +31,26 @@ struct BorgSwingSample {
         Point centre{};
         std::optional<collider_segment_detail::Segment> axis{};
         f32 radius=0;
+        bool capsule(const BorgAreaReceiver& shape,const Mat4& basis){
+            using namespace collider_segment_detail;
+            Point a{},b{};
+            mat4_transform_point(basis,shape.first.data(),a.data());
+            mat4_transform_point(basis,shape.last.data(),b.data());
+            if(a==b||!segment(a,b,&axis.emplace()))return false;
+            centre=scale(add(a,b),.5f);radius=shape.radius;
+            return true;
+        }
     };
     std::array<Volume,kBorgSwingVolumes> volumes{};
     unsigned count=0;
+
+    bool flight(std::span<const BorgAreaReceiver> shapes,const Mat4& basis){
+        count=0;
+        if(shapes.empty()||shapes.size()>volumes.size()||!mat4_affine_bounded(basis))return false;
+        for(unsigned i=0;i<shapes.size();++i)
+            if(shapes[i].kind!=BorgAreaReceiverKind::Capsule||!volumes[i].capsule(shapes[i],basis))return false;
+        count=unsigned(shapes.size());return true;
+    }
 
     bool sample(const BorgBattleMelee& window,u16 frame,const CharacterWorldPose& pose){
         using namespace collider_segment_detail;
@@ -31,16 +66,13 @@ struct BorgSwingSample {
             Mat4 basis=spec.placed?pose.matrices[0]:joint;
             if(spec.placed)for(unsigned k=0;k<3;++k)basis.at(k,3)=joint.at(k,3);
             if(!mat4_affine_bounded(basis))return false;
-            auto& v=next.volumes[i];v.radius=s.radius;
-            Point a{},b{};
-            mat4_transform_point(basis,s.first.data(),a.data());
-            if(!valid(a))return false;
+            auto& v=next.volumes[i];
             if(s.kind==BorgAreaReceiverKind::Capsule){
-                mat4_transform_point(basis,s.last.data(),b.data());
-                if(a==b||!segment(a,b,&v.axis.emplace()))return false;
-                v.centre=scale(add(a,b),.5f);
+                if(!v.capsule(s,basis))return false;
             }else{
-                v.centre=a;
+                auto& a=v.centre;v.radius=s.radius;
+                mat4_transform_point(basis,s.first.data(),a.data());
+                if(!valid(a))return false;
                 if(frame!=window.first&&i<count&&volumes[i].radius){
                     const auto& previous=volumes[i].centre;
                     if(length(sub(a,previous))>.5f&&!segment(previous,a,&v.axis.emplace()))return false;

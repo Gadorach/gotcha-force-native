@@ -275,6 +275,7 @@ inline bool character_sequence_decode(ByteView data, std::size_t start,
     std::vector<std::size_t> starts{start};
     std::size_t position = start;
     bool is_looping = false;
+    std::optional<std::size_t> last_wait;
     std::set<std::size_t> consumed;
     unsigned operations = 0;
     bool pending = false;
@@ -312,6 +313,7 @@ inline bool character_sequence_decode(ByteView data, std::size_t start,
                 return true;
             }
             if (is_last && continuations) --continuations;
+            last_wait = position;
             starts.push_back(position + 4);
             break;
         }
@@ -352,6 +354,21 @@ inline bool character_sequence_decode(ByteView data, std::size_t start,
                 return fail("jump target outside script block");
             const auto target = distance < 0 ? from + std::size_t(-distance) : from - std::size_t(distance);
             if (!data.contains(target, 4) || target % 4 != start % 4) return fail("invalid jump target");
+            // A clip restart can jump directly to the preceding frame wait.
+            // Only the restart repeats, not the calls before that wait.
+            if (last_wait == target && target < position && position-target == 12 &&
+                data.data[target+1] == 2 && data.data[target+4] == 1 &&
+                step.clip && step.clip->start_frame && step.clip->speed.value_or(1.f)>0) {
+                step.lasts = step_length(data,target);
+                if (step.lasts.kind != CharacterSequenceLengthKind::Frame ||
+                    *step.clip->start_frame >= step.lasts.value) return fail("non-advancing clip restart");
+                step.repeats = true;
+                sequence.repeats_from = sequence.steps.size();
+                sequence.steps.push_back(std::move(step));
+                if (error) error->clear();
+                *out = std::move(sequence);
+                return true;
+            }
             if (auto known = std::find(starts.begin(), starts.end(), target);
                 known != starts.end()) {
                 if (known == starts.end()-1 || pending)

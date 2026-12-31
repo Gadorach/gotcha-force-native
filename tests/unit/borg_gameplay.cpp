@@ -897,6 +897,63 @@ void projectile_speed_ramp_cases(){
             *out={0,200,54};return true;
         }
     } muzzle;
+    const std::string socket_rows="origin=shot|1|0|0|0|fixed\nlaunch-heading=shot|socket\n";
+    const std::string steering="socket-guidance=shot|3|4|200|1100\n";
+    const auto socket_shot=parse(base+rule+socket_rows+steering);
+    const std::string wing="flight-capsule=shot|0|-140|0|0|-50|0|5\n";
+    const auto wing_shot=parse(base+rule+socket_rows+steering+wing+wing);
+    for(const auto& text:{base+rule+steering,base+socket_rows+steering,base+rule+socket_rows+steering+steering,
+                          base+rule+socket_rows+steering+"guidance=shot|tracking|0.1|10\n",
+                          base+rule+socket_rows+"socket-guidance=shot|3|0|200|1100\n",
+                          base+rule+socket_rows+"socket-guidance=shot|3|4|-1|1100\n",
+                          base+rule+socket_rows+"socket-guidance=shot|3|4|200|0\n",base+wing,
+                          base+rule+socket_rows+steering+"flight-capsule=shot|0|0|0|0|0|0|20\n"})
+        check(!borg_read_gameplay_profile(text,&rejected,nullptr),"incomplete or competing socket flight refuses");
+    struct Basis final:IBorgBattleOrigins {
+        mutable unsigned reads=0;
+        bool socket(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,BattleMvpVec*)const override{
+            return false; // one coherent basis sample supplies the point and axes
+        }
+        bool socket_basis(unsigned,const BattleMvpActor&,u32,u8,u16,const BorgBattleSocket&,
+                          BattleMvpVec* point,BattleMvpVec* z,BattleMvpVec* y)const override{
+            ++reads;*point={0,180,0};*z={0,0,1};*y={0,1,0};return true;
+        }
+    } basis;
+    for(const auto& profile:{socket_shot,wing_shot}){
+        NativeBattleMvp world;BattleMvpConfig config;
+        config.packages={profile,parse(target)};config.spawn={BattlePoint{},BattlePoint{0,140}};
+        check(world.start(config),"posed projectile fixture");
+        for(unsigned tick=0;tick<7;++tick)
+            check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
+                             {BorgBattleInputs{u8(!tick?BorgBattleInputs::b:0),0,0},{}},&basis),"posed projectile visit");
+        check(world.actors()[1].health==(profile==wing_shot?481u:500u),
+              "only the offset capsules touch and overlapping axes share one damage token");
+    }
+    for(const float gap:{200.f,1000.f,1100.f}){
+        const bool turns=gap==1000.f;
+        NativeBattleMvp world;BattleMvpConfig config;
+        config.packages={socket_shot,parse(target)};config.spawn={BattlePoint{},BattlePoint{0,gap}};
+        check(world.start(config),"socket flight fixture");
+        basis.reads=0;
+        for(unsigned tick=0;tick<=6;++tick){
+            check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
+                             {BorgBattleInputs{u8(!tick?BorgBattleInputs::b:0),0,0},{}},&basis),"socket flight visit");
+            if(tick<2)continue;
+            const auto& shot=world.projectiles()[0];
+            const auto age=tick-2;
+            const float speed=std::min(75.f,60.f+7.f*age);
+            check(shot.active&&shot.life==30-age&&basis.reads==1&&
+                  std::abs(std::hypot(shot.velocity[1],shot.velocity[2])-speed)<.001f,
+                  "allocation does not move; each powered visit ramps the spatial speed before travel");
+            if(!age)check(shot.position==BattleMvpVec{0,180,0}&&bool(shot.package_guide_ticks)==(gap<1100),
+                          "birth stays at the socket and uses 3D action-entry distance for the lock");
+            if(age==1)check(shot.position[2]==67&&bool(shot.package_guide_ticks)==turns,
+                            "clearance subtracts the native radius and drops only the lock");
+            if(age<4||!turns)check(shot.velocity[1]==0,"no early turn or reacquisition");
+            else check(std::abs(shot.velocity[1]+75.f*std::sin(.052359878f))<.001f,
+                       "fourth powered visit turns down by three degrees");
+        }
+    }
     for(const bool pitched:{false,true})for(const bool accelerate:{false,true}){
         const auto profile=parse(base+(pitched?"origin=shot|0|0|0|0|target-height\n":"")+(accelerate?rule:""));
         NativeBattleMvp world;BattleMvpConfig config;

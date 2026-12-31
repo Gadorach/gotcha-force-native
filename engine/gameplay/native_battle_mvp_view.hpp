@@ -2191,12 +2191,8 @@ public:
     // the velocity frame by local Y. Repeated views never advance the angle.
     static bool heading_record_world(const BattleMvpProjectile& shot,const BorgProjectileRecordLook& look,Mat4* out){
         if(!out||!look.scale_percent||!look.velocity_basis)return false;
-        auto root=mat4_translation(shot.position.data());
-        bool built=false;
-        constexpr f32 threshold=bits_to_f32(0x2edbe6feu);
-        const auto hint=shot.record_hint_up;
-        if(!source_basis_detail::basis(5,shot.velocity,hint,threshold,&root,&built))return false;
-        if(!built&&(!source_basis_detail::basis(5,shot.velocity,{1,0,0},threshold,&root,&built)||!built))return false;
+        Mat4 root;
+        if(!borg_flight_frame(shot.position,shot.velocity,shot.record_hint_up,&root))return false;
         const f32 s=f32(look.scale_percent)*.01f,scale[]{s,s,s};
         *out=mat4_multiply(root,mat4_scale(scale));return true;
     }

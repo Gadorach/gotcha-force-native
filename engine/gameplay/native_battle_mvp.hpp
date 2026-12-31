@@ -229,6 +229,8 @@ struct BattleMvpActor {
     bool package_throw=false;
     std::optional<u16> package_opening_idle_frame{};
     u32 package_action_born=0;
+    BorgMeleeTargetId socket_target{};
+    f32 socket_target_distance=0;
     std::optional<s16> walk_aim;
     std::optional<BorgGroundBlend> walk_return;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
@@ -471,6 +473,8 @@ struct BattleMvpProjectile {
     BattlePoint package_guide_point{};
     u8 package_guide_target=255;
     u16 package_guide_ticks=0;
+    BorgMeleeTargetId package_guide_shape{};
+    u8 package_guide_countdown=0;
     u32 package_emitter=0; // nonzero for a synchronized child volley; actor still owns credit
     BattleMvpAnchorPath package_rewind_path{};
     BorgProjectileLook package_look{};
@@ -3446,6 +3450,25 @@ private:
                         else if(kind==BorgBattleEventKind::Interrupted||kind==BorgBattleEventKind::Completed)
                             refresh_volley_target(i,255);
                     }
+                    if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated||
+                       kind==BorgBattleEventKind::Chained||kind==BorgBattleEventKind::Completed||
+                       kind==BorgBattleEventKind::Interrupted){
+                        actor.socket_target={};actor.socket_target_distance=0;
+                        // 6AE60 computes the opponent range bit before travel.
+                        // 6A104 / 6BDA8 retain that selection on action entry.
+                        if(kind!=BorgBattleEventKind::Completed&&kind!=BorgBattleEventKind::Interrupted&&
+                           actor.package_target_visible&&move<moves.size()&&
+                           moves[move].uses_socket_guidance(config_.packages[i]->projectiles)){
+                            if(const auto selected=selected_target(i);selected&&selected->target.id.seat==package_target){
+                                actor.socket_target=selected->target.id;
+                                actor.socket_target_distance=selected->distance();
+                            }else if(!config_.packages[package_target]->target_anchor){
+                                auto point=before[package_target];point[1]+=config_.actor_height*.5f;
+                                actor.socket_target={package_target,actor_generation(package_target),0};
+                                actor.socket_target_distance=borg_melee_distance(before[i],point);
+                            }
+                        }
+                    }
                     if(kind==BorgBattleEventKind::Started||kind==BorgBattleEventKind::Repeated){
                         actor.walk_return.reset();
                         actor.walk_aim.reset();
@@ -3713,6 +3736,8 @@ private:
                 if(package&&actor.package_move!=BorgBattleActionState::none){
                     record_package(BorgBattleEventKind::Interrupted,i,actor.package_move,actor.package_frame,0,0);
                      package_actions_[i].cancel_action();
+                     actor.socket_target={};actor.socket_target_distance=0;
+                     actor.strike_speed=0;actor.rush_rest_frame=0;
                      actor.package_move=BorgBattleActionState::none;actor.package_frame=0;actor.package_throw=false;
                      actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.upper_body_yaw=0;
                 }
@@ -5849,12 +5874,14 @@ private:
             const auto& spec=*definition.socket;
             const auto& throwing=config_.packages[owner]->moves[move].throw_aim;
             const bool spatial=definition.speed_ramp&&definition.speed_ramp->spatial;
-            BattleMvpVec resident_z{};
+            BattleMvpVec resident_z{},axis_z{},axis_y{};
             BattleThrowSocket pose;
-            const bool sampled=origins&&(throwing?origins->throw_socket(owner,actor,tick_,move,spec,&pose):
+            const bool sampled=origins&&(definition.launch_bone_heading?
+                origins->socket_basis(owner,actor,tick_,move,frame,spec,&muzzle,&axis_z,&axis_y):
+                throwing?origins->throw_socket(owner,actor,tick_,move,spec,&pose):
                 spatial?origins->spatial_socket(owner,actor,tick_,move,frame,spec,&muzzle,&resident_z):
                         origins->socket(owner,actor,tick_,move,frame,spec,&muzzle));
-            if(throwing)muzzle=pose.point;
+            if(throwing&&!definition.launch_bone_heading)muzzle=pose.point;
             if(!sampled||
                !std::all_of(muzzle.begin(),muzzle.end(),[](f32 x){return std::isfinite(x)&&std::abs(x)<=1e5f;})){
                 record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
@@ -5862,11 +5889,6 @@ private:
             const u8 socket_target=spatial?volley_target(owner):package_aim_target(owner);
             const auto& target=actors_[socket_target==255?owner:socket_target];
             if(definition.launch_bone_heading){
-                BattleMvpVec point{},axis_z{},axis_y{};
-                if(!origins||!origins->socket_basis(owner,actor,tick_,move,frame,spec,&point,&axis_z,&axis_y)||
-                   !std::all_of(point.begin(),point.end(),[](f32 x){return std::isfinite(x)&&std::abs(x)<=1e5f;})){
-                    record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
-                }
                 const auto normalize_axis=[](BattleMvpVec* v){
                     const f32 length=std::hypot((*v)[0],(*v)[1],(*v)[2]);
                     if(!std::isfinite(length)||length<=0)return false;
@@ -5876,7 +5898,6 @@ private:
                 if(!normalize_axis(&axis_z)||!normalize_axis(&axis_y)){
                     record_package(BorgBattleEventKind::SocketRefused,owner,move,frame,0,spec.bone);return 0;
                 }
-                muzzle=point;
                 launch_direction=axis_z;
                 launch_hint=axis_y;
             }else if(throwing){
@@ -5992,7 +6013,9 @@ private:
         if(!definition.count||free<definition.count||next_id_>std::numeric_limits<u32>::max()-definition.count)return 0;
         const u8 target=direct_release?package_aim_target(owner):actor_target(owner);
         const auto& observed=actors_[target==255?owner:target];
-        const bool guide=definition.guidance&&observed.health&&(emitter||actors_[owner].package_target_visible);
+        const bool socket_flight=definition.guidance&&definition.guidance->socket;
+        if(socket_flight&&(!direct_release||!launch_direction))return 0;
+        const bool guide=definition.guidance&&target!=255&&observed.health&&(emitter||actors_[owner].package_target_visible);
         const u32 first=next_id_+1;unsigned n=0;
         u16 damage=definition.damage;
         const auto& moves=config_.packages[owner]->moves;
@@ -6042,9 +6065,22 @@ private:
                 }
             }
             if(rewind_path)shot.package_rewind_path=*rewind_path;
-            if(guide){
+            if(guide&&!socket_flight){
                 shot.package_guide_point={observed.position[0],observed.position[2]};
                 shot.package_guide_target=target;shot.package_guide_ticks=definition.guidance->ticks;
+            }
+            if(socket_flight){
+                // The launch basis supplies velocity even when a target is held.
+                // Only the original entry target can supply a steering lock.
+                shot.package_flight_speed=definition.speed;
+                shot.package_guide_countdown=definition.guidance->socket->period;
+                const auto id=actors_[owner].socket_target;
+                if(aim_eligible(owner,id.seat)&&actor_generation(id.seat)==id.generation&&
+                   actors_[owner].socket_target_distance<=definition.guidance->socket->lock_range&&
+                   (!id.shape||retained_target(presentation_scope(),id))){
+                    shot.package_guide_shape=id;shot.package_guide_target=id.seat;
+                    shot.package_guide_ticks=definition.lifetime;
+                }
             }
             if(const auto& aim=definition.ballistic_aim;aim){
                 shot.ballistic.launch_pending=true;
@@ -7001,10 +7037,56 @@ private:
             retire_package_shot(shot,PackageRetirement::Outside);
         else if(!shot.life)retire_package_shot(shot,PackageRetirement::Expired);
     }
+    // Socket-launched flight shares the recovered clearance gate, refresh
+    // countdown and 3-D turn. The native aim sphere and owner eligibility
+    // stand in for the source shape pointer and owner status bits.
+    bool step_socket_flight(BattleMvpProjectile& shot,const BorgBattleProjectileDefinition& definition){
+        const auto& spec=*definition.guidance->socket;
+        const auto& ramp=*definition.speed_ramp;
+        Mat4 previous;
+        if(!borg_flight_frame(shot.position,shot.velocity,shot.record_hint_up,&previous))return false;
+        shot.record_hint_up=source_basis_detail::column(previous,1);
+        const AuthoredCarrierFlight flight{definition.speed,ramp.cap,ramp.gain,spec.clearance,
+                                           spec.degrees,definition.lifetime,spec.period};
+        if(!shot.life||shot.life>flight.life)return false;
+        CarrierFlightState current{shot.position,shot.velocity,shot.package_flight_speed,u16(shot.life),
+                                   shot.package_guide_countdown,{}};
+        std::optional<CarrierAimPublication> aim;
+        const auto id=shot.package_guide_shape;
+        if(shot.package_guide_ticks){
+            current.shape_lock=CarrierShapeHandle{id.seat,u8(id.shape)};
+            aim=CarrierAimPublication{*current.shape_lock,{}};
+            if(aim_eligible(shot.owner,id.seat)&&actor_generation(id.seat)==id.generation){
+                if(id.shape){
+                    if(const auto ref=retained_target(presentation_scope(),id))
+                        aim->sphere={ref->center64,config_.actor_radius,true,true,false,false};
+                }else aim->sphere={package_aim_point(id.seat),config_.actor_radius,true,true,false,false};
+            }
+        }
+        const auto step=character_authored_carrier_step(flight,current,aim);
+        if(!step)return false;
+        shot.velocity=step->next.velocity;
+        shot.package_flight_speed=step->next.speed;
+        shot.package_guide_countdown=step->next.countdown;
+        if(shot.package_guide_ticks){
+            if(shot.package_guide_ticks==definition.lifetime)
+                record_package(BorgBattleEventKind::GuidanceBound,shot.owner,shot.package_move,0,shot.id,
+                               unsigned(BorgGuidanceTarget::Tracking),id.seat);
+            if(!step->next.shape_lock){
+                shot.package_guide_ticks=0;
+                record_package(BorgBattleEventKind::GuidanceEnded,shot.owner,shot.package_move,0,shot.id,
+                               step->aim.gate==CarrierLockGate::TooClose?3:2,id.seat);
+            }else --shot.package_guide_ticks;
+        }
+        // The normal segment pass owns field slowdown, contact and lifetime.
+        return true;
+    }
     void step_package_shot(BattleMvpProjectile& shot,const IBattleMvpTerrain* terrain,const PoseAreaReceivers* size_receivers){
         const auto& definition=config_.packages[shot.owner]->projectiles[shot.package_projectile];
         const auto& ramp=definition.speed_ramp;
         const bool spatial=ramp&&ramp->spatial;
+        const bool socket_flight=definition.guidance&&definition.guidance->socket;
+        if(socket_flight&&shot.born_tick==tick_)return;
         const bool opening=spatial&&shot.born_tick==tick_;
         // The commanded placement tests the contact latch and HP before
         // the countdown, then expires at its previous root before moving.
@@ -7086,8 +7168,14 @@ private:
                 if(length>0)for(auto& v:shot.velocity)v=(v/length)*shot.package_flight_speed;
             }
             break_package_guidance_in_fields(shot,{},1,false);
-            step_package_guidance(shot);
+            if(socket_flight){
+                if(!shot.package_ramp_deflected&&!step_socket_flight(shot,definition)){
+                    record_package(BorgBattleEventKind::ProjectileShapeRefused,shot.owner,shot.package_move,0,shot.id,0);
+                    retire_package_shot(shot,PackageRetirement::ShapeRefused);return;
+                }
+            }else step_package_guidance(shot);
             pull_package_shot(shot);
+            if(socket_flight&&shot.package_ramp_deflected)shot.package_guide_ticks=0;
             if(definition.ballistic_aim)refit_package_ballistic(shot,*definition.ballistic_aim);
             const f32 travel=package_slow_fraction(shot);
             // Opt-in arcs use the midpoint velocity for the tick displacement;
@@ -7113,7 +7201,24 @@ private:
         const bool continuing=definition.continue_after_actor_hit&&shot.package_direct_release;
         const bool roster=actor_count()>2&&shot.package_direct_release&&shot.package_damage&&
             shot.package_move<profile.moves.size()&&borg_battle_direct_releases(profile,profile.moves[shot.package_move]);
+        std::optional<BorgSwingSample> flight_shape;
+        std::array<BattleMvpVec,kBattleMvpMaxActors> flight_points{};
+        if(!definition.flight_capsules.empty()){
+            Mat4 frame;
+            if(!borg_flight_frame(character_carrier_endpoint(shot.position,step),shot.velocity,shot.record_hint_up,&frame)||
+               !flight_shape.emplace().flight(definition.flight_capsules,frame)){
+                record_package(BorgBattleEventKind::ProjectileShapeRefused,shot.owner,shot.package_move,0,shot.id,0);
+                retire_package_shot(shot,PackageRetirement::ShapeRefused);return;
+            }
+        }
         const auto contact=package_body_contact(shot.owner,roster||continuing,[&](u8 candidate,f32* entry){
+            if(flight_shape){
+                // Attached capsules are posed at the end of the flight visit.
+                // A prior stage crossing still owns the segment.
+                const auto hit=flight_shape->contact(actors_[candidate].position,config_.actor_height,config_.actor_radius);
+                if(!hit)return false;
+                flight_points[candidate]=hit->point;*entry=1;return true;
+            }
             if(size_steps)return candidate==size_target&&shot.package_direct_release&&package_hit_relation(shot.owner,candidate)&&
                 (*size_receivers)[candidate].shapes[0].sphere_entry(shot.position,step,shot.package_radius,entry);
             if(continuing&&(shot.package_hit_recipients&(1u<<candidate)))return false;
@@ -7196,7 +7301,7 @@ private:
                         {actor.position[0],actor.position[1]+config_.actor_height*.5f,actor.position[2]}};
                 }
                 accept_package_hit(shot.owner,recipient,shot.package_move,0,shot.id,
-                    shot.package_damage,shot.position,reaction,
+                    shot.package_damage,flight_shape?flight_points[recipient]:shot.position,reaction,
                     shot.package_direct_release?DamageRoleScope::DirectMove:DamageRoleScope::Unbound,
                     shot.package_base_damage);
             }
@@ -7248,7 +7353,7 @@ private:
         }
         if(retire!=PackageRetirement::None)retire_package_shot(shot,retire);
         else if(!shot.landed){
-            if(ramp&&!spatial&&!shot.package_ramp_deflected){
+            if(ramp&&!spatial&&!socket_flight&&!shot.package_ramp_deflected){
                 // Use the current speed for the entire tested step. A
                 // surviving shot gains speed only for its next visit.
                 const f32 speed=std::hypot(shot.velocity[0],shot.velocity[2]);

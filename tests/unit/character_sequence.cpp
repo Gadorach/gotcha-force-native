@@ -126,6 +126,14 @@ int main() {
     check(character_sequence_decode({shared.data(), shared.size()},4,DescriptorResolver{},&refused,&error) &&
           refused.steps.size()==1 && refused.steps.front().repeats && !refused.repeats_from,
           "jump into an earlier shared step remains supported");
+    std::vector<u8> restart{17,0,2,0, 0,2,0,12, 1,0,0,0,0,21,0,3, 6,0,0,14};
+    check(character_sequence_decode({restart.data(),restart.size()},DescriptorResolver{},&refused,&error)&&
+          refused.steps.size()==2&&refused.repeats_from==1&&refused.steps[0].calls.size()==1&&
+          refused.steps[1].calls.empty()&&refused.steps[1].clip->start_frame==3&&
+          refused.steps[1].lasts.value==12&&refused.steps[1].repeats,
+          "restart reuses the frame wait without replaying the initial event");
+    restart[15]=12;
+    check(rejects(restart),"restart cannot begin on its own exit frame");
     for (u8 op : {4,5,14,15,16}) check(rejects({op,0,0,0,0,1,0,1}), "unimplemented operation refuses");
     check(rejects({0,7,0,1}) && rejects({0,9,255,255}) && rejects({1,0,0,5,1,0,0,0,0,1,0,1}),
           "ambiguous wait flags, negative ticks and unsupported blending refuse");

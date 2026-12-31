@@ -89,6 +89,10 @@ into a portable sequence model and decoder:
   limits of 64 steps and 1024 operations apply. Unsupported operations,
   invalid clip operands, overlapping instructions and jumps that loop without
   completing a step refuse the sequence.
+- A clip restart followed by a branch back to its preceding frame wait is
+  represented by a distinct repeating step. This preserves the single
+  initial event in Sonic Samurai's `3:6` program. The restart frame must
+  precede the wait threshold.
 
 The decoder is library support for original action scripts and a shared target
 for authored actions; no custom/retail gameplay branch or retail address is

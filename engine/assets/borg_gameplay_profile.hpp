@@ -155,7 +155,12 @@ inline bool borg_projectile_uses_stage(BorgProjectileFloor floor){
 enum class BorgBlastTrigger:u8 {Actor,Floor,Impact,Expiry,Remote,Stage};
 enum class BorgProjectileReturn:u8 {None,Actor,Floor,Expiry,Remote,Stage,ExpiryOrProximity};
 enum class BorgGuidanceTarget:u8 {Snapshot,Tracking};
-struct BorgBattleGuidance {BorgGuidanceTarget target=BorgGuidanceTarget::Snapshot;f32 turn=0;u16 ticks=0;};
+struct BorgSocketGuidance {f32 degrees=0,clearance=0,lock_range=0;u8 period=0;};
+struct BorgBattleGuidance {
+    BorgGuidanceTarget target=BorgGuidanceTarget::Snapshot;
+    f32 turn=0;u16 ticks=0;
+    std::optional<BorgSocketGuidance> socket{};
+};
 struct BorgSustainedBeam {u16 length=0,interval=0;f32 turn=0;};
 struct BorgBeamSweep {u16 travel=0,drop=0,impact_radius=0;};
 struct BorgBombProximity {u16 radius=0,arming=0;bool blast=false;};
@@ -422,6 +427,7 @@ struct BorgBattleProjectileDefinition {
     bool continue_after_actor_hit=false; // one accepted contact per round actor slot
     u8 actor_contact_return_visits=0; // closed to contact while its carrier slot is still occupied
     std::optional<BorgProjectileSpeedRamp> speed_ramp;
+    std::vector<BorgAreaReceiver> flight_capsules;
     std::optional<BorgProjectileBallisticAim> ballistic_aim;
     u16 placement_hp=0; // opt-in dual-role placement and paid refusal lifecycle
     bool hits_placements=false; // explicit direct-shot permission, not general object collision
@@ -760,6 +766,17 @@ struct BorgBattleMove {
     bool reaction_linked_owner=false; // late sample of a direct projectile's round-owned caster
     s8 reaction_yaw_offset=0,reaction_pitch_offset=0; // table +0x14/+0x15
     bool reaction_offset_declared=false;
+    bool uses_socket_guidance(const std::vector<BorgBattleProjectileDefinition>& shots)const{
+        const auto guided=[&](u8 index){
+            return index<shots.size()&&shots[index].guidance&&shots[index].guidance->socket;
+        };
+        for(const auto& release:releases){
+            if(guided(release.projectile))return true;
+            for(unsigned i=0;i<release.count&&i<release.followups.size();++i)
+                if(guided(release.followups[i]))return true;
+        }
+        return false;
+    }
     unsigned last_marker()const{
         if(held_fire)return duration-1; // every frame in the presentation loop must exist
         unsigned deploy=0;
@@ -1668,6 +1685,21 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         if(borg_has_scoped_actor_contact(a)&&!borg_scoped_actor_contact_valid(a))return false;
         if(a.size_contact_steps&&!borg_size_contact_valid(a))return false;
         if(!borg_size_carrier_valid(a)||!borg_size_recipient_effect_valid(a))return false;
+        if(!a.flight_capsules.empty()){
+            if(a.flight_capsules.size()>kBorgSwingVolumes||!a.guidance||!a.guidance->socket||
+               (a.record_look&&(!a.record_look->velocity_basis||a.record_look->scale_percent!=100)))return false;
+            for(const auto& shape:a.flight_capsules)
+                if(!borg_area_receiver_valid(shape)||shape.kind!=BorgAreaReceiverKind::Capsule||
+                   shape.bone||shape.broad_padding||shape.collider_root_y)return false;
+        }
+        if(const auto& g=a.guidance;g&&g->socket){
+            const auto& s=*g->socket;
+            if(g->target!=BorgGuidanceTarget::Tracking||g->ticks!=a.lifetime||g->turn||
+               !finite(s.degrees,.01f,180)||!finite(s.clearance,0,10000)||!finite(s.lock_range,1,40000)||
+               !s.period||s.period>127||
+               !a.speed_ramp||!a.socket||a.socket->aim_height||!a.launch_bone_heading||a.launch_body_heading||
+               a.ignore_actors||a.placement_launch||a.rewind_hit||a.flight_children||a.impact_children)return false;
+        }
         if((a.placement_hp||a.hits_placements)&&(!borg_plain_placement_projectile(a)||p.variant!="normal"||
            p.movement!=BorgBattleMovement::Grounded||p.cruise||a.placement_hp>kBorgPlacementHpMax||
            (a.placement_hp&&(a.hits_placements||(a.floor!=BorgProjectileFloor::Ignore&&
@@ -1810,7 +1842,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
               (!a.damage&&!a.size_contact_steps&&!a.blast&&a.plant_on_stage==255&&!a.rewind_hit&&!a.flight_children&&!a.impact_children&&
                !a.impact_trail&&!a.impact_hazard&&!a.impact_area)||a.damage>10000||
            (a.ignore_actors&&(a.damage||a.walk_ticks||a.pull_units))||!borg_projectile_return_reachable(a,a.stock_return)||
-           (a.guidance&&(unsigned(a.guidance->target)>1||!finite(a.guidance->turn,.001f,1.f)||
+           (a.guidance&&(unsigned(a.guidance->target)>1||(!a.guidance->socket&&!finite(a.guidance->turn,.001f,1.f))||
                         !a.guidance->ticks||a.guidance->ticks>a.lifetime))||
             (a.rewind_hit&&(p.movement!=BorgBattleMovement::Grounded||a.ignore_actors||a.pull_units||
                           a.count!=1||!a.rewind_hit->speed||a.rewind_hit->speed>16||a.rewind_hit->set>=p.anchor_sets.size()||
@@ -2531,6 +2563,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<MountSpinRef> mount_spins;
     std::vector<PartBoneRef> part_bones;
     std::vector<GuidanceRef> guidance;
+    std::vector<std::tuple<unsigned,std::string,BorgAreaReceiver>> flight_capsules;
     BorgGameplayProfile next;bool has_movement=false;
     unsigned locomotion=0;
     const auto field_scope=[](std::string_view text,BorgFieldScope* out){
@@ -3560,6 +3593,26 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],40,2400,&spec.length)||!number(a[2],1,600,&spec.interval)||!scalar(a[3],0,.25f,&spec.turn))
                 return fail("invalid sustained-beam binding");
             sustained.push_back({line,std::string(a[0]),spec});
+        }else if(key=="flight-capsule"){
+            std::array<std::string_view,8> a;BorgAreaReceiver shape;
+            shape.kind=BorgAreaReceiverKind::Capsule;
+            if(flight_capsules.size()>=kBorgBattleAttacks*kBorgSwingVolumes||
+               !split_fields(value,&a)||!id(a[0])||!scalar(a[7],.01f,1000,&shape.radius))
+                return fail("invalid flight capsule");
+            for(unsigned i=0;i<3;++i)
+                if(!scalar(a[1+i],-500,500,&shape.first[i])||!scalar(a[4+i],-500,500,&shape.last[i]))
+                    return fail("invalid flight capsule coordinates");
+            if(!borg_area_receiver_valid(shape))return fail("invalid flight capsule axis");
+            flight_capsules.emplace_back(line,std::string(a[0]),shape);
+        }else if(key=="socket-guidance"){
+            std::array<std::string_view,5> a;BorgBattleGuidance spec;
+            auto& s=spec.socket.emplace();u16 period=0;
+            if(guidance.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !scalar(a[1],.01f,180,&s.degrees)||!number(a[2],1,127,&period)||!scalar(a[3],0,10000,&s.clearance)||
+               !scalar(a[4],1,40000,&s.lock_range))
+                return fail("invalid socket guidance");
+            s.period=u8(period);spec.target=BorgGuidanceTarget::Tracking;
+            guidance.push_back({line,std::string(a[0]),spec});
         }else if(key=="guidance"){
             std::array<std::string_view,4> a;BorgBattleGuidance spec;
             if(guidance.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
@@ -4814,12 +4867,19 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(pi==next.projectiles.size()||next.projectiles[pi].beam_sweep)return fail("unknown projectile or duplicate beam sweep");
         next.projectiles[pi].beam_sweep=r.spec;
     }
+    for(const auto& [at,projectile,shape]:flight_capsules){
+        line=at;const auto pi=index(next.projectiles,projectile);
+        if(pi==next.projectiles.size()||next.projectiles[pi].flight_capsules.size()>=kBorgSwingVolumes)
+            return fail("unknown projectile or excessive flight capsules");
+        next.projectiles[pi].flight_capsules.push_back(shape);
+    }
     for(const auto& r:guidance){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);
         if(pi==next.projectiles.size()||next.projectiles[pi].guidance)return fail("unknown projectile or duplicate guidance");
         auto& shot=next.projectiles[pi];
         if(r.spec.ticks>shot.lifetime)return fail("guidance window exceeds projectile lifetime");
         shot.guidance=r.spec;
+        if(r.spec.socket)shot.guidance->ticks=shot.lifetime;
     }
     for(const auto& r:walk_aims){
         line=r.line;const auto mi=index(next.moves,r.move);

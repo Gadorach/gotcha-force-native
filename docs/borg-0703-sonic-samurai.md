@@ -14,7 +14,7 @@ tables and source trail rows before emitting portable profile declarations.
 
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
-| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Native segments at 0/20/39; marker, debit and joint-1 launch at 25; speed 20→80 (+4), life 600, model record 3; power 30, reaction 2 / pitch 24 | Planar steering is an approximation of the 3° turn every four visits with 200 clearance. Native pose timing and receiving bodies remain stand-ins. |
+| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Native segments at 0/20/39; marker, debit and joint-1 launch at 25; speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Native pose timing, initial lock admission, aim radius and receiving bodies remain stand-ins. |
 | Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Choices `3:3..3:8` remain unbound. |
 | Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | Two radius-100 spheres at joint 1 and 200 units behind it in root axes, frames 25–34. One hit for 80, reaction 4 / pitch 64. Travel begins at 28, speed 100. | Native window owns the group. Child scheduling, vertical targeting and recovery exits remain incomplete. |
 
@@ -25,6 +25,51 @@ On a miss it travels for 20 visits, halves speed and brakes for 30 visits.
 The hit branch halves speed again, adds 3 vertically and brakes for 60
 visits. Both use `.9` damping. The native scheduler moves the final pose
 segment with that transition and currently plays a fixed 42-tick tail.
+
+For the ranged B, `80164570` debits before requesting key 2. `800FBE58`
+uses the joint's Z column for velocity and Y for the model orientation.
+`800FC00C` ramps before travel, then calls `80083874` and `80083AD4`.
+The former can clear the lock without retiring the shot; the latter
+counts down to `8006C440`. The native `socket-guidance` binding uses
+the shared carrier step for that part of flight. The opponent range bit
+(`8006B0D4..8006B0F8`) compares the pre-movement 3D distance with 5500.
+`8006A104` / `8006BDA8` retain that permission at action entry. Native
+visibility stands in for additional status gates. Collision group 0 has
+two radius-20 capsules with half axes `(100,60,0)` and `(-100,60,0)`.
+They use the same velocity frame as the model; the next visit takes its
+up hint from the last frame's Y column. The native recipient capsule,
+contact ordering, post-turn callback and pool return schedule remain
+incomplete.
+
+## Alternate close-B dispatch
+
+The GG4E08 group 1 lookup uses mode 0. `80069FE0` selects a flat row,
+`8006A104` writes its state and substate, and `80164664` dispatches the
+substate through `8034D544`. The converter checks all six rows at
+`8034D860` and the three parameter blocks. These are source fields;
+the native controller does not yet have a verified equivalent for every
+combination.
+
+The selector checks `+5E0 & 0x80` first (choice 4). Under `0x20`,
+nonzero `+7CC` selects 1, otherwise `0x40` selects 2 and the remaining
+case selects 0. With `0x20` clear, `0x40` or lower handler 4 selects 2;
+then `0x200` selects 3 and the default is 0. See
+`tools/analyze/retail_action_selector.py` for the independent guard.
+The normal B request at `80069B10` also checks the command mask, `+748`,
+`+58E` and the near bit at `+7D2`.
+
+| Flat choice | Substate | Dispatch |
+| --- | --- | --- |
+| 0 | 0 | `801646D8` → grounded chain starting at `3:0` |
+| 1 | 2 | `80164750` → `3:6` loop, then `3:7` |
+| 2, 4 | 3, 4 | `80164700` → `80149178`, seed `3:3` |
+| 3 | 1 | `80164728` → `80148D74`, seed `3:4` |
+| 5 | 0 | Same entry as choice 0; omitted by normal flat selection |
+
+Program `3:6` starts group 6 and clip `1:18`. At frame 19 it restarts
+that clip from 10 and jumps to the frame-19 wait. The event at frame 8
+is outside the loop. `3:7` and `3:8` share an address and enter at frame
+20. An alias alone does not establish a second playable route.
 
 The shared source decoder work pulled from Capsule is documented in
 [Source decoders aligned with Capsule](source-decoders-from-capsule.md). Sonic's
@@ -39,6 +84,16 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   stock/debit/ramp, extended source trail fields and X recovery clocks.
 - `tools/analyze/retail_sonic_moves.py` revision tests pass with
   `GF_RETAIL_ROOT` set.
+- At separation 1200, the B projectile launched on tick 32 and hit once
+  for 30 on tick 50 in separate headless fights against `test:target` and
+  `gg4e08:0615`. Both missed with only the native root sphere. Removing
+  the declared UV file from a separate test fixture refused package load.
+- `--demo-package-battle --continuous-battle-demo --trace-package-battle`
+  for 235 frames at 450 against `test:target` produced four hits for 30
+  each at action frames 11, 17, 22 and 38. Air B began on tick 162,
+  emitted on tick 187 and missed. In the 1200 test it also missed.
+  Air B still leaves the posed socket horizontally; body pitch and the
+  alternate air close-B selection need separate recovery.
 - Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
   The continuous mobility demo entered ground X, hit for 80 at frame 32,
   completed at frame 134, then entered air X and missed. At 1200 ground X
@@ -52,4 +107,5 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   exits, sound 183, glow and camera requests.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
+- Verify the shot's whole-body turn, pitch, motion and recovery phases.
 - Verify source timing and presentation against an original execution.

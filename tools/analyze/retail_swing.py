@@ -3,14 +3,54 @@ import math
 import struct
 
 
+def _group(block, group):
+    if len(block) != 7840 or not 0 <= group < 32:
+        raise ValueError("local swing bank or group")
+    for index in block[0xa20+4*group:0xa24+4*group]:
+        if index & 0x80:
+            break
+        if index >= 64:
+            raise ValueError("local swing descriptor index")
+        at = 0xaa0 + 80*index
+        yield at, struct.unpack_from(">BBHHhhH", block, at)
+
+
+def _geometry(block, at, kind):
+    centre = struct.unpack_from(">3f", block, at+12)
+    if kind == 2:
+        half = struct.unpack_from(">3f", block, at+24)
+        a = tuple(c-h for c, h in zip(centre, half))
+        b = tuple(c+h for c, h in zip(centre, half))
+        if a == b:
+            raise ValueError("degenerate swing capsule")
+    elif kind == 0:
+        a, b = centre, (0, 0, 0)
+    else:
+        raise ValueError("unsupported contact geometry")
+    radius, = struct.unpack_from(">f", block, at+(36 if kind else 24))
+    if not .01 <= radius <= 1000 or any(not math.isfinite(v) or abs(v) > 500 for v in (*a, *b)):
+        raise ValueError("swing coordinates or radius")
+    return "|".join(f"{v:.9g}" for v in (*a, *b, radius))
+
+
+def flight_rows(block, group, projectile, reaction):
+    """Only root-bound capsules active for the complete projectile lifetime."""
+    rows = []
+    for at, descriptor in _group(block, group):
+        if descriptor != (2, 0, 1, reaction, 0, -1, 0):
+            raise ValueError("unsupported flight descriptor")
+        rows.append(f"flight-capsule={projectile}|{_geometry(block, at, 2)}")
+    if not rows:
+        raise ValueError("empty flight group")
+    return rows
+
+
 def swing_rows(block, group, move, windows, *, placed=None):
     """windows maps reaction index to the inclusive native marker interval.
 
     Only direct finite pose contacts and zero-delay, single-strike socket
     spheres are admitted. The source IDs remain local to this reader.
     """
-    if len(block) != 7840 or not 0 <= group < 32:
-        raise ValueError("local swing bank or group")
     if placed is not None:
         if len(placed) != 20:
             raise ValueError("placed swing record extent")
@@ -19,13 +59,8 @@ def swing_rows(block, group, move, windows, *, placed=None):
                 (x, y, z) != (0, 0, 0) or credit != 1 or stays or len(windows) != 1):
             raise ValueError("unsupported placed swing")
     result, ends = [], {}
-    for index in block[0xa20+4*group:0xa24+4*group]:
-        if index & 0x80:
-            break
-        if index >= 64:
-            raise ValueError("local swing descriptor index")
-        at = 0xaa0 + 80*index
-        kind, bone, flags, reaction, start, end, aux = struct.unpack_from(">BBHHhhH", block, at)
+    for at, descriptor in _group(block, group):
+        kind, bone, flags, reaction, start, end, aux = descriptor
         if flags != 1 or aux or bone >= 32 or reaction not in windows or kind not in (0, 2):
             raise ValueError("unsupported swing descriptor")
         first, last = windows[reaction]
@@ -35,21 +70,8 @@ def swing_rows(block, group, move, windows, *, placed=None):
             bone, end = joint, last
         if not 1 <= first <= end <= last < 600 or (placed is None and start != first):
             raise ValueError("swing span outside window")
-        centre = struct.unpack_from(">3f", block, at+12)
-        if kind == 2:
-            half = struct.unpack_from(">3f", block, at+24)
-            a = tuple(c-h for c, h in zip(centre, half))
-            b = tuple(c+h for c, h in zip(centre, half))
-            if a == b:
-                raise ValueError("degenerate swing capsule")
-            label = "capsule"
-        else:
-            a, b = centre, (0, 0, 0)
-            label = "placed-sphere" if placed is not None else "sphere"
-        radius, = struct.unpack_from(">f", block, at+(36 if kind else 24))
-        if not .01 <= radius <= 1000 or any(not math.isfinite(v) or abs(v) > 500 for v in (*a, *b)):
-            raise ValueError("swing coordinates or radius")
-        values = "|".join(f"{v:.9g}" for v in (*a, *b, radius))
+        label = "capsule" if kind == 2 else "placed-sphere" if placed is not None else "sphere"
+        values = _geometry(block, at, kind)
         result.append(f"swing-volume={move}|{first}|{end}|{label}|{bone}|{values}")
         ends[reaction] = max(ends.get(reaction, 0), end)
     if not windows or ends != {key: last for key, (_, last) in windows.items()}:

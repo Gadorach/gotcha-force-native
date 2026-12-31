@@ -2193,6 +2193,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     const bool demo_rush=options.continuous_battle_demo&&options.exercise_battle_mobility&&
         std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
                     [](const auto& move){return move.button==BorgBattleButton::X&&move.rush.has_value();});
+    const bool demo_slide=options.continuous_battle_demo&&!options.exercise_battle_mobility&&
+        std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
+                    [](const auto& move){return move.button==BorgBattleButton::B&&move.strike_slide&&move.combo_next;});
     const bool demo_wire_carrier=std::any_of(config.packages[0]->projectiles.begin(),config.packages[0]->projectiles.end(),
         [](const auto& shot){return shot.rewind_hit.has_value();});
     const bool demo_anchor_projectile=std::any_of(config.packages[0]->projectiles.begin(),config.packages[0]->projectiles.end(),
@@ -2450,7 +2453,13 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     if(!config.packages[0]->trailing_chain)pads[0].b|=frame>=33&&frame<=37;
                 }
             }
-            if(demo_rush){
+            if(demo_slide){
+                // Keep the opening walk, then press B twice during the chain.
+                // A fresh airborne B after recovery exercises the other context.
+                pads[0].a=frame==6||frame==18||frame==40||frame==161;
+                pads[0].b=frame==155;
+                pads[0].x=false;
+            }else if(demo_rush){
                 // Exercise both X contexts, then buffer a pair of B edges.
                 // The scheduler still decides which actions the inputs admit.
                 pads[0]={};

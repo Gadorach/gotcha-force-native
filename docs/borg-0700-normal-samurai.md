@@ -50,9 +50,9 @@ instead of using only the actor's body facing, and orients the source record
 with the same velocity/hint basis while steering along the slash trajectory.
 
 The type-`0x36` state machine also accelerates the speed scalar 15→60 (+4 per
-visit), retires outside a 200-unit target range, and turns 3° every 4 visits
-toward the tracked target; the profile carries these as `speed-ramp` and
-`guidance` operands. Stock spend is one unit from the five-shot channel with
+visit), clears the lock at 200 units of clearance, and turns up to 3° every
+4 visits. Normal Samurai's existing `projectile-speed-ramp` and planar
+`guidance` rows approximate that flight. Stock spend is one unit from the five-shot channel with
 add-on-debit and 300-tick refill. Against a normal Borg package the projectile
 connects at body height; the short `test:target` proxy can sit below the flat
 head-height launch.

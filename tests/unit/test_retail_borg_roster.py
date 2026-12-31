@@ -1363,6 +1363,7 @@ class RosterFormatTests(unittest.TestCase):
             "move=x-musou-air|x|29|airborne|120|4:3",
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
             "projectile-speed-ramp=shinkuu-giri|4|80",
+            "socket-guidance=shinkuu-giri|3|4|200|5500",
             "origin=shinkuu-giri|1|0|50|150|fixed",
             "projectile-heading-record=shinkuu-giri|3|100",
             "launch-heading=shinkuu-giri|socket",
@@ -1381,6 +1382,23 @@ class RosterFormatTests(unittest.TestCase):
         self.assertNotIn("combo-next-hit=", joined)
         with self.assertRaisesRegex(ValueError, "walk conversion operands"):
             sonic_moves.source_lines(native_walk=0.0, source_walk=11.0)
+
+    def test_flight_capsules_require_persistent_root_contact(self):
+        import struct
+        from tools.analyze.retail_swing import flight_rows
+        block = bytearray(7840)
+        block[0xa20:0xa24] = bytes((1, 255, 255, 255))
+        at = 0xaa0 + 80
+        struct.pack_into(">BBHHhhH7f", block, at, 2, 0, 1, 3, 0, -1, 0,
+                         5, 0, 1, 15, 10, 0, 4)
+        self.assertEqual(flight_rows(block, 0, "test", 3), ["flight-capsule=test|-10|-10|1|20|10|1|4"])
+        for offset, value in ((0, 0), (1, 1), (3, 0), (5, 4), (7, 1), (9, 254)):
+            changed = block.copy()
+            changed[at+offset] = value
+            with self.assertRaises(ValueError):
+                flight_rows(changed, 0, "test", 3)
+        with self.assertRaises(ValueError):
+            flight_rows(block[:-1], 0, "test", 3)
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_sonic_samurai_source_tables_agree_with_the_revision(self):
@@ -1414,6 +1432,9 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             roster.retail_trails.bind(dol, atlas[:-1], bound, {})
         self.assertEqual(bound.count(b"swing-volume="), 14)
+        self.assertEqual(bound.count(b"flight-capsule="), 2)
+        self.assertIn(b"flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20\n", bound)
+        self.assertIn(b"flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20\n", bound)
         self.assertIn(b"swing-volume=opening-slash|11|16|capsule|11|0|0|5|0|0|185|20\n", bound)
         self.assertIn(b"swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|-200|0|0|0|100\n", bound)
         for row in (b"move=shinkuu-giri|b|5|grounded|62|3:0\n",
