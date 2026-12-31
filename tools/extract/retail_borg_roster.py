@@ -743,6 +743,8 @@ def landing_sound(dol, model):
     tone, = struct.unpack(">h", dol.read(0x80434410 + (route & 127) * 2, 2))
     if not 0 <= tone < 128:
         raise ValueError("unexpected landing tone outside common bank")
+    # Keep the historical receipt field. The high bit actually selects
+    # listener-dependent position adjustment in 800F061C.
     return {"bank": "snd_com01", "tone": tone, "source_selector": route,
             "fixed_gain_dispatch": bool(route & 128), "trigger_qualified": False}
 
@@ -2685,7 +2687,7 @@ def main():
     parser.add_argument("--ninja-action-audio", type=Path, metavar="WAV_DECODER",
                         help="bind both neutral swings, X motion scripts and bound explosion; requires --neutral-chain-preview")
     parser.add_argument("--ground-entry-audio", type=Path, metavar="WAV_DECODER",
-                        help="bind direct ordinary jump, ground dash and landing sounds; incompatible with --landing-pcm")
+                        help="bind ordinary jump, ground dash and landing sounds; incompatible with --landing-pcm")
     parser.add_argument("--ground-pulse-test", action="store_true",
                         help="bind ordinary ground bursts, landing dust and gated trails; requires normal-only --basic-shot-test and --source-pace")
     parser.add_argument("--target-anchor-test", action="store_true",

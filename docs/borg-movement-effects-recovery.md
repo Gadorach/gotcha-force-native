@@ -31,6 +31,14 @@ or source start/stop timing. The package uses existing accepted `takeoff`,
 `air-jump`, `landing` and `rise` cues instead; Sasuke movement is still
 provisional.
 
+The separate [battle conversion](retail-roster-extraction.md#interactive-ninja-comparison)
+can bind ordinary jump-ascent entry, ground dash and landing through
+`ground-entry-sound`. Its landing check joins the installed type byte
+to the fall callback and handler. A matching listener changes the
+submitted position for high-bit landing selectors. The dry mixer
+preserves the cue and does not reproduce the spatial adjustment.
+The powered-movement edge and stop command above remain separate.
+
 ## Visual effect boundary
 
 - The shared `800B2190` factory requests a presentation object. On

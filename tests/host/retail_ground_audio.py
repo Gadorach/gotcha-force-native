@@ -8,6 +8,16 @@ import re
 from subprocess import run
 
 
+# Independent raw output from tools/extract/borg_movement_pcm.cpp. This
+# also checks that a receipt and its file didn't both select the wrong tone.
+PCM = {
+    15: "4c612718f46e256fda7fbc0360a8ada8553c415d71228e28145de87245411cdb",
+    18: "e40dea7dba79b339b8634a791c798193a68a3f0ee560df389344fc1f024808d9",
+    22: "b8dac96aa2e7eca511b694fd9502839dc894b8c78736e3b06610a8d22e946ddb",
+    30: "d7bd44d72badb02d7ff7dfa250d23f83ea6e0ec189a7c5e9601ad9a7cb01eb0f",
+}
+
+
 def mechanics(rows):
     return [line for line in rows if not line.startswith((b"#", b"ground-entry-sound="))]
 
@@ -36,8 +46,9 @@ def play(root, ident, mixed):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path)
+    parser.add_argument("baseline", type=Path, help="matching picker without --ground-entry-audio")
     parser.add_argument("enabled", type=Path)
+    parser.add_argument("--v34", action="store_true", help="expect the initial type-zero conversion")
     args = parser.parse_args()
     totals = Counter()
     for path in sorted((args.enabled/"borgs").glob("gg4e08-*/gameplay.txt")):
@@ -51,14 +62,21 @@ def main():
         ident = info["id"]
         proof = info["sfx_bindings"]["ground_entries"]
         requests = proof["requests"]
-        assert proof["movement_type"] == 0 and not proof["retail_behavior_verified"]
-        assert (not proof["operand_041"]) == ("jump" in requests)
+        movement = proof["movement_type"]
+        assert movement in (0, 1, 2, 4) and not proof["retail_behavior_verified"]
+        assert (not proof["operand_041"] and movement != 4) == ("jump" in requests)
+        if not args.v34:
+            assert ("dash" in requests) == ("jump" in requests) and "landing" in requests
         assert len(declarations) == len(requests)
         for name, request in requests.items():
             sample = request["path"]
             assert f"ground-entry-sound={name}|{sample}".encode() in declarations
-            assert sha256((path.parent/sample).read_bytes()).hexdigest() == info["asset_sha256"][sample]
+            digest = sha256((path.parent/sample).read_bytes()).hexdigest()
+            assert digest == info["asset_sha256"][sample] == PCM[request["cue"]], (ident, sample)
             assert request["cue"] == (info["sfx_bindings"]["landing_candidate"]["tone"] if name == "landing" else 30)
+            if request["cue"] == 22:
+                assert request["dispatch"] == "800F061C" and not request["spatialized"]
+                assert request["position_factor_bits"] == "3e4ccccd"
         prior, empty = play(args.baseline, ident, False)
         trace, events = play(args.enabled, ident, True)
         assert prior == trace and not empty, ident
@@ -66,7 +84,7 @@ def main():
         phases = [re.search(r" phase=(\S+)", line)[1] for line in trace if "borg-motion:" in line]
         assert len(phases) == 150, ident
         if "landing" in requests:
-            entries = [i+1 for i, phase in enumerate(phases) if phase == "landing" and phases[i-1] != phase]
+            entries = [i+1 for i, phase in enumerate(phases) if phase == "landing" and (not i or phases[i-1] != phase)]
             assert [tick for tick, kind in events if kind == 2] == entries, (ident, entries, events)
         for tick, kind in events:
             name = ("jump", "dash", "landing")[kind]
@@ -77,7 +95,9 @@ def main():
         totals["profiles"] += 1
         totals["mixed"] += bool(events)
     print("Ordinary entry requests, identical muted, mixed and prior gameplay:", dict(totals))
-    assert totals == Counter(profiles=138, mixed=138, jump=81, dash=79, landing=137), totals
+    expected = (Counter(profiles=138, mixed=138, jump=81, dash=79, landing=137) if args.v34 else
+                Counter(profiles=179, mixed=179, jump=100, dash=100, landing=179))
+    assert totals == expected, totals
 
 
 if __name__ == "__main__":

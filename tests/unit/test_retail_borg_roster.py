@@ -185,11 +185,13 @@ class RosterFormatTests(unittest.TestCase):
             shared, index = roster.RetailArchive(stream).shared_assets()
         banks = roster.normal_tone_banks(dol, shared, index["audio_bank_members"])
         keys = audio.source_tones(dol, banks)
-        self.assertEqual(keys, {i: ("snd_com01", i) for i in (15, 18, 30)})
+        self.assertEqual(keys, {i: ("snd_com01", i) for i in (15, 18, 22, 30)})
         with self.assertRaisesRegex(ValueError, "tone mismatch"):
             audio.source_tones(dol, [banks[0] | {"tone_bytes": bytes(2048)}])
-        roles = [dict(selector=i, states=[i+1]*2, handler_addresses=[
-            dol.read(base+4*(i+1), 4).hex().upper() for base in HANDLERS]) for i in (4, 5, 7, 12)]
+        def role(i, state):
+            return dict(selector=i, states=[state]*2, handler_addresses=[
+                dol.read(base+4*state, 4).hex().upper() for base in HANDLERS])
+        roles = [role(i, i+1) for i in (4, 5, 6, 7, 12)]
         profile = dict(config="8034C8A0", selector_table="8034C9B8", movement_type=0, configured_lanes=7, roles=roles)
         binding = dict(status="one-static-slot-0-record", selected_record=1)
         actor = bytearray(2*ACTOR_BYTES)
@@ -208,7 +210,20 @@ class RosterFormatTests(unittest.TestCase):
         self.assertEqual({k: v["cue"] for k, v in requests.items()}, {"jump": 30, "dash": 30, "landing": 15})
         self.assertEqual(len(files), 3)
         self.assertEqual(exercise([profile], 0x400)[0]["landing"]["cue"], 18)
-        self.assertNotIn("landing", exercise([profile], 0x50b)[0])
+        self.assertNotIn("landing", exercise([profile | {"roles": roles[:2]+roles[3:]}])[0])
+        wing = profile | dict(config="80348D30", selector_table="80348E48", movement_type=2)
+        self.assertEqual(exercise([wing], 0xb02)[0], requests)
+        self.assertIsNone(exercise([wing, profile])[0])
+        alternate = profile | dict(config="8033E6B0", selector_table="8033E8E0", configured_lanes=3,
+                                   roles=roles[:-1]+[role(12,44)])
+        self.assertEqual(exercise([alternate], 5)[0]["dash"]["sites"], ["80060DC0"])
+        dragon = profile | dict(config="80325498", selector_table="803256C8", movement_type=4,
+                                roles=[role(4,56),role(5,22),role(6,7),role(7,8)])
+        biased = exercise([dragon], 0x504)[0]
+        self.assertEqual(list(biased), ["landing"])
+        self.assertEqual(biased["landing"]["cue"], 22)
+        self.assertEqual(biased["landing"]["position_factor_bits"], "3e4ccccd")
+        self.assertFalse(biased["landing"]["spatialized"])
         self.assertIsNone(exercise([profile | {"movement_type": 5}])[0])
         self.assertNotIn("dash", exercise([profile, profile | {"roles": roles[:-1]}])[0])
         self.assertNotIn("jump", exercise([profile | {"roles": roles[1:]}])[0])
@@ -218,7 +233,7 @@ class RosterFormatTests(unittest.TestCase):
             exercise([profile], extra=b"movement-sound=landing|audio/lab.pcm\n")
         actor[ACTOR_BYTES+65] = 1
         self.assertEqual(list(exercise([profile])[0]), ["landing"])
-        roles[2]["handler_addresses"][1] = "800601D0"
+        roles[3]["handler_addresses"][1] = "800601D0"
         with self.assertRaisesRegex(ValueError, "handler mismatch"):
             exercise([profile])
 

@@ -1577,9 +1577,9 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V34 audio conversion declares sounds on 180 of the 198.
+The combined V35 audio conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
-action sounds on nine and ordinary ground sounds on 138, with overlap.
+action sounds on nine and ordinary ground sounds on 179, with overlap.
 The audio sweep repeats the
 150-tick CPU exercise with and without mixing, compares the input,
 event and result traces and checks voice starts against requests and
@@ -1594,48 +1594,73 @@ even when the packages include shuriken sounds.
 `--ground-entry-audio` requires a normal-only basic shot conversion and
 excludes `--landing-pcm`. Each request needs agreement across the
 installed movement configurations and both lane handlers on an animated
-type-zero body. The sound test is independent of the dust dimensions and
-travel flags: it covers the 119 ground art profiles plus 19 others.
+body. The sound test is independent of the dust dimensions and travel
+flags. The 179 supported profiles include 138 type 0, ten type 1,
+19 type 2 and twelve type 4.
 The native movement controller supplies the actual entry time.
 
 * `800562F0` and `8006A91C` copy configuration byte 1 to actor `+661`.
-  On the first lower landing visit (`+544 == 0`), `80060228` requests
-  dust and then skips sound for movement type 5. `80060318 → 800F07E8`
-  maps the model through `8031B7F4` and `80434410`. Direct selectors
-  0 and 1 give 120 cue-15 and 17 cue-18 bindings. `050b` uses the biased
-  selector `82` hex; its landing remains silent.
+  Fall handler `8005FECC` installs `80065E64` at `+754`. When the
+  contact path in `800677B0` calls it, type 6 selects idle and the
+  other types select landing. `8006A750` clears `+544`. On the first
+  lower landing visit `80060228` requests dust and then skips sound for
+  movement type 5. The converter excludes types 5 and 6.
+* `80060318 → 800F07E8` maps the model through `8031B7F4` and `80434410`.
+  Direct selectors 0 and 1 give 143 cue-15 and 28 cue-18 bindings.
+  Eight profiles select `0x82` and request cue 22. `800F061C` supplies
+  the same cue to both paths: ordinary submission for a different
+  listener, or a position adjusted by the single-precision `0.2`
+  operand for a match. The historical `fixed_gain_dispatch` field
+  indicates this high bit. `ground_entries` records the position factor;
+  the dry mixer has no positional processing.
 * Takeoff `8005F978` installs selector 5 after the lower program completes.
   On ascent entry `8005FD38` or `80062108` requests 30 when the selected
   actor record byte `041` is zero. Native jump starts directly at ascent.
-  The conversion binds 81 jumps. Selector 12 state 13 uses
-  `80060C48 → 80060C94` and the same byte test at `80060D9C` for 79
-  ground dash bindings. State 44 on `0005/0009` is outside this pass.
-  A nonzero byte sets `+709` bit zero; no direct sound is inferred.
+  The conversion binds 100 jumps. Selector 12 states 13 and 44 call
+  `80060C94` through `80060C48` and `80064710` respectively. The same
+  byte test at `80060D9C` gives 100 ground dash bindings, including
+  `0005/0009`. A nonzero byte sets `+709` bit zero; the separate
+  sustained sound and stop command are unbound. Type-4 Dragons have
+  landing only: their `80065394` can return to idle at `8006552C`
+  if `+5B4 & 0x100` is clear at an earlier program completion.
 * `sfx_bindings.ground_entries` records sites and operands. The legacy
-  candidate still describes the lab path. The 218 new PCM files bring
-  the total to 1,583. Jump and dash share data per fighter. Twelve
+  candidate still describes the lab path. The 279 new PCM files bring
+  the total to 1,644. Jump and dash share data per fighter. Eighteen
   formerly silent profiles gained movement sounds; their attack cues
   still need independent evidence.
 
 Compare two installations with matching gameplay using
 `python3 -B tests/host/retail_ground_audio.py OLD_PICKER NEW_PICKER`.
-V33 against V34 exercised all 297 bindings in 138 separate mobility runs.
-Every profile delivered nonzero PCM and preserved the motion, gameplay
-and effect traces. The 198-profile CPU sweep exercises attacks without
+Use a baseline without the option. Pass `--v34` to check the older
+138-profile conversion. The V33/V35 comparison exercised 100 dashes,
+100 jumps and 179 landings. All 179 fighters supplied nonzero movement
+PCM and matched the prior and muted motion, action and effect traces.
+All 279 movement samples matched the standalone `borg_movement_pcm`
+conversion byte for byte. The 1,365 existing PCM files were unchanged.
+OpenGL captures at `0504:83`, `0005:50` and `0b02:59` (model:frame)
+matched with V33 muted and V35 using SDL dummy audio. This checks
+rendering stability; speaker output has not been compared.
+
+The 198-profile CPU sweep exercises attacks without
 ordinary jump or dash inputs, so its ground count stays zero. The separate
 four-fighter Workshop run mixed two ground sounds with no drops.
 
-The other 18 converted profiles have no PCM in this extraction. These
+The other 12 converted profiles have no PCM in this extraction. These
 are the current native move IDs and normal model IDs (hex). A shared
 move name alone supplies no sound identity or timing.
 
 | Native move | Models still without a sound binding |
 | --- | --- |
 | `spawn-shot` | `0f04` |
-| `breath-test` and sweep or dive | `0502 0503 0504 0506 050e 050f 0510 0512` |
+| `breath-test` and sweep or dive | `0502 050e` |
 | `icbm` | `0d06 0d07` |
 | `wing-hit` | `0e00 0e01 0e02 0e03 0e04 0e05` |
 | `f03-hit` | `0f03` |
+
+Phoenix Dragon and Wing Dragon (`0502/050e`) both reached the native
+landing state in the mobility exercise. The type-5 guard withheld the
+cue despite the table entry for 18. The static bodies `0f03/0f04` also
+landed silently; they lack a qualified animated movement path.
 
 Both Ninjas have the grounded X test. The practice picker has 214 entries,
 including authored examples. Practice Sasuke uses its shuriken and close B,
