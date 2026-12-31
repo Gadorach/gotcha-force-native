@@ -1,4 +1,4 @@
-#include "engine/gameplay/borg_melee_chain.hpp"
+#include "engine/gameplay/borg_melee_ground.hpp"
 #include "engine/gameplay/character_program_height_control.hpp"
 #include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/borg_projected_slash_view.hpp"
@@ -7,6 +7,7 @@
 #include "tests/unit/character_motion_directional_fixture.hpp"
 #include "tests/unit/collider_plane_fixture.hpp"
 #include "tests/unit/projectile_grid_fixture.hpp"
+#include "tests/unit/stage_ground_fixture.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -28,7 +29,42 @@ std::vector<u8> block(unsigned limit){
     check(bool(std::cin.read(reinterpret_cast<char*>(b.data()),n)),"block");
     return b;
 }
+void admission(){
+    using enum BorgNeutralRoute;
+    BorgNeutralB in;in.requests5d4=0x60;in.attacker3e5=2;
+    in.ranges={100,120,140};in.reach=100;in.scale=1;
+    in.selected=BorgMeleeTarget{{4,3,1},{60,80,0}};
+    BorgNeutralProbe out;
+    auto probe=[&](BorgNeutralRoute route,bool near){
+        check(borg_neutral_b_probe(in,&out)&&out.route==route&&out.close_bit==near,"neutral B probe");
+    };
+    probe(Close,true);check(out.retained==in.selected->id&&out.distance==100,"inclusive selected XYZ");
+    in.counter6b8=1;probe(Close,true);check(!out.retained,"recipient spin clears retained owner only");
+    in.counter6b8=0;in.selected->center64[1]=81;probe(ProbeRanged,false);
+    in.mode748=2;probe(Close,false);
+    in.mode748=1;in.selected->center64[1]=80;probe(ProbeRanged,true);
+    in.requests5d4=0x40;probe(Refused,true);
+    in.mode748=0;in.requests5d4=0x60;in.disabled58e=2;probe(ProbeRanged,true);
+    in.disabled58e=3;probe(Refused,true);
+    in.disabled58e=0;in.cooldown694=1;probe(ProbeRanged,true);
+    in.cooldown694=0;in.requests5d4=0;probe(Refused,true);
+    in.requests5d4=0x60;in.scale=.5f;in.selected->center64={0,0,50};probe(Close,true);
+    in.scale=2;in.selected->center64[2]=125;probe(Close,true);
+    in.selected->center64[2]=126;probe(ProbeRanged,false);
+    in.flags5e0=0x40;in.selected->center64[2]=151;
+    bool close=false;f32 distance=0;
+    check(borg_melee_close_bit(in,&distance,&close)&&!close,"second movement range");
+    in.flags5e0=0xc0;
+    check(borg_melee_close_bit(in,&distance,&close)&&close&&!borg_neutral_b_probe(in,&out),
+          "third range takes priority but special action refuses");
+    in.flags5e0=0;in.selected.reset();probe(ProbeRanged,false);
+    in.disabled58e=1;probe(Close,false);
+    check(!out.retained&&out.distance==20000,"forced close without owner");
+    in.requests5d4|=0x80;
+    check(!borg_neutral_b_probe(in,&out),"higher priority requests need upstream resolution");
+}
 void synthetic(){
+    admission();
     character_motion_directional_fixture::Fixture f;
     check(f.load(&error),"fixture");
     auto& asset=f.profile;asset.control_flow=true;
@@ -267,6 +303,83 @@ void equipment(ByteView model,const CharacterPoseRig& rig,const CharacterMotionB
     }
 }
 
+void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,const CharacterMotionDriver& driver,
+            std::array<f32,3> ranges){
+    // Unit movement rank and a synthetic level floor isolate the action.
+    CharacterMovementProfile p;p.loaded=true;p.model_hash=1;p.epsilon=.0001f;
+    p.rank.fill(1);p.dimensions.fill(1);p.angle_unit=bits_to_f32(0x38c90fdbu);
+    StihGrid floor,empty;
+    check(floor.load(view(stage_ground_fixture::bytes({stage_ground_fixture::triangle(0)})),&error)&&
+          empty.load(view(stage_ground_fixture::bytes({})),&error),"static melee grids");
+    CharacterMovementStaticGround ground;ground.grids={&floor,&empty,&empty};
+    ground.parameters=stage_ground_fixture::parameters();ground.actor.fields_declared=true;
+    ground.query_height668=200;ground.step674=60;
+    BorgNeutralB b;b.attacker3e5=1;b.requests5d4=0x60;b.scale=1;b.ranges=ranges;b.reach=ranges[0];
+    b.root={-400,0,-400};b.selected=BorgMeleeTarget{{3,9,4},{-400,0,-240}};
+    BorgGroundMelee action;BorgGroundMeleeVisit in;BorgGroundMeleeResult result;
+    auto begin=[&](s16 heading=0){
+        in={};in.members.fill(3);in.root=b.root;in.scale=1;in.retained=b.selected;
+        check(action.begin(b,spec,asset,driver,heading,{},&in.members,&error)&&
+              in.members==BorgMeleeMembers{2,2,2,3,2,2},"exclusive target membership");
+    };
+    auto visit=[&](bool accept=true){
+        const bool ok=action.visit(in,p,ground,[&](auto,auto){return accept;},&result,&error);
+        if(ok){in.root=result.position;if(!action.target())in.retained.reset();}
+        return ok;
+    };
+    for(int pulse:{-1,2,3}){
+        begin();unsigned swings=0;
+        for(int tick=0;tick<100;++tick){
+            in.pressed=tick==pulse;
+            if(tick==2){
+                const auto clock=action.chain().animation().lanes[0].clock;
+                ground.grids[1]=nullptr;
+                check(!visit()&&!result.requests.move,"missing grid refuses movement");
+                ground.grids[1]=&empty;
+                check(!visit(false)&&!result.requests.move&&action.chain().remaining()==20&&
+                      action.chain().animation().lanes[0].clock==clock&&action.chain().speed()==16,
+                      "downstream refusal rolls back VM, travel, timer and requests");
+            }
+            check(visit(),"moving melee visit");
+            swings+=result.requests.contact_group!=0;
+            check(action.chain().animation().actor.control0[2]==0,"both swings retain the hand dagger");
+            if(tick==2)check(result.saved_distance==160&&result.moved_distance&&
+                std::abs(*result.moved_distance-144.8f)<.001f&&action.chain().phase()==Phase::Swing,
+                "first travel crosses the approach threshold");
+            if(tick==3)check(std::abs(result.requests.travel_speed-11.552f)<.001f,
+                             "swing near damping observes refreshed distance");
+            if(result.requests.finish){
+                check(swings==(pulse==3?2u:1u)&&tick==(pulse==3?80:64)&&!action.target(),"moving chain timing");
+                check(in.root[0]==-400&&in.root[1]==0&&std::abs(in.root[2]-(pulse==3?-298.413f:-336.667f))<.002f,
+                      "flat native travel regression");
+                std::printf("moving: edge %d, %u swings, complete %d, final XZ %.3f %.3f\n",
+                            pulse,swings,tick,in.root[0],in.root[2]);
+                break;
+            }
+        }
+        check(action.chain().phase()==Phase::Finished,"bounded moving completion");
+    }
+    begin(12000);check(visit()&&action.chain().heading()==9440,"first turn");
+    ++in.retained->id.generation;
+    check(!visit()&&action.chain().heading()==9440,"seat reuse cannot redirect a swing");
+    in.retained=b.selected;in.members[3]=2;
+    check(visit()&&!action.target()&&action.chain().heading()==9440&&action.chain().speed()==40,
+          "invalid membership resets desired heading and uses reach");
+    check(visit()&&action.chain().phase()==Phase::Swing&&result.saved_distance==20000,"lost target ends approach");
+    action.interrupt();check(!visit()&&!result.requests.move,"interrupted action cannot move");
+    b.scale=.5f;b.mode748=2;b.selected->center64[2]=1;
+    begin();in.scale=b.scale;
+    check(visit()&&!action.target()&&action.chain().detached(),"forced close beyond scaled planar reach detaches");
+    action.interrupt();b.scale=1;b.mode748=0;b.selected->center64[2]=-240;
+    b.selected->center64[1]=151;
+    begin();check(visit()&&visit()&&visit()&&action.chain().phase()==Phase::Approach,
+                  "post-travel height prevents planar-only early swing");
+    in.retained->center64={in.root[0]+90,0,in.root[2]+20};
+    check(visit()&&action.chain().heading()==2560&&action.chain().phase()==Phase::Swing,
+          "refresh point of retained shape before turn");
+    action.interrupt();
+}
+
 // Read only the qualified fixture piped by tests/host/retail_ninja_chain.py.
 void bank(){
     const auto model=block(4<<20),prefix=block(256),pose=block(4096),motions=block(4<<20),
@@ -279,10 +392,10 @@ void bank(){
           character_pose_rig_load(view(pose),bones,&rig,&error)&&character_pose_initial_local(rig,&initial,&error)&&
           character_motion_bank_load(view(motions),&motion,&error)&&contacts.load(view(hit),&error),"two-lane rig and banks");
     equipment(view(model),rig,motion,initial,bones,bomb);
-    auto b=view(sequence);check(b.contains(0,30)&&b.be32(0)==1&&b.be32(8)==20,"approach row");
+    auto b=view(sequence);check(b.contains(0,42)&&b.be32(0)==1&&b.be32(8)==20,"approach row");
     BorgMeleeSequence spec{3,s16(b.be16(24)),u16(b.be32(8)),b.bef32(4),b.bef32(26),
                            b.bef32(12),b.bef32(16),b.bef32(20),{}};
-    unsigned at=30;
+    unsigned at=42;
     CharacterProgramAsset asset;asset.loaded=asset.control_flow=true;asset.lane_mask=3;
     asset.model_hash=character_program_model_hash(view(model));
     std::vector<CharacterMotionClipBinding> clips;
@@ -303,6 +416,7 @@ void bank(){
     }
     CharacterMotionDriver driver;
     check(at==b.size&&driver.load_frozen_target_transitions(view(model),rig,asset,clips,initial,&error),"motion driver");
+    moving(spec,asset,driver,{b.bef32(30),b.bef32(34),b.bef32(38)});
     const auto body=receiver(rig,motion,contacts);
     for(int pulse:{-1,2,3,31,32,33}){
         slashes.children={};

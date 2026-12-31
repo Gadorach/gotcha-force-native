@@ -36,6 +36,7 @@ struct BorgMeleeInput {
     // 868+12*(state%3), B4, 760 and the two separate distance tests.
     // 668CC observes the position AFTER 670DC; 760 is still the saved value.
     f32 reach=0,scale=0,distance=0,planar=0,after_travel=0;
+    bool invalid_owner=false; // 6660C checks membership only when turning
 };
 struct BorgMeleeRequests {
     std::optional<BorgMeleeStep::Event> event;
@@ -87,16 +88,26 @@ public:
     // Only publish requests after both lanes (including a possible second
     // request on the same visit) succeeded. A failed visit can be retried.
     bool visit(const BorgMeleeInput& in,BorgMeleeRequests* out,std::string* error){
+        return visit_with_motion(in,out,error,[](s16,f32,f32&,f32&){return true;},[](){return true;});
+    }
+private:
+    friend class BorgGroundMelee;
+    // Travel operates on a candidate. The caller must discard its changes
+    // along with the requests if a later VM operation refuses.
+    template<class Travel,class Accept>
+    bool visit_with_motion(const BorgMeleeInput& in,BorgMeleeRequests* out,std::string* error,Travel travel,Accept accept){
         if(out)*out={};
         if(!out||!spec_||phase_==BorgMeleePhase::Finished||!positive(in.scale)||
            !bounded(in.reach)||!bounded(in.distance)||!bounded(in.planar)||!bounded(in.after_travel))return false;
         auto next=*this;BorgMeleeRequests requests;
-        if(!next.step(in,requests,error))return false;
+        if(!next.step(in,requests,error,travel)||(requests.move&&!accept()))return false;
         *this=std::move(next);*out=requests;return true;
     }
+public:
     void interrupt(){*this={};}
     BorgMeleePhase phase()const{return phase_;}
     bool latched()const{return latch_;}
+    bool detached()const{return detached_;}
     s16 heading()const{return heading_;}
     f32 speed()const{return speed_;}
     u16 remaining()const{return timer_;}
@@ -109,7 +120,8 @@ public:
 private:
     static bool bounded(f32 v){return v>=0&&v<=1e7f;}
     static bool positive(f32 v){return bounded(v)&&v>0;}
-    bool step(const BorgMeleeInput& in,BorgMeleeRequests& out,std::string* error){
+    template<class Travel>
+    bool step(const BorgMeleeInput& in,BorgMeleeRequests& out,std::string* error,Travel& travel){
         const auto& spec=*spec_;
         std::vector<CharacterProgramOperation> ops;
         auto request=[&](){
@@ -127,9 +139,12 @@ private:
             return true;
         };
         auto turn=[&](){
-            // 6D144(0xc0): both heading outputs change together. On loss,
-            // keep the last desired angle until the caller supplies a new one.
-            if(in.has_target&&!detached_)desired_=in.target_heading;
+            // 6D144(0xc0) retains the desired angle for a null owner. A
+            // present owner failing 6660C resets it to the current heading.
+            if(in.has_target&&!detached_){
+                if(in.invalid_owner){desired_=heading_;detached_=true;}
+                else desired_=in.target_heading;
+            }
             const int delta=source_heading_wrap(s32(desired_)-heading_);
             const int limit=spec.turn_step;
             heading_=source_heading_wrap(s32(heading_)+std::clamp(delta,-limit,limit));
@@ -144,7 +159,12 @@ private:
             phase_=BorgMeleePhase::Approach;timer_=spec.approach_time;
             velocity();out.start_effect=true;
         };
-        auto move=[&](){out.move=true;out.travel_speed=speed_;};
+        f32 after=in.after_travel;
+        auto move=[&](){
+            out.move=true;out.travel_speed=speed_;
+            return travel(heading_,out.travel_speed,speed_,after)&&bounded(after)&&
+                   std::isfinite(speed_)&&std::abs(speed_)<=1e5f;
+        };
         if(phase_==BorgMeleePhase::Entry){
             detached_=!in.has_target||(!in.force_near&&in.planar>f32(in.reach*in.scale));
             desired_=heading_;turn();timer_=60;phase_=BorgMeleePhase::Turn;
@@ -158,9 +178,9 @@ private:
             return true;
         }
         if(phase_==BorgMeleePhase::Approach){
-            turn();speed_*=spec.approach_factor;move();
+            turn();speed_*=spec.approach_factor;if(!move())return false;
             if((!animation().actor.control0[0]||snapshot->blending())&&!advance())return false;
-            if(!--timer_||detached_||!in.has_target||in.force_near||in.after_travel<=f32(spec.proximity*in.scale))
+            if(!--timer_||detached_||!in.has_target||in.force_near||after<=f32(spec.proximity*in.scale))
                 phase_=BorgMeleePhase::Swing;
         }else{
             latch_|=in.pressed;
@@ -175,7 +195,7 @@ private:
             if(actor.control1[0])velocity();
             speed_*=spec.swing_factor;
             if(in.distance<spec.proximity)speed_*=spec.near_factor;
-            move();
+            if(!move())return false;
             if(animation().lanes[0].done){
                 phase_=BorgMeleePhase::Finished;out.finish=true;speed_=0;return true;
             }

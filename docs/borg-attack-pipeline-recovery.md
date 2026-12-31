@@ -232,7 +232,7 @@ and hand collision on those banks, use:
 python3 -B tools/build_native.py --tests borg_melee_chain,collider_attack_sphere --jobs 2
 PYTHONPATH=. python3 -B tests/host/retail_ninja_chain.py \
   "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
-  --native build/direct/borg_melee_chain --roster local/walk-picker-source-v12/borgs
+  --native build/direct/borg_melee_chain --roster local/walk-picker-source-v19/borgs
 ```
 
 The fixture passes the entry allocation and upper class events separately
@@ -280,11 +280,32 @@ uses mask 36 (queue 4, pass 2), both original effect banks and both team
 relations. Record 15's friendly green channel is 127 in single view and
 75 in split view. Alpha is applied after sampling the material.
 
-The fixture supplies target measurements and visits new children after
-the class event with current joint matrices. Live floor travel, target
-refresh, allocation and matrix scheduling, quad/receiver tests, hit
-ordering and damage remain open. Ordinary matches still use their existing
-declarations.
+The [grounded controller](../engine/gameplay/borg_melee_ground.hpp) covers
+neutral flat choice zero after higher priority actions decline. Fresh B
+sets both `0x40` and `0x20`. `80069B10` checks the selected shape's XYZ
+range bit from `8006AE60`. `80069A88` can still route the second request
+to close B when `+748 == 2` or `+58E & 1`. A ranged probe leaves the
+separate ranged selector to its owner. Both Ninja banks have range 800
+in all three slots. Above unit scale, the selection multiplier grows by
+one quarter of the excess. The subsequent planar reach test uses full scale.
+
+`8006A104` clears the attacker bit on six owners and assigns it to the
+retained ordinary owner, unless `+6B8` suppressed retention. `8006660C`
+checks that membership on a turn. Losing it resets the desired heading to
+the current body angle. Recycled actor or shape identities refuse the visit.
+The controller keeps `+760` while `800670DC` produces a static candidate.
+A failed grid query or rejected downstream body movement leaves the VM,
+timers and pending requests unchanged.
+
+On a synthetic level floor at unit rank, a retained shape 160 units ahead
+is 144.8 units away after the first approach step. The following swing
+step travels 11.552 units. Both banks advance 63.333 units for one swing
+or 101.587 for the visit-3 continuation. These are native regression
+measurements with a permissive body predicate. The frozen contact runs
+still schedule children after the class event with current joint matrices.
+Live target publication, body acceptance, allocation and matrix scheduling,
+receiver ordering and damage remain open. Ordinary matches still use their
+existing declarations.
 
 ## The trace harness exists
 

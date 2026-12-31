@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 import subprocess
 
-from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_dragon_art as art
+from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_dragon_art as art, retail_target_hud
 from tools.analyze.gred_animation_controller import decode_program
 from tools.analyze.retail_action_input import archive_stamp, request_tables, verify_archive
 from tools.analyze.retail_action_links import ActionLinker
@@ -36,6 +36,29 @@ def check_banks(archive):
             assert record["material_table_offset"] is not None
             assert record["joint_table_offset"] is None and record["shape_table_offset"] is None
     return banks
+
+
+def check_ground(image):
+    retail_target_hud.qualify(image)  # includes the +838 producer and 6AE60
+    for at, size, pin in (
+        (0x800699D8, 0x1C0, "d480de32c433995e4df05f3c20cfb37f601af502d64f7ce0024a32d6cadd0ce3"),
+        (0x80069DD0, 0x334, "d93fa15771472bd5da2e3a0cfb665cf08638b7c0b8afca3cd120df3af32a950d"),
+        (0x8006A104, 0x36C, "ea385c2f08fe5bf517fa2051c084dead9c1a56e8e68db9ace5bf8e3ac2b53eab"),
+        (0x8006BDA8, 0x1D8, "175c8cf36b7dc4bb7bc5c76ce86651b067ff08ff5cfdc0eb0c394411acb28dc9"),
+        (0x8006660C, 0xBC, "0805ebaf566c682fe0604a684e4de825f78cdc1cbafc9ceea69d1de44bbb9004"),
+        (0x80066838, 0x120, "7c155cd452321671020f35375b10e4def52405c25175a259b8d88d6d4c135878"),
+        (0x800FED6C, 0x550, "70793d70c16cdc12ad60cb5b4e162b17fe98a6aed559a22dbab1e50eb143887a"),
+        (0x800670DC, 0x234, "6c6a07dc509880f833baaa6e15c2115ba88791863783bf67d314910f4a856c22"),
+        (0x8006D144, 0x64, "9192553250e34d5b4747df230f7eea747fbdeaa373bdf5436c086e45021c8707"),
+        (0x8006ED8C, 0x50, "20e4768ce6e7575769348491cb39b43c99f49cf015f958a4e5c8a3ace170bbe3"),
+    ):
+        assert sha256(image.read(at, size, "text")).hexdigest() == pin
+    assert image.read(0x80437670, 12) == struct.pack(">3f", 1, .25, 20000)
+    assert image.read(0x804375EC, 4) == struct.pack(">f", .0001)
+    assert all(image.read(config+0xb8, 3) == b"\1\0\1" for config in CONFIGS)
+    presses = [(r["actor_request_mask"], r["request_pulses"]) for r in request_tables(image)[0]
+               if r["pad_mask"] == 0x200 and r["condition"] == "fresh-all"]
+    assert presses == [(0x20, 1), (0x40, 1)]
 
 
 def native_step(image, linker, commands, choice):
@@ -79,7 +102,10 @@ def check_model(image, archive, model, native, roster, effects):
     assert linker.read_word(CLOSE_SUBTABLES[model == 10]) == 0x80070670
     approach = image.read(0x802D3BFC, 24)
     assert approach == struct.pack(">IfI3f", 1, 150, 20, .95, .95, .8)
-    turn = bank.read(0, BLOCK_LIMIT)[0][0xac:0xae]
+    actor = bank.read(0, BLOCK_LIMIT)[0]
+    turn = actor[0xac:0xae]
+    ranges = actor[0x140:0x14c]
+    assert ranges == struct.pack(">3f", 800, 800, 800)
     cap = image.read(CONFIGS[0]+0x54, 4)
     assert turn == struct.pack(">h", 2560)
     assert cap == image.read(CONFIGS[1]+0x54, 4) == struct.pack(">f", 40)
@@ -93,7 +119,7 @@ def check_model(image, archive, model, native, roster, effects):
         assert profile["program_and_descriptor_roots"] == [f"{addr:08X}" for addr in POSE_BANKS]
         neutral, = [r for g in profile["groups"] if g["group"] == "B-close"
                     for r in g["rows"] if (0, 0) in map(tuple, r["contexts"])]
-        assert (neutral["state"], neutral["substate"], neutral["selector"]) == (1, 0, 44)
+        assert (neutral["state"], neutral["substate"], neutral["selector"], neutral["handler_pair"]) == (1, 0, 44, [61, 0])
     for i, (site, waits, first, last, point, pitch) in enumerate((
         (0x800FEEA4, [3, 6, 13, 17, 27], 19, 21, (30, -20, -10), 24),
         (0x800FF10C, [3, 9, 11, 20], 13, 16, (40, -10, -30), 40),
@@ -161,7 +187,7 @@ def check_model(image, archive, model, native, roster, effects):
         commands = decode_program(linker.data, x, max_commands=20, max_span=128)["commands"]
         equipment = b"".join(image.read(linker.table_choice(POSE_BANKS[2], group, 0), 20)
                              for group in (4, 0)) + b"".join(bytes.fromhex(c["raw"]) for c in commands)
-        inputs.extend((motion, hit, approach + turn + cap + b"".join(steps), equipment,
+        inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
                        struct.pack(">H", model) + reaction + b"".join(children), *effects))
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
@@ -179,8 +205,7 @@ def main():
     if not __debug__:
         parser.error("source assertions must be enabled")
     image = DolImage(read_bounded(args.dol, 8 << 20), SOURCE_SHA256)
-    press = request_tables(image)[0][1]
-    assert (press["pad_mask"], press["actor_request_mask"], press["request_pulses"]) == (0x200, 0x40, 1)
+    check_ground(image)
     with open_regular(args.afs) as stream:
         before = archive_stamp(stream)
         verify_archive(stream)
