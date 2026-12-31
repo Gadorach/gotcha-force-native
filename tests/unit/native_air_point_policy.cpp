@@ -387,6 +387,81 @@ void air_dash_recovery(){
         check(!borg_read_gameplay_profile(mover+rules,&invalid,nullptr),"invalid recovery/offset accepted");
 }
 
+void timed_air_dash(){
+    const std::string drive="air-dash=0:23|0\nair-dash-drive=31|30|0.05|0.07|hold:9\n";
+    const std::string windup="air-dash-windup=0:14|0.5|5|6|7|8|9\n";
+    const std::string turn="air-dash-turn=0.02\n";
+    const std::string recovery="air-dash-recovery=0:23|10:34|0.99|0.8|6\n";
+    const auto c=config(jump_points+policy+drive+windup+turn+recovery+"air-dash-blend=4|5|0|10\n");
+    const auto& p=*c.packages[0];
+    check(p.air_dash_drive->hold_frame==9&&p.air_dash_recovery->start_frame==10&&p.air_dash_turn==.02f,
+          "timed drive holds the frame preceding its recovery range");
+    Ledge terrain;terrain.upper=600;
+    GamePadState right{};right.dpad_right=true;
+    GamePadState down{};down.dpad_down=true;
+    for(bool cancel:{false,true}){
+        NativeBattleMvp world;
+        check(world.start(c,&terrain),"timed dash starts");
+        const auto& a=world.actors()[0];
+        for(unsigned i=0;i<24&&a.grounded;++i)step(world,right,&terrain);
+        auto dash=right;dash.l=true;step(world,dash,&terrain);
+        check(bool(a.package_air_dash_windup),"accepted timed wind-up");
+        while(a.dash_ticks>1)step(world,{},&terrain);
+        s16 body=a.package_air_dash_windup->turn.body72;
+        for(unsigned i=0;i<31;++i){
+            // +Z input is heading zero. No input after two visits.
+            if(i<2)body=s16(body+int(-body*.02f));
+            step(world,i<2?down:GamePadState{},&terrain);
+            check(a.package_air_dash_turn&&a.package_air_dash_turn->body72==body&&
+                  a.dash_ticks==31-i&&a.facing==a.dash_direction&&
+                  std::abs(a.movement_speed-(30-.05f*i))<.001f,
+                  "active correction truncates each signed step and keeps neutral travel");
+            if(cancel){
+                GamePadState jump{};jump.b=true;step(world,jump,&terrain);
+                check(!a.package_air_dash_turn&&!a.package_air_dash_speed&&!a.dash_ticks,"relaunch releases turn");
+                break;
+            }
+        }
+        if(cancel)continue;
+        const auto heading=a.facing;
+        for(unsigned age=0;age<26;++age){
+            step(world,{},&terrain);
+            check(a.package_air_dash_recovery&&!a.package_air_dash_recovery->falling&&
+                  a.package_air_dash_recovery->frame==age&&!a.package_air_dash_turn&&a.facing==heading,
+                  "recovery 10..34 and one terminal wait retain the outgoing heading");
+        }
+        step(world,{},&terrain);
+        check(a.package_air_dash_recovery&&a.package_air_dash_recovery->falling&&a.package_air_blend&&
+              !a.package_air_blend->visits,"fall starts at recovery age 26");
+    }
+    NativeBattleMvp rotated;
+    check(rotated.start(config(jump_points+policy+drive+windup+turn+recovery+
+          "ground-walk=6|5.5|5|4.5|4|11|0.038|11|19|clear\nwalk-stick=30\n")),"local steering fixture");
+    GamePadState jump{};jump.b=true;
+    step(rotated,jump);step(rotated);
+    down.l=true;step(rotated,down);
+    const auto& actor=rotated.actors()[0];
+    for(unsigned i=0;i<6;++i)step(rotated);
+    check(actor.package_air_dash_turn&&actor.package_air_dash_turn->body72==0,"forward active heading");
+    const NativeBorgMovementFrame camera{{1,0},{0,1}};
+    std::array<GamePadState,kBattleMvpMaxActors> pads{};
+    const std::array<BorgBattleInputs,kBattleMvpMaxActors> commands{};
+    pads[0].stick_x=29;
+    check(rotated.step_roster(pads,commands,false,nullptr,{},&camera)&&actor.package_air_dash_turn->body72==0,
+          "camera turn and subthreshold stick leave body unchanged");
+    pads[0]={};pads[0].dpad_up=true;
+    check(rotated.step_roster(pads,commands,false,nullptr,{},&camera)&&actor.package_air_dash_turn->body72==327,
+          "rotated forward input turns only two percent of a quarter turn");
+    BorgGameplayProfile invalid;
+    for(const auto& rows:{drive+turn,drive+windup+turn+turn,drive+windup+"air-dash-turn=1.01\n",
+                          drive+"air-dash-recovery=0:23|34:34|0.99|0.8|6\n",
+                          drive+"air-dash-recovery=0:23|35:34|0.99|0.8|6\n",
+                          drive+"air-dash-recovery=0:23|2:3:4|0.99|0.8|6\n",
+                          std::string("air-dash=0:23|10\nair-dash-drive=31|30|0.05|0.07|hold:9\n"),
+                          std::string("air-dash=0:23|0\nair-dash-drive=31|30|0.05|0.07|hold:601\n")})
+        check(!borg_read_gameplay_profile(mover+rows,&invalid,nullptr),"invalid turn, hold or recovery range");
+}
+
 void installed_p125(){
     const auto peer=load(mover);
     constexpr std::array hp{150u,180u,180u};
@@ -415,6 +490,7 @@ int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--p125-installed"){installed_p125();return 0;}
     check(argc==1,"expected no arguments or bounded p125 profiles");
     refuse();
+    timed_air_dash();
     jumps_and_landing(false);
     jumps_and_landing(true);
     ledge_dash(false);

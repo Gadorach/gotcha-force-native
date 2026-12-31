@@ -19,6 +19,14 @@ inline std::optional<s16> borg_walk_heading(const GamePadState& pad,u8 radius,s1
     return source_heading_wrap(s32(forward)+(s32(index)-2)*0x2000);
 }
 
+// 80066E40 at unit rate, with the gain from the selected movement record.
+inline void borg_steer_heading(CharacterMovementTurn& turn,s16 desired,f32 gain){
+    turn.delta5aa=source_heading_wrap(s32(desired)-turn.body72);
+    turn.rate7e=source_heading_wrap(s32(f32(turn.delta5aa)*gain));
+    turn.body72=source_heading_wrap(s32(turn.body72)+turn.rate7e);
+    turn.delta5aa=source_heading_wrap(s32(turn.delta5aa)-turn.rate7e);
+}
+
 // Unit-rate transition weights. Mode 1 holds the incoming frame through
 // completion. Mode 2 advances it and repeats the last sample at completion.
 struct BorgGroundBlend {
@@ -94,10 +102,7 @@ struct BorgGroundWalkState : BorgGroundBlend {
         // Turning moves along the original heading, even on the completing visit.
         if(!sustained)return character_movement_turn_step(turn,1,&turn,&sustained);
         speed=spec.travel;
-        turn.delta5aa=source_heading_wrap(s32(desired)-turn.body72);
-        turn.rate7e=source_heading_wrap(s32(f32(turn.delta5aa)*spec.steer));
-        turn.body72=source_heading_wrap(s32(turn.body72)+turn.rate7e);
-        turn.delta5aa=source_heading_wrap(s32(turn.delta5aa)-turn.rate7e);
+        borg_steer_heading(turn,desired,spec.steer);
         heading=turn.body72;
         return true;
     }

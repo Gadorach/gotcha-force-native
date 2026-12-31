@@ -86,6 +86,7 @@ from tools.analyze import retail_ninja_presentation
 from tools.analyze import retail_ground_audio
 from tools.analyze import retail_air_dash
 from tools.analyze import retail_air_motion
+from tools.analyze import retail_timed_air_dash
 
 from tools.extract.pzz import PzzArchive
 from tools.extract.borg_movement_sfx import BANK as COMMON_MOVEMENT_BANK
@@ -1220,7 +1221,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
                   split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
                   neutral_chain_preview=False,neutral_response_common=None,remote_audio=None,ninja_audio=None,ground_audio=None,
-                  air_dash_audio=None,air_dash_clips=False,normal_ninja_air_test=False,air_dash_blends=False):
+                  air_dash_audio=None,air_dash_clips=False,normal_ninja_air_test=False,air_dash_blends=False,
+                  timed_air_dash=False):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1867,6 +1869,13 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if air_dash_blends and "gameplay.txt" in files:
         dash_blend = retail_air_motion.bind_blends(dol, row.model, role_mapping["profiles"],
                                                    operands["class_installer_binding"], dash_clip, files)
+    timed_dash = None
+    if timed_air_dash and "gameplay.txt" in files:
+        timed_dash = retail_timed_air_dash.bind(dol,row.model,role_mapping["profiles"],
+            operands["class_installer_binding"],actor,clips,timing,dash_clip,dash_blend,files,battle_receipt)
+        if timed_dash and "phases" in timed_dash:
+            dash_blend = dict(mode=1,durations=[r[3] for r in timed_dash["phases"]],
+                              unit_rate=True,retail_behavior_verified=False)
     dash_request = None
     if air_dash_audio is not None and "gameplay.txt" in files:
         dash_request = retail_air_dash.bind_sound(dol, role_mapping["profiles"], operands["class_installer_binding"],
@@ -1906,6 +1915,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         summary["air_dash_clip"] = dash_clip
     if dash_blend:
         summary["air_dash_blend"] = dash_blend
+    if timed_dash:
+        summary["timed_air_dash"] = timed_dash
     if anchor:
         summary["target_anchor"] = anchor[1]
     if ground_drop_source is not None and row.model in ground_drop_source and (
@@ -2032,7 +2043,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                   remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
                   neutral_chain_preview=False,neutral_response_test=False,remote_audio_decoder=None,ninja_audio_decoder=None,
                   ground_audio_decoder=None,air_dash_audio_decoder=None,air_dash_clips=False,normal_ninja_air_test=False,
-                  air_dash_blends=False):
+                  air_dash_blends=False,timed_air_dash=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2046,6 +2057,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--ground-entry-audio requires normal-only --basic-shot-test without --landing-pcm")
     if air_dash_audio_decoder is not None and (not basic_shot or source_variants):
         raise ValueError("--air-dash-audio requires normal-only --basic-shot-test")
+    if timed_air_dash and not air_dash_blends:
+        raise ValueError("--timed-air-dash requires --air-dash-blends")
     if air_dash_blends and not air_dash_clips:
         raise ValueError("--air-dash-blends requires --air-dash-clips")
     if (normal_ninja_air_test or air_dash_clips) and (not basic_shot or source_variants):
@@ -2295,6 +2308,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
             retail_air_dash.verify(dol)
         if air_dash_blends:
             retail_air_motion.verify_blends(dol)
+        if timed_air_dash:
+            retail_timed_air_dash.verify(dol)
         if air_dash_audio_decoder is not None:
             key=retail_air_dash.sound_key(tone_banks)
             air_dash_audio=decode_shot_audio(air_dash_audio_decoder,[key],shared_files,shared_index["audio_bank_members"])[key]
@@ -2481,7 +2496,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           ground_audio=ground_audio,
                                           air_dash_audio=air_dash_audio,
                                           air_dash_clips=air_dash_clips,normal_ninja_air_test=normal_ninja_air_test,
-                                          air_dash_blends=air_dash_blends,
+                                          air_dash_blends=air_dash_blends,timed_air_dash=timed_air_dash,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2740,6 +2755,8 @@ def main():
                         help="bind matching local upper/lower active dash clips; keep native burst timing")
     parser.add_argument("--air-dash-blends", action="store_true",
                         help="bind verified mode-1 air dash transitions; requires --air-dash-clips")
+    parser.add_argument("--timed-air-dash", action="store_true",
+                        help="bind verified countdown-driven air movement and steering; requires --air-dash-blends")
     parser.add_argument("--normal-ninja-air-test", action="store_true",
                         help="bind Normal Ninja's jump, air points, air dash phases and landing")
     parser.add_argument("--ground-pulse-test", action="store_true",
@@ -2819,7 +2836,7 @@ def main():
                                              ground_audio_decoder=args.ground_entry_audio,
                                              air_dash_audio_decoder=args.air_dash_audio,
                                              air_dash_clips=args.air_dash_clips,normal_ninja_air_test=args.normal_ninja_air_test,
-                                             air_dash_blends=args.air_dash_blends,
+                                             air_dash_blends=args.air_dash_blends,timed_air_dash=args.timed_air_dash,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

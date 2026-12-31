@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+from shutil import copy2, copytree
 from subprocess import run
 from tempfile import TemporaryDirectory
 
@@ -54,12 +55,84 @@ def compare_blend(model, index, current, previous, before, after):
     return "clip"
 
 
+def same_jump_control(root, model, limit):
+    # The demo adds jump inputs when a separate point count exists. Keep
+    # V38's native burst and change only its point rows in a disposable copy.
+    with TemporaryDirectory() as temp:
+        control = Path(temp)
+        copy2(root/"show-attacks.sh",control)
+        package = Path("borgs")/f"gg4e08-{model}"
+        for rel in ("arena","battle-hud","borgs/training-target",package):
+            copytree(root/rel,control/rel)
+        path = control/package/"gameplay.txt"
+        original = path.read_bytes()
+        old = f"air-action-budget={limit}\n".encode()
+        assert original.count(old)==1
+        path.write_bytes(original.replace(old,(
+            f"air-jump-points={limit}\nair-dash-point=seed-if-zero\nair-point-reset=next-grounded-update\n").encode()))
+        return play(control,model)
+
+
+def compare_timed(root, model, index, current, previous, before, after):
+    proof = index["timed_air_dash"]
+    assert proof["unit_rate"] and not proof["retail_behavior_verified"]
+    assert b"air-dash-turn=0.0199999996\n" in current and proof["record"] == 0
+    samples = [dict(re.findall(r"(\w+)=(\S+)", row)) for row in after[0]]
+    if model in ("0000","000a"):
+        assert current.replace(b"air-dash-turn=0.0199999996\n",b"") == previous
+        assert before[2] == after[2] and before[0][:84] == after[0][:84]
+        assert samples[126]["phase"] == "fall" and samples[127]["phase"] == "landing"
+        return "steer"
+    # The mobility demo issues additional jump presses on ticks 65, 71
+    # and 105 only for the separate-count packages.
+    assert before[0][:64] == after[0][:64] and before[1][:64] == after[1][:64]
+    assert all(float(samples[i-1]["vy"]) == 12.45 for i in (65,71))
+    assert proof["point_limit"] == (4 if model=="0201" else 3)
+    control = same_jump_control(root,model,proof["point_limit"])
+    assert control[0][:77]==after[0][:77] and control[1][:77]==after[1][:77], model
+    assert "phase=air " in control[0][77] and "phase=windup " in after[0][77]
+    assert "air_action_budget" not in index and b"air-dash-point=seed-if-zero\n" in current
+    assert proof["drive_visits"] == 31
+    assert [s["phase"] for s in samples[77:83]] == ["windup"]*6
+    assert [int(s["visit"]) for s in samples[77:83]] == list(range(6))
+    sword = model.startswith("07")
+    split = model in ("0204","020d")
+    start,loss = (30,.05) if sword else (22,.02)
+    stop = 9 if sword else 23 if split else 40
+    assert proof["phases"][1][2] == stop
+    assert proof["phases"][2][:3] == ([23,10,34] if sword else [23,24,56] if split else [24,0,1])
+    for age,s in enumerate(samples[83:104 if model=="0201" else 114]):
+        assert s["phase"]=="drive" and int(s["visit"])==age, (model,s)
+        assert abs(float(s["speed"])-(start-age*loss)) < .001, (model,s)
+        assert abs(float(s["vy"])+.07*(age+1)) < .001
+        assert abs(float(s["y"])-(269.975-.07*age*(age+1)/2)) < .001
+    landing = 136 if sword else 138 if split else 139
+    if model=="0201":
+        assert samples[104]["phase"]=="air" and float(samples[104]["vy"])==12.45
+        assert all(s["phase"]=="air" for s in samples[104:])
+        landing = None
+    else:
+        assert samples[landing-1]["phase"]=="landing"
+        for age,s in enumerate(samples[114:landing-1]):
+            assert s["phase"]==("fall" if stop==40 and age>=13 else "recovery")
+            assert abs(float(s["speed"])-(start-30*loss)*.99**(age+1))<.001, (model,s)
+    def without_landing(events, tick):
+        cues = [s for s in events if "event=ground-sound" in s and s.endswith("value=2")]
+        assert [int(re.search(r"tick=(\d+)",s)[1]) for s in cues] == ([tick] if tick else [])
+        return [s for s in events if s not in cues]
+    assert without_landing(before[2],114) == without_landing(after[2],landing)
+    assert without_landing(control[2],120 if landing else None) == without_landing(after[2],landing)
+    return f"hold-{stop}"
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("enabled", type=Path)
     parser.add_argument("--opengl", action="store_true")
-    parser.add_argument("--blends", action="store_true", help="compare V37 with the mode-1 transition conversion")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--blends", action="store_true", help="compare V37 with the mode-1 transition conversion")
+    modes.add_argument("--timed", action="store_true", help="compare V38 with timer-controlled movement")
     args = parser.parse_args()
     totals = Counter()
     for path in sorted((args.enabled/"borgs").glob("gg4e08-*/gameplay.txt")):
@@ -70,7 +143,9 @@ def main():
             continue
         index = json.loads((path.parent/"source-index.json").read_bytes())
         before, after = (play(root, model) for root in (args.baseline, args.enabled))
-        if args.blends:
+        if args.timed:
+            totals[compare_timed(args.baseline,model,index,current,previous,before,after)] += 1
+        elif args.blends:
             totals[compare_blend(model,index,current,previous,before,after)] += 1
         elif model == "0000":
             assert index["basic_shot_battle_test"]["normal_ninja_air_test"]["config"] == "802D3DC8"
@@ -87,17 +162,24 @@ def main():
             assert before[1][:77] == after[1][:77] and before[1][77:89] != after[1][77:89], model
             totals["clip"] += 1
         captures = ("0000","0001","000a","0400") if args.blends else ("0000","0001","0102","0400")
+        if args.timed:
+            captures = ("0200","0201","0204","0700")
         if args.opengl and model in captures:
             frame = 116 if args.blends and model in ("0000","000a") else 82
+            if args.timed:
+                frame = 110 if model=="0204" else 102
             with TemporaryDirectory() as temp:
                 paths = [Path(temp)/f"{i}.ppm" for i in range(2)]
                 for i, root in enumerate((args.baseline, args.enabled)):
                     assert play(root, model, paths[i], frame) == (before,after)[i]
                 assert paths[0].read_bytes() != paths[1].read_bytes(), model
             totals["capture"] += 1
-    assert totals == Counter(clip=46 if args.blends else 70, ninja=2 if args.blends else 1,
-                             capture=4 if args.opengl else 0), totals
-    print("Ordinary active poses, Normal Ninja trajectory and changed captures:", dict(totals))
+    expected = (Counter({"steer":2,"hold-40":6,"hold-23":2,"hold-9":7}) if args.timed else
+                Counter(clip=46 if args.blends else 70,ninja=2 if args.blends else 1))
+    if args.opengl:
+        expected["capture"] = 4
+    assert totals == expected, totals
+    print("Ordinary air motion and changed captures:", dict(totals))
 
 
 if __name__ == "__main__":

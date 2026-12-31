@@ -152,26 +152,38 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
         check(live()==2&&u16(world.ground_pulses()[1].state.yaw)==0xc800,"restart resets cosmetic stream");
     }
 }
-void ninja_air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::ByteView model,
-                      gf::ByteView prefix,gf::ByteView pose,gf::ByteView motions){
+void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::ByteView model,
+                gf::ByteView prefix,gf::ByteView pose,gf::ByteView motions){
     using namespace gf;
     if(!profile->air_dash_blend)return;
     const auto& spec=*profile->air_dash_blend;
-    check(spec.windup==2&&spec.drive==4&&spec.recovery==4&&spec.fall==10,"Ninja air blend operands");
+    const auto stop=profile->air_dash_drive->hold_frame;
+    const bool loop=!stop;
+    const unsigned recovery_visits=loop?11:*stop==40?13:*stop==23?34:26;
+    check(spec.windup==(loop?2:4)&&spec.drive==(loop?4:*stop==40?2:*stop==23?0:5)&&
+          spec.recovery==(loop?4:*stop==40?10:0)&&spec.fall==10,"air blend operands");
     std::string error;
     HsdModelBones bones;
     CharacterPoseRig rig;
     CharacterMotionBank bank;
     CharacterLocalPose rest;
     check(hsd_bones_load(prefix,model,&bones,&error)&&character_pose_rig_load(pose,bones,&rig,&error)&&
-          character_motion_bank_load(motions,&bank,&error)&&character_pose_initial_local(rig,&rest,&error),
+          character_motion_bank_load(motions,&bank,&error),
           "independent air pose rig");
+    if(!loop){
+        // Test-only split for the VM's two-lane input contract. The two
+        // source requests agree; the installed body stays whole-body.
+        check(rig.lane_mask==1&&rig.cuts[1]==20,"whole-body timed bank");
+        rig.lane_mask=3;rig.cuts[1]=10;
+    }
+    check(character_pose_initial_local(rig,&rest,&error),"independent VM initial pose");
     // Motion-only VM controls. Use the real packed tracks and terminal
     // recovery wait. The looping drive is interrupted by the phase owner.
     CharacterProgramAsset asset;
-    asset.loaded=asset.control_flow=true;asset.model_hash=character_program_model_hash(model);asset.lane_mask=3;
+    asset.loaded=asset.control_flow=true;asset.model_hash=character_program_model_hash(model);asset.lane_mask=rig.lane_mask;
     std::vector<CharacterMotionClipBinding> clips;
-    for(const auto& [index,duration]:std::array<std::pair<u8,u8>,5>{{{8,0},{14,2},{23,4},{25,4},{24,10}}}){
+    for(u8 index:{8,14,23,25,24}){
+        if(!loop&&(index==8||index==25))continue;
         CharacterMotionSelection selection;
         auto& clip=clips.emplace_back();clip.index=index;
         check(character_motion_select(bank,0,index,&selection,&error)&&!selection.fallback&&
@@ -179,35 +191,46 @@ void ninja_air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf
         auto& d=asset.descriptors.emplace_back();d.choice=index;
         d.bytes[0]=d.bytes[9]=d.bytes[10]=255;
         for(unsigned at:{4u,12u}){
-            d.bytes[at+1]=index;d.bytes[at+2]=index==23?5:1;d.bytes[at+3]=index==23?5:0;
+            d.bytes[at+1]=index;d.bytes[at+2]=loop&&index==23?5:1;d.bytes[at+3]=loop&&index==23?5:0;
         }
-        asset.programs.push_back({0,index,{1,0,index,u8(duration!=0),duration,0,0,0,0,1,
-                                           u8(index==23?0:255),u8(index==23?100:255)}});
     }
+    const auto program=[&](u8 choice,u8 clip,u8 duration,u8 start=0,u8 flags=1,u16 wait=65535){
+        asset.programs.push_back({0,choice,{1,0,clip,u8(duration!=0),duration,0,0,start,0,flags,u8(wait>>8),u8(wait)}});
+    };
+    program(8,loop?8:24,0);
+    program(14,14,spec.windup);
+    if(loop)program(23,23,4,0,1,100);
+    else if(*stop==40)program(23,23,2);
+    else program(23,23,spec.drive,0,3,*stop);
+    if(loop)program(25,25,4);
+    else if(*stop==40)program(25,24,10);
+    else program(25,23,0,*stop+1);
+    program(24,24,10);
     CharacterMotionDriver driver;
     CharacterProgramVm vm;
     std::vector<CharacterProgramOperation> ops;
-    check(driver.load_frozen_target_transitions(model,rig,asset,clips,rest,&error)&&
-          vm.load_fresh_actor_control_flow(asset,&error),"independent frozen-target driver");
+    if(!driver.load_frozen_target_transitions(model,rig,asset,clips,rest,&error)||
+       !vm.load_fresh_actor_control_flow(asset,&error))check(false,error.c_str());
     NativeBattleMvpBorg live;
     auto held=std::make_shared<BorgGameplayProfile>(*profile);
     held->contact_pose_hold_receive=true; // test-only overlay across the wind-up/drive boundary
     check(live.load_package(held,model,prefix,pose,motions,&error),"blended air package");
     BattleMvpActor actor;
     actor.health=profile->health;actor.grounded=false;actor.position={0,0,0};actor.facing=actor.aim_facing={0,1};
-    actor.package_ground_jump=true;
+    actor.package_ground_jump=loop;
     unsigned tick=0;
     const auto phase=[&](u8 index,unsigned visits,u32 duration){
         if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
+        else actor.package_air_blend.reset();
         for(unsigned age=0;age<visits;++age,++tick){
             if(actor.package_air_blend)actor.package_air_blend->visits=age;
             if(actor.dash_airborne)actor.dash_ticks=visits-age;
             if(actor.package_air_dash_recovery)actor.package_air_dash_recovery->frame=age;
             actor.contact_pose_hold_ticks=(index==14&&age+1==visits)||(index==23&&!age);
-            check(age?vm.update(3,1,driver,&ops,&error):vm.request(0,index,3,0,1,driver,&ops,&error),
+            check(age?vm.update(rig.lane_mask,1,driver,&ops,&error):vm.request(0,index,rig.lane_mask,-1,1,driver,&ops,&error),
                   "VM air pose request or advance");
             const auto& lanes=vm.state().lanes;
-            if(index==25)check(lanes[1].done==(age==10),"recovery VM finishes on visit eleven");
+            if(index==25)check(lanes[1].done==(age+1==visits),"recovery VM finishes on terminal wait");
             CharacterLocalPose local;
             CharacterPoseFrame frame;
             CharacterWorldPose world;
@@ -238,14 +261,37 @@ void ninja_air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf
     actor.package_air_dash_windup.reset();actor.package_air_dash_speed=30;actor.dash_duration=31;
     phase(23,31,spec.drive);
     actor.package_air_dash_speed.reset();actor.dash_airborne=false;actor.dash_ticks=0;
-    actor.package_air_dash_recovery.emplace();phase(25,11,spec.recovery);
+    actor.package_air_dash_recovery.emplace();phase(25,recovery_visits,spec.recovery);
     actor.package_air_dash_recovery->falling=true;phase(24,13,spec.fall);
     actor.package_air_blend=BorgGroundBlend{4,13};
     check(!live.update(actor,tick,&error),"a completed drive clock cannot own the carried fall");
     live.reset_control_test_pose();
     actor.package_air_blend=BorgGroundBlend{10,1};
     check(!live.update(actor,tick,&error),"reset cannot borrow a frozen air pose from an earlier round");
-    std::puts("Ninja air: 63 two-lane VM poses, loop, terminal wait, sockets and redraws passed");
+    if(loop)std::puts("Ninja air: 63 two-lane VM poses, loop, terminal wait, sockets and redraws passed");
+    else{
+        auto invalid=std::make_shared<BorgGameplayProfile>(*profile);
+        invalid->air_dash_drive->hold_frame=600;
+        check(!live.load_package(invalid,model,prefix,pose,motions,&error),"hold outside the active bank refused");
+    }
+}
+void timed_air_poses(const std::string& root){
+    using namespace gf;
+    for(const std::string id:{"0200","0201","0203","0204","020a","020c","020d","020f",
+                              "0700","0702","0703","0704","0707","0709","070a"}){
+        const auto path=root+"/gg4e08-"+id+"/";
+        const auto rules=read(path+"gameplay.txt");
+        auto profile=std::make_shared<BorgGameplayProfile>();
+        check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),profile.get(),nullptr)&&
+              profile->air_dash_blend&&profile->air_dash_turn&&profile->air_dash_recovery&&
+              profile->air_dash_drive->hold_frame==(id.starts_with("07")?9:id=="0204"||id=="020d"?23:40),
+              "installed timed air profile");
+        const auto base=path+"visual/body.";
+        const auto model=read(base+"hsd"),prefix=read(base+"prefix"),pose=read(base+"pose"),motions=read(base+"motions");
+        auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
+        air_blends(profile,view(model),view(prefix),view(pose),view(motions));
+    }
+    std::puts("15 timed air banks: VM drive waits, recovery starts, sockets and redraws passed");
 }
 void ninja_walk_poses(const std::string& root){
     using namespace gf;
@@ -274,7 +320,7 @@ void ninja_walk_poses(const std::string& root){
         auto model=read(base+"hsd"),prefix=read(base+"prefix"),pose=read(base+"pose"),motions=read(base+"motions");
         NativeBattleMvpBorg throwing,walking;
         auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
-        ninja_air_blends(profile,view(model),view(prefix),view(pose),view(motions));
+        air_blends(profile,view(model),view(prefix),view(pose),view(motions));
         auto load=[&](auto& body,const auto& p){
             return body.load_package(p,view(model),view(prefix),view(pose),view(motions),&error);
         };
@@ -807,6 +853,7 @@ int main(){
     using namespace gf;NativeBattleMvpBorg borg;BattleMvpVec point{},low{},high{};std::string error;BattleMvpActor actor;actor.model=0x615;
     if(const auto* root=std::getenv("GF_WALK_ROSTER"))timed_walk_poses(root);
     if(const auto* root=std::getenv("GF_NINJA_ROSTER"))ninja_walk_poses(root);
+    if(const auto* root=std::getenv("GF_TIMED_AIR_ROSTER"))timed_air_poses(root);
     check(!borg.update(actor,0,&error)&&!borg.bone_point(0,{},&point)&&!borg.bounds(&low,&high),"no prepared/missing model can supply a live pose");
     check(!borg.load(0,{}, {}, {}, {},&error),"unsupported model identity refuses");
     check(!borg.load(0x615,{}, {}, {}, {},&error),"missing normal model data refuses");

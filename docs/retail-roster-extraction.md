@@ -1404,6 +1404,52 @@ and action events. Both Ninjas retained the recovery offset for four more
 updates, with unchanged root trajectories and landing ticks in this test.
 Other floor heights can change the contact tick.
 
+##### Timed air dashes
+
+`--timed-air-dash` requires `--air-dash-blends`. The
+[converter](../tools/analyze/retail_timed_air_dash.py) checks the
+installed record, paired handlers, config byte `+0x11`, five turn
+counts, motion controls, terminal waits and clip clocks. The accepted
+ordinary type-zero path writes `+7CD=0`. `80061560` then sets `+550=1`
+on drive entry and requests selector 17 at countdown expiry. Other
+policies can wait for the live resource at `+736`. Those profiles
+keep their existing bindings. The converter also skips conflicting
+configurations, extra program operations, powered effects and special
+fall branches.
+
+The V39 conversion adds 15 wind-ups, drives and recoveries. Each receives
+31 active visits, including entry. All start with zero vertical speed
+and subtract 0.07 per active visit. Values below are rounded for display.
+
+| Models | Initial speed / loss | Active clip `0:23` | Recovery | Drift / gravity |
+| --- | --- | --- | --- | --- |
+| `0200 0201 0203 020a 020c 020f` | 22 / 0.02 | End 40, timer expires first | `0:24` frames 0–1, blend 10 | 5 / 0.7 |
+| `0204 020d` | 22 / 0.02 | Hold 23 | `0:23` frames 24–56 | 5 / 0.7 |
+| `0700 0702 0703 0704 0707 0709 070a` | 30 / 0.05 | Hold 9 | `0:23` frames 10–34 | 6 / 0.8 |
+
+`80061744` reads held direction; `80061750` calls `80066E40` with
+index 2, selecting record `+0x38`. At unit rate the truncated signed
+step uses gain 0.02 on all 15 and on both independently qualified
+Ninjas. Their existing looping drives and explicit height stay intact.
+The new 15 use the native jump trajectory and floor contact. No explicit
+height opcode supplies an offset for them; pose-derived height, original
+flick admission, alternate control references and variable rates remain
+open. The separate jump count uses record `+0x9F`. Only Chainsaw Knight
+has four in this group.
+
+`python3 -B tests/host/retail_air_motion.py V38_PICKER V39_PICKER --timed --opengl`
+checks all 17 conversions. The demo issues extra jump presses at ticks
+65, 71 and 105 for separate-count packages. The last interrupts Chainsaw
+Knight's burst; the other 14 complete it. A disposable V38 control
+with the same jump inputs matches movement and poses through tick 77.
+The 14 land at tick 120 in that control, and at 136–139 with timed
+movement on the installed stage. With `GF_TIMED_AIR_ROSTER` pointing
+to the converted `borgs` directory, `test_native_battle_mvp_borg` also
+compares uninterrupted motion on all 15 packed banks against the VM.
+Only the test divides each whole-body rig into two lanes to feed the
+VM identical primary requests. The installed rig keeps its original
+whole-body binding.
+
 #### Opponent reticle and target status
 
 [Cockpit extraction](../tools/analyze/retail_target_hud.py) checks the
@@ -1598,7 +1644,7 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
   local/picker-input/borgs --role-clips --source-pace --action-clips \
   --basic-shot-test --basic-melee-test --sasuke-air-points-test \
-  --normal-ninja-air-test --air-dash-clips --air-dash-blends \
+  --normal-ninja-air-test --air-dash-clips --air-dash-blends --timed-air-dash \
   --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test \
   --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
@@ -1619,7 +1665,7 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V38 conversion declares sounds on 186 of the 198.
+The combined V39 conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
 action sounds on nine, ordinary ground sounds on 179 and air dash
 sounds on 145, with overlap.
@@ -1680,8 +1726,12 @@ the conditional point seed, requests lower program `0:10`, then calls
 `800F036C` with 37 at `80061460`. No call repeats when the countdown
 hands off to active travel. The sound is independent of the `+041`
 ground cue gate. The converter binds only enabled animated type-0
-and type-1 packages. The V38 picker has both Ninja wind-ups and 143
-native burst starts. Admission still uses the package controller's
+and type-1 packages. The V39 picker has 17 wind-ups and 128
+native burst starts. Among those 128, 60 have a zero policy byte
+across all candidates (21 with an active clip), 66 have a nonzero
+byte (32 with a clip), and two (`0304`, `0308`) have conflicting
+candidates. The policy byte alone cannot qualify movement timing.
+Admission still uses the package controller's
 button, resource and cooldown rules. These are dry one-shots.
 
 Compare two installations with matching gameplay using

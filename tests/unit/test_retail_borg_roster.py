@@ -179,6 +179,8 @@ class RosterFormatTests(unittest.TestCase):
                         convert(None, None, None, dest, **options, **{switch:True})
             with self.assertRaisesRegex(ValueError, "--air-dash-blends requires --air-dash-clips"):
                 convert(None, None, None, dest, air_dash_blends=True)
+            with self.assertRaisesRegex(ValueError, "--timed-air-dash requires --air-dash-blends"):
+                convert(None, None, None, dest, timed_air_dash=True)
             self.assertFalse(dest.exists())
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
@@ -275,6 +277,60 @@ class RosterFormatTests(unittest.TestCase):
         self.assertEqual(row["start"],4)
         self.assertEqual(files["gameplay.txt"],rules+b"air-dash=0:23|4\n")
         self.assertIsNone(air.bind_clip(dol,0x102,[gun],binding,clips,[meta],files))
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_timed_air_dash_programs_and_resource_gate(self):
+        from tools.analyze import retail_timed_air_dash as timed
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        timed.verify(dol)
+        roles = [dict(selector=i,states=[i+1]*2,handler_addresses=[
+            dol.read(base+4*(i+1),4).hex().upper() for base in HANDLERS]) for i in (5,6,7,15,16,17)]
+        for i,n,first,second in ((3,10,"80061318","80061454"),(4,11,"80061534","80061644"),
+                                 (5,12,"800617C4","80061880"),(1,13,"8005FE5C","8005FF6C")):
+            roles[i]["program_candidates"] = [dict(site=site,lanes=mask,program_group=0,program_choice=n)
+                                               for site,mask in ((first,13),(second,2))]
+        def profile(config,table,programs,descriptors):
+            return dict(config=config,selector_table=table,configured_lanes=3,movement_type=0,roles=roles,
+                        program_and_descriptor_roots=[programs,"802BC080",descriptors,"802BAE60"])
+        short = profile("802D4920","802D4B50","802BFF80","802BFC20")
+        axe = profile("8030FBC8","8030FCE0","8030EFC0","8030F740")
+        sword = profile("80308150","80308268","803078C0","80307580")
+        meter = profile("802D4F60","802D5078","802C0980","802C0660")
+        for p,end,stop,start in ((short,40,40,0),(axe,56,23,24),(sword,34,9,10)):
+            rows = timed.phases(dol,p,{14:1,23:end,24:1})
+            self.assertEqual((rows[1][2],rows[2][1]),(stop,start))
+            self.assertIsNone(timed.phases(dol,p,{14:1,23:end}))
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            bank,_ = roster.RetailArchive(stream).member(606,0x700)
+            actor = bank.read(0,roster.BLOCK_LIMIT)[0]
+        binding = dict(status="one-static-slot-0-record",selected_record=0,
+                       return_candidates=[dict(record_sha256=sha256(actor[:ACTOR_BYTES]).hexdigest())])
+        rules = (b"variant=normal\nmovement=grounded-v1|5|13|15\nbody-record=0\ndash=0:2\n"
+                 b"air=0:24\nair-action-budget=3\nair-dash=0:23|0\nair-dash-blend=0|5|0|0\n")
+        files = {"gameplay.txt":rules}
+        receipt = dict(source_level=1,retail_behavior_verified=False,air_action_budget={
+            "operand":"09F","value":3,"source":"combined jump and air-dash cap","retail_behaviour_verified":False})
+        clips = [(0,c,c*32) for c in (14,23,24)]
+        timing = [dict(archive_offset=at,aobj_timing="indexed",aobj_flags=[0],animated_joint_count=20,
+                       authored_end_frames=[34. if c==23 else 1.]) for _,c,at in clips]
+        def bind(profiles,record=actor):
+            return timed.bind(dol,0x700,profiles,binding,record,clips,timing,dict(source_blend=[1,5]),
+                              dict(durations=[0,5,0,0]),files,receipt)
+        for candidates in ([meter],[sword,meter],[short,sword],[sword | {"roles":roles[:-1]}]):
+            self.assertIsNone(bind(candidates))
+        with self.assertRaisesRegex(ValueError,"movement record"):
+            bind([sword],bytes(len(actor)))
+        self.assertEqual(files["gameplay.txt"],rules)
+        self.assertIn("air_action_budget",receipt)
+        self.assertEqual(bind([sword])["drive_visits"],31)
+        self.assertIn(b"|hold:9\n",files["gameplay.txt"])
+        self.assertIn(b"air-dash-recovery=0:23|10:34|",files["gameplay.txt"])
+        self.assertIn(b"air-dash-blend=4|5|0|10\n",files["gameplay.txt"])
+        self.assertNotIn("air_action_budget",receipt)
 
     def test_air_blend_active_duration_and_budget(self):
         from tools.analyze import retail_air_motion as air

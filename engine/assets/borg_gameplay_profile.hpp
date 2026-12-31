@@ -816,8 +816,10 @@ struct BorgAirDashBlend {
 struct BorgBattleAirDashDrive {
     u16 visits=0,loop_start=0;
     f32 speed=0,planar_loss=0,gravity=0;
+    std::optional<u16> hold_frame;
     bool valid()const{
         return visits>=1&&visits<=60&&loop_start<=600&&speed>=.4f&&speed<=32&&
+            (!hold_frame||(!loop_start&&*hold_frame<=600))&&
             planar_loss>=0&&planar_loss<=4&&planar_loss*(visits-1)<speed&&gravity>=.01f&&gravity<=8;
     }
 };
@@ -834,8 +836,9 @@ struct BorgBattleAirDashRecovery {
     BorgBattleClip clip{};
     u16 end_frame=0;
     f32 retention=0,gravity=0,steer=0;
+    u16 start_frame=0;
     bool valid()const{
-        return clip.group<16&&clip.choice<128&&end_frame>=1&&end_frame<=120&&
+        return clip.group<16&&clip.choice<128&&start_frame<end_frame&&end_frame<=120&&
             retention>=0&&retention<=1&&gravity>=.01f&&gravity<=8&&steer>=0&&steer<=16;
     }
 };
@@ -922,6 +925,7 @@ struct BorgGameplayProfile {
     std::optional<BorgBattleGroundJump> ground_jump;
     std::optional<std::array<BorgBattleClip,2>> ground_jump_clips;
     std::optional<BorgBattleAirDashDrive> air_dash_drive;
+    std::optional<f32> air_dash_turn;
     std::optional<BorgBattleAirDashWindup> air_dash_windup;
     std::optional<BorgBattleAirDashRecovery> air_dash_recovery;
     std::optional<BorgAirDashBlend> air_dash_blend;
@@ -1382,6 +1386,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.air_dash_drive&&(!p.air_dash_drive->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
                           !p.air_dash_clip||p.air_dash_disabled||p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.air_dash_windup&&(!p.air_dash_drive||!p.air_dash_windup->valid()))return false;
+    if(p.air_dash_turn&&(!p.air_dash_windup||!(*p.air_dash_turn>=0&&*p.air_dash_turn<=1)))return false;
+    if(p.air_dash_drive&&p.air_dash_drive->hold_frame&&*p.air_dash_drive->hold_frame<p.air_dash_start)return false;
     if(p.ground_jump_clips&&(!p.ground_jump||p.takeoff_clip||p.static_body()||
        !clip((*p.ground_jump_clips)[0])||!clip((*p.ground_jump_clips)[1])))return false;
     if(p.air_dash_recovery&&(!p.air_dash_drive||!p.air_dash_recovery->valid()))return false;
@@ -2925,13 +2931,21 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],0,60,&b.drive)||!number(a[2],0,60,&b.recovery)||!number(a[3],0,60,&b.fall))
                 return fail("invalid or duplicate air dash blend");
             next.air_dash_blend=b;
+        }else if(key=="air-dash-turn"){
+            f32 gain;
+            if(next.air_dash_turn||!scalar(value,0,1,&gain))return fail("invalid or duplicate air dash turn");
+            next.air_dash_turn=gain;
         }else if(key=="air-dash-drive"){
             std::array<std::string_view,5> a;
             BorgBattleAirDashDrive dash;
             if(next.air_dash_drive||!split_fields(value,&a)||!number(a[0],1,60,&dash.visits)||
                !scalar(a[1],.4f,32,&dash.speed)||!scalar(a[2],0,4,&dash.planar_loss)||
-               !scalar(a[3],.01f,8,&dash.gravity)||!number(a[4],0,600,&dash.loop_start)||!dash.valid())
+                !scalar(a[3],.01f,8,&dash.gravity))
                 return fail("invalid or duplicate air dash drive");
+            if(a[4].starts_with("hold:")){
+                if(!number(a[4].substr(5),0,600,&dash.hold_frame.emplace()))return fail("invalid air dash hold");
+            }else if(!number(a[4],0,600,&dash.loop_start))return fail("invalid air dash loop");
+            if(!dash.valid())return fail("invalid air dash drive");
             next.air_dash_drive=dash;
         }else if(key=="air-dash-windup"){
             std::array<std::string_view,7> a;
@@ -2944,8 +2958,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="air-dash-recovery"){
             std::array<std::string_view,5> a;
             BorgBattleAirDashRecovery recovery;
-            if(next.air_dash_recovery||!split_fields(value,&a)||!clip(a[0],&recovery.clip)||
-               !number(a[1],1,120,&recovery.end_frame)||!scalar(a[2],0,1,&recovery.retention)||
+            if(next.air_dash_recovery||!split_fields(value,&a)||!clip(a[0],&recovery.clip))
+                return fail("invalid or duplicate air dash recovery");
+            if(const auto sep=a[1].find(':');sep!=a[1].npos){
+                if(!number(a[1].substr(0,sep),0,119,&recovery.start_frame))return fail("invalid air dash recovery start");
+                a[1].remove_prefix(sep+1);
+            }
+            if(!number(a[1],1,120,&recovery.end_frame)||!scalar(a[2],0,1,&recovery.retention)||
                !scalar(a[3],.01f,8,&recovery.gravity)||!scalar(a[4],0,16,&recovery.steer))
                 return fail("invalid or duplicate air dash recovery");
             next.air_dash_recovery=recovery;

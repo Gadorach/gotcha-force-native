@@ -270,9 +270,11 @@ public:
                     return fail("Borg gameplay: ground dash timing exceeds the exact clip");
             if(profile->air_dash_clip&&(!load_package_clip(*profile->air_dash_clip,&package_locomotion_[7],error)||
                package_locomotion_[7].end_frame<f32(profile->air_dash_start)))return fail("Borg gameplay: air dash clip or start refused");
-            if(const auto& drive=profile->air_dash_drive;drive&&
-               (drive->loop_start>=package_locomotion_[7].end_frame||profile->air_dash_start>=package_locomotion_[7].end_frame))
-                return fail("Borg gameplay: air dash loop needs frames inside the exact clip");
+            if(const auto& drive=profile->air_dash_drive;drive){
+                const auto end=package_locomotion_[7].end_frame;
+                if(profile->air_dash_start>=end||(drive->hold_frame?*drive->hold_frame>end:drive->loop_start>=end))
+                    return fail("Borg gameplay: air dash playback outside the exact clip");
+            }
             if(const auto& windup=profile->air_dash_windup;windup&&!load_package_clip(windup->clip,&package_locomotion_[10],error))
                 return false;
             if(const auto& recovery=profile->air_dash_recovery;recovery){
@@ -965,7 +967,8 @@ private:
         }
         const auto& clip=package_locomotion_[role];const u32 length=role==0?package_idle_period():u32(clip.end_frame)+1;
         HsdBoneMotionSample sample;
-        const unsigned start=role==7?package_profile_->air_dash_start:0;
+        const unsigned start=role==7?package_profile_->air_dash_start:
+            role==11?package_profile_->air_dash_recovery->start_frame:0;
         const auto& air=actor.package_air_blend;
         if(air){
             const auto& spec=package_profile_->air_dash_blend;
@@ -986,12 +989,14 @@ private:
         if(idle)frame=idle->frame({0,package_profile_->walk_stop->end});
         if(air)frame=std::min(start+air->held_samples(),length-1);
         if(role==7&&actor.package_air_dash_speed){
-            const u32 loop=package_profile_->air_dash_drive->loop_start,end=length-1;
+            const auto& drive=*package_profile_->air_dash_drive;
+            const u32 loop=drive.loop_start,end=length-1;
             frame=start+(air?air->held_samples():actor.dash_duration-actor.dash_ticks);
-            if(frame>=end)frame=loop+(frame-end)%(end-loop);
+            if(drive.hold_frame)frame=std::min<u32>(frame,*drive.hold_frame);
+            else if(frame>=end)frame=loop+(frame-end)%(end-loop);
         }
         if(!air&&role==10)frame=std::min<u32>(actor.dash_duration-actor.dash_ticks,length-1);
-        if(!air&&role==11)frame=std::min<u32>(actor.package_air_dash_recovery->frame,length-1);
+        if(!air&&role==11)frame=std::min<u32>(start+actor.package_air_dash_recovery->frame,length-1);
         const auto& target=brake&&package_profile_->walk_brake->separate?
             (brake->idle_wait?package_locomotion_[0]:package_brake_):clip;
         if(!sample_package_clip(target,frame,&sample,error))return false;

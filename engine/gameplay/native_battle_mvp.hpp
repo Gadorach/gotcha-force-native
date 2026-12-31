@@ -162,6 +162,7 @@ struct BattleMvpActor {
     BattleGroundTrail package_ground_trail{};
     bool package_untimed_dash=false;
     std::optional<f32> package_air_dash_speed;
+    std::optional<CharacterMovementTurn> package_air_dash_turn;
     std::optional<BattleMvpAirDashWindup> package_air_dash_windup;
     std::optional<BattleMvpAirDashRecovery> package_air_dash_recovery;
     std::optional<BorgGroundBlend> package_air_blend;
@@ -169,6 +170,7 @@ struct BattleMvpActor {
     bool package_landing_pending=false;
     void clear_package_air_dash(){
         package_air_dash_speed.reset();
+        package_air_dash_turn.reset();
         package_air_dash_windup.reset();
         package_air_dash_recovery.reset();
         package_air_blend.reset();
@@ -2616,7 +2618,7 @@ private:
             if(auto& phase=actor.package_air_dash_recovery;phase&&!phase->falling){
                 ++phase->frame;
                 const auto frame=actor.package_air_blend?actor.package_air_blend->held_samples():phase->frame;
-                if(frame>unsigned(recovery->end_frame)+1){
+                if(frame+recovery->start_frame>unsigned(recovery->end_frame)+1){
                     phase->falling=true;
                     air_entry(blends.fall);
                 }
@@ -2629,6 +2631,7 @@ private:
                     air_entry(blends.recovery);
                 }else if(!actor.package_air_dash_recovery)actor.package_air_blend.reset();
                 actor.package_air_dash_speed.reset();
+                actor.package_air_dash_turn.reset();
             }
             fly_visit(package_interrupted[i]);
             if(definition&&definition->fly_toggle&&actor.package_fly.powered()){
@@ -2663,6 +2666,21 @@ private:
             x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
             auto direction=native_borg_move_direction(x,z,input_frame?*input_frame:NativeBorgMovementFrame{});
             bool has_input=direction.x!=0||direction.z!=0;
+            // Local pads use the existing camera-relative octants. CPUs
+            // already supply world-space axes. Keep neutral input distinct.
+            auto air_direction=direction;
+            std::optional<s16> air_heading;
+            if(definition&&definition->air_dash_turn&&!actor.grounded){
+                if((i==0||input_frame)&&definition->walk_stick_radius){
+                    const auto forward=area_heading_word(input_frame?input_frame->forward:BattlePoint{0,-1});
+                    if(!forward){ready_=false;return false;}
+                    air_heading=borg_walk_heading(pads[i],definition->walk_stick_radius,*forward);
+                    air_direction=air_heading?opening_heading(u16(*air_heading)):BattlePoint{};
+                }else if(has_input){
+                    air_heading=area_heading_word(direction);
+                    if(!air_heading){ready_=false;return false;}
+                }
+            }
             const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
             const auto can_start_dash=[&]{
                 if(fly_owns_input[i]||!dash_held||previous_dash||actor.dash_ticks||actor.lab_air_windup_ticks||
@@ -2676,15 +2694,18 @@ private:
                     (!definition||!definition->air_action_budget||actor.package_air_points_used<definition->air_action_budget));
             };
             const auto begin_air_dash_drive=[&]{
+                if(definition->air_dash_turn)actor.package_air_dash_turn=actor.package_air_dash_windup->turn;
                 actor.package_air_dash_windup.reset();
                 air_entry(blends.drive);
                 actor.dash_ticks=actor.dash_duration=air_dash->visits;
                 actor.package_air_dash_speed=air_dash->speed;
                 actor.vertical_speed=0;
-                actor.facing=actor.dash_direction;
+                if(!actor.package_air_dash_turn)actor.facing=actor.dash_direction;
             };
             const auto begin_dash=[&]{
-                auto dash=has_input?direction:actor.facing;unit(dash.x,dash.z,true);
+                auto dash=actor.grounded?direction:air_direction;
+                if(dash==BattlePoint{})dash=actor.facing;
+                unit(dash.x,dash.z,true);
                 const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
                 actor.dash_motion=std::abs(side)>std::abs(front)?(side<0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right):(front<0?BattleMvpDashDirection::Backward:BattleMvpDashDirection::Forward);
                 actor.dash_direction=dash;
@@ -2715,8 +2736,12 @@ private:
                         if(const auto* windup=definition&&definition->air_dash_windup?&*definition->air_dash_windup:nullptr;windup){
                             CharacterMovementTurn turn;
                             s16 desired=0;
-                            if(!source_heading_s16(actor.facing.x,actor.facing.z,&turn.body72)||
-                               !source_heading_s16(dash.x,dash.z,&desired))return false;
+                            if(definition->air_dash_turn){
+                                const auto body=area_heading_word(actor.facing);
+                                if(!body)return false;
+                                turn.body72=*body;desired=air_heading.value_or(*body);
+                            }else if(!source_heading_s16(actor.facing.x,actor.facing.z,&turn.body72)||
+                                     !source_heading_s16(dash.x,dash.z,&desired))return false;
                             turn.delta5aa=source_heading_wrap(s32(desired)-turn.body72);
                             const auto updates=windup->turn_updates[source_heading_sector(turn.delta5aa,1)];
                             if(!character_movement_turn_begin(turn,updates,&turn))return false;
@@ -2841,7 +2866,12 @@ private:
                     actor.velocity=windup->travel;
                 }
             }else if(actor.dash_ticks){
-                if(has_input&&!config_.provisional_walk&&!ground_dash){
+                if(auto& turn=actor.package_air_dash_turn;turn){
+                    // Active movement reads held direction afresh. Keep the
+                    // signed body word across visits, including neutral input.
+                    borg_steer_heading(*turn,air_heading.value_or(turn->body72),*definition->air_dash_turn);
+                    actor.dash_direction=opening_heading(u16(turn->body72));
+                }else if(has_input&&!config_.provisional_walk&&!ground_dash){
                     actor.dash_direction=direction;unit(actor.dash_direction.x,actor.dash_direction.z,true);
                 }
                 if(actor.dash_airborne){
@@ -2879,7 +2909,7 @@ private:
             }else if(auto& phase=actor.package_air_dash_recovery;phase){
                 // Recovery and the subsequent fall both use direct stick
                 // drift plus damped travel along the outgoing dash heading.
-                auto drift=direction;
+                auto drift=air_direction;
                 unit(drift.x,drift.z,true);
                 phase->speed*=recovery->retention;
                 const f32 pace=phase->speed*slo,steer=recovery->steer*walk_scale;

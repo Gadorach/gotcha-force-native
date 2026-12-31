@@ -142,6 +142,18 @@ def bind_blends(image, model, profiles, binding, active, files):
     return dict(mode=1, durations=durations, unit_rate=True, retail_behavior_verified=False)
 
 
+POINT_HANDLERS = (
+    (0x800562B8, 0x5a4, "f2cd0805aa1b4be0c29b96adf31b92c0f289b243496d863c0262909316ad7e95"),
+    (0x8005FAF0, 0x314, "c0b779ce414959e90194cd49da7613628ad1ccc06db304cbd2d8a181b53a7afa"),
+    (0x80060454, 0x2dc, "2f2095fbc4692187046c7bf34405d9acf7581cc1e4e6dd4b3c0e98496bc8bfa3"),
+    (0x80069210, 0xac, "3e71a3acd38a50573c3a0b2ab3958a687210a5971ffa61cc351e677f28560d9e"),
+    (0x800692BC, 0x98, "bb66d3a88be5c04b91c643e45b811f8a265ead84b004f2c19ba3f09fda4ff6ca"),
+    (0x80055DCC, 0x118, "7f60ab140ba8c7261c2ad34d87e1f41962e0c870e435a5c0efc12f216e6fb4a2"),
+    (0x8005568C, 0x740, "0f964164be0f7581e45a26f8acd1113b414d13ecdbefeb94be72acde53c156ac"),
+    (0x80060228, 0x154, "6aea155fb310e59309a9ded7745296119e2933376552ba2331cdcd0973b289cf"),
+)
+
+
 def normal_ninja_points(image, member, digest, actor, motion, profiles, binding, rules, receipt):
     """Check the model-zero arm independently of the Sasuke count replay."""
     if ((member, digest) != PILOTS[0][:2] or binding["installer"] != "8006F4F8" or
@@ -152,14 +164,7 @@ def normal_ninja_points(image, member, digest, actor, motion, profiles, binding,
         raise ValueError("Normal Ninja air needs its exact member, record and handlers")
     for at, size, pin in (
             (0x8006F4F8, 0x114, "9bedc00559917b9e5fa76d02977c59be604bed473605fc394e3df7af750ee800"),
-            (0x800562B8, 0x5a4, "f2cd0805aa1b4be0c29b96adf31b92c0f289b243496d863c0262909316ad7e95"),
-            (0x8005FAF0, 0x314, "c0b779ce414959e90194cd49da7613628ad1ccc06db304cbd2d8a181b53a7afa"),
-            (0x80060454, 0x2dc, "2f2095fbc4692187046c7bf34405d9acf7581cc1e4e6dd4b3c0e98496bc8bfa3"),
-            (0x80069210, 0xac, "3e71a3acd38a50573c3a0b2ab3958a687210a5971ffa61cc351e677f28560d9e"),
-            (0x800692BC, 0x98, "bb66d3a88be5c04b91c643e45b811f8a265ead84b004f2c19ba3f09fda4ff6ca"),
-            (0x80055DCC, 0x118, "7f60ab140ba8c7261c2ad34d87e1f41962e0c870e435a5c0efc12f216e6fb4a2"),
-            (0x8005568C, 0x740, "0f964164be0f7581e45a26f8acd1113b414d13ecdbefeb94be72acde53c156ac"),
-            (0x80060228, 0x154, "6aea155fb310e59309a9ded7745296119e2933376552ba2331cdcd0973b289cf"),
+            *POINT_HANDLERS,
             (0x802D3FF8, 96, "e9ff6c780b9a7b136019f24bef7461ccc14a999ea59d485c8aad2f901c553c78")):
         if sha256(image.read(at, size)).hexdigest() != pin:
             raise ValueError(f"Normal Ninja air source changed at {at:08X}")

@@ -459,12 +459,15 @@ starts at frame zero on entry and holds its end sample. It requires
 clip. The recovered flat-floor path requests landing on contact and enters
 it on the next update if the actor is still on that plane.
 
-`air-dash-drive=visits|speed|planar-loss|gravity|loop-start` optionally
+`air-dash-drive=visits|speed|planar-loss|gravity|playback` optionally
 sets the active burst for a grounded-movement profile with a bound
 `air-dash` clip. The entry clears vertical velocity and travels at
 `speed`. The burst subtracts `planar-loss` and `gravity` each update;
-`visits` includes the entry. The clip resumes at `loop-start` when it
-reaches its end. An admitted jump takes priority over the dash.
+`visits` includes the entry. Numeric `playback` is the loop start used
+when the clip reaches its end. `hold:N` instead stops playback at
+absolute frame N while the drive timer continues. N must be between
+the declared start and the loaded clip end, inclusive, and at most 600.
+An admitted jump takes priority over the dash.
 Touchdown, collision and relaunch can end the burst early. The native
 dash admission and air-point rules still apply.
 
@@ -477,8 +480,20 @@ five values count these updates in 45-degree sectors from forward to
 backward. The active burst follows on the next update. An earlier floor
 or body contact or accepted relaunch can end the wind-up.
 
+`air-dash-turn=gain` requires wind-up. Active travel inherits the final
+signed 16-bit body heading from wind-up. Each update, including entry,
+adds the signed shortest angular difference to the current held direction
+multiplied by `gain` (0–1) and truncated toward zero. Travel uses the
+resulting heading. With no direction the heading stays fixed. Local
+controllers use camera-relative octants when `walk-stick` is present;
+world-space CPU commands retain their own basis. Recovery keeps the
+outgoing heading and applies independent stick drift.
+
 `air-dash-recovery=clip|end|retention|gravity|steer` requires `air-dash-drive`.
-The integral end (1–120) must equal the loaded clip end. Recovery retains
+The integral end (1–120) must equal the loaded clip end. Use `start:end`
+in the same field to begin partway through a clip; `0 <= start < end`.
+For example, drive `hold:9` followed by recovery `10:34` plays through
+frame 9, waits for the phase change and resumes at frame 10. Recovery retains
 the final active speed, multiplies it by `retention` (0–1) each update and
 adds independent stick travel (0–16). Gravity is positive (0.01–8).
 The previous-sample completion check holds the terminal pose one more
