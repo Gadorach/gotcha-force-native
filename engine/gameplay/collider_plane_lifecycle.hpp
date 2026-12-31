@@ -29,6 +29,10 @@ inline bool collider_plane_declared_body_seed(const CharacterCollisionDescriptor
     ColliderPlaneLifecycleFields s;s.declared=s.shape.declared=true;s.parameter11=u8(d.parameter4);s.start48=d.start6;s.end4a=d.end8;*out=s;if(error)error->clear();return true;
 }
 namespace collider_plane_lifecycle_detail {
+inline s32 program_identity(u8 group,u8 choice){
+    // Shift/add32: allocation narrows this value, the later cmpw does not.
+    return s32(std::bit_cast<s8>(group))*4096+std::bit_cast<s8>(choice);
+}
 inline bool clock_s16(const ColliderPlaneLifecycleOwnerFields& owner,s16* out){
     if(!out||!owner.clock_declared||!std::isfinite(owner.clock1cdc)||f64(owner.clock1cdc)<-2147483648.||f64(owner.clock1cdc)>=2147483648.)return false;
     *out=std::bit_cast<s16>(u16(s32(owner.clock1cdc)));return true; //fctiwz thenextsh, NOT saturation
@@ -50,8 +54,7 @@ inline bool collider_plane_lifecycle_plan(const ColliderGeometryProfile& profile
     if(!owner.registration.kind83&&input.end4a!=-1){
         if(!owner.generation_declared)return fail("source signed generation bytes required");
         next.generation_read=true;
-        const s32 high=std::bit_cast<s8>(owner.generation1cec),low=std::bit_cast<s8>(owner.generation1ced);
-        const s32 packed=high*4096+low; //PPC shift/add32; signed byte range fits s32, DO NOT narrow before cmpw
+        const s32 packed=collider_plane_lifecycle_detail::program_identity(owner.generation1cec,owner.generation1ced);
         if(s32(input.generation4c)!=packed)return retire();
     }
     next.fields.field13=0;const auto phase=input.phase10;

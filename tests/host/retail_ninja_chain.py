@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import struct
+import subprocess
 
 from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_dragon_art as art
 from tools.analyze.gred_animation_controller import decode_program
@@ -12,7 +13,7 @@ from tools.analyze.retail_action_links import ActionLinker
 from tools.analyze.retail_action_tables import action_candidates
 from tools.analyze.retail_code_atlas import CLOSE_SUBTABLES, read_bounded
 from tools.analyze.retail_ninja_bomb_test import MOTION_SHA256, PILOTS, POSE_BANKS
-from tools.analyze.retail_ninja_presentation import CONFIGS
+from tools.analyze.retail_ninja_presentation import BODY, CONFIGS, PREFIX
 from tools.extract.battle_initial_target import SOURCE_SHA256
 from tools.extract.pzz import PzzArchive
 from tools.extract.retail_borg_placeholders import open_regular
@@ -34,7 +35,29 @@ def check_banks(archive):
             assert record["joint_table_offset"] is None and record["shape_table_offset"] is None
 
 
-def check_model(image, archive, model):
+def native_step(image, linker, commands, choice):
+    # Keep GFMP3 motion-only. Carry the entry allocation and the lane-zero
+    # class requests alongside it, indexed by the wait that releases them.
+    allocation = bytes.fromhex(commands[0]["raw"])
+    assert allocation[0] == 10 and len(allocation) == 4
+    motion, events = bytearray(), bytearray()
+    wait = None
+    for cmd in commands[1:]:
+        raw = bytes.fromhex(cmd["raw"])
+        if raw[0] == 17:
+            assert raw[1] == 0 and wait is not None
+            events.extend(struct.pack(">H", wait) + raw[2:])
+        else:
+            assert raw[0] in (0, 1, 2, 3)
+            if raw[0] == 0:
+                wait = len(motion)
+            motion.extend(raw)
+    descriptor = image.read(linker.table_choice(POSE_BANKS[2], 3, choice-1), 20)
+    assert motion[:3] == bytes((1, 3, choice-1))
+    return descriptor + allocation[1:] + struct.pack(">BH", len(events)//4, len(motion)) + events + motion
+
+
+def check_model(image, archive, model, native, roster):
     member, digest, *_ = PILOTS[model]
     bank, actual = archive.member(member, model)
     assert actual == digest
@@ -51,7 +74,15 @@ def check_model(image, archive, model):
     assert (installer, table) == (0x8006F4F8, 0x802D4160)
     linker = ActionLinker(image, {}, ())
     assert linker.read_word(CLOSE_SUBTABLES[model == 10]) == 0x80070670
-    assert linker.read_word(0x802D3BFC) == 1
+    approach = image.read(0x802D3BFC, 24)
+    assert approach == struct.pack(">IfI3f", 1, 150, 20, .95, .95, .8)
+    turn = bank.read(0, BLOCK_LIMIT)[0][0xac:0xae]
+    cap = image.read(CONFIGS[0]+0x54, 4)
+    assert turn == struct.pack(">h", 2560)
+    assert cap == image.read(CONFIGS[1]+0x54, 4) == struct.pack(">f", 40)
+    assert image.read(0x804392B0, 12) == struct.pack(">3f", 60, 0, -1)
+    assert image.read(0x804392C8, 8) == struct.pack(">2f", 3, 1/16)
+    steps = []
     profiles = action_candidates(image, installer, model)["profiles"]
     configs = [p["config"] for p in profiles]
     assert sorted(configs) == [f"{addr:08X}" for addr in CONFIGS]
@@ -81,6 +112,7 @@ def check_model(image, archive, model):
         assert thresholds == waits and events == [
             (3, "11000200"), (waits[-2], f"110001{i:02x}"), (waits[-1], "11000300")]
         assert bytes.fromhex(commands[-3]["raw"])[:4] == bytes((2, 255, 255, 255 if i == 0 else 0))
+        steps.append(native_step(image, linker, commands, choice))
         source = {"pose": {"request_site": f"{site:08X}", "request_mask": 15},
                   "program_addresses": [f"{address:08X}"]}
         binding, reason = reaction_melee.recover(image, hit, table, source, configs)
@@ -90,6 +122,7 @@ def check_model(image, archive, model):
         assert contact["queue_group"] == group and contact.get("unmapped_secondary_state", 0) == 127*i
         step, = contact["steps"]
         assert (step["step"], step["index"], step["mode"], step["pitch"]) == (group, group, 4, pitch)
+        assert image.read(table+24*group+16, 2) == b"\0\1" and image.read(table+24*group+22, 1) == b"\0"
         offset = reaction_emit.STEPS + step["step"]*reaction_emit.STEP_SIZE
         assert struct.unpack_from(">BBHhhh2x4f", hit, offset) == (0, 7, 1, group, first, last, *point, 60)
 
@@ -104,14 +137,32 @@ def check_model(image, archive, model):
         assert struct.unpack_from(">BBHhhh", hit, reaction_emit.STEPS + child["step"]*reaction_emit.STEP_SIZE) == (
             3, 0, 1, 4, 0, -1)
         print(f"{model:04x} 3:{choice}: both lanes 1:{choice}, hand {first}..{last}, "
-              f"projected key {key} after wait {waits[-2]}, separate group 4")
+              f"projected key {key} after wait {waits[-2]}, separate group 4", flush=True)
+    if native:
+        folder = roster / f"gg4e08-{model:04x}" / "visual"
+        pose = {0: "10c2a96c3c726cf2206b5b844709be93daf3065df49b3f5b8b8c9796aeeab81d",
+                10: "b3013f4d1f1fc8f4bcfa68dc3fe4bbbee45e1f9ca29edca5d947679906abea8f"}
+        inputs = []
+        for suffix, digest in (("hsd", BODY[model]), ("prefix", PREFIX), ("pose", pose[model])):
+            data = read_bounded(folder / f"body.{suffix}", 4 << 20)
+            assert sha256(data).hexdigest() == digest
+            inputs.append(data)
+        inputs.extend((motion, hit, approach + turn + cap + b"".join(steps)))
+        payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
+        subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 
 
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("dol", type=Path)
     parser.add_argument("afs", type=Path)
+    parser.add_argument("--native", type=Path, help="built borg_melee_chain test")
+    parser.add_argument("--roster", type=Path, help="converted Ninja package directory")
     args = parser.parse_args()
+    if bool(args.native) != bool(args.roster):
+        parser.error("--native and --roster must be supplied together")
+    if not __debug__:
+        parser.error("source assertions must be enabled")
     image = DolImage(read_bounded(args.dol, 8 << 20), SOURCE_SHA256)
     press = request_tables(image)[0][1]
     assert (press["pad_mask"], press["actor_request_mask"], press["request_pulses"]) == (0x200, 0x40, 1)
@@ -121,7 +172,7 @@ def main():
         archive = RetailArchive(stream)
         check_banks(archive)
         for model in PILOTS:
-            check_model(image, archive, model)
+            check_model(image, archive, model, args.native, args.roster)
         assert archive_stamp(stream) == before
 
 

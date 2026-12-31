@@ -225,10 +225,56 @@ PYTHONPATH=. python3 -B tests/host/retail_ninja_chain.py \
 ```
 
 This checks the program operands, two motion banks, hand and child
-collision queues and both effect banks. It does not enable native melee.
-Live scheduling, the second opcode-10 secondary state, actual shape
-overlap, damage, interruptions and child draw timing still need a joined
-test before replacing the existing moves.
+collision queues and both effect banks. To also run the native controller
+and hand collision on those banks, use:
+
+```sh
+python3 -B tools/build_native.py --tests borg_melee_chain,collider_attack_sphere --jobs 2
+PYTHONPATH=. python3 -B tests/host/retail_ninja_chain.py \
+  "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
+  --native build/direct/borg_melee_chain --roster local/walk-picker-source-v12/borgs
+```
+
+The fixture passes the entry allocation and upper class events separately
+from the motion commands to [the native chain controller](../engine/gameplay/borg_melee_chain.hpp).
+The shared VM still rejects actor events in motion-only files. Both lanes
+use their original descriptors and wait for the old sampled frame. A new
+selection starts with weight `4/5` on the outgoing pose. The first target
+holds frame zero through blend completion; the second samples `0,1,2,3,3`.
+The opcode-10 secondary write checks signed `+43D <= 2` and a changed
+positive selector independently of allocation success.
+
+The `192` argument to `8006D144` selects the signed turn rate at actor
+record `+AC` (2560), updating travel and body headings. The throw uses
+`+AE` (4864). `80066838` tests planar entry distance; `800668CC` uses XYZ
+**after** travel. `800FF1EC` consumes signed `+1D0F` once. With a target,
+speed is `min(40, (+760 * control / 16) / 20)` for these profiles; without
+one the numerator is the selected reach. The approach and swing each
+multiply speed by `.95`; the swing also applies `.8` when the saved
+distance is strictly below 150. Entry and approach do not latch B.
+
+With unit steps, fixed opposing roots 120 units apart, a rest-pose entry,
+and visit 0 as the first request, both banks give these native results:
+
+* A fresh press on visit 2 is ignored. Visits 3, 31 and 32 each lead to
+  the second request on 32. A press on 33 still chains on 33. Completion
+  is visit 64 for one swing or 48 visits after the second request.
+* [Hand contact](../engine/gameplay/collider_attack_sphere.hpp) qualifies
+  for the attack list on visits 23–25 and 14–17 after the second request.
+  `8003A5E4` switches to a swept capsule above half a unit of travel. The
+  moving segments overlap a frozen idle body sphere (row 9) on visits
+  15 and 16 after the second request. This tests one receiver and excludes
+  the unswept first sample. It does not establish a whole-body miss or hit.
+* `80089954/80089A60` clear `+1CA` after the owning callback when `+86`
+  is set. The first qualifying initialization in a pass advances the
+  nonzero token before the column filter and registration. A freeze holds
+  the prior geometry. Program changes retire finite hand shapes.
+
+The fixture supplies the target measurements and the current joint matrices.
+It does not establish the live floor, target refresh, pool or matrix schedule.
+The controller emits movement and effect requests; normal matches still
+use their existing declarations. Damage, full receiver ordering, projected
+shape handling and child drawing remain separate integration work.
 
 ## The trace harness exists
 

@@ -339,7 +339,14 @@ public:
         if(!ready_||!out)return false;
         *out=state_.actor.control0[0];state_.actor.control0[0]=0;return true;
     }
+    // FF1EC consumes the signed lower speed operand once; the adjacent
+    // turn-enable byte stays resident. Only the melee controller owns this.
 private:
+    friend class BorgMeleeChain;
+    s8 consume_melee_drive(){
+        const auto value=std::bit_cast<s8>(state_.actor.control1[0]);
+        state_.actor.control1[0]=0;return value;
+    }
     bool fail(std::string* error,const char* why){if(error)*error=std::string("character program VM: ")+why;return false;}
     bool refuse(std::string* error,const char* why){ready_=false;return fail(error,why);}
     static bool publish(std::vector<CharacterProgramOperation>& journal,CharacterProgramOperationKind kind,unsigned lane,f32 time,const u8* bytes=nullptr,unsigned size=0){
