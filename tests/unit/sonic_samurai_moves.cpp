@@ -33,28 +33,30 @@ projectile-heading-record=shinkuu-giri|3|100
 projectile-team-material=shinkuu-giri|0|1
 origin=shinkuu-giri|1|0|50|150|fixed
 launch-heading=shinkuu-giri|socket
-pose-segment=shinkuu-giri|0|3:0|0
-pose-segment=shinkuu-giri|20|3:11|0
-pose-segment=shinkuu-giri|39|3:22|0
-move=shinkuu-giri|b|5|grounded|62|3:0
+pose-segment=shinkuu-giri|0|3:0|0|hold|5
+pose-segment=shinkuu-giri|17|3:11|0
+pose-segment=shinkuu-giri|37|3:22|0
+move=shinkuu-giri|b|5|grounded|61|3:0
 full-body-action=shinkuu-giri
 shot-aim=shinkuu-giri|1|3072|0.9
-release=shinkuu-giri|25|shot-stock|1|shinkuu-giri
+shot-phases=shinkuu-giri|20|11|19|23|60|8|0.8|0.95
+release=shinkuu-giri|23|shot-stock|1|shinkuu-giri
 reaction-mode=shinkuu-giri|2
 reaction-offset=shinkuu-giri|0|24
-slash-arc=shinkuu-giri|20|33|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-slash-arc=shinkuu-giri|20|33|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-pose-segment=shinkuu-giri-air|0|3:0|0
-pose-segment=shinkuu-giri-air|20|3:11|0
-pose-segment=shinkuu-giri-air|39|3:22|0
-move=shinkuu-giri-air|b|4|airborne|62|3:0
+slash-arc=shinkuu-giri|17|31|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=shinkuu-giri|17|31|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+pose-segment=shinkuu-giri-air|0|3:0|0|hold|5
+pose-segment=shinkuu-giri-air|17|3:11|0
+pose-segment=shinkuu-giri-air|37|3:22|0
+move=shinkuu-giri-air|b|4|airborne|61|3:0
 full-body-action=shinkuu-giri-air
 shot-aim=shinkuu-giri-air|1|3072|0.9
-release=shinkuu-giri-air|25|shot-stock|1|shinkuu-giri
+shot-phases=shinkuu-giri-air|20|11|19|23|60|8|0.8|0.95
+release=shinkuu-giri-air|23|shot-stock|1|shinkuu-giri
 reaction-mode=shinkuu-giri-air|2
 reaction-offset=shinkuu-giri-air|0|24
-slash-arc=shinkuu-giri-air|20|33|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
-slash-arc=shinkuu-giri-air|20|33|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=shinkuu-giri-air|17|31|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=shinkuu-giri-air|17|31|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 move=opening-slash|b|20|grounded|56|1:1
 range=opening-slash|1000
 melee=opening-slash|11|16|185|40|60|80|30
@@ -174,7 +176,7 @@ int main(){
     const auto& aim=*p.moves[shot].shot_aim;
     BorgShotAimState steering;
     const BorgShotAimState::Point joint{0,100,0},above{100,300,0},below{100,-100,0};
-    check(steering.advance(aim,true,{},&joint,&above)&&steering.pitch==-3072&&steering.yaw==3072,
+    check(steering.advance(aim,true,{},&joint,&above)&&steering.pitch==-3072&&steering.yaw==3072&&!steering.yaw_aligned,
           "steep upward target advances negative pitch and positive yaw");
     check(steering.advance(aim,true,{},&joint,&below)&&steering.pitch==308&&steering.yaw==6144,
           "downward turn uses the same signed cap after decay");
@@ -182,9 +184,12 @@ int main(){
           "release phase damps pitch while holding heading");
     check(!steering.advance(aim,true,{},nullptr,&above)&&steering.pitch==277,
           "missing prior joint does not invent an origin");
-    check(steering.advance(aim,true,{},nullptr,nullptr)&&steering.pitch==224,
+    check(steering.advance(aim,true,{},nullptr,nullptr)&&steering.pitch==224&&steering.yaw_aligned,
           "lost target takes the wrapper and missing-target damping visits");
-    check(p.moves[shot].pose_segments.size()==3&&p.moves[shot].releases[0].frame==25&&
+    check(p.moves[shot].pose_segments.size()==3&&p.moves[shot].releases[0].frame==23&&
+          p.moves[shot].shot_phases&&p.moves[shot_air].shot_phases&&p.moves[shot].shot_phases->turn_budget==20&&
+          p.moves[shot].pose_segments[0].wait_visit(11)==17&&p.moves[shot].pose_segments[1].wait_visit(5)==6&&
+          p.moves[shot_air].shot_phases->gravity==.8f&&p.moves[shot].shot_phases->retention==.95f&&
           p.moves[shot].releases[0].stock==0&&p.moves[shot].releases[0].cost==1&&
           p.moves[shot_air].context==BorgBattleContext::Airborne&&
           shinkuu.speed==20&&shinkuu.speed_ramp&&shinkuu.speed_ramp->gain==4&&
@@ -226,6 +231,13 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    for(const auto* replacement:{"0|11|19|23|60|8|0.8|0.95","20|12|19|23|60|8|0.8|0.95",
+            "20|11|18|23|60|8|0.8|0.95","20|11|19|24|60|8|0.8|0.95","20|11|19|23|0|8|0.8|0.95"}){
+        auto invalid=std::string(profile_text);
+        const auto at=invalid.find("20|11|19|23|60|8|0.8|0.95");
+        invalid.replace(at,invalid.find('\n',at)-at,replacement);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid clip clock or visit budget refuses");
+    }
     const auto camera_base=std::string(profile_text)+
         "body-record=0\ntarget-anchor=7|3|0|3|0\ncamera-follow=165|430|500|0.02|0.045|0.02|0.045\n";
     const std::string camera="rush-hit-camera=x-musou|600|10|-2048|12288|12288|-12288|-12288\n";
@@ -285,6 +297,39 @@ int main(){
               "buffered B advances through the three-stage Nitoryu chain");
     }
     check(state.move==n3,"chain reaches the third Nitoryu strike");
+    for(unsigned delay:{0u,2u,3u,9u})for(unsigned land:{0u,37u,38u,70u,97u,100u}){
+        BorgBattleActionState ranged;ranged.reset(p);
+        BorgVolleyVisit turn;
+        const unsigned start=delay==9?26:17+delay;
+        const unsigned release=start+6,rest=start+20;
+        const unsigned end=land<=37?rest+24:rest+std::min(60u,land-37);
+        unsigned emissions=0;
+        for(unsigned visit=0;visit<=end;++visit){
+            turn.shot_yaw_aligned=delay==9?(visit<=6):(visit>=start);
+            const bool grounded=land==0||visit>=land+(start-17);
+            ranged.visit(p,visit?none:press,grounded,false,[&](const auto&,u8,u8){
+                check(visit==release&&ranged.frame==23,"debit and launch move with the terminal wait");
+                ++emissions;return 1u;
+            },trace,1200.f,0,nullptr,{},&turn);
+            if(visit==end)break;
+            check(ranged.move==(land?shot_air:shot),"ranged B retains its entry move");
+            if(visit>=16&&visit<start)check(ranged.frame==16,"failed yaw holds the opening clip end");
+            if(visit==start)check(ranged.frame==17,"turn or budget opens the release clip");
+            if(visit>=rest&&land>37)check(ranged.frame==36&&ranged.shot_fall_left==60-(visit-rest),
+                                          "airborne recovery holds the release pose");
+            if(visit==rest&&land<=37)check(ranged.frame==37&&!ranged.shot_fall_left,"floor at terminal selects rest");
+        }
+        check(ranged.move==255&&emissions==1&&ranged.stocks[0].current==4&&!ranged.shot_turn_left&&
+              !ranged.shot_fall_left&&ranged.recovery_left==(land>37&&land<=97?9:0),
+              "single paid shot, grounded finish, landing recovery or fall timeout");
+    }
+    for(unsigned interrupt:{17u,23u,38u}){
+        BorgBattleActionState ranged;ranged.reset(p);
+        for(unsigned visit=0;visit<=interrupt;++visit)
+            ranged.visit(p,visit?none:press,false,visit==interrupt,emit,trace,1200.f);
+        check(ranged.move==255&&!ranged.shot_turn_left&&!ranged.shot_fall_left&&!ranged.recovery_left&&
+              ranged.stocks[0].current==(interrupt<=23?5:4),"interruption precedes the release marker and clears clocks");
+    }
     BorgBattleActionState xstate;xstate.reset(p);
     std::vector<std::pair<BorgBattleEventKind,u8>> xevents;
     auto xtrace=[&](BorgBattleEventKind kind,u8 move,u16,u32,u16){xevents.emplace_back(kind,move);};

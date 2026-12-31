@@ -280,6 +280,38 @@ int main(){
     c.packages[0]=p;
     start(BorgBattleInputs::x);advance(7);
     check(w.actors()[0].position[2]<17,"legacy rush still stops at a body");
+    // A deliberately slow turn cannot finish in the opening animation.
+    // The socket provider is absent so the paid marker must refuse once.
+    const auto shot_rules=std::string(text)+
+        "move=wave|b|55|grounded|14|3:0\nfull-body-action=wave\n"
+        "pose-segment=wave|0|3:0|0\npose-segment=wave|4|3:1|0\npose-segment=wave|9|3:2|0\n"
+        "stock=waves|2|100\nprojectile=wave|shuriken|1|20|0|0|0|20|60|30|ignore-floor\n"
+        "projectile-speed-ramp=wave|4|80\norigin=wave|1|0|0|0|fixed\nlaunch-heading=wave|socket\n"
+        "socket-guidance=wave|3|4|200|1500\nrelease=wave|6|waves|1|wave\n"
+        "shot-aim=wave|1|1|0.9\nshot-phases=wave|9|3|4|4|8|3|0.8|0.5\n";
+    auto wave=std::make_shared<BorgGameplayProfile>();
+    const bool wave_ok=borg_read_gameplay_profile(shot_rules,wave.get(),&error);
+    check(wave_ok,error.c_str());
+    c.packages[0]=wave;c.spawn[1].z=1200;terrain.prior.matrices.resize(2);
+    check(w.start(c,&terrain),"shot phase fixture");
+    GamePadState right;right.dpad_right=true;
+    step(BorgBattleInputs::b,0,right);
+    const auto speed=w.actors()[0].velocity.x;
+    check(speed>0&&w.package_action(0).shot_turn_left==9,"entry motion precedes the turn budget");
+    GamePadState left;left.dpad_left=left.b=left.l=true;
+    step(0,0,left);advance(7);
+    check(w.package_action(0).frame==3&&w.package_action(0).shot_turn_left==1&&
+          w.actors()[0].grounded&&!w.actors()[0].dash_ticks&&
+          std::abs(w.actors()[0].position[0]-9*speed)<.001f,"hold keeps travel independent of body yaw and new pad input");
+    step();check(w.package_action(0).frame==4,"last failed turn opens the release clip");
+    advance(2);
+    check(w.package_action(0).stocks[0].current==1&&std::any_of(w.package_events().begin(),w.package_events().end(),
+          [](auto e){return e.kind==Event::SocketRefused&&e.frame==6;}),"one attempted launch on the shifted marker");
+    advance(3);check(w.package_action(0).frame==9,"grounded release end selects rest");
+    step();check(std::abs(w.actors()[0].velocity.x-speed*.5f)<.001f,"rest damps saved travel before advancing");
+    advance(4);check(w.package_action(0).move==255&&!w.actors()[0].velocity.x&&
+                     w.package_action(0).stocks[0].current==1,"grounded finish stops the drive without retrying");
+    c.packages[0]=p;terrain.prior.matrices.clear();
     c.packages[1]=p;terrain.offset=220;
     c.spawn[1].z=450;start(BorgBattleInputs::b);step();
     check(std::abs(w.actors()[0].position[2]-46)<.001f,"strike caps speed before damping");

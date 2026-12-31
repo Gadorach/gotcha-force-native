@@ -161,6 +161,11 @@ def verify_dol(dol):
     for at, size, digest in (
             (0x800061A8, 0x90, "f1a0941aa2ce27962b30db6375917ea93462b874ba38df979c2d67d4cbbce865"),
             (0x80006284, 0x250, "0a500f1d0852bb5e754b1f1f742e1e4db3fba8d7162831e4c45d11882b52d429"),
+            (0x801487C4, 0x5B0, "19539b8d03a8d0ccade359dc0ed2b06e5a3e02931c6c8a154c82b6c68b4999e3"),
+            (0x8004CD24, 0x2D0, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
+            (0x8006D144, 0x64, "9192553250e34d5b4747df230f7eea747fbdeaa373bdf5436c086e45021c8707"),
+            (0x800669D0, 0x60, "69f451585b1f653484e6dc9b7daa50eac754d1b0af9c07fb7bbd3e46cb3d63f1"),
+            (0x80066A30, 0x90, "04067a35ffbcd87ad1127ca2d980b63d26e9c05ffb80941604d1a31ddb44a68f"),
             (0x80164B9C, 0x5E8, "18e426149df4970979d39ae40e98cf3f76f519a77439ed9d44c84b0cf13bef49"),
             (0x80066838, 0x94, "c78ea72055e3f72c69bc19d9db2f1268122b947bb384c1aac9d4c803428716fe"),
             (0x8016C7EC, 0x438, "97c4ee1e2e18297d8fe96708a2dd0b0a5ba7893d649b39e24b2417a7bc0f14bf"),
@@ -189,6 +194,9 @@ def verify_dol(dol):
     # 8006E1AC selects the quarter-turn clamp and 0xC1 selects turn row 1.
     if (dol.read(0x8034D538, 4) != struct.pack(">I", 0x801487C4) or
             dol.read(0x8033ECF8, 20) != struct.pack(">I", 0x80148838)*5 or
+            dol.read(0x8033ED0C, 20) != struct.pack(">5I", 0x80148874, 0x80148968, 0x80148AB0,
+                                                   0x80148BA0, 0x80148CB0) or
+            dol.read(0x8043A370, 32) != struct.pack(">8f", 20, 0, 1, -1, 3, 60, 8, .95) or
             dol.read(0x801487DC, 4, "text") != bytes.fromhex("c002b940") or
             dol.read(0x8043A360, 4) != struct.pack(">f", .9) or
             dol.read(0x804376D8, 4) != struct.pack(">f", .9) or
@@ -264,14 +272,14 @@ def verify_programs(dol, clips):
         p = decode_program(dol.read, programs[2][choice], max_commands=24, max_span=96)
         if p["status"] != "terminal_wait" or _clip_of(dol, None, p) != clip:
             raise ValueError(f"Sonic Samurai B-shot program {choice} changed")
-    for choice in (1, 4):
-        p = decode_program(dol.read, programs[2][choice], max_commands=32, max_span=128)
-        events = [op["raw"] for op in p["commands"] if op["kind"] == "class_event"]
-        if events != ["11000300", "11000500", "11000400"]:
-            raise ValueError("Sonic Samurai B-shot class events changed")
-        waits = [op for op in p["commands"] if op["kind"] == "wait"]
-        if [struct.unpack(">h", bytes.fromhex(op["raw"])[2:])[0] for op in waits[:2]] != [5, 14]:
-            raise ValueError("Sonic Samurai B-shot release/clear wait changed")
+        expected = (
+            ["0102000105000000", "0201000000000000", "0300000000000040", "08000001", "0001ffff"],
+            ["0102010000000000", "0201000000000000", "0300000000000040", "11000300", "08000001",
+             "00020005", "11000500", "0002000e", "11000400", "0001ffff"],
+            ["0102020000000000", "0201000000000000", "030000000000ffff", "08000001", "0001ffff"],
+        )[choice % 3]
+        if [op["raw"] for op in p["commands"]] != expected:
+            raise ValueError("Sonic Samurai shot blend, waits or events changed")
 
     # Only 3:0..2 are linked from the grounded opening.
     close_expected = (
@@ -399,28 +407,33 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         raise ValueError("Sonic Samurai walk conversion operands")
     lines = [
         "# Sonic Samurai source routes: B Shinkuu Giri, close-B Onsoku Nitoryu chain, X Onsoku Musou Ken.",
-        "# Native timing and receiver capsule are stand-ins. Melee extents are AI hints",
-        "# only when swing volumes are bound. Strike and rush speeds use world units.",
-        "pose-segment=shinkuu-giri|0|3:0|0",
-        "pose-segment=shinkuu-giri|20|3:11|0",
-        "pose-segment=shinkuu-giri|39|3:22|0",
-        "move=shinkuu-giri|b|5|grounded|62|3:0",
+        "# Native movement entry, close-B timing and receiver capsule are stand-ins.",
+        "# With swing volumes, melee extents are AI hints. Speeds use world units.",
+        # 80148968: 5 held visits + clip end 11 + the previous-sample
+        # check. Failed turns can hold that sample. Frame waits 5/14
+        # signal on visits 6/15 of the release clip.
+        "pose-segment=shinkuu-giri|0|3:0|0|hold|5",
+        "pose-segment=shinkuu-giri|17|3:11|0",
+        "pose-segment=shinkuu-giri|37|3:22|0",
+        "move=shinkuu-giri|b|5|grounded|61|3:0",
         "shot-aim=shinkuu-giri|1|3072|0.9",
-        "release=shinkuu-giri|25|shot-stock|1|shinkuu-giri",
+        "shot-phases=shinkuu-giri|20|11|19|23|60|8|0.8|0.95",
+        "release=shinkuu-giri|23|shot-stock|1|shinkuu-giri",
         "reaction-mode=shinkuu-giri|2",
         "reaction-offset=shinkuu-giri|0|24",
-        "slash-arc=shinkuu-giri|20|33|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "slash-arc=shinkuu-giri|20|33|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "pose-segment=shinkuu-giri-air|0|3:0|0",
-        "pose-segment=shinkuu-giri-air|20|3:11|0",
-        "pose-segment=shinkuu-giri-air|39|3:22|0",
-        "move=shinkuu-giri-air|b|4|airborne|62|3:0",
+        "slash-arc=shinkuu-giri|17|31|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        "slash-arc=shinkuu-giri|17|31|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        "pose-segment=shinkuu-giri-air|0|3:0|0|hold|5",
+        "pose-segment=shinkuu-giri-air|17|3:11|0",
+        "pose-segment=shinkuu-giri-air|37|3:22|0",
+        "move=shinkuu-giri-air|b|4|airborne|61|3:0",
         "shot-aim=shinkuu-giri-air|1|3072|0.9",
-        "release=shinkuu-giri-air|25|shot-stock|1|shinkuu-giri",
+        "shot-phases=shinkuu-giri-air|20|11|19|23|60|8|0.8|0.95",
+        "release=shinkuu-giri-air|23|shot-stock|1|shinkuu-giri",
         "reaction-mode=shinkuu-giri-air|2",
         "reaction-offset=shinkuu-giri-air|0|24",
-        "slash-arc=shinkuu-giri-air|20|33|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "slash-arc=shinkuu-giri-air|20|33|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        "slash-arc=shinkuu-giri-air|17|31|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        "slash-arc=shinkuu-giri-air|17|31|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "stock=shot-stock|5|300",
         "stock-clock=shot-stock|add-on-debit",
         "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",

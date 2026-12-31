@@ -1351,8 +1351,15 @@ class RosterFormatTests(unittest.TestCase):
         lines = sonic_moves.source_lines(native_walk=4.58, source_walk=11.0)
         joined = "\n".join(lines)
         for expected in (
-            "move=shinkuu-giri|b|5|grounded|62|3:0",
-            "move=shinkuu-giri-air|b|4|airborne|62|3:0",
+            "move=shinkuu-giri|b|5|grounded|61|3:0",
+            "move=shinkuu-giri-air|b|4|airborne|61|3:0",
+            "shot-phases=shinkuu-giri|20|11|19|23|60|8|0.8|0.95",
+            "shot-phases=shinkuu-giri-air|20|11|19|23|60|8|0.8|0.95",
+            "pose-segment=shinkuu-giri|0|3:0|0|hold|5",
+            "pose-segment=shinkuu-giri-air|17|3:11|0",
+            "pose-segment=shinkuu-giri|37|3:22|0",
+            "release=shinkuu-giri|23|shot-stock|1|shinkuu-giri",
+            "release=shinkuu-giri-air|23|shot-stock|1|shinkuu-giri",
             "move=nitoryu-2|b|19|grounded|58|1:2",
             "move=nitoryu-3|b|18|grounded|78|1:3",
             "range=nitoryu-2|1000",
@@ -1547,7 +1554,7 @@ class RosterFormatTests(unittest.TestCase):
         self.assertIn(b"flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20\n", bound)
         self.assertIn(b"swing-volume=opening-slash|11|16|capsule|11|0|0|5|0|0|185|20\n", bound)
         self.assertIn(b"swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|-200|0|0|0|100\n", bound)
-        for row in (b"move=shinkuu-giri|b|5|grounded|62|3:0\n",
+        for row in (b"move=shinkuu-giri|b|5|grounded|61|3:0\n",
                     b"projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage\n",
                     b"projectile-speed-ramp=shinkuu-giri|4|80\n",
                     b"move=x-musou|x|30|grounded|121|4:0\n",

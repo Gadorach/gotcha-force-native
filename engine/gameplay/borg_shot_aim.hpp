@@ -9,6 +9,7 @@ namespace gf {
 // signed change is capped in both directions (8006E2E0..8006E324).
 struct BorgJointAimState {
     s16 yaw=0,pitch=0;
+    bool yaw_aligned=false;
     using Point=std::array<f32,3>;
 
     static s16 approach(s16 old,int goal,u16 step){
@@ -22,12 +23,14 @@ struct BorgJointAimState {
         if(!aiming){pitch=damped;return true;}
         if(!target){
             // The missing-target branch applies its own .9 after the wrapper.
+            yaw_aligned=true; // 8006660C clears the remaining yaw on loss.
             if(!yaw_only)pitch=s16(f32(damped)*.9f);
             return true;
         }
         const auto toward=source_intersection_detail::sub(*target,root);
         s16 heading=0,elevation=0;
         if(!source_heading_s16(toward[0],toward[2],&heading))return false;
+        yaw_aligned=std::abs(int(source_heading_wrap(int(heading)-yaw)))<=spec.turn;
         if(yaw_only){yaw=approach(yaw,heading,spec.turn);return true;}
         if(!joint)return false;
         auto offset=source_intersection_detail::sub(*target,*joint);

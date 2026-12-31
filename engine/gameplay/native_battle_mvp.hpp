@@ -2662,6 +2662,12 @@ private:
                 &definition->moves[active.move]:nullptr;
             const auto* slide=attack&&attack->strike_slide?&*attack->strike_slide:nullptr;
             const auto* rush=attack&&attack->rush?&*attack->rush:nullptr;
+            const auto* shot_phases=attack&&attack->shot_phases?&*attack->shot_phases:nullptr;
+            const bool shot_rest=shot_phases&&active.frame>=attack->pose_segments[2].start;
+            if(shot_rest){
+                actor.velocity.x*=shot_phases->retention;actor.velocity.z*=shot_phases->retention;
+                actor.vertical_speed*=shot_phases->retention;
+            }
             const bool rushing=rush&&active.frame<active.rush_rest(*rush);
             const bool braking=rushing&&(active.rush_hit_frame||active.frame>=rush->start+rush->travel);
             if(rushing&&rush->pulses){
@@ -2781,7 +2787,7 @@ private:
             if(actor.package_fly.phase==CharacterFlyPhase::Recovery)
                 actor.vertical_speed=std::max(actor.vertical_speed,-BattleMvpActor::lab_glide_sink);
             bool ground_jump_entry=false;
-            const bool jump_press=!rush&&!slide&&pads[i].b&&!previous_[i].b;
+            const bool jump_press=!rush&&!slide&&!shot_phases&&pads[i].b&&!previous_[i].b;
             if(meter){
                 const auto& clips=*definition->metered_lift_clips;
                 if(lift_entry||(jump_press&&relaunch_ready)){
@@ -2834,7 +2840,7 @@ private:
             }
             const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
             const auto can_start_dash=[&]{
-                if(rush||slide)return false;
+                if(rush||slide||shot_phases)return false;
                 if(meter&&(actor.takeoff_ticks||released||active_before||package_interrupted[i]||
                    (!actor.grounded&&(!fuel.value736||!air_heading))))return false;
                 if(fly_owns_input[i]||!dash_held||previous_dash||actor.dash_ticks||actor.lab_air_windup_ticks||
@@ -2991,6 +2997,7 @@ private:
                     else if(actor.package_air_dash_recovery)gravity=recovery->gravity;
                     else if(actor.package_ground_jump)gravity=ground_jump_fall?ground_jump->fall_gravity:ground_jump->rise_gravity;
                     if(rush&&rush->tail)gravity=rush->tail->gravity;
+                    if(shot_phases&&active.shot_fall_left)gravity=shot_phases->gravity;
                     actor.position[1]+=actor.vertical_speed;
                     actor.vertical_speed-=gravity;
                 }
@@ -3055,9 +3062,14 @@ private:
             // clears planar velocity, including after an arc refusal.
             const bool stationary_throw=ordinary&&actor.package_throw&&
                 (!actor.walk_aim||package_actions_[i].throwing.stationary_pending);
-            if(stationary_throw||slide||rush){has_input=false;direction={};}
+            if(stationary_throw||slide||rush||shot_phases){has_input=false;direction={};}
             const bool ground_walk=ground_drive&&has_input&&ordinary;
-            if(slide||rush){
+            if(shot_phases){
+                // The native accepted velocity substitutes for the scalar
+                // speed and saved travel heading (+44/+54A). Turning the
+                // body toward the target must not steer this displacement.
+                actor.walk.reset();actor.walk_idle.reset();actor.walk_brake.reset();
+            }else if(slide||rush){
                 const auto target=package_aim_target(i);
                 const bool tracked=target!=255&&actors_[target].health&&!package_smoke_blocks_aim(i,target);
                 f32 gap=attack->entry_range;
@@ -3486,9 +3498,16 @@ private:
             // visit's aim before that sample and only once across render views.
             if(!package_interrupted[i]&&action.move<moves.size()&&moves[action.move].shot_aim){
                 const auto& move=moves[action.move];
-                if(!advance_joint_aim(i,*move.shot_aim,action.frame+1<move.pose_segments[1].start,false,terrain,before)){
+                const bool aiming=move.shot_phases?action.frame<move.pose_segments[1].start:
+                                                       action.frame+1<move.pose_segments[1].start;
+                if(!advance_joint_aim(i,*move.shot_aim,aiming,false,terrain,before)){
                     ready_=false;return false;
                 }
+                volley.shot_yaw_aligned=actor.joint_aim->yaw_aligned;
+                // 80148BA0/CB0 damp again after the wrapper, truncating
+                // each signed product independently.
+                if(move.shot_phases&&(action.shot_fall_left||action.frame>=move.pose_segments[2].start))
+                    actor.joint_aim->pitch=s16(f32(actor.joint_aim->pitch)*move.shot_aim->damping);
             }
              action.visit(*config_.packages[i],fly_owns_input[i]||actor.neutral_chain?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
                 [&](const auto& shot,u8 move,u8 return_stock){
@@ -3558,6 +3577,8 @@ private:
                         }
                     }
                     if(kind==BorgBattleEventKind::Completed||kind==BorgBattleEventKind::Interrupted){
+                        if(kind==BorgBattleEventKind::Completed&&move<moves.size()&&moves[move].shot_phases&&
+                           !(action.shot_fall_left&&actor.grounded))actor.velocity={};
                         if(kind==BorgBattleEventKind::Completed&&actor.walk_aim&&lower&&move<moves.size()&&moves[move].walk_aim){
                             actor.walk_return=BorgGroundBlend{moves[move].walk_aim->return_blend,0};
                             borg_ground_return_extend(*actor.walk_return,*lower);
@@ -3605,7 +3626,7 @@ private:
             actor.rush_pass_bodies=false;
             if(action.move<moves.size()){
                 const auto& current=moves[action.move];
-                if(!action.frame&&(current.strike_slide||current.rush)){
+                if(!action.frame&&(current.strike_slide||current.rush||current.shot_phases)){
                     actor.dash_ticks=actor.dash_duration=0;actor.dash_airborne=false;
                     actor.package_dash_frame.reset();actor.package_untimed_dash=false;
                     actor.clear_package_air_dash();

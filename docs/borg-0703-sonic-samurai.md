@@ -14,7 +14,7 @@ tables and source trail rows before emitting portable profile declarations.
 
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
-| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Native segments at 0/20/39; marker, debit and joint-1 launch at 25; speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Native pose timing, initial lock admission, aim radius and receiving bodies remain stand-ins. |
+| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Aligned segments at 0/17/37; marker, debit and joint-1 launch at 23. Unfinished yaw can delay the release. Speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Initial velocity, floor, lock admission, aim radius and receiving bodies use native adapters. |
 | Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Choices `3:3..3:8` remain unbound. |
 | Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in root axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Stage, body contacts, child capacity and root axes use native adapters. |
 
@@ -151,9 +151,27 @@ before dispatch. `80148874` and `80148968` turn the body and pitch joint
 1 toward the retained target. `8006E1AC` supplies a quarter-turn clamp;
 the signed step comes from turn row 1 (3072 at unit rate). The native
 shot uses the previous live joint origin and the current target publication.
-The first native pose segment owns aiming. Its fixed length stands in for
-the source checks on aim completion, timer and motion end. The release
-pose and the visible model both use the resulting angle.
+The first clip holds frame zero for the five-visit mode-1 blend. At unit
+rate its end sample (11) falls on visit 16. The next `8004CD24` observes
+completion. `80148968` also tests `8006D144`'s yaw result each visit:
+only failed turns spend the initial budget of 20. The completed pose
+waits until the turn succeeds or the budget reaches zero. Pitch has no
+completion gate. The release pose and the model use the same angle.
+
+The release clip starts on visit 17 when aligned. Its old-frame waits at
+5 and 14 signal launch on visit 23 and clear the sword trails on visit
+32. At the terminal wait on visit 37, `80148AB0` checks floor contact
+again. If grounded, `80148CB0` requests the last clip's updates, damps
+speed by `.95` and ends on visit 61. If airborne, `80148BA0` holds the
+release pose, applies the selected fall acceleration (−0.8) and waits
+up to 60 visits. Landing takes priority over timeout and seeds `+694`
+with 8 plus one unit-rate visit. In either recovery the wrapper and the
+handler each damp pitch by `.9`, truncating after each operation.
+
+The native entry velocity supplies travel independently of the new
+body heading. This stands in for `+44` and the saved `+54A` direction.
+The precise movement-substate handoff, acceleration before the fall,
+speed-gated ground trail and moving support callbacks remain open.
 
 `80164570` debits before requesting key 2. `800FBE58`
 uses the joint's Z column for velocity and Y for the model orientation.
@@ -221,15 +239,17 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   stock/debit/ramp, extended source trail fields and X recovery clocks.
 - `tools/analyze/retail_sonic_moves.py` revision tests pass with
   `GF_RETAIL_ROOT` set.
-- At separation 1200, the B projectile launched on tick 32 and hit once
-  for 30 on tick 50 in separate headless fights against `test:target` and
+- At separation 1200, the B projectile launched on tick 30 and hit once
+  for 30 on tick 48 in separate headless fights against `test:target` and
   `gg4e08:0615`. Both missed with only the native root sphere. Removing
   the declared UV file from a separate test fixture refused package load.
 - `--demo-package-battle --continuous-battle-demo --trace-package-battle`
-  for 235 frames at 450 against `test:target` produced four hits for 30
+  for 300 frames at 450 against `test:target` produced four hits for 30
   each at action frames 11, 17, 22 and 38. Air B began on tick 162,
-  emitted on tick 187 and struck the stage at close range. At 1200 it
-  launched downward and hit for 30 on tick 205. The alternate air
+  emitted on tick 185 and struck the stage at close range. At 1200 it
+  launched downward and hit for 30 on tick 203 against `test:target`
+  and 204 against G-Red. Both airborne actions ended on landing on
+  tick 204. The alternate air
   close-B selection still needs separate recovery.
 - Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
   The continuous mobility demo hit for 80 on grounded X at action frame
@@ -261,6 +281,6 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   coverage and the landing/fall controller handoffs.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
-- Verify the shot's moving, airborne and recovery transitions, including
-  the exact time at which the first program yields to the release clip.
+- Verify the shot's incoming movement, speed-gated ground effects,
+  stage contacts and flight cleanup.
 - Verify source timing and presentation against an original execution.

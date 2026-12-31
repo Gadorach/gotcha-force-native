@@ -71,6 +71,7 @@ struct BorgVolleyVisit {
     std::optional<s16> desired;
     bool cancel=false;
     bool walking=false;
+    bool shot_yaw_aligned=true;
     bool turn(u16 limit){
         const s32 error=source_heading_wrap(s32(desired.value_or(body))-body);
         body=source_heading_wrap(s32(body)+std::clamp(error,-s32(limit),s32(limit)));
@@ -138,6 +139,7 @@ struct BorgBattleActionState {
     u8 cycle=0,armed=0;
     bool combo_latched=false,hit_latched=false;
     u16 rush_hit_frame=0;
+    u16 shot_turn_left=0,shot_fall_left=0;
     u16 recovery_left=0; // +694; normal row selection sets +595 before its guard
     unsigned rush_rest(const BorgRush& r)const{
         return rush_hit_frame?unsigned(rush_hit_frame)+r.through:r.rest();
@@ -159,7 +161,7 @@ struct BorgBattleActionState {
             stocks[i]={s16(s.capacity),s16(s.capacity),s16(s.refill_ticks),0};
         }
     }
-    void cancel_action(){move=none;frame=0;cycle=0;rush_hit_frame=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
+    void cancel_action(){move=none;frame=0;cycle=0;rush_hit_frame=shot_turn_left=shot_fall_left=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
     void discard_input(){armed=0;hold_ticks={};tap_remaining={};}
     static WeaponStockRefillMode stock_mode(const BorgBattleStockDefinition& spec){
         if(spec.add_on_debit)return WeaponStockRefillMode::AddOnDebit;
@@ -411,6 +413,24 @@ struct BorgBattleActionState {
                 return;
             }
             unsigned duration=action.duration;
+            if(const auto& phases=action.shot_phases;phases&&!interrupted){
+                // 80148968 spends a visit only for a failed turn. The
+                // terminal animation flag remains set while the yaw catches up.
+                if(frame<action.pose_segments[1].start){
+                    const bool aligned=!target||target->shot_yaw_aligned;
+                    if(!aligned&&shot_turn_left)--shot_turn_left;
+                    if(frame+1==action.pose_segments[1].start&&!aligned&&shot_turn_left)return;
+                }
+                // 80148AB0 chooses once at the release clip's terminal
+                // wait. The fall handler advances no animation program.
+                if(shot_fall_left){
+                    if(!grounded&&--shot_fall_left)return;
+                    if(grounded)recovery_left=phases->landing_recovery+1;
+                    duration=frame+1;
+                }else if(frame+1==action.pose_segments[2].start&&!grounded){
+                    shot_fall_left=phases->fall_ticks;return;
+                }
+            }
             if(const auto& r=action.rush;r){
                 // Contact is reported by the preceding pair pass. The rush
                 // moves once before testing the latch and changing velocity.
@@ -441,7 +461,7 @@ struct BorgBattleActionState {
                 }
                 if(!interrupted&&action.rush&&action.rush->tail)recovery_left=action.rush->tail->recovery+1;
                 trace(interrupted?BorgBattleEventKind::Interrupted:BorgBattleEventKind::Completed,move,frame,0,0);
-                move=none;frame=0;cycle=0;combo_latched=hit_latched=false;rush_hit_frame=0;
+                move=none;frame=0;cycle=0;combo_latched=hit_latched=false;rush_hit_frame=shot_turn_left=shot_fall_left=0;
             }else{
                 ++frame;
                 if(action.aim_lock==frame)trace(BorgBattleEventKind::AimCommitted,move,frame,0,0);
@@ -468,6 +488,8 @@ struct BorgBattleActionState {
         if(move!=none){
             const auto& chosen=p.moves[move];
             recovery_left=0;
+            shot_turn_left=chosen.shot_phases?chosen.shot_phases->turn_budget:0;
+            shot_fall_left=0;
             rush_hit_frame=0;
             combo_latched=hit_latched=false;
             if(chosen.throw_aim)throwing.request(*chosen.throw_aim,target&&target->walking);

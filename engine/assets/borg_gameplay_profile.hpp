@@ -376,6 +376,12 @@ struct BorgStrikeSlide {
     u16 renew=0;
 };
 struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
+struct BorgShotPhases {
+    u16 turn_budget=0;
+    std::array<u16,3> ends{};
+    u16 fall_ticks=0,landing_recovery=0;
+    f32 gravity=0,retention=0;
+};
 struct BorgRushAim {u8 joint=0;f32 range=0;};
 struct BorgRushRest {u16 land_mark=0,end_frame=0,recovery=0;f32 gravity=0;};
 struct BorgRushFlash {u16 duration=0;std::array<u8,3> rgb{};};
@@ -761,6 +767,7 @@ struct BorgBattleMove {
     std::vector<BorgBattlePoseSegment> pose_segments;
     bool full_body_action=false;
     std::optional<BorgShotAim> shot_aim{};
+    std::optional<BorgShotPhases> shot_phases{};
     std::optional<BorgBattleCombo> combo_next{};
     bool chain_only=false;
     std::optional<BorgBattleMoveDrive> move_drive{};
@@ -2244,6 +2251,19 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             const auto& shot=p.projectiles[m.releases[0].projectile];
             if(!shot.guidance||!shot.guidance->socket||!shot.socket||shot.socket->bone!=aim->joint)return false;
         }
+        if(const auto& phases=m.shot_phases;phases){
+            if(!m.shot_aim||m.pose_segments.size()!=3||!phases->turn_budget||phases->turn_budget>600||
+               !phases->fall_ticks||phases->fall_ticks>600||phases->landing_recovery>120||
+               !finite(phases->gravity,.01f,8)||!finite(phases->retention,0,1)||
+               p.air_meter||p.cruise||p.flight_ticks||p.fly_toggle||m.pose_authored_loop_window||
+               m.last_marker()+1>=m.pose_segments[2].start)return false;
+            for(unsigned i=0;i<3;++i){
+                const auto& segment=m.pose_segments[i];
+                const auto next=i==2?m.duration:m.pose_segments[i+1].start;
+                if(phases->ends[i]<=segment.start_frame||phases->ends[i]>600||
+                   segment.start+segment.wait_visit(phases->ends[i])!=unsigned(next))return false;
+            }
+        }
         if(m.melee){
             const auto& a=*m.melee;
             if(!a.valid_volumes()||(!a.volumes.empty()&&(!m.full_body_action||!borg_battle_direct_melee(m)||
@@ -2601,6 +2621,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<SwingRef> swings;
     std::vector<std::pair<unsigned,std::string>> full_body_actions;
     std::vector<std::tuple<unsigned,std::string,BorgShotAim>> shot_aims;
+    std::vector<std::tuple<unsigned,std::string,BorgShotPhases>> shot_phases;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
@@ -4337,6 +4358,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],1,31,&joint)||!number(a[2],1,16384,&spec.turn)||!scalar(a[3],0,1,&spec.damping))
                 return fail("invalid shot aim");
             spec.joint=u8(joint);shot_aims.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="shot-phases"){
+            std::array<std::string_view,9> a;BorgShotPhases spec;
+            if(shot_phases.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,600,&spec.turn_budget)||!number(a[5],1,600,&spec.fall_ticks)||
+               !number(a[6],0,120,&spec.landing_recovery)||!scalar(a[7],.01f,8,&spec.gravity)||
+               !scalar(a[8],0,1,&spec.retention))return fail("invalid shot phases");
+            for(unsigned k=0;k<3;++k)if(!number(a[k+2],1,600,&spec.ends[k]))return fail("invalid shot clip end");
+            shot_phases.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="full-body-action"){
             if(full_body_actions.size()>=kBorgBattleMoves||!id(value))return fail("invalid full-body action");
             full_body_actions.emplace_back(line,std::string(value));
@@ -5319,6 +5348,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     for(auto& move:next.moves)
         std::sort(move.extra_melee.begin(),move.extra_melee.end(),
                   [](const auto& a,const auto& b){return a.first<b.first;});
+    for(const auto& [at,id,spec]:shot_phases){
+        line=at;const auto mi=index(next.moves,id);
+        if(mi==next.moves.size()||next.moves[mi].shot_phases)return fail("unknown or duplicate shot phases");
+        next.moves[mi].shot_phases=spec;
+    }
     for(const auto& [at,id,spec]:shot_aims){
         line=at;const auto mi=index(next.moves,id);
         if(mi==next.moves.size()||next.moves[mi].shot_aim)return fail("unknown or duplicate shot aim");

@@ -2268,6 +2268,23 @@ segment while yaw holds. This subset assumes an upright actor and
 unit-rate playback. The shot must have one direct, socket-guided
 release after its first segment.
 
+`shot-phases=move|failed turns|opening end|release end|rest end|fall ticks|landing recovery|gravity|retention`
+adds a three-clip timeline to `shot-aim`. The three end frames must
+match the actual clips. Segment starts and move duration must agree
+with the preceding-sample waits, including any blend. The failed-turn
+budget and fall timeout each accept 1–600 visits. Only unsuccessful
+yaw updates spend the budget. At the opening clip end, any remaining
+turn holds the pose and delays all later cues until aligned or timed
+out. The marker numbers stay relative to the animation timeline.
+
+At release clip completion, a grounded actor plays the rest segment,
+multiplying velocity by `retention` (0–1) each visit. An airborne actor
+holds the last release sample until landing or timeout, using `gravity`
+(0.01–8 units per tick squared). Landing seeds the recovery countdown
+with `landing recovery` (0–120) plus one. Markers must precede the held
+sample. The native incoming velocity supplies travel while body yaw
+turns separately. Active phases own movement until exit or interruption.
+
 `socket-guidance=projectile|turn degrees|period|clearance|lock range` selects 3D
 steering for a single, fixed-height `origin` with `launch-heading=...|socket`
 and `projectile-speed-ramp`. It excludes ordinary `guidance`. The emission

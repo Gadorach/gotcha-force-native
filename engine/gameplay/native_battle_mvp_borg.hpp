@@ -425,6 +425,9 @@ public:
             }
             if(move.rush&&move.rush->tail&&package_segments_[i].back().end_frame!=move.rush->tail->end_frame)
                 return fail("Borg gameplay: rush rest end differs from its clip for "+move.id);
+            if(move.shot_phases)for(unsigned k=0;k<3;++k)
+                if(package_segments_[i][k].end_frame!=move.shot_phases->ends[k])
+                    return fail("Borg gameplay: shot phase end differs from its clip for "+move.id);
             if(const auto& sounds=profile->neutral_motion_sounds;sounds&&sounds->move==move.id&&
                package_moves_[i].end_frame!=sounds->end_frame)return fail("motion sound clock differs from action clip");
             if(freeze){
