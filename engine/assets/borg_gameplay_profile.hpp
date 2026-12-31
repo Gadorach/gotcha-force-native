@@ -578,6 +578,12 @@ struct BorgSwingVolume {
     u16 last=0;
     bool placed=false;
 };
+// A socket child has an opening visit plus this many additional visits.
+// Its owner is the physical actor, independent of the action that spawned it.
+struct BorgAttachedSwing {
+    u16 extra_visits=0;
+    std::string hit_sound;
+};
 struct BorgBattleMelee {
     u16 first=0,last=0,damage=0;
     f32 reach=0,radius=0,height=0,half_height=0;
@@ -743,6 +749,7 @@ struct BorgBattleMove {
     std::optional<BorgBattleMoveApproach> move_approach{};
     std::optional<BorgStrikeSlide> strike_slide{};
     std::optional<BorgRush> rush{};
+    std::optional<BorgAttachedSwing> attached_swing{};
     std::optional<BorgShotAim> joint_aim()const{
         if(rush&&rush->aim)return BorgShotAim{rush->aim->joint,rush->turn_word(),1};
         return shot_aim;
@@ -2224,6 +2231,17 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             }else if(!finite(a.reach,1,220)||!finite(a.radius,1,40)||!finite(a.half_height,1,100))return false;
         }
         if(m.extra_melee.size()>=kBorgBattleMeleeWindows)return false;
+        if(const auto& child=m.attached_swing;child){
+            if(!m.melee||!m.extra_melee.empty()||m.melee->volumes.empty()||
+               !m.melee->volumes.front().placed||child->extra_visits>127||
+               unsigned(m.melee->first)+child->extra_visits!=m.melee->last||
+               !std::all_of(m.melee->volumes.begin(),m.melee->volumes.end(),
+                            [&](const auto& v){return v.last==m.melee->last;})||
+               (!child->hit_sound.empty()&&!borg_package_asset_path_valid(child->hit_sound))||
+               m.chain_only||m.combo_next||m.hold_cycles||m.contact_pose_hold||
+               std::any_of(m.contact_sounds.begin(),m.contact_sounds.end(),[](const auto& c){return bool(c);}))
+                return false;
+        }
         for(const auto& a:m.extra_melee){
             if(!a.valid_volumes()||!m.melee||a.volumes.empty()!=m.melee->volumes.empty())return false;
             if(!a.first||a.last<a.first||a.last>=m.duration||!a.damage||a.damage>10000||
@@ -2553,6 +2571,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
     std::vector<std::tuple<unsigned,std::string,BorgRushRest>> rush_tails;
+    std::vector<std::tuple<unsigned,std::string,BorgAttachedSwing>> attached_swings;
     std::vector<ComboNextRef> combo_nexts;
     std::vector<std::tuple<unsigned,std::string,f32>> move_drive_shares;
     std::vector<std::tuple<unsigned,std::string,BorgBattleMoveApproach>> move_approaches;
@@ -4278,6 +4297,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="full-body-action"){
             if(full_body_actions.size()>=kBorgBattleMoves||!id(value))return fail("invalid full-body action");
             full_body_actions.emplace_back(line,std::string(value));
+        }else if(key=="attached-swing"){
+            std::array<std::string_view,3> a;BorgAttachedSwing spec;
+            if(attached_swings.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],0,127,&spec.extra_visits)||(a[2]!="none"&&!borg_package_asset_path_valid(a[2])))
+                return fail("invalid attached swing");
+            if(a[2]!="none")spec.hit_sound=a[2];
+            attached_swings.emplace_back(line,std::string(a[0]),std::move(spec));
         }else if(key=="swing-volume"){
             std::array<std::string_view,12> a;
             BorgSwingVolume v;u16 bone=0,first=0;
@@ -5235,6 +5261,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         line=at;const auto mi=index(next.moves,id);
         if(mi==next.moves.size()||next.moves[mi].full_body_action)return fail("unknown or duplicate full-body action");
         next.moves[mi].full_body_action=true;
+    }
+    for(const auto& [at,move,spec]:attached_swings){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||next.moves[mi].attached_swing)return fail("unknown or duplicate attached swing");
+        next.moves[mi].attached_swing=spec;
     }
     for(const auto& r:swings){
         line=r.line;const auto mi=index(next.moves,r.move);

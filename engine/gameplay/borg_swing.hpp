@@ -1,4 +1,6 @@
 #pragma once
+#include <limits>
+#include <span>
 #include "engine/assets/borg_gameplay_profile.hpp"
 #include "engine/gameplay/character_pose.hpp"
 #include "engine/gameplay/collider_swept_pair.hpp"
@@ -99,6 +101,33 @@ struct BorgSwingSample {
             if(ok&&pair.hit)return Hit{v.centre,pair.point};
         }
         return {};
+    }
+};
+// Zero-delay, single-strike socket child. Contact is reported by the
+// pair pass and consumed on the next child visit. The return of its
+// shapes and the release of the child are separate visits.
+struct BorgAttachedSwingState {
+    enum class Phase:u8 {Free,Active,Retire,Release};
+    Phase phase=Phase::Free;
+    u8 owner=255,move=255,recipient=255;
+    u32 generation=0,action_born=0,object=0;
+    u16 frame=0;
+    BorgSwingSample swing;
+    bool follows(unsigned seat,u32 current_generation)const{
+        return phase==Phase::Active&&owner==seat&&generation==current_generation;
+    }
+    static u32 spawn(std::span<BorgAttachedSwingState> pool,u32& last_id,u8 seat,u32 generation,
+                     u8 move,u32 action_born,u16 frame){
+        if(!generation||last_id==std::numeric_limits<u32>::max())return 0;
+        for(auto& child:pool)if(child.phase==Phase::Free){
+            child={};
+            child.phase=Phase::Active;
+            child.owner=seat;child.generation=generation;
+            child.move=move;child.action_born=action_born;child.frame=frame;
+            child.object=++last_id;
+            return child.object;
+        }
+        return 0;
     }
 };
 } // namespace gf

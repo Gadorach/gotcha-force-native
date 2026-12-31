@@ -745,7 +745,8 @@ public:
         if(seat>=world.actor_count())return false;
         const auto& p=world.config().packages[seat];
         const auto move=world.actors()[seat].package_move;
-        return p&&move<p->moves.size()&&p->moves[move].melee&&!p->moves[move].melee->volumes.empty()&&
+        return p&&(world.has_attached_swing(seat)||(move<p->moves.size()&&p->moves[move].melee&&
+               !p->moves[move].melee->volumes.empty()))&&
                current_contact_pose(world,seat,out);
     }
 private:
@@ -2574,8 +2575,11 @@ private:
         }
     }
     static bool needs_projectile_stage(std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions){
-        for(const auto& def:definitions)if(def)for(const auto& shot:def->projectiles)
-            if(borg_projectile_uses_stage(shot.floor)||shot.attraction.has_value())return true;
+        for(const auto& def:definitions)if(def){
+            for(const auto& move:def->moves)if(move.attached_swing)return true;
+            for(const auto& shot:def->projectiles)
+                if(borg_projectile_uses_stage(shot.floor)||shot.attraction.has_value())return true;
+        }
         return false;
     }
     bool bind_projectile_stage(IFileSystem& files,const std::string& arena,const std::string& directory,std::string* error){

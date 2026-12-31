@@ -16,7 +16,7 @@ tables and source trail rows before emitting portable profile declarations.
 | --- | --- | --- | --- |
 | Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Native segments at 0/20/39; marker, debit and joint-1 launch at 25; speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Native pose timing, initial lock admission, aim radius and receiving bodies remain stand-ins. |
 | Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Choices `3:3..3:8` remain unbound. |
-| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | Two radius-100 spheres at joint 1 and 200 units behind it in root axes, frames 25–34. One hit for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Native window owns the group. Stage and body contacts remain native adapters. |
+| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in root axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Stage, body contacts, child capacity and root axes use native adapters. |
 
 `80148F4C` sets the slide from the gap times `40 × 1/16 × .05`, capped
 at 50. It applies `.8` below 150 and `.92` each visit. Stage three renews
@@ -48,6 +48,40 @@ before checking the timer, so the timer alone does not block input.
 The native floor probe and ordinary landing/fall controllers stand in
 for the subsequent source callbacks. Boosts, status exceptions and the
 exact entry displacement are outside this conversion.
+
+### X child and battle sounds
+
+`8016C7EC` requests a zero-delay child. `8016C810` asks for class 3,
+base group 8. The ordinary actor visit precedes `800294A4`'s group-8
+traversal. For active, unmasked seats, `80089A94` / `8008997C` visit the
+child before `800294F0` visits shapes and `800294F4` tests pairs.
+`8016C97C` binds group 7, initializes the timer to 10 and immediately
+calls `8016CA94`. The callback follows joint 1 and checks the stage
+limits before processing the previous strike. A miss decrements the timer
+on entry and on each later visit. Zero survives. On the eleventh visit,
+the negative result selects cleanup without setting the shape retirement
+flag. `8008A65C` and `8008A2BC` still admit the active, unsuppressed
+shape on that visit. Cleanup `8016CBDC` calls `8008AFF0` on the next
+visit; `8016CC04` returns the carrier one visit later.
+
+For an ordinary body, `8002E544` selects `8002E56C`, setting `+1D9`
+bit `0x10`. The carrier and credit owner record the actual recipient
+at `+290`; the entry's `+2AC` bit 0 forwards the latch to the owner.
+The following active child visit requests sound 183 for a kind-zero
+recipient and spends its one strike. A hit on the final timer visit
+can deal damage but has no subsequent active callback for sound.
+The native adapter keeps the physical owner's generation across action
+interruption. Only the action that created the child receives its rush
+response. Native guards consume contact silently. Scene masks, nonordinary
+receivers and exact cross-object ordering remain outside this binding.
+
+With `--basic-melee-test`, `--basic-shot-test` and `--basic-shot-audio`
+the extractor validates common bank `snd_com02` tones 55 and 56 and emits
+package-local PCM. The second tone is B launch 184, requested at `800FBFF4`
+on successful shape binding. The native mixer plays it on accepted launch.
+Positional attenuation, priority and voice replacement remain unverified.
+
+### Ranged B
 
 For the ranged B, `801487C4` multiplies joint 1's extra X angle by `.9`
 before dispatch. `80148874` and `80148968` turn the body and pitch joint
@@ -138,14 +172,20 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   The continuous mobility demo hit for 80 on grounded X at action frame
   31 and airborne X at frame 29. Their last active frames were 115 and
   113. At 1200 ground X missed and its last active frame was 100.
-  Both X routes submitted two textured
-  ribbons. These are native trace checks; no original execution or GX
+  Both X routes submitted two textured ribbons.
+- In 300-tick audio-enabled traces against both opponents at 450, ground X
+  hit on tick 38, sounded on 39, retired its shapes on 40 and released on 41.
+  At 1200 ground X retired silently on 43 and released on 44. Both X
+  hits at 450 produced two cue starts total and 210 mixed blocks per fight.
+  Both B launches at 1200 produced two
+  starts and 172 mixed blocks. The mixer reported nonzero PCM for each
+  cue type. These are native trace checks; no original execution or GX
   capture has been compared.
 
 ## Remaining work before Sonic is finished
 
-- Recover X child lifetime, wall/limit behavior, sound 183, glow and
-  camera requests. Verify the landing/fall controller handoffs.
+- Verify X child axes, pool pressure, wall response, scene masks, glow,
+  camera requests and the landing/fall controller handoffs.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
 - Verify the shot's moving, airborne and recovery transitions, including

@@ -65,7 +65,9 @@ def swing_rows(block, group, move, windows, *, placed=None):
             raise ValueError("unsupported swing descriptor")
         first, last = windows[reaction]
         if placed is not None:
-            if (kind, bone, start, end) != (0, 0, 0, -1) or last-first+1 != ticks:
+            # 8016CA94 runs on entry and stops on a negative timer. Zero
+            # is still active, so these ticks are additional visits.
+            if (kind, bone, start, end) != (0, 0, 0, -1) or last-first != ticks:
                 raise ValueError("placed swing span or binding")
             bone, end = joint, last
         if not 1 <= first <= end <= last < 600 or (placed is None and start != first):

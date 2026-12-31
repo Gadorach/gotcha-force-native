@@ -99,30 +99,32 @@ move=x-musou|x|30|grounded|121|4:0
 pose-segment=x-musou|0|4:0|0|hold|6
 pose-segment=x-musou|20|4:1|0
 pose-segment=x-musou|77|4:2|0|advance|2
-melee-sphere=x-musou|25|34|100|40|100|80
+melee-sphere=x-musou|25|35|100|40|100|80
+attached-swing=x-musou|10|audio/hit.pcm
 reaction-mode=x-musou|4
 reaction-offset=x-musou|0|64
 full-body-action=x-musou
 rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
 rush-aim=x-musou|1|1000
 rush-rest=x-musou|22|42|0.8|4
-swing-volume=x-musou|25|34|placed-sphere|1|0|0|0|0|0|0|100
-swing-volume=x-musou|25|34|placed-sphere|1|0|0|-200|0|0|0|100
+swing-volume=x-musou|25|35|placed-sphere|1|0|0|0|0|0|0|100
+swing-volume=x-musou|25|35|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 move=x-musou-air|x|29|airborne|121|4:3
 pose-segment=x-musou-air|0|4:3|0|hold|6
 pose-segment=x-musou-air|20|4:4|0
 pose-segment=x-musou-air|77|4:2|0|advance|2
-melee-sphere=x-musou-air|25|34|100|40|100|80
+melee-sphere=x-musou-air|25|35|100|40|100|80
+attached-swing=x-musou-air|10|none
 reaction-mode=x-musou-air|4
 reaction-offset=x-musou-air|0|64
 full-body-action=x-musou-air
 rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
 rush-aim=x-musou-air|1|1000
 rush-rest=x-musou-air|22|42|0.8|4
-swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|0|0|0|0|100
-swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|-200|0|0|0|100
+swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|0|0|0|0|100
+swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 )";
@@ -198,7 +200,9 @@ int main(){
           p.moves[x].pose_segments[0].hold&&p.moves[x].pose_segments[0].blend==6&&
           p.moves[x].pose_segments[1].start==20&&p.moves[x].pose_segments[2].start==77&&
           !p.moves[x].pose_segments[2].hold&&p.moves[x].pose_segments[2].blend==2&&
-          p.moves[x].melee&&p.moves[x].melee->centered&&p.moves[x].melee->first==25&&p.moves[x].melee->last==34&&
+          p.moves[x].melee&&p.moves[x].melee->centered&&p.moves[x].melee->first==25&&p.moves[x].melee->last==35&&
+          p.moves[x].attached_swing&&p.moves[x].attached_swing->extra_visits==10&&
+          p.moves[x].attached_swing->hit_sound=="audio/hit.pcm"&&p.moves[x_air].attached_swing->hit_sound.empty()&&
           p.moves[x].melee->damage==80&&p.moves[x].reaction_mode==4&&
           p.moves[x].reaction_pitch_offset==64&&p.moves[x_air].melee&&p.moves[x_air].melee->damage==80&&
           p.moves[x].slash_arcs.size()==2&&p.moves[x].slash_arcs[0].first==25&&p.moves[x].slash_arcs[0].last==39&&
@@ -263,7 +267,7 @@ int main(){
     BorgBattleInputs xpress{};xpress.pressed=xpress.held=BorgBattleInputs::x;
     xstate.visit(p,xpress,true,false,emit,xtrace,near);
     check(xstate.move==x&&xstate.frame==0,"grounded X enters Onsoku Musou Ken");
-    for(const bool ground:{false,true})for(const unsigned hit:{0u,25u,32u,34u})
+    for(const bool ground:{false,true})for(const unsigned hit:{0u,25u,32u,35u})
     for(const unsigned land:{0u,31u,100u}){
         xstate.reset(p);
         xstate.visit(p,xpress,ground,false,emit,xtrace,near);

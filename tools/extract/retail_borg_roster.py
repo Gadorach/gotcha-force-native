@@ -1533,10 +1533,13 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         elif row.model==0x0703:
             gameplay=sonic_moves.bind(dol,member,gameplay,clips,timing,body=model,pace=pace)
             gameplay=retail_trails.bind(dol,trail_atlas,gameplay,files)
+            if launch_pcm is not None:
+                gameplay=sonic_moves.bind_audio(gameplay,files,tone_banks,launch_pcm)
             battle_receipt["sonic_samurai_moves"] = {
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
+                "sound_ids":[sonic_moves.SWING_SOUND,sonic_moves.WAVE_SOUND] if launch_pcm is not None else [],
                 "retail_behavior_verified":False,
-                "scope":"posed sword contacts, placed swing spheres, pitched rush, marker-driven rest, joint aim and guided wave with two capsules and team material; native contact and movement adapters; alternate close-B contexts unbound",
+                "scope":"posed sword contacts, single-strike socket child, pitched rush, marker-driven rest, joint aim and guided wave with two capsules and team material; native contact and movement adapters; alternate close-B contexts unbound",
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"
@@ -2455,6 +2458,11 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                 raise ValueError("missing paid actor tone")
             tones.add(actor_tone)
             launch_pcm = decode_shot_audio(shot_audio_decoder,tones,shared_files,shared_index["audio_bank_members"])
+            if basic_melee:
+                keys=set(sonic_moves.sound_keys(tone_banks).values())-tones
+                if keys:
+                    launch_pcm.update(decode_shot_audio(shot_audio_decoder,keys,shared_files,shared_index["audio_bank_members"]))
+                    tones.update(keys)
             worm_tones={pilot_launch_tone(r["sound"]) for r in worm_shots.values()}-tones
             worm_tones.add(pilot_launch_tone(projectile_sound["tables"][gatling.FAMILY][gatling.KEY]))
             worm_tones-=tones

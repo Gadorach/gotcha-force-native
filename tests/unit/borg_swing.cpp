@@ -1,6 +1,6 @@
 #include <cstdio>
 #include <cstdlib>
-#include "engine/gameplay/native_battle_mvp.hpp"
+#include "engine/gameplay/borg_movement_audio.hpp"
 
 namespace {
 using namespace gf;
@@ -37,6 +37,10 @@ swing-volume=cut|3|4|sphere|0|0|60|50|0|0|0|80
 )";
 struct Fixture:IBattleMvpTerrain {
     bool valid=true;
+    StageProjectileBounds bounds{{-1800,1800,-1800,1800,500,true},1000,true};
+    bool neutral_chain_stage(CharacterMovementStaticGround*,StageProjectileBounds* out)const override{
+        *out=bounds;return true;
+    }
     f32 offset=220;
     mutable unsigned samples=0;
     CharacterWorldPose prior;
@@ -128,6 +132,93 @@ int main(){
           std::any_of(w.package_events().begin(),w.package_events().end(),[](auto e){
               return e.actor==0&&e.kind==BorgBattleEventKind::MeleeRetired;
           }),"interruption retires a live swing and drops the rush clock");
+    // A separately authored swing without a rush. Only the first visit
+    // belongs to the move; the child keeps sampling through interruption.
+    const auto carrier=std::string(text)+
+        "move=orbit|x|50|grounded|16|1:0\nfull-body-action=orbit\n"
+        "melee-sphere=orbit|3|13|1|0|1|25\n"
+        "swing-volume=orbit|3|13|placed-sphere|1|0|0|0|0|0|0|25\n";
+    const std::string declaration="attached-swing=orbit|10|audio/orbit.pcm\n";
+    for(const auto& row:std::array<std::string,7>{"attached-swing=orbit|9|none","attached-swing=cut|4|none",
+            "attached-swing=orbit|128|none","attached-swing=orbit|10|../cue.pcm",
+            "attached-swing=missing|10|none",declaration+declaration,
+            declaration+"contact-sound=orbit|0|0|audio/a.pcm|audio/b.pcm"}){
+        BorgGameplayProfile bad;
+        check(!borg_read_gameplay_profile(carrier+row+"\n",&bad,nullptr),row.c_str());
+    }
+    auto attached=std::make_shared<BorgGameplayProfile>();
+    const bool child_ok=borg_read_gameplay_profile(carrier+declaration,attached.get(),&error);
+    check(child_ok,error.c_str());
+    c.packages[0]=attached;
+    using Event=BorgBattleEventKind;
+    const auto event=[&](Event kind){
+        for(const auto& e:w.package_events())if(e.kind==kind&&e.actor==0)return e.object;
+        return u32(0);
+    };
+    check(!w.start(c),"attached swing requires stage bounds");
+    terrain.bounds.top34=std::numeric_limits<f32>::infinity();
+    check(!w.start(c,&terrain),"invalid stage top refused at round start");
+    terrain.bounds.top34=1000;
+    auto special=std::make_shared<BorgGameplayProfile>(*p);special->damage_kind=1;
+    c.packages[1]=special;
+    check(!w.start(c,&terrain),"unsupported receiver latch refused");
+    c.packages[1]=defender;
+    terrain.offset=200;start(BorgBattleInputs::x);advance(3);
+    const auto token=event(Event::MeleeArmed);
+    check(token&&token==event(Event::Hit)&&w.has_attached_swing(0)&&!event(Event::SwingHitSound)&&
+          w.actors()[1].health==225&&w.package_action(0).hit_latched,"opening hit credits the action before the cue");
+    BorgMovementAudio audio;BorgContactSoundBank bank;std::vector<s16> output;
+    bank[kBorgSwingSoundOffset+2]={2000,2000};
+    const std::array sounds{BorgAudioSlot{.contact=&bank},BorgAudioSlot{}};
+    check(audio.visit(w,sounds,&output)&&!audio.contact_started(),"no sound on the contact visit");
+    step();
+    check(event(Event::SwingHitSound)==token&&!event(Event::MeleeRetired)&&!w.has_attached_swing(0)&&
+          terrain.samples==2&&audio.visit(w,sounds,&output)&&audio.contact_started()==1&&
+          audio.contact_nonzero()&&output[0]==700,"next visit sounds once from the original move");
+    step();check(event(Event::MeleeRetired)==token&&!event(Event::SwingReleased)&&!event(Event::SwingHitSound),
+                 "retire the shape before releasing the carrier");
+    step();check(event(Event::SwingReleased)==token&&!event(Event::MeleeRetired)&&w.actors()[1].health==225,
+                 "release once without repeated damage");
+    terrain.offset=600;start(BorgBattleInputs::x);advance(12);
+    check(terrain.samples==10&&w.has_attached_swing(0)&&w.actors()[1].health==250,"zero timer remains active");
+    terrain.offset=200;step();
+    check(terrain.samples==11&&event(Event::Hit)&&!w.has_attached_swing(0)&&!event(Event::SwingHitSound),
+          "negative timer schedules cleanup after the final pair pass");
+    step();check(event(Event::MeleeRetired)&&!event(Event::SwingHitSound),"expiry bypasses another strike callback");
+    step();check(event(Event::SwingReleased)&&!event(Event::SwingHitSound),"final contact cannot sound after expiry");
+    check(w.start(c,&terrain),"attached guard start");step(BorgBattleInputs::x,BorgBattleInputs::x);advance(3);
+    check(!w.has_attached_swing(0)&&!w.package_action(0).hit_latched&&w.actors()[1].health==250&&
+          std::any_of(w.package_events().begin(),w.package_events().end(),[](auto e){return e.kind==Event::GuardBlocked;}),
+          "guard spends the swing without damage");
+    step();check(event(Event::MeleeRetired)&&!event(Event::SwingHitSound),"guard has no strike sound");
+    terrain.offset=600;check(w.start(c,&terrain),"attached counter start");
+    step(BorgBattleInputs::x,BorgBattleInputs::b);advance(4);terrain.offset=200;step();
+    check(w.actors()[0].health==230&&w.package_action(0).move==255&&event(Event::Hit)&&
+          w.actors()[1].health==225&&!w.package_action(0).hit_latched,"interrupted owner keeps child damage credit only");
+    step();check(event(Event::SwingHitSound),"retained child can sound after interruption");
+    terrain.valid=false;start(BorgBattleInputs::x);advance(3);
+    check(event(Event::MeleeRefused)&&!w.has_attached_swing(0),"missing pose refuses the child");
+    terrain.valid=true;advance(11);
+    check(terrain.samples==1&&w.actors()[1].health==250,"missing pose cannot rearm");
+    terrain.offset=2550;start(BorgBattleInputs::x);advance(3);
+    check(w.has_attached_swing(0),"horizontal margin is inclusive");
+    terrain.offset=2551;step();check(!w.has_attached_swing(0)&&!event(Event::MeleeRefused),"out of bounds expires");
+    step();check(event(Event::MeleeRetired),"out-of-bounds cleanup");
+    terrain.offset=200;start(BorgBattleInputs::x);advance(3);
+    check(event(Event::Hit),"restart fixture has pending sound");
+    start(0);step();check(!terrain.samples&&!event(Event::SwingHitSound)&&!event(Event::SwingReleased)&&
+                          !w.has_attached_swing(0)&&w.actors()[1].health==250,"restart drops the entire old pool");
+    std::array<BorgAttachedSwingState,1> pool{};u32 serial=0;
+    using Child=BorgAttachedSwingState;
+    check(Child::spawn(pool,serial,0,7,2,1,3)==1&&pool[0].follows(0,7)&&!pool[0].follows(0,8)&&
+          !pool[0].follows(1,7),"socket identity includes generation and seat");
+    for(auto phase:{Child::Phase::Active,Child::Phase::Retire,Child::Phase::Release}){
+        pool[0].phase=phase;
+        check(!Child::spawn(pool,serial,1,1,2,1,3)&&pool[0].owner==0&&serial==1,"occupied slot cannot be stolen");
+    }
+    pool={};serial=std::numeric_limits<u32>::max();
+    check(!Child::spawn(pool,serial,0,1,2,1,3)&&!pool[0].object,"object identifiers never wrap");
+    c.packages[0]=p;
     c.packages[1]=p;terrain.offset=220;
     c.spawn[1].z=450;start(BorgBattleInputs::b);step();
     check(std::abs(w.actors()[0].position[2]-46)<.001f,"strike caps speed before damping");

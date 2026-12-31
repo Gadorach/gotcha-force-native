@@ -135,6 +135,13 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
         return true;
     };
     if(definition.neutral_sound&&!load_pair(*definition.neutral_sound,kBorgNeutralSoundOffset))return false;
+    for(unsigned i=0;i<definition.moves.size();++i)
+        if(const auto& child=definition.moves[i].attached_swing;child&&!child->hit_sound.empty()){
+            std::string bytes;
+            if(!read_local(folder,child->hit_sound,kBorgMovementSoundBytes,&bytes)||
+               !borg_movement_sound_decode(bytes,&next.contact_sounds[kBorgSwingSoundOffset+i]))
+                return fail("missing or unqualified attached swing contact sound");
+        }
     if(const auto& sounds=definition.neutral_motion_sounds;sounds){
         for(unsigned i=0;i<sounds->samples.size();++i){
             std::string bytes;

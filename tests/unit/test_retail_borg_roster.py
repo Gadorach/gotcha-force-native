@@ -1382,7 +1382,9 @@ class RosterFormatTests(unittest.TestCase):
             "rush-rest=x-musou|22|42|0.8|4",
             "rush-aim=x-musou-air|1|1000",
             "rush-rest=x-musou-air|22|42|0.8|4",
-            "melee-sphere=x-musou|25|34|100|40|100|80",
+            "melee-sphere=x-musou|25|35|100|40|100|80",
+            "attached-swing=x-musou|10|none",
+            "attached-swing=x-musou-air|10|none",
             "reaction-offset=x-musou|0|64",
         ):
             self.assertIn(expected, lines)
@@ -1407,6 +1409,50 @@ class RosterFormatTests(unittest.TestCase):
                 flight_rows(changed, 0, "test", 3)
         with self.assertRaises(ValueError):
             flight_rows(block[:-1], 0, "test", 3)
+
+    def test_socket_swing_duration_counts_the_opening_visit(self):
+        import struct
+        from tools.analyze.retail_swing import swing_rows
+        block = bytearray(7840)
+        block[0xa20:0xa24] = bytes((0, 255, 255, 255))
+        struct.pack_into(">BBHHhhH4f", block, 0xaa0, 0, 0, 1, 3, 0, -1, 0, 0, 0, -5, 2)
+        placed = struct.pack(">4b3fh2b", 2, 0, 10, 1, 0, 0, 0, 183, 1, 0)
+        self.assertEqual(swing_rows(block, 0, "orbit", {3: (7, 17)}, placed=placed),
+                         ["swing-volume=orbit|7|17|placed-sphere|2|0|0|-5|0|0|0|2"])
+        for end in (16, 18):
+            with self.assertRaisesRegex(ValueError, "span"):
+                swing_rows(block, 0, "orbit", {3: (7, end)}, placed=placed)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_sonic_samurai_sound_bindings_are_atomic(self):
+        from tools.extract import retail_borg_roster as roster
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = roster.DolImage((root / "sys/main.dol").read_bytes(), roster.DOL_DIGEST)
+        with (root / "files/afs_data.afs").open("rb") as stream:
+            shared, index = roster.RetailArchive(stream).shared_assets()
+        banks = roster.normal_tone_banks(dol, shared, index["audio_bank_members"])
+        keys = sonic_moves.sound_keys(banks)
+        self.assertEqual(keys, {183: ("snd_com02", 55), 184: ("snd_com02", 56)})
+        base = ("\n".join(sonic_moves.source_lines(native_walk=4.58, source_walk=11.0))+"\n").encode("ascii")
+        files = {}
+        samples = {keys[183]: bytes(4), keys[184]: bytes(8)}
+        for bad in (b"", bytes(3), bytes(3*48000*4+4)):
+            with self.assertRaises(ValueError):
+                sonic_moves.bind_audio(base, files, banks, {**samples, keys[184]: bad})
+            self.assertFalse(files)
+        for invalid in (base.replace(b"attached-swing=x-musou-air", b"attached-swing=other"),
+                        base+b"attached-swing=x-musou|9|none\n", base+b"launch-sound=shinkuu-giri|other.pcm\n"):
+            with self.assertRaises(ValueError):
+                sonic_moves.bind_audio(invalid, files, banks, samples)
+            self.assertFalse(files)
+        bound = sonic_moves.bind_audio(base, files, banks, samples)
+        self.assertEqual(bound.count(b"|10|audio/samurai-183.pcm\n"), 2)
+        self.assertEqual(bound.count(b"launch-sound=shinkuu-giri|audio/samurai-184.pcm\n"), 1)
+        self.assertEqual(files, {"audio/samurai-183.pcm": bytes(4), "audio/samurai-184.pcm": bytes(8)})
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_audio(base, files, banks, samples)
+        with self.assertRaises(ValueError):
+            sonic_moves.sound_keys([banks[0], {**banks[1], "tone_bytes": bytes(2048)}])
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_sonic_samurai_source_tables_agree_with_the_revision(self):
@@ -1448,7 +1494,7 @@ class RosterFormatTests(unittest.TestCase):
         self.assertIn(b"flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20\n", bound)
         self.assertIn(b"flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20\n", bound)
         self.assertIn(b"swing-volume=opening-slash|11|16|capsule|11|0|0|5|0|0|185|20\n", bound)
-        self.assertIn(b"swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|-200|0|0|0|100\n", bound)
+        self.assertIn(b"swing-volume=x-musou-air|25|35|placed-sphere|1|0|0|-200|0|0|0|100\n", bound)
         for row in (b"move=shinkuu-giri|b|5|grounded|62|3:0\n",
                     b"projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage\n",
                     b"projectile-speed-ramp=shinkuu-giri|4|80\n",

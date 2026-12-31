@@ -988,6 +988,16 @@ public:
             return p&&p->target_anchor.has_value();
         });
         if(has_targets&&!terrain)return false;
+        const bool has_attached=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&std::any_of(p->moves.begin(),p->moves.end(),[](const auto& m){return bool(m.attached_swing);});
+        });
+        if(has_attached){
+            // 8002E544: only ordinary bodies set strike bit 0x10. Other
+            // kinds need their own response and token handling.
+            for(const auto& p:config.packages)if(p&&p->damage_kind)return false;
+            CharacterMovementStaticGround ground;StageProjectileBounds bounds;
+            if(!terrain||!terrain->neutral_chain_stage(&ground,&bounds)||!stage_projectile_bounds_valid(bounds))return false;
+        }
         for(const auto& p:config.packages)if(p&&p->neutral_chain){
             CharacterMovementStaticGround ground;StageProjectileBounds bounds;
             if(!terrain||!terrain->neutral_chain_stage(&ground,&bounds))return false;
@@ -3682,6 +3692,7 @@ private:
             neutral_impacts_.visit(config_.packages,actors_,actor_generations_,cosmetic_stream_);
         if(package&&!step_projected_slashes(terrain,area_amount_mirrors)){ready_=false;return false;}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_melee(i,terrain);
+        if(package)step_attached_swings(terrain);
         if(package)step_package_fences(before);
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_detonation(i,terrain);
@@ -3800,6 +3811,7 @@ private:
                     record_package(BorgBattleEventKind::PullCancelled,i,request.move,0,request.object,
                         u16(BorgBattlePullRefusal::RoundEnded),request.recipient);
                 for(unsigned i=0;i<actor_count();++i)retire_package_melee(i);
+                for(auto& child:attached_swings_)if(child.object)release_attached_swing(child);
                  for(unsigned i=0;i<actor_count();++i)retire_package_guard(i);
                 for(auto& shot:projectiles_)if(shot.active&&shot.sustained)retire_package_shot(shot,PackageRetirement::OwnerEnded);
                 for(unsigned i=0;i<actor_count();++i)for(auto& emitter:emitters_[i])retire_package_emitter(i,emitter,2);
@@ -3956,6 +3968,11 @@ public:
     }
     const auto& pending_reserve()const{return pending_reserve_;}
     u32 actor_generation(unsigned slot)const{return slot<actor_count()?actor_generations_[slot]:0;}
+    bool has_attached_swing(unsigned owner)const{
+        return std::any_of(attached_swings_.begin(),attached_swings_.end(),[&](const auto& child){
+            return child.follows(owner,actor_generation(owner));
+        });
+    }
     bool actor_participating(unsigned slot)const{
         return slot<actor_count()&&actors_[slot].health&&!reserve_receiver_hidden(slot);
     }
@@ -4912,10 +4929,11 @@ private:
     void accept_package_hit(unsigned owner,u8 recipient,u8 move,u16 frame,u32 object,u16 damage_value,
                              const BattleMvpVec& position,const NativeBattleReactionContact& contact={},
                              DamageRoleScope scope=DamageRoleScope::Unbound,u16 raw_base=0,
-                             const BattleAreaAmountProposal* ordered=nullptr){
+                             const BattleAreaAmountProposal* ordered=nullptr,std::optional<u32> action_born={}){
         const bool friendly=scope==DamageRoleScope::FriendlyPlacementArea;
         if(!package_hit_relation(owner,recipient,friendly))return;
-        if(scope==DamageRoleScope::DirectMove&&package_actions_[owner].move==move)
+        if(scope==DamageRoleScope::DirectMove&&package_actions_[owner].move==move&&
+           (!action_born||actors_[owner].package_action_born==*action_born))
             package_actions_[owner].hit_latched=true;
         const auto tier=package_tier_hit(owner,recipient,move,scope);
         auto& target=actors_[recipient];
@@ -5017,12 +5035,100 @@ private:
                 record_package(BorgBattleEventKind::MeleeRetired,owner,window.move,window.frame,window.slots[i].object,0);
         window={};
     }
+    // Empty means no contact. A guard spends the token without publishing
+    // a damage recipient, so it cannot start the child hit sound.
+    std::optional<u8> resolve_swing_contact(unsigned owner,u8 move_index,u16 frame,u32 object,
+            const BorgBattleMelee& shape,const BorgSwingSample& swing,const IBattleMvpTerrain* terrain,
+            std::optional<u32> action_born={}){
+        const auto& actor=actors_[owner];
+        const auto& move=config_.packages[owner]->moves[move_index];
+        std::array<BorgSwingSample::Hit,kBattleMvpMaxActors> hits{};
+        const auto contact=package_body_contact(owner,actor_count()>2,[&](u8 candidate,f32* entry){
+            const auto& other=actors_[candidate];
+            if(!other.health||!package_hit_relation(owner,candidate,false))return false;
+            const auto hit=swing.contact(other.position,config_.actor_height,config_.actor_radius);
+            if(!hit||!native_borg_melee_path_clear(terrain,{actor.position[0],actor.position[2]},
+                                                   {other.position[0],other.position[2]}))return false;
+            hits[candidate]=*hit;*entry=0;return true;
+        });
+        if(!contact)return {};
+        const auto recipient=contact.recipient;
+        const auto& other=actors_[recipient];
+        const auto& hit=hits[recipient];
+        const BattlePoint incoming{actor.position[0]-other.position[0],actor.position[2]-other.position[2]};
+        if(try_package_guard(recipient,u8(owner),BorgBattleAttackKind::Melee,incoming,object))return u8(255);
+        NativeBattleReactionContact reaction;
+        reaction.body_forward=actor.facing;
+        reaction.centres=NativeBattleReactionCentres{hit.centre,
+            {other.position[0],other.position[1]+config_.actor_height*.5f,other.position[2]}};
+        accept_package_hit(owner,recipient,move_index,frame,object,
+            move.contact_power?move.contact_power:shape.damage,hit.point,reaction,DamageRoleScope::DirectMove,
+            0,nullptr,action_born);
+        return recipient;
+    }
+    void release_attached_swing(BorgAttachedSwingState& child){
+        if(child.phase!=BorgAttachedSwingState::Phase::Release)
+            record_package(BorgBattleEventKind::MeleeRetired,child.owner,child.move,child.frame,child.object,0);
+        record_package(BorgBattleEventKind::SwingReleased,child.owner,child.move,child.frame,child.object,0);
+        child={};
+    }
+    void step_attached_swings(const IBattleMvpTerrain* terrain){
+        using Phase=BorgAttachedSwingState::Phase;
+        for(auto& child:attached_swings_){
+            if(!child.object)continue;
+            const auto owner=child.owner;
+            if(child.phase==Phase::Release){release_attached_swing(child);continue;}
+            if(!child.follows(owner,actor_generation(owner))||!actor_participating(owner)){
+                record_package(BorgBattleEventKind::MeleeRetired,owner,child.move,child.frame,child.object,0);
+                child.phase=Phase::Release;continue;
+            }
+            const auto& move=config_.packages[owner]->moves[child.move];
+            const auto& shape=*move.melee;
+            const auto joint=shape.volumes.front().shape.bone;
+            CharacterWorldPose pose;
+            CharacterMovementStaticGround ground;StageProjectileBounds bounds;
+            bool outside=false;
+            if(!terrain||!terrain->swing_contact_pose(*this,owner,&pose)||joint>=pose.matrices.size()||
+               !terrain->neutral_chain_stage(&ground,&bounds)||
+               !stage_projectile_outside(bounds,source_basis_detail::column(pose.matrices[joint],3),&outside)){
+                record_package(BorgBattleEventKind::MeleeRefused,owner,child.move,child.frame,child.object,0);
+                child.phase=Phase::Retire;continue;
+            }
+            if(outside){child.phase=Phase::Retire;continue;}
+            if(child.recipient!=255){
+                if(!move.attached_swing->hit_sound.empty())
+                    record_package(BorgBattleEventKind::SwingHitSound,owner,child.move,child.frame,
+                                   child.object,0,child.recipient);
+                child.phase=Phase::Retire;continue;
+            }
+            if(!child.swing.sample(shape,child.frame,pose)){
+                record_package(BorgBattleEventKind::MeleeRefused,owner,child.move,child.frame,child.object,0);
+                child.phase=Phase::Retire;continue;
+            }
+            // The first visit already decrements the timer. A zero value
+            // survives; negative selects phase 2 before the next visit.
+            const auto contact=resolve_swing_contact(owner,child.move,child.frame,child.object,shape,
+                                                     child.swing,terrain,child.action_born);
+            if(contact)child.recipient=*contact;
+            if(child.frame==shape.last||(contact&&*contact==255))child.phase=Phase::Retire;
+            else ++child.frame;
+        }
+    }
     void step_package_melee(unsigned owner,const IBattleMvpTerrain* terrain){
         const auto& action=package_actions_[owner];
         const auto& actor=actors_[owner];
         auto& window=melee_windows_[owner];
         const auto* move=action.move==BorgBattleActionState::none?nullptr:&config_.packages[owner]->moves[action.move];
         if(!actor.health||!move||!move->melee){retire_package_melee(owner);return;}
+        if(move->attached_swing){
+            retire_package_melee(owner);
+            if(action.frame!=move->melee->first)return;
+            const auto object=BorgAttachedSwingState::spawn(attached_swings_,next_id_,u8(owner),
+                actor_generation(owner),action.move,actor.package_action_born,action.frame);
+            record_package(object?BorgBattleEventKind::MeleeArmed:BorgBattleEventKind::MeleeRefused,
+                           owner,action.move,action.frame,object,0);
+            return;
+        }
         if(actor_target(owner)==255&&move->melee->volumes.empty()){retire_package_melee(owner);return;}
         if(window.move!=action.move){retire_package_melee(owner);window.move=action.move;}
         const unsigned count=1+unsigned(move->extra_melee.size());
@@ -5061,29 +5167,8 @@ private:
                     slot={};slot.armed=true;
                     continue;
                 }
-                std::array<BorgSwingSample::Hit,kBattleMvpMaxActors> hits{};
-                const auto contact=package_body_contact(owner,actor_count()>2,[&](u8 candidate,f32* entry){
-                    const auto& other=actors_[candidate];
-                    if(!other.health||!package_hit_relation(owner,candidate,false))return false;
-                    const auto hit=slot.swing.contact(other.position,config_.actor_height,config_.actor_radius);
-                    if(!hit||!native_borg_melee_path_clear(terrain,{actor.position[0],actor.position[2]},
-                                                           {other.position[0],other.position[2]}))return false;
-                    hits[candidate]=*hit;*entry=0;return true;
-                });
-                if(!contact)continue;
-                const auto recipient=contact.recipient;
-                const auto& other=actors_[recipient];
-                const auto& hit=hits[recipient];
+                if(!resolve_swing_contact(owner,action.move,action.frame,slot.object,shape,slot.swing,terrain))continue;
                 slot.hit=true;
-                const BattlePoint incoming{actor.position[0]-other.position[0],actor.position[2]-other.position[2]};
-                if(!try_package_guard(recipient,u8(owner),BorgBattleAttackKind::Melee,incoming,slot.object)){
-                    NativeBattleReactionContact reaction;
-                    reaction.body_forward=actor.facing;
-                    reaction.centres=NativeBattleReactionCentres{hit.centre,
-                        {other.position[0],other.position[1]+config_.actor_height*.5f,other.position[2]}};
-                    accept_package_hit(owner,recipient,action.move,action.frame,slot.object,
-                        move->contact_power?move->contact_power:shape.damage,hit.point,reaction,DamageRoleScope::DirectMove);
-                }
                 record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,action.frame,slot.object,0);
                 slot.object=0;
                 continue;
@@ -7726,6 +7811,7 @@ private:
     struct MeleeSlotState {u32 object=0;bool armed=false,hit=false;BorgSwingSample swing{};};
     struct MeleeWindow {u8 move=255;u16 frame=0;std::array<MeleeSlotState,kBorgBattleMeleeWindows> slots{};};
     std::array<MeleeWindow,kBattleMvpMaxActors> melee_windows_{};
+    std::array<BorgAttachedSwingState,kBorgBattleMeleeWindows> attached_swings_{};
     struct GuardWindow {u8 move=BorgBattleActionState::none,remaining=0;u16 frame=0;};
     std::array<GuardWindow,kBattleMvpMaxActors> guard_windows_{};
     struct PackageBodySpan {f32 low=0,high=0;bool valid=false;};

@@ -11,6 +11,7 @@ import struct
 from tools.analyze.gred_animation_controller import decode_program, signed_table
 from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_dragon_art import record_receipts
+from tools.analyze.retail_projectile_sfx import tone_candidate
 from tools.analyze.retail_swing import flight_rows, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
@@ -25,6 +26,12 @@ PROJECTILE_TYPE_B = 0x8031E978
 SLASH_TABLE = 0x802C81F8
 PLACED_SWING = 0x803501E0
 BODY_SHA256 = "2eaecc827f54ea98ea0b59e09940f4ed04cbc1a4280b1492426387b122ba272a"
+SWING_SOUND = 183
+WAVE_SOUND = 184
+TONE_DIGESTS = {
+    SWING_SOUND: "dd5e3ab68f1f1809e274737f8a08dc70a19bf0a33cb9428ffb788988a11c526e",
+    WAVE_SOUND: "c3d251bc9ebabaa4f35c571970f0d4e24634cb92db61f9e98b1b187f12077fe2",
+}
 
 DEFAULT_NATIVE_WALK = 4.58
 DEFAULT_SOURCE_WALK = 11.0
@@ -80,10 +87,12 @@ def verify_dol(dol):
             dol.read(0x8034D56C, 24) != struct.pack(">II4f", 3, 20, 150, .25, .92, .95) or
             dol.read(0x8034D584, 20) != struct.pack(">I4f", 4, 150, .05, .95, .5)):
         raise ValueError("Sonic Samurai close-B contexts or seeds changed")
-    if (struct.unpack(">4b3fh2b", dol.read(PLACED_SWING, 20)) != (1, 7, 10, 1, 0, 0, 0, 183, 1, 0)
+    if (struct.unpack(">4b3fh2b", dol.read(PLACED_SWING, 20)) != (1, 7, 10, 1, 0, 0, 0, SWING_SOUND, 1, 0)
             or struct.unpack(">4I", dol.read(0x80350280, 16)) != (0x8016C97C, 0x8016CA94, 0x8016CBDC, 0x8016CC04)
             or dol.read(0x8034D518+6*4, 4) != struct.pack(">I", 0x801645BC)
             or dol.read(0x801645C4, 8, "text") != bytes.fromhex("3880000038a00000")
+            or dol.read(0x802D0074, 4) != struct.pack(">I", 0x8002E56C)
+            or dol.read(0x800294A0, 4, "text") != bytes.fromhex("38600008")
             or dol.read(0x8043AC38, 4) != bytes(4)):
         raise ValueError("Sonic Samurai placed swing dispatch changed")
     if (dol.read(0x8034D558, 20) != struct.pack(">I4f", 0, 150, .05, .92, .8)
@@ -104,12 +113,24 @@ def verify_dol(dol):
     for at, size, digest in (
             (0x80164B9C, 0x5E8, "18e426149df4970979d39ae40e98cf3f76f519a77439ed9d44c84b0cf13bef49"),
             (0x80066838, 0x94, "c78ea72055e3f72c69bc19d9db2f1268122b947bb384c1aac9d4c803428716fe"),
+            (0x8016C7EC, 0x438, "97c4ee1e2e18297d8fe96708a2dd0b0a5ba7893d649b39e24b2417a7bc0f14bf"),
+            (0x8002E53C, 0xDC, "e4f8cb4a559f5ded5c9a513ec65ef60ed33ecf15540d0cc231946fce1ee58409"),
+            (0x80084000, 0xB8, "bd6cd7c06f97c3beecc085fc63a52bb16cd991f35c49f0cca34b562a382a5138"),
+            (0x8008997C, 0x118, "3d628d2b7b32b3cd2c7e0816370547898bb863673bd68351246c797720e57eab"),
+            (0x80089A94, 0x58, "dcb8bf7edce7313e0e258ee526af82153e5e35eac0987938a42cccc6a270dde4"),
+            (0x80089AEC, 0x114, "03e4a562cd8742937f8f85f602f0f3a3a682457f8f5887accc0b15cbf24f4802"),
+            (0x8008A2BC, 0x314, "2c811080af75624f6664c00f6e11b229fdb83bea44b41482b53b2ed14d2f0528"),
+            (0x8008A65C, 0x3E4, "92fa6953e7aea5fe06460450ea539bf738406dc0632251b89ccba4c973b3adf4"),
+            (0x8008AFF0, 0x20, "8ea8cac06c446278fad05cfae1dbe3ee6b3a321f4bfd1168269ce88283bef951"),
+            (0x800F036C, 0x54, "ef81b5c3d2e79825e2191621107327329cabc6651c9828613801b9f25230712f"),
+            (0x800FBFBC, 0x40, "953c7e50cef22ad78d94c21cc1813591dbe7107a2b17f08ab5b8d62b82c72baa"),
             (0x8006E1D0, 0x1CC, "1055acf4fe6ad9da444e3457fd877cb32f91bf4cacaf07f5ba28f39664a796ae"),
             (0x8006ED8C, 0x50, "20e4768ce6e7575769348491cb39b43c99f49cf015f958a4e5c8a3ace170bbe3")):
         if sha256(dol.read(at, size, "text")).hexdigest() != digest:
-            raise ValueError(f"Sonic Samurai rush handler changed at {at:08X}")
+            raise ValueError(f"Sonic Samurai battle handler changed at {at:08X}")
     # Projectile type-0x36 key 2: speed 20 -> cap 80, ramp 4, lifetime 600.
     if (dol.read(0x801645A0, 4, "text") != struct.pack(">I", 0x38800002) or
+            dol.read(0x800FBFF0, 4, "text") != struct.pack(">I", 0x38800000 | WAVE_SOUND) or
             dol.read(0x8006B0D8, 12, "text") != bytes.fromhex("5463103ac01e075838030814") or
             dol.read(0x8006B0F4, 12, "text") != bytes.fromhex("881e07d260000004981e07d2")):
         raise ValueError("Sonic Samurai projectile key or opponent lock gate changed")
@@ -133,6 +154,10 @@ def verify_dol(dol):
             "73bbbd92c9fb08a6508e0240ad5419c354152291a624d283a0f1c5b120d42c64"):
         raise ValueError("Sonic Samurai projectile material selector changed")
     for site, target in ((0x80164590, 0x8006DBE0), (0x801645A4, 0x800FBC64),
+                         (0x800FBFF4, 0x800F036C), (0x8016CB60, 0x800F036C),
+                         (0x800294A4, 0x80089A94), (0x800294F0, 0x80089AEC), (0x800294F4, 0x8002BB14),
+                         (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
+                         (0x8016CA74, 0x8016CA94), (0x8016CAFC, 0x80083244),
                          (0x800FBFAC, 0x8000726C),
                          (0x801488F0, 0x8006D144), (0x80148900, 0x8006E1AC),
                          (0x801489A8, 0x8006E1AC), (0x801489B4, 0x8006D144),
@@ -369,7 +394,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "pose-segment=x-musou|0|4:0|0|hold|6",
         "pose-segment=x-musou|20|4:1|0",
         "pose-segment=x-musou|77|4:2|0|advance|2",
-        "melee-sphere=x-musou|25|34|100|40|100|80",
+        "melee-sphere=x-musou|25|35|100|40|100|80",
+        "attached-swing=x-musou|10|none",
         "reaction-mode=x-musou|4",
         "reaction-offset=x-musou|0|64",
         "rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
@@ -381,7 +407,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "pose-segment=x-musou-air|0|4:3|0|hold|6",
         "pose-segment=x-musou-air|20|4:4|0",
         "pose-segment=x-musou-air|77|4:2|0|advance|2",
-        "melee-sphere=x-musou-air|25|34|100|40|100|80",
+        "melee-sphere=x-musou-air|25|35|100|40|100|80",
+        "attached-swing=x-musou-air|10|none",
         "reaction-mode=x-musou-air|4",
         "reaction-offset=x-musou-air|0|64",
         "rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
@@ -393,6 +420,40 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
     lines.extend("full-body-action="+name for name in (
         "opening-slash", "nitoryu-2", "nitoryu-3", "x-musou", "x-musou-air", "shinkuu-giri", "shinkuu-giri-air"))
     return lines
+
+
+def sound_keys(banks):
+    keys = {}
+    for cue, digest in TONE_DIGESTS.items():
+        tone = tone_candidate(cue, banks)
+        if tone.get("bank") != "snd_com02" or tone.get("tone_record_sha256") != digest:
+            raise ValueError("Sonic Samurai sound bank or tone changed")
+        keys[cue] = (tone["bank"], tone["tone"])
+    return keys
+
+
+def bind_audio(gameplay, files, banks, samples):
+    """Use the existing opt-in shot decoder; never synthesize a missing tone."""
+    paths = {cue: f"audio/samurai-{cue}.pcm" for cue in TONE_DIGESTS}
+    rows = gameplay.splitlines()
+    if any(path in files for path in paths.values()) or any(row.startswith(b"launch-sound=shinkuu-giri|") for row in rows):
+        raise ValueError("duplicate Sonic Samurai sound binding")
+    if sum(row.startswith(b"projectile=shinkuu-giri|") for row in rows) != 1:
+        raise ValueError("missing or ambiguous Sonic Samurai wave")
+    additions = {}
+    for cue, key in sound_keys(banks).items():
+        pcm = samples.get(key)
+        if not pcm or len(pcm) % 4 or len(pcm) > 3*48000*4:
+            raise ValueError("missing or invalid Sonic Samurai sound")
+        additions[paths[cue]] = pcm
+    for name in ("x-musou", "x-musou-air"):
+        prefix = f"attached-swing={name}|10|".encode("ascii")
+        if [r for r in rows if r.startswith(f"attached-swing={name}|".encode("ascii"))] != [prefix+b"none"]:
+            raise ValueError("missing or ambiguous Sonic Samurai swing cue")
+        rows[rows.index(prefix+b"none")] = prefix + paths[SWING_SOUND].encode("ascii")
+    rows.append(f"launch-sound=shinkuu-giri|{paths[WAVE_SOUND]}".encode("ascii"))
+    files.update(additions)
+    return b"\n".join(rows)+b"\n"
 
 
 def verify_statistics(member):
@@ -437,7 +498,7 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None):
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
     lines.extend(swing_rows(block, 3, "nitoryu-3", {3: (22, 30), 17: (38, 44)}))
     for move in ("x-musou", "x-musou-air"):
-        lines.extend(swing_rows(block, 7, move, {19: (25, 34)}, placed=dol.read(PLACED_SWING, 20)))
+        lines.extend(swing_rows(block, 7, move, {19: (25, 35)}, placed=dol.read(PLACED_SWING, 20)))
     text = gameplay.decode("ascii") if isinstance(gameplay, (bytes, bytearray)) else str(gameplay)
     rows = text.splitlines()
     out = []

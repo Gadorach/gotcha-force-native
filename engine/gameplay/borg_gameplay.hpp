@@ -30,7 +30,8 @@ enum class BorgBattleEventKind:u8 {Started,Marker,StockSpent,StockRefused,StockR
     PlacementAreaRecoveryPhase,PlacementAreaRecoveryPose,PlacementAreaRecoveryHandoff,
     PlacementAreaAmountRequested,PlacementAreaAmountRefused,SizeContactRefused,
     SizeRecipientEffectReserved,SizeRecipientEffectRefused,SizeRecipientEffectAnchored,SizeRecipientEffectReturned,
-    EntryStockEmpty,NeutralContactSound,MotionSound,GroundSound,AirDashSound,Chained};
+    EntryStockEmpty,NeutralContactSound,MotionSound,GroundSound,AirDashSound,Chained,
+    SwingHitSound,SwingReleased};
 enum class BorgSizeContactRefusal:u16 {PoseUnavailable=1,Excluded,QueueRejected};
 enum class BorgSizeRecipientEffectRefusal:u16 {PoolFull=1,PoseUnavailable};
 enum class BorgPlacementCommandRefusal:u16 {OwnerUnavailable=1,SimultaneousPress,StockFull,NoPublishedParent};

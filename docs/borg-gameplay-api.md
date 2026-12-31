@@ -1256,6 +1256,18 @@ release=arc-twin|6|arc-stock|1|arc
   The latest end must equal the window end. A missing pose refuses the
   window; the ordinary melee dimensions remain AI hints. A guard or hit
   spends the entire group. Ordinary receiving bodies use a native capsule.
+- `attached-swing=move|extra visits|sound` spawns a single-strike child
+  on the first frame of one `placed-sphere` group. All volumes must end at
+  `first + extra visits` (0–127 extra visits). The child follows the same
+  physical actor through action interruption. A missing pose, lost owner
+  or out-of-bounds socket stops contact. The optional sound is `none` or
+  a package-local stereo 48 kHz s16le PCM file up to three seconds long.
+  A hit plays it on the next active visit. Guards and final-visit contacts
+  are silent. Shape retirement and child release happen on separate visits.
+  The native pool holds eight children, including those awaiting cleanup.
+  Requires stage bounds and ordinary body kinds. Additional melee windows,
+  combo links, held cycles, move contact sounds and move pose holds are
+  unsupported on the spawning move.
 - `strike-slide=move|gain|cap|turn degrees|near distance|damping|near damping|renew`
   drives a grounded strike from the initial gap, renewing at the optional
   nonzero frame. `combo-next=move|next|open` buffers a fresh press;

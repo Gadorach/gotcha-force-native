@@ -54,13 +54,16 @@ struct StageProjectileBounds {
     f32 top34=0;
     bool top_declared=false;
 };
+inline bool stage_projectile_bounds_valid(const StageProjectileBounds& bounds){
+    return bounds.top_declared&&stage_ray_parameters_valid(bounds.horizontal)&&
+        std::isfinite(bounds.top34)&&std::abs(bounds.top34)<=1e7f;
+}
 // 83244 point test, after a clear segment result. The X/Z margins and
 // asymmetric vertical limits are not the earlier segment clip rectangle.
 inline bool stage_projectile_outside(const StageProjectileBounds& bounds,const std::array<f32,3>& position,bool* out){
     using namespace source_intersection_detail;
     const auto& p=bounds.horizontal;
-    if(!out||!bounds.top_declared||!stage_ray_parameters_valid(p)||!valid(position)||
-       !std::isfinite(bounds.top34)||std::abs(bounds.top34)>1e7f)return false;
+    if(!out||!stage_projectile_bounds_valid(bounds)||!valid(position))return false;
     *out=position[0]<f32(p.min_x-750.f)||position[0]>f32(p.max_x+750.f)||
         position[2]<f32(p.min_z-750.f)||position[2]>f32(p.max_z+750.f)||
         position[1]>f32(bounds.top34+750.f)||position[1]< -1000.f;
