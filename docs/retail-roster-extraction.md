@@ -1485,6 +1485,27 @@ keeps its original inputs. With the preview, the first CPU chooses
 close B on tick 1. The native KO regression visits are 530, 693 and
 1315; the surviving second seat has 109 HP.
 
+### Neutral response duel
+
+Add `--neutral-response-test` to the preview conversion to include the
+two reaction banks. Install into a fresh normal picker with
+`--source-ground-assets`. The generated response launcher explicitly
+enables damage and common hit animations for this duel only:
+
+```sh
+local/walk-picker-v27/play-response.sh
+local/walk-picker-v27/play-response.sh sasuke
+local/walk-picker-v27/play-response.sh --demo-package-battle --exercise-neutral-chain \
+  --continuous-battle-demo --trace-package-battle --frames 200 --no-audio
+PYTHONPATH=. python3 -B tests/host/retail_neutral_response_smoke.py \
+  build/battle-accuracy-cmake/gf_native local/walk-picker-v27 --opengl
+```
+
+In this mode the continuous exercise leaves the receiver free to land
+and get up. The restart exercise interrupts a competing chain, then
+switches the attacking seat. `play-chain.sh` remains the non-damaging
+control. See the [response scope](borg-attack-pipeline-recovery.md#neutral-response-duel).
+
 The original protected selector is yellow with a black outline.
 Hit flash and hit stop do not establish protection. The roster still
 needs the original spawn, stun and knockback state producers. Team

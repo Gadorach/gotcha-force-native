@@ -1,0 +1,123 @@
+"""Verify the optional two-seat response path on installed and authored floors."""
+from argparse import ArgumentParser
+from pathlib import Path
+from shutil import copytree
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+from tests.host.retail_neutral_chain_smoke import rows
+from tools.extract.demo_borgs import prepare
+from tools.extract.portable_stage_example import prepare_stage
+
+
+def trace(log):
+    return [line for line in log.splitlines() if any(k in line for k in
+            ("borg-close:", "borg-slash:", "borg-close-probe:", "borg-melee-hit:", "borg-reaction:", "borg-ko-force:"))]
+
+
+def exercise(native, picker, opengl):
+    def play(args, cwd, *, frames=200, restart=False, capture=None, refuse=False):
+        cmd = [*args, "--demo-package-battle", "--exercise-neutral-chain", "--trace-package-battle",
+               "--no-audio", "--size", "960", "720", "--frames", str(frames)]
+        if not restart:
+            cmd.append("--continuous-battle-demo")
+        if capture:
+            cmd += ["--benchmark-battle", "--capture-frame", "60", "--screenshot", str(capture)]
+        else:
+            cmd.append("--headless")
+        result = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=70)
+        log = result.stderr+result.stdout
+        if refuse:
+            assert result.returncode and "borg-melee-hit:" not in log, log[-800:]
+            return
+        assert result.returncode==0 and "borg-reaction-refused:" not in log, log[-1300:]
+        if capture:
+            assert "backend=opengl" in log and capture.read_bytes().startswith(b"P6\n960 720\n255\n")
+        return log
+
+    def verify(log, initial):
+        hits=rows(log, "melee-hit")
+        assert "shots=0 hits=4 reactions=4" in log
+        # At 58/150 HP the fourth projected HP lookup reaches the .98
+        # cell; 88/180 still selects 1.0. Both start from row power 40.
+        final = 10 if initial==180 else 9
+        assert [(int(r["tick"]),int(r["token"]),int(r["amount"]),int(r["tier"])) for r in hits] == [
+            (29,1,40,1),(30,2,32,2),(52,3,20,3),(53,4,final,4)], hits
+        assert [int(r["hp"]) for r in hits]==[initial-d for d in (40,72,92,92+final)]
+        assert [(r["visual"],r["sound"]) for r in hits]==[("1","0"),("255","255")]*2
+        assert all(r["refused"]=="0" for r in rows(log, "close-probe"))
+        reactions = {int(r["tick"]):r for r in rows(log, "reaction", "1")}
+        assert reactions[29]["program"]=="128:0" and reactions[30]["program"]=="128:5"
+        assert [int(reactions[i]["rank"]) for i in range(30,35)]==[4,3,2,1,0]
+        assert [float(reactions[i]["clock"]) for i in range(30,35)]==[0,.03,.06,.09,1.09]
+        assert reactions[52]["program"]=="128:0" and reactions[53]["program"].startswith("129:")
+        assert float(reactions[61]["xyz"].split(",")[1])>145
+        assert reactions[113]["landing"]=="0" and reactions[114]["landing"]=="1"
+        assert reactions[152]["protection"]=="60.00"
+        assert reactions[179]["idle"]=="1" and reactions[179]["protection"]=="0.00" and 180 not in reactions
+        print("HP", initial, "->", initial-92-final, "flight", reactions[53]["program"], "land 113, idle 179")
+
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp)/"content"
+        prepare(root)
+        stage=prepare_stage(root)
+        with (stage/"stage.manifest").open("a",encoding="ascii") as out:
+            out.write("spawn=attacker|-80|0|400\nspawn=receiver|80|0|400\nspawn=long|520|0|400\n")
+        for name in ("gg4e08-0000","gg4e08-000a"):
+            copytree(picker/"borgs"/name,root/"borgs"/name)
+        command=[native,"--battle-borg","gg4e08:0000","--borg-variant","normal","--against-borg","gg4e08:000a",
+                 "--against-variant","normal","--neutral-response-duel","--battle-stage","example:workshop",
+                 "--stage-spawns","attacker","receiver"]
+        for args,hp in (([],180),(["sasuke"],150)):
+            script=[picker/"play-response.sh",*args]
+            log=play(script,root)
+            verify(log,hp)
+            if opengl:
+                assert trace(play(script,root,capture=root/f"{hp}.ppm"))==trace(log)
+            swapped=play(script,root,restart=True,frames=232)
+            # Reverse flight passes above a slope and lands on a higher
+            # horizontal surface one tick earlier than the outbound case.
+            other=rows(swapped,"reaction","0")
+            assert other[-1]["tick"]=="178" and other[-1]["idle"]=="1" and other[-1]["protection"]=="60.00"
+            assert abs(float(other[-1]["xyz"].split(",")[1])-35.041)<.001
+            control=play([picker/"play-chain.sh",*args],root,frames=88)
+            assert "borg-melee-hit:" not in control and len(rows(control,"close-probe"))==4
+        log=play(command,root)
+        verify(log,180)
+        held=play(command,root,restart=True,frames=232)
+        assert "actors=2 restarts=1" in held
+        assert any(r["round"]=="0" for r in rows(held,"close","1"))
+        assert not any(r["round"]=="0" for r in rows(held,"slash","1"))
+        reverse=rows(held,"melee-hit","1")
+        assert [r["amount"] for r in reverse]==["32","25","16","8"] and reverse[0]["round"]=="1" and reverse[0]["token"]=="1",reverse
+        final=rows(held,"reaction","0")[-1]
+        assert final["idle"]=="1" and final["protection"]=="60.00"
+        long=play(command[:-1]+["long"],root,frames=130)
+        assert len(rows(long,"melee-hit"))==2
+        assert rows(long,"reaction","1")[-1]["idle"]=="1"
+        # An authored low-HP receiver exercises the complete lethal boundary.
+        rules=root/"borgs/gg4e08-000a/gameplay.txt"
+        original=rules.read_bytes()
+        rules.write_bytes(original.replace(b"health=180\n",b"health=38\n"))
+        ko=play(command,root,frames=60)
+        hit,=rows(ko,"melee-hit")
+        assert hit["amount"]=="39" and hit["hp"]=="0" and hit["ko"]=="1" and "before=300 after=150" in ko
+        assert "borg-reaction:" not in ko
+        rules.write_bytes(original)
+        response=rules.parent/"visual/response.gfnr"
+        data=response.read_bytes()
+        for broken in (data[:2996],data[:-1],(root/"borgs/gg4e08-0000/visual/response.gfnr").read_bytes()):
+            response.write_bytes(broken)
+            play(command,root,refuse=True)
+        response.unlink()
+        play(command,root,refuse=True)
+        print("Interrupted chain, reverse side, ground return, KO Force and invalid banks passed")
+
+
+if __name__=="__main__":
+    parser=ArgumentParser(description=__doc__)
+    parser.add_argument("native",type=Path)
+    parser.add_argument("picker",type=Path)
+    parser.add_argument("--opengl",action="store_true")
+    args=parser.parse_args()
+    exercise(args.native.resolve(strict=True),args.picker.resolve(strict=True),args.opengl)

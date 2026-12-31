@@ -107,7 +107,7 @@ public:
     bool hit_again(const BattleReactionBank& bank,BattleReactionEntry in,CharacterPoseFrame* frame,
                    const CharacterMovementProfile& profile,const CharacterMovementStaticGround& ground,
                    Accept accept,std::string* error){
-        if(!ready()||!frame||state_.air||state_.landing||state_.idle_requested||state_.apply_root||!driver_.shares_library(bank.driver)||
+        if(!ready()||!frame||state_.air||state_.landing||state_.idle_requested||!driver_.shares_library(bank.driver)||
            !character_movement_profile_valid(profile)||profile.model_hash!=driver_.model_hash()||
            !ground.valid_for(state_.motion)||ground.actor.offset6d0)return false;
         in.previous=BattleReactionPrevious{state_.group,state_.choice,animation().lanes[1].clock};
@@ -145,7 +145,11 @@ private:
         std::vector<CharacterProgramOperation> journal;
         if(ready())s.rate5f4=state_.rate5f4;
         if(request==BattleReactionRequest::Advance){
-            if(!ready()||air||!profile||!ground||s.motion.flags5e0!=animation().actor.behaviour)return false;
+            // 5F204 advances the retained lanes. A prior root-driven slide
+            // would need its own position update here. A fresh 4BEB8
+            // request instead replaces +1D9B at 4D430 and zeros +1DAC
+            // at 4AC9C before 5EC20 clears +1D9B for the new ground hit.
+            if(!ready()||air||state_.apply_root||!profile||!ground||s.motion.flags5e0!=animation().actor.behaviour)return false;
             next.vm_=vm_;
             if(!next.vm_.update(3,s.pose_delta1dc8,next.driver_,&journal,error))return false;
         }else if(!next.vm_.load_common_reactions(bank.programs,s.motion.flags5e0,error)||
@@ -366,8 +370,8 @@ private:
             f32(profile.dimensions[0]*state_.scale_b4),f32(profile.dimensions[1]*state_.scale_b4),
             animation().actor.pose_height.multiplier6d8},feet,&offset);
     }
-    // 5CDA0 → 677B0. Only the selected horizontal surface and null
-    // callback path. +6B4 is tested before the common tail decrements it.
+    // 5CDA0 → 677B0. Only horizontal contacts and the null callback
+    // path. +6B4 is tested before the common tail decrements it.
     bool probe_landing(const BattleReactionState& prior,CharacterMovementStaticGround ground,std::string* error){
         auto& s=state_;
         auto& m=s.motion;
@@ -375,6 +379,10 @@ private:
         ground.actor.current24=m.position[1];ground.actor.offset6d0=s.offset6d0;
         StageGroundSurfaceResult floor;
         if(!ground.surface(m.position,&floor,error)||!floor.inside||!floor.selected)return false;
+        // 67800..67810 returns above the selected floor before using its
+        // normal. A slope far below the flight is not a landing candidate.
+        if(!battle_flat_landing_detail::height(floor.height))return false;
+        if(f32(m.position[1]+s.offset6d0)>floor.height)return true;
         CharacterMotionVector point;
         const auto result=battle_flat_landing_candidate(m.position,prior.motion.position,s.offset6d0,
                                                         {true,floor.height,floor.normal},&point);

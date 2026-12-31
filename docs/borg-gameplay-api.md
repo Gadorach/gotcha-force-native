@@ -745,7 +745,28 @@ release=arc-twin|6|arc-stock|1|arc
   attack validators apply before playback. The preview accepts two finite
   hand spheres, a non-repeating quad group and ordinary receiving spheres
   or capsules. Each receiver keeps a private 48-token history. No
-  observation authorizes a hit award, damage or reaction dispatch.
+  observation alone authorizes a hit award, damage or reaction dispatch.
+- `neutral-response=path` supplies a package-local GFNR1 bank for an
+  explicit `--neutral-response-duel`. Both fighters need this declaration,
+  the two preview declarations and `ko-force-cost`. Only standalone
+  elimination with physical seats 0 and 1 on teams 0 and 1 is admitted.
+  A regular preview remains non-damaging. The response duel uses setting
+  7, rank 0 and the side number as the amount bank. Force starts at
+  300 per side unless `--package-ko-force A,B` declares the two pools.
+
+  GFNR1 is bounded to 1 MiB. All numbers are big endian. Its header is
+  `GFNR`, u32 version 1 and two GFMP-style hashes for the model and
+  common motions. Five u16 values identify self, peer, wear, impact and
+  landing sound. Six bytes select the middle joint, two feet, selector
+  and handler pair. Three movement limits and two matchup floats follow.
+  At offset 52 each side has credit then defense rows, each with setting,
+  rank, 32 HP and 32 Force floats. Offset 1108 holds 64 tier floats.
+  The 1628-byte reaction section at 1364 contains ground and air strengths,
+  translation scales, angle reset joints, 18 common prefixes and descriptors,
+  their tails, two air loops, local idle, dimensions and six landing programs
+  with descriptors. The prefix hash at 2992 covers all preceding bytes.
+  A complete common motion bank starts at 2996. Hashes check binding;
+  the program, motion, rig and numeric validators still apply.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767

@@ -75,7 +75,7 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
     auto movement=std::make_shared<BorgGameplayProfile>(*profile);
     if(profile->neutral_chain){
         check(!world.start(config,&floor),"a height stub cannot authorize a close-chain stage");
-        movement->neutral_contacts.reset();movement->neutral_chain.reset();
+        movement->neutral_response.clear();movement->neutral_contacts.reset();movement->neutral_chain.reset();
         config.packages[0]=config.packages[1]=movement;
     }
     check(world.start(config,&floor),"pulse world starts");
@@ -201,11 +201,19 @@ void ninja_walk_poses(const std::string& root){
             }
             BorgGameplayProfile duplicate;
             check(!borg_read_gameplay_profile(text+tag+hex+"\n",&duplicate,&error),"duplicate preview refuses");
+            if(!profile->neutral_response.empty()){
+                const auto path=profile->neutral_response;
+                check(!borg_read_gameplay_profile(text+"neutral-response="+path+"\n",&duplicate,&error),
+                      "duplicate response bank refuses");
+                auto invalid=text;
+                invalid.replace(text.find(path),path.size(),"../bad.gfnr");
+                check(!borg_read_gameplay_profile(invalid,&duplicate,&error),"response asset cannot escape package");
+            }
             auto copy=std::make_shared<BorgNeutralChain>(candidate);
             ++copy->motion.model_hash;copy->movement.model_hash=copy->motion.model_hash;bad->neutral_chain=copy;
             if(profile->neutral_contacts){
                 check(!borg_gameplay_profile_valid(*bad),"contacts and motion must match");
-                bad->neutral_contacts.reset();
+                bad->neutral_response.clear();bad->neutral_contacts.reset();
                 const std::string key="neutral-contacts-preview=";
                 const auto offset=text.find(key)+key.size();
                 const auto payload=text.substr(offset,text.find('\n',offset)-offset);
@@ -224,6 +232,7 @@ void ninja_walk_poses(const std::string& root){
             }
             check(borg_gameplay_profile_valid(*bad)&&!load(throwing,bad),"chain must match model");
             bad->neutral_chain=profile->neutral_chain;
+            bad->neutral_response=profile->neutral_response;
             bad->neutral_contacts=profile->neutral_contacts;
         }
         bad->moves[0].walk_aim->clips[1]={0,1};

@@ -467,6 +467,12 @@ def check_model(image, archive, model, native, roster, effects, recovery):
             rows = files["gameplay.txt"][len(base):]
             assert gameplay.count(rows) == 1 and gameplay.replace(rows, b"") == base
             inputs.append(gameplay)
+        if b"neutral-response=" in gameplay:
+            data = read_bounded(folder/"response.gfnr", 1 << 20)
+            assert data[1364:2992] == recovery[0] and data[2996:] == recovery[1]
+            assert data[52:316]+data[844:1108] == damage[:528]
+            assert data[1108:1364] == damage[532:788]
+            inputs.append(data)
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 

@@ -28,7 +28,7 @@ enum class BattleBodyTextures {Shared,OwnedTwoSeat};
 struct BorgBattleVisualAssets {
     ByteView model,prefix,pose,motions;
     std::array<ByteView,kBorgBattleMoves> field_texture{};
-    ByteView impact_record_bank{},area_visual_split_bank{};
+    ByteView impact_record_bank{},area_visual_split_bank{},neutral_response{};
 };
 // Stand-in colours for procedural shots only. Authored looks keep their RGB.
 inline Tint battle_projectile_colour(const BattleMvpProjectile& shot,bool friendly){
@@ -565,6 +565,12 @@ private:
         for(unsigned i=0;i<definitions.size();++i){
             const auto& a=assets[i];
             if(!borgs_[i].load_package(definitions[i],a.model,a.prefix,a.pose,a.motions,error))return false;
+            if(!definitions[i]->neutral_response.empty()){
+                auto bank=std::make_shared<BattleNeutralBank>();
+                if(!battle_neutral_bank_load(a.neutral_response,a.model,borgs_[i].scene_.rig(),borgs_[i].bank_,
+                                             *definitions[i]->neutral_chain,bank.get(),error))return false;
+                borgs_[i].neutral_response_=std::move(bank);
+            }
             const auto base=package_body_texture_base(i);
             borgs_[i].upload(render,base);
             const auto textures=borgs_[i].scene_.asset().scene.textures.size();
@@ -692,6 +698,18 @@ public:
         return profile&&profile->neutral_chain&&profile==borg.package_profile_&&!borg.source_pose_active_&&
             borg.presentation_ready_&&borg.last_tick_==world.tick()&&!borg.package_pose_held_&&
             borg.chain_driver_.with_frozen_entry(borg.displayed_,out);
+    }
+    std::shared_ptr<const BattleNeutralBank> neutral_response_bank(unsigned seat,const BorgGameplayProfile& p)const override{
+        if(!ready_||seat>=borgs_.size()||borgs_[seat].package_profile_.get()!=&p)return {};
+        return borgs_[seat].neutral_response_;
+    }
+    const CharacterWorldPose* previous_reaction_pose(const NativeBattleMvp& world,unsigned seat)const override{
+        if(!ready_||!world.actor_participating(seat)||!world.owns_motion_scope(rendered_scope_)||
+           !world.tick()||rendered_tick_!=world.tick()-1||seat>=borgs_.size())return nullptr;
+        const auto& borg=borgs_[seat];
+        if(!borg.presentation_ready_||borg.source_pose_active_||borg.last_tick_!=rendered_tick_||
+           borg.package_profile_!=world.config().packages[seat])return nullptr;
+        return &borg.world_;
     }
     bool neutral_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
         if(!out||!ready_||!world.actor_participating(seat)||!world.owns_motion_scope(rendered_scope_)||

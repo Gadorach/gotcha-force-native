@@ -314,15 +314,21 @@ def prepare(roster, executable, stage, output, *, practice=None, source_ground_a
     if (practice is None and ground is not None and {"gg4e08:0000","gg4e08:000a"}<=set(ids)
             and all(b"\nneutral-chain-preview=" in read_bounded(output/"borgs"/name/"gameplay.txt", 16 << 10)
                     for name in ("gg4e08-0000", "gg4e08-000a"))):
+        duel = ('case "${1:-}" in\n'
+                '  sasuke) shift; borg=gg4e08:000a; rival=gg4e08:0000 ;;\n'
+                '  *) borg=gg4e08:0000; rival=gg4e08:000a ;;\n'
+                'esac\n'+command.replace("--against-borg test:target", '--against-borg "$rival"')+
+                ' --package-battle-distance 160 ')
         preview = output/"play-chain.sh"
         with preview.open("x") as f:
-            f.write(starter+'echo "Neutral B preview: melee contacts do not change HP." >&2\n'
-                    'case "${1:-}" in\n'
-                    '  sasuke) shift; borg=gg4e08:000a; rival=gg4e08:0000 ;;\n'
-                    '  *) borg=gg4e08:0000; rival=gg4e08:000a ;;\n'
-                    'esac\n'+command.replace("--against-borg test:target", '--against-borg "$rival"')+
-                    ' --package-battle-distance 160 "$@"\n')
+            f.write(starter+'echo "Neutral B preview: melee contacts do not change HP." >&2\n'+duel+'"$@"\n')
         preview.chmod(0o755)
+        if all(b"\nneutral-response=" in read_bounded(output/"borgs"/name/"gameplay.txt", 16 << 10)
+               for name in ("gg4e08-0000", "gg4e08-000a")):
+            response = output/"play-response.sh"
+            with response.open("x") as f:
+                f.write(starter+duel+'--neutral-response-duel "$@"\n')
+            response.chmod(0o755)
     if presets:
         battle_recovery_presets.install(output, presets)
         script = output/"play-recovery.sh"

@@ -176,7 +176,7 @@ public:
     }
     bool load_package(std::shared_ptr<const BorgGameplayProfile> profile,ByteView hsd,ByteView prefix,ByteView pose,
                       ByteView motions,std::string* error){
-        chain_driver_={};
+        chain_driver_={};neutral_response_.reset();
         package_profile_.reset();provisional_walk_=provisional_jump_=provisional_dash_=provisional_air_dash_=provisional_glide_=provisional_cruise_=false;part_records_.clear();animated_parts_.clear();static_parts_.clear();active_parts_={};mount_turns_={};
         auto fail=[&](std::string why){ready_=false;if(error)*error=std::move(why);return false;};
         if(!profile||!borg_gameplay_profile_valid(*profile))return fail("Borg gameplay: missing or invalid definition");
@@ -1003,6 +1003,8 @@ private:
     bool sample_body_local(const BattleMvpActor& actor,u32 tick,u32 clock,
                             const std::optional<BattleAreaPoseLease>& retention,CharacterLocalPose* out,
                             std::string* error)const{
+        if(actor.neutral_reaction)
+            return neutral_response_&&!retention&&!actor.neutral_chain&&actor.neutral_reaction->pose(out,error);
         if(actor.neutral_chain)
             return package_profile_->neutral_chain&&!retention&&actor.neutral_chain->action.chain().pose(out,error);
         if(const auto sample=actor.package_recovery_sample;sample)
@@ -1326,6 +1328,7 @@ private:
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
     CharacterMotionDriver chain_driver_;
+    std::shared_ptr<const BattleNeutralBank> neutral_response_;
     std::array<HsdBoneMotionClip,14> package_locomotion_;
     HsdBoneMotionClip package_brake_;
     std::array<HsdBoneMotionClip,3> package_recovery_clips_;

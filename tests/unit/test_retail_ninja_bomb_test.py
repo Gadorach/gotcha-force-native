@@ -86,6 +86,8 @@ class RetailNinjaBombTest(unittest.TestCase):
                 convert(None, None, None, out, ninja_bomb_test=True)
             with self.assertRaisesRegex(ValueError, "--neutral-chain-preview requires"):
                 convert(None, None, None, out, neutral_chain_preview=True)
+            with self.assertRaisesRegex(ValueError, "--neutral-response-test requires"):
+                convert(None, None, None, out, neutral_response_test=True)
             self.assertFalse(out.exists())
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, ninja_bomb_test=True)

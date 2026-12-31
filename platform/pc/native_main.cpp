@@ -106,7 +106,7 @@ struct Options {
          lab_cruise=false,lab_source_pace=false,demo_lab_picker=false;
     bool benchmark_battle=false;
     bool demo_package_battle=false,continuous_battle_demo=false,demo_roster_battle=false,trace_package_battle=false,battle_picker=false,exercise_battle_mobility=false,
-         exercise_gred_touchdown=false,exercise_walk_stop=false,exercise_neutral_chain=false;
+         exercise_gred_touchdown=false,exercise_walk_stop=false,exercise_neutral_chain=false,neutral_response_duel=false;
     std::string demo_battle_pick;
     std::string battle_borg,against_borg,against_variant,walk_borg;
     std::string size_duel;
@@ -450,6 +450,7 @@ bool parse(int argc, char** argv, Options* options) {
         else if(arg=="--exercise-battle-mobility")options->exercise_battle_mobility=true;
         else if(arg=="--exercise-walk-stop")options->exercise_walk_stop=true;
         else if(arg=="--exercise-neutral-chain")options->exercise_neutral_chain=true;
+        else if(arg=="--neutral-response-duel")options->neutral_response_duel=true;
         else if(arg=="--exercise-gred-touchdown")options->exercise_gred_touchdown=true;
         else if(arg=="--demo-battle-pick"&&i+1<argc)options->demo_battle_pick=argv[++i];
         else if(arg=="--trace-package-battle")options->trace_package_battle=true;
@@ -918,6 +919,7 @@ bool parse(int argc, char** argv, Options* options) {
                           "       gf_native --battle-borg NAMESPACE:ID --against-borg NAMESPACE:ID [--demo-package-battle] [--demo-roster-battle] [--trace-package-battle]\n"
                           "       Offline throughput only: --demo-package-battle --benchmark-battle --frames N --no-audio\n"
                           "                 [--continuous-battle-demo] [--exercise-battle-mobility | --exercise-walk-stop | --exercise-neutral-chain] (demo only)\n"
+                          "                 [--neutral-response-duel] (two response banks, standalone elimination only)\n"
                            "       [--roster-borg TEAM NAMESPACE:ID ...] (up to two CPU fighters per team)\n"
                            "       gf_native --battle-roster FILE [--split-battle] [--trace-package-battle] [--headless]\n"
                            "       gf_native --list-battle-rosters DIRECTORY\n"
@@ -1014,6 +1016,9 @@ bool parse(int argc, char** argv, Options* options) {
     if(options->benchmark_battle&&(!options->demo_package_battle||!options->frames||options->seconds||
        !options->no_audio||options->headless))return false;
     if(options->exercise_walk_stop&&options->exercise_neutral_chain)return false;
+    if(options->neutral_response_duel&&(options->battle_borg.empty()||options->battle_picker||
+       options->package_force_result||options->package_damage_indices||options->demo_roster_battle||
+       !options->size_duel.empty()||!options->reserve_plan.empty()))return false;
     if((options->exercise_walk_stop||options->exercise_neutral_chain)&&(!options->demo_package_battle||options->exercise_battle_mobility||
        options->exercise_gred_touchdown||options->demo_roster_battle||!options->size_duel.empty()||
        !options->frames||options->frames>240))return false;
@@ -1862,6 +1867,17 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             return fail("KO Force accounting refused");
         }
     }
+    if(options.neutral_response_duel){
+        if(hosted||selection||config.declared_actors!=2||config.packages[0]->neutral_response.empty()||
+           config.packages[1]->neutral_response.empty()){
+            error="two equipped normal fighters required";
+            return fail("neutral response duel refused");
+        }
+        config.neutral_response_duel=true;
+        if(!config.ko_force_pools)config.ko_force_pools=BattleKoForcePools{300,300};
+        gf::log_info(context,"borg-response","experimental duel: side banks, setting 7, rank 0, Force %u/%u",
+                     unsigned((*config.ko_force_pools)[0]),unsigned((*config.ko_force_pools)[1]));
+    }
     if(!battle_mvp_area_amount_round_valid(config,config.declared_actors)){
         error="ordered placement area damage requires explicit actor banks, complete defense rows and nonzero Force caps";
         return fail("ordered area amount refused");
@@ -2423,6 +2439,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 const auto t=world.tick();
                 pads[0].a=t==6||(options.continuous_battle_demo?(t==18||t==93):t>6&&t<37);
                 pads[0].x=options.continuous_battle_demo&&t==93;
+                if(config.neutral_response_duel){
+                    // Keep the receiving actor free of bomb hits throughout
+                    // flight and recovery. The restart trial interrupts a
+                    // competing chain, then swaps attackers for round two.
+                    pads[0].x=false;
+                    pads[0].a=!restarts&&(t==6||t==18);
+                    pads[1].a=!options.continuous_battle_demo&&(restarts?(t==6||t==18):t==12);
+                }
                 pads[second_human?1:0].y=!options.continuous_battle_demo&&frame==46;
             }
             if(options.exercise_gred_touchdown){
@@ -2652,7 +2676,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 const unsigned ticks=world.actors()[i].reaction_ticks;
                 total_reactions+=ticks>previous_reaction_ticks[i];
                 previous_reaction_ticks[i]=ticks;
+                if(config.neutral_response_duel&&world.actors()[i].neutral_reaction&&
+                   world.actors()[i].package_last_hit_tick==world.tick())++total_reactions;
             }
+            if(config.neutral_response_duel)for(const auto& hit:world.neutral_observations())
+                if(hit.applied&&!hit.owner)(restarts?after_restart_hit:first_hit)=true;
             moved|=before!=world.actors()[0].position;airborne|=!world.actors()[0].grounded;
             if(options.trace_package_battle&&config.packages[0]->walk_stop&&!explicit_roster){
                 const auto& a=world.actors()[0];
@@ -2717,6 +2745,18 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     movement_audio_frames+=movement_pcm.size()/2;
             }
             for(unsigned i=0;i<world.actor_count();++i){
+                if(options.trace_package_battle&&config.neutral_response_duel){
+                    const auto& actor=world.actors()[i];
+                    if(actor.reaction_refused)gf::log_info(context,"borg-reaction-refused","round=%u tick=%u actor=%u",restarts,world.tick(),i);
+                    if(const auto& reaction=actor.neutral_reaction){
+                        const auto& s=reaction->state();
+                        gf::log_info(context,"borg-reaction","round=%u tick=%u actor=%u hp=%u program=%u:%u rank=%u "
+                            "clock=%.4f xyz=%.4f,%.4f,%.4f landing=%d protection=%.2f idle=%u",
+                            restarts,world.tick(),i,actor.health,unsigned(s.group),unsigned(s.choice),unsigned(s.rank71c),
+                            double(reaction->animation().lanes[1].clock),double(actor.position[0]),double(actor.position[1]),
+                            double(actor.position[2]),s.landing?int(s.landing->phase):-1,double(s.timer720),unsigned(s.idle_requested));
+                    }
+                }
                 if(options.trace_package_battle)if(const auto& live=world.actors()[i].neutral_chain){
                     const auto& chain=live->action.chain();
                     const auto& requests=live->result.requests;
@@ -2757,6 +2797,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 previous_cues[i]=cues;
             }
             if(options.trace_package_battle)for(const auto& hit:world.neutral_observations()){
+                if(hit.applied)gf::log_info(context,"borg-melee-hit","round=%u tick=%u actor=%u target=%u token=%u "
+                    "amount=%u hp=%u tier=%u visual=%u sound=%u ko=%u",restarts,world.tick(),unsigned(hit.owner),
+                    unsigned(hit.recipient),unsigned(hit.token),unsigned(hit.amount),unsigned(hit.hp),unsigned(hit.tier),
+                    unsigned(hit.visual),unsigned(hit.sound),unsigned(hit.ko));
                 gf::log_info(context,"borg-close-probe","round=%u tick=%u actor=%u target=%u projected=%u "
                     "token=%u row=%u descriptor=%u refused=%u point=%.4f,%.4f,%.4f",restarts,world.tick(),
                     unsigned(hit.owner),unsigned(hit.recipient),unsigned(hit.projected),unsigned(hit.token),

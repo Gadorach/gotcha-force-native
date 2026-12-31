@@ -21,6 +21,7 @@
 #include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/borg_melee_ground.hpp"
 #include "engine/gameplay/battle_neutral_contacts.hpp"
+#include "engine/gameplay/battle_neutral_duel.hpp"
 #include "engine/gameplay/borg_projected_slash.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
 #include "engine/gameplay/native_borg_contact.hpp"
@@ -144,6 +145,7 @@ struct BattleMvpNeutralChain {
 struct BattleMvpSlash {
     BorgProjectedSlash effect;
     BattleNeutralQuad contact;
+    BattleMvpVec previous{};
     u32 generation=0;
     u8 owner=0;
     bool stage_impact=false;
@@ -198,6 +200,8 @@ struct BattleMvpActor {
     u32 volley_generation=0;
     u32 throw_shape=0; // one-based descriptor, zero for a legacy target
     std::shared_ptr<const BattleMvpNeutralChain> neutral_chain;
+    std::shared_ptr<const BattleReactionPlayback> neutral_reaction;
+    bool reaction_refused=false;
     unsigned takeoff_ticks=0,dash_ticks=0,dash_duration=0,dash_cooldown=0,air_dashes_used=0;
     unsigned lab_air_windup_ticks=0,lab_air_recovery_ticks=0;
     unsigned lab_glide_entry_ticks=0;
@@ -570,6 +574,7 @@ struct BattleMvpConfig {
     std::optional<BattleMvpDamageIndices> damage_indices{}; // caller-selected at round start; no scheduler
     std::array<unsigned,2> team_force{}; // recovered ledger pool; zero = untracked
     std::optional<BattleKoForcePools> ko_force_pools;
+    bool neutral_response_duel=false;
     BattleMvpRoundRule round_rule=BattleMvpRoundRule::Elimination; // pools alone are accounting only
     // Opt-in recovery of the 8002F8DC force gate. Disabled keeps the simple
     // always-decrement pool used by the duel.
@@ -1014,6 +1019,20 @@ public:
                 for(unsigned i=1;i<count;++i)if(config.packages[i]->movement!=BorgBattleMovement::Stationary)return false;
         }
         NativeBattleMvp next;next.config_=config;next.team_force_=config.team_force;
+        if(config.neutral_response_duel){
+            if(!terrain||!package||count!=2||!config.ko_force_pools||config.damage_indices||
+               config.allow_multi_source||has_area_reaction||has_size_contact||config.round_rule!=BattleMvpRoundRule::Elimination||
+               (config.teams_declared&&(config.teams[0]!=0||config.teams[1]!=1)))return false;
+            auto& duel=next.neutral_duel_.emplace();
+            for(unsigned i=0;i<2;++i){
+                const auto& p=*config.packages[i];
+                if(p.neutral_response.empty()||!p.neutral_chain||!p.neutral_contacts||!p.ko_force_cost)return false;
+                auto& bank=duel.banks[i];bank=terrain->neutral_response_bank(i,p);
+                if(!bank||bank->reaction.driver.model_hash()!=p.neutral_chain->motion.model_hash)return false;
+                duel.receiving[i].start(*bank,p.health);
+            }
+            for(unsigned i=0;i<2;++i)if(!duel.banks[i]->against(duel.banks[1-i]->model))return false;
+        }
         next.cosmetic_stream_=config.cosmetic_seed;
         next.size_contact_round_=has_size_contact;
         next.ordered_area_amount_=battle_mvp_has_ordered_area_amount(config);
@@ -2385,6 +2404,11 @@ private:
         ++tick_;
         package_event_count_=0;
         const auto area_amount_mirrors=capture_area_amount_mirrors();
+        if(neutral_duel_)for(unsigned i=0;i<2;++i){
+            auto& a=actors_[i];a.reaction_refused=false;
+            if(a.neutral_reaction&&a.neutral_reaction->state().idle_requested)a.neutral_reaction.reset();
+            neutral_duel_->receiving[i].advance(u16(a.health),a.neutral_reaction?&a.neutral_reaction->state():nullptr);
+        }
         for(auto& field:fields_)if(field.id&&tick_-field.born>=field.spec.ticks)field={};
         for(auto& field:fields_)if(field.id&&field.spec.drift&&field.speed>0){
             field.centre[0]+=field.heading.x*field.speed;field.centre[2]+=field.heading.z*field.speed;
@@ -2453,11 +2477,24 @@ private:
             if(actor.contact_sound_cooldown)--actor.contact_sound_cooldown;
             if(actor.contact_pose_hold_ticks)--actor.contact_pose_hold_ticks;
             if(!actor.health){actor.action=BattleMvpAction::Defeated;continue;}
-            battle_protection_visit(actor.invulnerability720,actor.status272,1.f);
+            if(!actor.neutral_reaction)battle_protection_visit(actor.invulnerability720,actor.status272,1.f);
             for(auto& cooldown:actor.cooldown)if(cooldown)--cooldown;
             if(actor.attack_ticks)--actor.attack_ticks;
             if(actor.hit_flash)--actor.hit_flash;
             actor.damage_tier.advance();
+            if(actor.neutral_reaction){
+                package_interrupted[i]=true;
+                bool dust=false;
+                if(!step_neutral_reaction(i,terrain,&dust)){
+                    // Unsupported stage/body continuation: stop the common
+                    // owner, preserve the last accepted root and let the
+                    // native locomotion owner resume on the next visit.
+                    actor.neutral_reaction.reset();actor.reaction_refused=true;
+                    actor.velocity={};actor.movement_speed=0;
+                }
+                landing_entry[i]=dust;
+                continue;
+            }
             const auto* definition=config_.packages[i].get();
             const auto fly_visit=[&](bool interrupted){
                 if(!definition||!definition->fly_toggle)return;
@@ -2956,7 +2993,9 @@ private:
             if(!actor.grounded&&actor.vertical_speed>0)cues|=u8(BorgMovementCue::Rise);
             if((airborne_jump[i]&&!actor.grounded)||(source_ready[i]&&native_borg_motion_relaunch_entry(offered(i)->kind)))
                 cues|=u8(BorgMovementCue::AirJump);
-            actor.package_movement_cues=cues;
+            // Damage flight has its own landing and voice requests. It
+            // does not borrow the player's jump/rise/landing audio.
+            actor.package_movement_cues=actor.neutral_reaction?0:cues;
             const auto& pulse=config_.packages[i]->ground_pulse;
             if(actor.neutral_chain){
                 const auto& result=actor.neutral_chain->result;
@@ -3198,7 +3237,7 @@ private:
         }
         if(package)for(unsigned i=0;i<actor_count();++i)visit_package_anchor_markers(i);
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_guard(i);
-        if(package&&!step_projected_slashes(terrain)){ready_=false;return false;}
+        if(package&&!step_projected_slashes(terrain,area_amount_mirrors)){ready_=false;return false;}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_melee(i,terrain);
         if(package)step_package_fences(before);
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
@@ -3421,7 +3460,7 @@ public:
         if(!actor_participating(owner)||!actor_participating(target)||target!=aim_target_of(owner)||
            !config_.packages[owner]||result_!=BattleMvpResult::Fighting)return false;
         const auto& actor=actors_[owner];
-        if(actor.hit_flash||area_reactions_[owner]||area_recoveries_[owner]||
+        if(actor.hit_flash||actor.neutral_reaction||area_reactions_[owner]||area_recoveries_[owner]||
            actor.package_fly.phase!=CharacterFlyPhase::Idle)return false;
         const auto& profile=*config_.packages[owner];
         if(actor.neutral_chain&&!actor.neutral_chain->result.requests.finish)return true;
@@ -4301,7 +4340,7 @@ private:
     };
     AreaAmountMirrors capture_area_amount_mirrors()const{
         AreaAmountMirrors mirrors;
-        if(!ordered_area_amount_)return mirrors;
+        if(!ordered_area_amount_&&!neutral_duel_)return mirrors;
         for(unsigned i=0;i<actor_count();++i)mirrors.hp[i]=u16(actors_[i].health);
         for(unsigned i=0;i<mirrors.force.size();++i){
             if(ko_force_remaining_){
@@ -4910,7 +4949,8 @@ private:
     std::optional<BorgNeutralB> neutral_request(unsigned owner,u8 target)const{
         const auto& a=actors_[owner];
         const auto& spec=config_.packages[owner]->neutral_chain;
-        if(!spec||(a.neutral_chain&&!a.neutral_chain->result.requests.finish)||!a.grounded||a.dash_ticks||a.landing_ticks||a.takeoff_ticks||
+        if(!spec||(a.neutral_reaction&&!a.neutral_reaction->state().idle_requested)||
+           (a.neutral_chain&&!a.neutral_chain->result.requests.finish)||!a.grounded||a.dash_ticks||a.landing_ticks||a.takeoff_ticks||
            a.hit_flash||a.walk||a.walk_brake||a.package_landing_pending||a.package_floor_offset||
            area_reactions_[owner]||area_recoveries_[owner]||package_actor_slow(owner)!=1||
            package_actions_[owner].move!=BorgBattleActionState::none)return {};
@@ -4971,7 +5011,145 @@ private:
         actor.neutral_chain=std::make_shared<const BattleMvpNeutralChain>(std::move(next));
         return true;
     }
-    bool step_projected_slashes(const IBattleMvpTerrain* terrain){
+    bool neutral_ground(unsigned seat,const IBattleMvpTerrain* terrain,CharacterMovementStaticGround& ground,
+                        StageProjectileBounds& bounds)const{
+        if(!terrain||!terrain->neutral_chain_stage(&ground,&bounds))return false;
+        const auto& p=neutral_duel_->banks[seat]->movement;
+        ground.actor.fields_declared=true;ground.actor.current24=ground.actor.previous30=actors_[seat].position[1];
+        ground.query_height668=p.dimensions[2];ground.step674=p.dimensions[4];
+        return true;
+    }
+    bool neutral_body_accept(unsigned seat,const IBattleMvpTerrain* terrain,const BattleMvpVec& from,
+                             const BattleMvpVec& to,std::optional<f32> verified_floor={})const{
+        if(from!=actors_[seat].position)return false;
+        NativeBorgContactResult body;
+        // Native body acceptance is a stand-in. A clipped displacement
+        // cannot be substituted for a root already consumed by the VM.
+        return resolve_native_body_motion(seat,1-seat,{to[0]-from[0],to[2]-from[2]},false,terrain,&body,to[1],verified_floor)&&
+               !body.bounds_hit&&!body.body_hit&&!body.terrain_blocked&&!body.slid&&
+               std::abs(body.position[0]-to[0])<.001f&&std::abs(body.position[2]-to[2])<.001f;
+    }
+    void publish_neutral_reaction(unsigned seat,BattleReactionPlayback playback){
+        auto& actor=actors_[seat];
+        const auto& s=playback.state();
+        actor.velocity={s.motion.position[0]-actor.position[0],s.motion.position[2]-actor.position[2]};
+        actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);
+        actor.travel_distance+=actor.movement_speed;
+        actor.move_forward=actor.move_right=actor.upper_body_yaw=0;
+        actor.position=s.motion.position;actor.vertical_speed=s.motion.vertical48;
+        actor.facing=opening_heading(u16(s.turn.body72));actor.aim_facing=actor.facing;
+        actor.grounded=!s.air;actor.package_floor_offset=s.offset6d0;
+        actor.status272=s.suppression272;actor.invulnerability720=s.timer720;
+        actor.action=s.air?BattleMvpAction::Jump:s.landing?BattleMvpAction::Land:BattleMvpAction::Idle;
+        actor.neutral_reaction=std::make_shared<const BattleReactionPlayback>(std::move(playback));
+    }
+    bool step_neutral_reaction(unsigned seat,const IBattleMvpTerrain* terrain,bool* dust){
+        const auto& bank=*neutral_duel_->banks[seat];
+        auto& actor=actors_[seat];
+        auto next=*actor.neutral_reaction;
+        const auto& s=next.state();
+        CharacterMovementStaticGround ground;StageProjectileBounds bounds;
+        if(!neutral_ground(seat,terrain,ground,bounds)||s.motion.position!=actor.position)return false;
+        const bool landing_entry=s.landing&&s.landing->phase==BattleLandingPhase::LandingEntry;
+        const auto accept=[&](const auto& from,const auto& to){
+            // 677B0 leaves the root at floor minus the pose offset.
+            // Recovery already verified and restored the same static plane.
+            // Give the native peer sweep the plane, including a positive
+            // offset which left the preceding root below that surface.
+            return neutral_body_accept(seat,terrain,from,to,landing_entry?std::optional{to[1]}:std::nullopt);
+        };
+        if(s.landing){
+            // Only the stationary recovery handler is joined. Native
+            // seat ownership supplies +3F3, as in the area recovery test.
+            BattleReactionLandingCues cues;
+            if(!next.recover({true,u8(seat>=config_.human_seats()),bank.sound},bank.movement,ground,
+                             accept,&cues,nullptr))return false;
+            *dust=cues.effect_kind.has_value();
+        }else{
+            BattleReactionFlight flight;
+            if(s.air){
+                flight={terrain->previous_reaction_pose(*this,seat),bank.middle,bank.feet,true};
+                if(!flight.world)return false;
+            }
+            const CharacterMovementCeiling ceiling{CharacterMovementCeilingMode::DeclaredStatic,bounds.top34,
+                                                   ground.query_height668,actor.position[1],false};
+            if(!next.visit(bank.movement,ground,ceiling,accept,nullptr,s.air?&flight:nullptr))return false;
+        }
+        if(actor.dash_cooldown)--actor.dash_cooldown;
+        publish_neutral_reaction(seat,std::move(next));return true;
+    }
+    bool apply_neutral_pairs(unsigned j,std::span<const BattleNeutralPair> pairs,const AreaAmountMirrors& mirrors,
+                             const IBattleMvpTerrain* terrain){
+        const unsigned i=1-j;
+        auto& actor=actors_[j];auto& duel=*neutral_duel_;
+        const auto& bank=*duel.banks[j];
+        const auto heading=area_heading_word(actor.facing);
+        const auto* prior=actor.neutral_reaction?&actor.neutral_reaction->state():nullptr;
+        if(!heading||!actor.grounded||actor.package_landing_pending||actor.package_floor_offset||
+           actor.ordinary_protected()||(prior&&(prior->landing||prior->air))||package_actor_slow(j)!=1)return false;
+        BattleNeutralProposal proposal;
+        if(!duel.resolve(j,pairs,{mirrors.hp[0],mirrors.hp[1]},
+                         {u16(mirrors.force[0]),u16(mirrors.force[1])},*config_.ko_force_pools,
+                         *config_.packages[j]->ko_force_cost,*heading,actor.position,prior,&proposal))return false;
+        BattleReactionPlayback next;
+        if(!proposal.lethal){
+            CharacterPoseFrame frame;
+            if(!character_pose_initial_frame(*bank.reaction.driver.rig(),{},&frame,nullptr))return false;
+            auto& entry=proposal.entry;
+            if(prior&&!prior->idle_requested){
+                CharacterMovementStaticGround ground;StageProjectileBounds bounds;
+                next=*actor.neutral_reaction;
+                if(!neutral_ground(j,terrain,ground,bounds)||
+                   !next.hit_again(bank.reaction,entry,&frame,bank.movement,ground,
+                      [&](const auto& from,const auto& to){return neutral_body_accept(j,terrain,from,to);},nullptr))return false;
+            }else if(actor.neutral_chain&&!actor.neutral_chain->result.requests.finish){
+                auto action=actor.neutral_chain->action;
+                if(!action.interrupt_into(bank.reaction,entry,&frame,&next,nullptr))return false;
+            }else if(!next.begin(bank.reaction,entry,&frame,nullptr))return false;
+            CharacterLocalPose pose;
+            if(!next.pose(&pose,nullptr))return false;
+        }
+        // All amount, KO, selector and replacement-lane checks have now
+        // succeeded. The native damage() helper also assigns hit flash and
+        // a proxy heading, so the recovered writer publishes its own fields.
+        const auto prior_total=duel.receiving[j].ledger.team_total;
+        for(const auto& result:proposal.results){
+            const auto& hit=result.resolved;
+            auto& trace=neutral_observations_[result.observation];
+            trace.applied=true;trace.ko=hit.response.reaches_zero;
+            trace.amount=hit.response.amount.requested_hp;trace.hp=u16(hit.response.ledger.current1c6);
+            trace.tier=hit.response.ledger.counters.tier6ca;
+            trace.visual=hit.cues.visual_request.value_or(255);trace.sound=hit.cues.sound_lane.value_or(255);
+            actor.package_damage_serial=++hits_;actor.package_last_hit_tick=tick_;
+            ++actor.hits_taken;actor.damage_taken+=trace.amount;
+            ++actors_[i].hits_dealt;actors_[i].damage_credited+=trace.amount;
+            if(hit.knockout){
+                const auto& cost=hit.knockout->cost;
+                auto& pool=(*ko_force_remaining_)[j];
+                const auto after=u16(cost.receiver_team_remaining118);
+                ko_force_debits_[j]=BattleMvpKoForceDebit{tick_,u16(cost.receiver_cost4aa),pool,after,u8(i),u8(j)};
+                pool=after;
+                if(cost.scene_pair_requested){last_attacker_=cost.scene_credit_b4;last_receiver_=cost.scene_receiver_b8;}
+            }
+        }
+        duel.receiving[j]=proposal.next;duel.first_contact=proposal.next.ledger.first_contact_seen;
+        team_tally_[i]+=u16(proposal.next.ledger.team_total-prior_total);
+        actor.health=unsigned(proposal.next.ledger.current1c6);
+        if(actor.package_move!=BorgBattleActionState::none){
+            record_package(BorgBattleEventKind::Interrupted,j,actor.package_move,actor.package_frame,0,0);
+            package_actions_[j].cancel_action();actor.package_move=BorgBattleActionState::none;actor.package_frame=0;
+        }
+        if(actor.volley_target!=255)refresh_volley_target(j,255);
+        actor.neutral_chain.reset();actor.neutral_reaction.reset();
+        actor.walk.reset();actor.walk_brake.reset();actor.walk_idle.reset();actor.walk_aim.reset();actor.walk_return.reset();
+        actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.package_throw=actor.package_ground_walk=false;
+        actor.hit_flash=actor.reaction_ticks=actor.landing_ticks=actor.dash_ticks=actor.takeoff_ticks=0;
+        actor.reaction_yaw=actor.reaction_pitch=0;actor.package_dash_frame.reset();actor.package_untimed_dash=false;
+        if(proposal.lethal)neutral_hands_[j]={};
+        else publish_neutral_reaction(j,std::move(next));
+        return true;
+    }
+    bool step_projected_slashes(const IBattleMvpTerrain* terrain,const AreaAmountMirrors& mirrors){
         neutral_observations_.clear();
         std::array<CharacterWorldPose,kBattleMvpMaxActors> poses{};
         const auto sample=[&](unsigned i){
@@ -4992,7 +5170,8 @@ private:
         }
         // Preview scheduling: visit new children after their parent's two
         // lanes. No type-7 obstacles. An older motion-only preview reserves
-        // its slot without publishing a shape. No HP writes in either mode.
+        // its slot without publishing a shape. Only an explicit response
+        // duel may consume the completed pair list below.
         for(auto& slot:projected_slashes_)if(slot.effect.phase()!=BorgSlashPhase::Free){
             BorgSlashVisit in;CharacterMovementStaticGround ground;
             if(!terrain->neutral_chain_stage(&ground,&in.bounds))return false;
@@ -5005,6 +5184,7 @@ private:
                 in.allocation=BorgSlashAllocation::Bound;
             }
             BorgSlashRequests result;
+            slot.previous=slot.effect.position();
             if(!slot.effect.visit(in,&result,nullptr))return false;
             if(!slot.contact.visit(result.retire_contacts,slot.effect.frame(),slot.effect.collision_scale(),
                                    neutral_serial_))return false;
@@ -5014,6 +5194,19 @@ private:
         for(unsigned i=0;i<actor_count();++i){
             const auto& live=actors_[i].neutral_chain;
             const auto& p=*config_.packages[i];
+            if(!live&&neutral_hands_[i].hand.allocated()){
+                // A surviving interrupted hand sees the replacement
+                // program on the next visit. Detached children are separate.
+                auto& h=neutral_hands_[i];
+                const auto& playback=actors_[i].neutral_reaction;
+                if(!playback){h={};continue;}
+                ColliderPlaneLifecycleOwnerFields owner;
+                owner.lifecycle_declared=owner.registration.declared=owner.registration.present=true;
+                owner.registration.active00=1;owner.registration.active76c=0xffffffffu;
+                if(!sample(i)||!h.hand.visit(p.neutral_contacts->bank,p.neutral_contacts->rows,0,BorgHandAllocation::None,
+                   neutral_duel_->banks[i]->reaction.programs,playback->animation().lanes[0],kColliderGeometry,
+                   owner,poses[i].matrices,1,&h.counters,&h.registration,nullptr)||h.hand.allocated())return false;
+            }
             if(!live||!p.neutral_contacts)continue;
             auto& h=neutral_hands_[i];h.registration={};
             const auto group=live->result.requests.contact_group;
@@ -5022,6 +5215,8 @@ private:
                                     poses[i].matrices,neutral_serial_))return false;
         }
         std::array<BattleNeutralReceiver,kBattleMvpMaxActors> receivers;
+        std::array<std::vector<BattleNeutralPair>,2> pending;
+        auto histories=neutral_history_;
         const auto scan=[&](unsigned i,unsigned child,const auto& attack,const auto& contact){
             if(!contact.registration.membership.contains(CollisionRegistrationList::L477C))return true;
             BorgMeleeSender sender;
@@ -5036,11 +5231,12 @@ private:
                 auto& receiver=receivers[j];
                 if(receiver.bodies.empty()&&(!sample(j)||!receiver.prepare(*bank,poses[j].matrices,
                     r.invulnerability720,r.status272)))return false;
-                auto& history=neutral_history_[j];
+                auto& history=histories[j];
                 if(history.generation!=actor_generation(j)){
                     history={};history.generation=actor_generation(j);
                 }
                 BorgMeleeRecipient target;target.actor=j+1;target.team=r.team;target.suppressed272=r.status272;
+                if(r.neutral_reaction)target.rank71c=r.neutral_reaction->state().rank71c;
                 target.tokens20c=history.tokens;target.index26e=history.cursor;
                 std::optional<BorgMeleeContact> pair;
                 const bool supported=borg_melee_contact(attack,sender,target,receiver.bodies,&pair,nullptr);
@@ -5051,6 +5247,20 @@ private:
                 if(!supported){observation.refused=true;continue;}
                 observation.descriptor=pair->descriptor;observation.point=pair->point;
                 history.tokens=pair->receiver.tokens20c;history.cursor=pair->receiver.index26e;
+                if(neutral_duel_){
+                    if(poses[j].matrices.size()<2)return false;
+                    auto& request=pending[j].emplace_back();
+                    request.observation=unsigned(neutral_observations_.size()-1);
+                    request.contact=*pair;
+                    request.reference_y=poses[j].matrices[1].at(1,3);
+                    request.sender_mask=contact.counters.field2ad;
+                    request.tracked=neutral_hands_[i].counters.target40c;
+                    if(volley_target(i)==j)request.retained=j+1;
+                    if(child){
+                        const auto& slot=projected_slashes_[child-1];
+                        request.direction.travel=BorgMeleeDirection::Travel{slot.effect.position(),slot.previous,slot.effect.velocity()};
+                    }else request.direction.root_z=source_basis_detail::column(poses[i].matrices[0],2);
+                }
             }
             return true;
         };
@@ -5061,6 +5271,11 @@ private:
         for(unsigned i=0;i<actor_count();++i){
             const auto& h=neutral_hands_[i];
             if(h.hand.allocated()&&!scan(i,0,*h.hand.sphere(),h))return false;
+        }
+        if(!neutral_duel_)neutral_history_=histories;
+        else for(unsigned j=0;j<2;++j)if(!pending[j].empty()){
+            if(apply_neutral_pairs(j,pending[j],mirrors,terrain))neutral_history_[j]=histories[j];
+            else for(const auto& rejected:pending[j])neutral_observations_[rejected.observation].refused=true;
         }
         return true;
     }
@@ -6702,6 +6917,8 @@ private:
     void damage(unsigned target,unsigned amount,unsigned attacker,u8 move=BorgBattleActionState::none,
                 const NativeBattleReactionContact& contact={}){
         auto& actor=actors_[target];
+        // Legacy projectiles still own their native interruption policy.
+        if(actor.neutral_reaction)actor.neutral_reaction.reset();
         const auto before=actor.health;
         actor.health-=std::min(actor.health,amount);actor.hit_flash=8;
         if(actor.volley_target!=255)refresh_volley_target(target,255);
@@ -6793,6 +7010,7 @@ private:
     std::array<BattleNeutralHand,kBattleMvpMaxActors> neutral_hands_{};
     struct NeutralHistory {u32 generation=0;std::array<u16,48> tokens{};u8 cursor=0;};
     std::array<NeutralHistory,kBattleMvpMaxActors> neutral_history_{};
+    std::optional<BattleNeutralDuel> neutral_duel_;
     std::vector<BattleNeutralObservation> neutral_observations_;
     u16 neutral_serial_=0;
     SourceByteRngState cosmetic_stream_{};

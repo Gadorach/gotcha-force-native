@@ -309,6 +309,67 @@ flash interrupts the preview on the next actor visit; already launched
 children keep their own lifetime. Unsupported pair geometry records a
 refusal and leaves the history unchanged.
 
+### Neutral response duel
+
+The separate [response duel](retail-roster-extraction.md#neutral-response-duel)
+consumes the ordered contact proposals. The standalone round explicitly
+chooses rank 0, setting 7, bank by physical side and unit scales. HP and
+Force are captured before movement. Each contact uses the current tier,
+the credit actor's own rows, and the receiver's projected HP cell. The
+two participants have distinct ledgers. The implementation groups the
+proposals by recipient and runs `battle_reaction_select` after that
+recipient's pairs. A surviving response must bind both common lanes
+before it can publish HP, the history or an interruption. Hand retirement
+checks the new generation on its next visit. The child pool keeps its
+own clock. No admission is inferred for a linked actor or a reserve.
+
+`8002BBA4` decrements `+7D1` or clears the credit seat when already zero.
+`8002BBE4` calls the contact reset before copying HP. `8002BC18` handles
+the credit timer independently of `8002BC74` clearing `+6FD`. The branch
+at `80055AF8` skips the `+684/+688/+68C` clocks while `+5E0 & 0x01000000`
+is set. Otherwise `+1DCC` advances all three. The expiries respectively
+restore wear, request `8003D3E8`'s impact reset (unit scale here), and
+clear tier and progress.
+
+The `8005F188` restart branch calls `8004BEB8`. Both qualified initial
+common commands select mode zero. `8004D430` replaces the lower root
+flag from descriptor byte 19 and `8004AC9C` clears the initial root
+speed. `8005EC5C` clears the flag on ground hit entry. A fresh hit can
+therefore replace an earlier root-driven slide. The early retained
+`8005F204` update still refuses an unqualified root-driven advance.
+`80067800..80067810` compares root plus pose offset against the selected
+floor **before** the normal test. Flight may cross an incline below it;
+actual slope contacts remain outside the flat landing owner.
+
+The following native regression uses two B edges, input frames 6 and
+18, 160 units initial separation, and a stationary opponent:
+
+| Tick | Sender | Receiver program | Sasuke HP | Normal Ninja HP |
+| ---: | --- | --- | ---: | ---: |
+| 0 | — | local idle | 180 | 150 |
+| 29 | first slash | 128:0 | 140 | 110 |
+| 30 | first hand | 128:5 | 108 | 78 |
+| 52 | second slash | 128:0 | 88 | 58 |
+| 53 | second hand | 129:5 | 78 | 49 |
+
+The last request is 10 versus 9. Projection by raw power 40 selects
+the `0.98` cell for 58/150. The same cell lookup gives `1.0` for
+88/180. Rank 4 slows the next three visits. Landing occurs at 113,
+drag starts on 114, the rise starts on 152 and idle is requested on
+179. The ordinary native seat policy supplies `+3F3`; the local player
+retains the protection tail. Refused body travel hands back to the
+native controller at the preceding accepted root.
+
+This experiment uses native solid bodies, fixed static grids, an empty
+type-7 list, the lab ceiling, same-visit children and stationary get-up.
+The KO uses the mode-zero cost and observer proposals with an empty
+round-local reward table and deterministic byte seed. The standalone
+round ends on elimination. No retail respawn or persistent reward is
+applied. Visual and sound requests are recorded only. Ordinary shots
+still own native damage and can interrupt common playback. Combined
+projectile/melee ordering, airborne re-hits, linked actors, directional
+recovery and complete scene scheduling remain open.
+
 `80060F3C` and `800610B4` test `config+8 & 4`. The following `beq`
 skips the call in **both** Ninja configurations. Ordinary Ninja dashes
 therefore only request kind 0. The bit-set control samples spacing after

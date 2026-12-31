@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <memory>
 #include <span>
 #include "engine/assets/stage_body_partition.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
@@ -10,6 +11,8 @@ namespace gf {
 class NativeBattleMvp;
 class CharacterMotionDriver;
 struct CharacterWorldPose;
+struct BattleNeutralBank;
+struct BorgGameplayProfile;
 struct CharacterMovementStaticGround;
 struct StageProjectileBounds;
 struct NativeBorgStaticSurface {
@@ -32,6 +35,8 @@ public:
     virtual bool neutral_chain_stage(CharacterMovementStaticGround*,StageProjectileBounds*)const{return false;}
     virtual bool neutral_chain_entry(const NativeBattleMvp&,unsigned,CharacterMotionDriver*)const{return false;}
     virtual bool neutral_contact_pose(const NativeBattleMvp&,unsigned,CharacterWorldPose*)const{return false;}
+    virtual std::shared_ptr<const BattleNeutralBank> neutral_response_bank(unsigned,const BorgGameplayProfile&)const{return {};}
+    virtual const CharacterWorldPose* previous_reaction_pose(const NativeBattleMvp&,unsigned)const{return nullptr;}
     // A stateful authored look round advances only with its own completed view.
     virtual bool look_publication_current(const NativeBattleMvp&)const{return false;}
     // Only the completed, matching round's body publication may supply an

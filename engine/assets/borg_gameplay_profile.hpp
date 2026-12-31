@@ -817,6 +817,7 @@ struct BorgGameplayProfile {
     std::optional<BorgTargetAnchor> target_anchor;
     std::shared_ptr<const BorgNeutralChain> neutral_chain;
     std::shared_ptr<const BorgNeutralContacts> neutral_contacts;
+    std::string neutral_response;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1241,6 +1242,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         if(buttons!=3)return false;
     }
     if(p.neutral_contacts&&(!p.neutral_chain||!p.neutral_contacts->valid(*p.neutral_chain)))return false;
+    if(!p.neutral_response.empty()&&(!p.neutral_contacts||!p.ko_force_cost||
+       !borg_package_asset_path_valid(p.neutral_response)))return false;
     if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.dash_disabled))return false;
     if(const auto& w=p.ground_walk;w&&(!w->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
@@ -2569,6 +2572,9 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="neutral-response"){
+            if(!next.neutral_response.empty()||!borg_package_asset_path_valid(value))return fail("invalid neutral response path");
+            next.neutral_response=value;
         }else if(key=="neutral-contacts-preview"){
             auto contacts=std::make_shared<BorgNeutralContacts>();
             if(next.neutral_contacts||!borg_neutral_contacts_read(value,contacts.get()))

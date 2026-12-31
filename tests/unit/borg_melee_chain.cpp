@@ -2,6 +2,7 @@
 #include "engine/gameplay/borg_melee_hand.hpp"
 #include "engine/gameplay/battle_reaction_selection.hpp"
 #include "engine/gameplay/battle_reaction_playback.hpp"
+#include "engine/gameplay/battle_neutral_duel.hpp"
 #include "engine/gameplay/battle_ground_pulse.hpp"
 #include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/character_program_height_control.hpp"
@@ -415,7 +416,58 @@ void responses(){
     ledger.counters.behaviour5e0=0;
     check(!run()&&out.contact.receiver.flags1da==3,"unmasked hit refuses absent rate banks");
 }
+void duel_responses(){
+    BattleNeutralDuel duel;
+    for(unsigned i=0;i<2;++i){
+        auto bank=std::make_shared<BattleNeutralBank>();
+        bank->model=i;bank->peer=1-i;bank->wear=500;bank->impact=100;
+        bank->selector=46;bank->secondary=62;bank->matchup={1,1};bank->tiers.fill(1);bank->tiers[1]=.8f;
+        for(auto& rate:bank->rates){
+            rate.hp.fill(1);rate.force.fill(1);rate.setting=rate.rank=1;
+        }
+        bank->rates[2*i].rank=i?.5f:1;
+        duel.banks[i]=bank;duel.receiving[i].start(*bank,150);
+    }
+    BattleNeutralPair pair;
+    pair.contact.sender.actor=pair.contact.sender.credit=1;pair.contact.sender.token26c=1;
+    pair.contact.sender.row={2,4,1,2,1,0,0,4,0,24,40,100,100,100,2,128};
+    pair.contact.receiver.actor=2;pair.contact.receiver.team=1;pair.contact.receiver.impact704=2;
+    pair.contact.receiver.flags6fd=1;pair.contact.receiver.reaction702=2;
+    pair.direction.root_z={{0,0,1}};
+    BattleNeutralProposal result;
+    auto hit=[&](unsigned receiver){
+        return duel.resolve(receiver,{&pair,1},{150,150},{300,300},{300,300},150,0,{},nullptr,&result);
+    };
+    check(hit(1)&&result.next.ledger.current1c6==110&&result.entry.selection.interrupt&&
+          result.next.ledger.counters.impact6c6==100&&result.next.ledger.counters.remaining6c2==400&&
+          duel.receiving[1].ledger.current1c6==150,"duel selection after amount, pending publication");
+    auto& side=duel.receiving[1];side=result.next;
+    BattleReactionState active;active.motion.flags5e0=0x01000000;active.rate1dcc=2;
+    side.advance(110,&active);
+    check(side.ledger.counters.timer68c==60&&side.reset.retained.timer2af==3&&side.ledger.credit4f8==59&&
+          hit(1)&&result.next.ledger.current1c6==78&&!result.results[0].resolved.cues.visual_request,
+          "held impact cues independent from paused tier and wear");
+    side=result.next;
+    for(int tick=0;tick<15;++tick)side.advance(78,nullptr);
+    check(!side.ledger.receiver7d1&&!side.ledger.receiver7d0,"last credit seat retained on expiry visit");
+    for(int tick=15;tick<59;++tick)side.advance(78,nullptr);
+    check(side.ledger.receiver7d0==255,"credit seat cleared on the next visit");
+    check(side.ledger.counters.tier6ca==2&&side.ledger.counters.remaining6c2==300,"pre-expiry counters");
+    side.ledger.counters.impact6c6=3;side.advance(78,nullptr);
+    check(!side.ledger.counters.tier6ca&&side.ledger.counters.impact6c6==100&&
+          side.ledger.counters.remaining6c2==500&&side.ledger.credit4f4==2,"three idle timer expiries");
+    side.advance(40,nullptr);
+    check(!side.ledger.credit4f4&&hit(1)&&result.lethal&&result.results[0].resolved.knockout&&
+          result.results[0].resolved.knockout->cost.receiver_team_remaining118==150,"standalone lethal writer");
+    pair.contact.sender.actor=pair.contact.sender.credit=2;pair.contact.sender.team=1;
+    pair.contact.receiver.actor=1;pair.contact.receiver.team=0;
+    check(hit(0)&&result.next.ledger.current1c6==130,"reverse side uses the other damage bank");
+    pair.direction.root_z.reset();
+    check(!hit(0)&&result.next.ledger.current1c6==130&&duel.receiving[0].ledger.current1c6==150,
+          "missing direction refuses before any ledger change");
+}
 void synthetic(){
+    duel_responses();
     responses();
     direct_pairs();
     parallel_axes();
@@ -833,6 +885,19 @@ void reaction_visits(const ReactionFixture& bank,const BattleReactionSelection& 
                 auto invalid=flight;invalid.middle=255;
                 check(!playback.visit(profile,ground,ceiling,accept,&error,&invalid)&&
                       s.motion.position==before.motion.position,"invalid pose probe is transactional");
+            }
+            if(i==9||i==60){
+                auto a=near,b=far;
+                for(auto* t:{&a,&b}){
+                    for(auto& v:t->vertices)v[1]=f32(50-.01f*v[0]);
+                    t->plane={.0099995f,.99995f,0,-49.9975f};
+                }
+                StihGrid slope;
+                check(slope.load(view(stage_ground_fixture::bytes({a,b},8,8)),&error),"sloped support fixture");
+                auto terrain=ground;terrain.grids[0]=&slope;
+                auto fork=playback;
+                check(fork.visit(profile,terrain,ceiling,accept,&error,&flight)==(i==9)&&fork.state().air,
+                      "height gate precedes normal; actual inclined landing remains unsupported");
             }
             if(i==60){
                 auto lifted=world;auto other=flight;other.world=&lifted;
@@ -1374,6 +1439,17 @@ void follow_up(const BattleReactionEntry& slash,const BorgMeleeResolution& first
     check(pair->descriptor==13&&input.contact_y<input.reference_y&&after.group==128&&after.choice==5&&
           after.rank71c==4&&after.timer6b4==29&&clock==.03f&&playback.animation().lanes[1].clock==0&&
           after.motion.position==before.motion.position,"changed receiver pose selects a low hit and starts a new program");
+    for(unsigned i=0;i<22;++i)check(playback.visit(profile,ground,{},accept,&error),"late ground hit setup");
+    const auto late=playback.state();
+    check(late.apply_root&&playback.animation().lanes[1].clock>2,"prior damage slide has yielded to root callbacks");
+    auto fresh=playback;
+    check(fresh.hit_again(bank,entry,&frame,profile,ground,accept,&error)&&
+          fresh.animation().lanes[1].clock==0&&!fresh.state().apply_root&&
+          fresh.state().motion.position==late.motion.position&&fresh.state().motion.speed44==14,
+          "same choice above clock two requests a fresh descriptor and discards old root speed");
+    check(playback.hit_again(bank,same,&frame,profile,ground,accept,&error)&&playback.state().choice==0&&
+          playback.animation().lanes[1].clock==0&&playback.state().motion.position==late.motion.position,
+          "changed choice also replaces a root-driven slide");
 }
 
 void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,const CharacterMotionDriver& driver,
@@ -1656,6 +1732,36 @@ void bank(){
         check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),&p,&error)&&p.ground_pulse&&
               p.ground_pulse->height==slashes.pairs.recovery.dimensions[2],"qualified reaction dust dimensions");
         slashes.pairs.recovery.dust=p.ground_pulse;
+        if(!p.neutral_response.empty()){
+            auto data=block(1<<20);
+            BattleNeutralBank loaded;
+            auto load=[&](){return battle_neutral_bank_load(view(data),view(model),rig,motion,*p.neutral_chain,&loaded,&error);};
+            check(load()&&loaded.model==u16(slashes.model)&&loaded.tiers==slashes.pairs.tiers&&
+                  loaded.reaction.driver.matches_program(slashes.pairs.recovery.programs)&&
+                  loaded.reaction.ground==slashes.pairs.recovery.ground&&loaded.reaction.air==slashes.pairs.recovery.air&&
+                  loaded.movement.dimensions==slashes.pairs.recovery.dimensions,"GFNR1 matches independent host recovery");
+            for(unsigned i=0;i<64;++i){
+                BattleAreaAmountProposal amount;
+                check(battle_area_amount_propose({40,BattleAreaAmountRoute::Fighter,BattleAreaAmountRelation::OpposingTeam,
+                    1,1,loaded.against(loaded.model),loaded.tiers[i]},loaded.rates[0].select(150,150,300,300),
+                    loaded.rates[3].select(150,150,300,300),&amount)&&amount.requested_hp==slashes.pairs.requests[i]&&
+                    f32_to_bits(amount.before_minimum)==slashes.pairs.before_min[i],"GFNR1 all amount cells");
+            }
+            for(unsigned offset:{4u,8u,12u,2992u,2996u}){
+                data[offset]^=1;
+                check(!load(),"version, model, common and payload binding");
+                data[offset]^=1;
+            }
+            for(unsigned offset:{26u,29u,1364u+156+3,1364u+1020+3,1364u+1316}){
+                data[offset]^=255;
+                store_be32(data.data()+2992,character_program_model_hash({data.data(),2992}));
+                check(!load(),"rehashed invalid joint, selector or common command");
+                data[offset]^=255;
+            }
+            store_be32(data.data()+2992,character_program_model_hash({data.data(),2992}));
+            check(load(),"restored common bank");
+            data.pop_back();check(!load(),"common bank truncation");
+        }
     }
     reaction_sectors(slashes.pairs.recovery);
     check(std::cin.peek()==EOF,"no trailing inputs");

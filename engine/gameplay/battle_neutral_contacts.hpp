@@ -2,13 +2,16 @@
 #include "engine/gameplay/borg_melee_hand.hpp"
 
 namespace gf {
-// Preview-only observations. Keep these tokens out of the ordinary projectile
-// ring until the round has a shared pair pass, credit and damage mirrors.
+// The neutral group shares a serial across hands and children. Ordinary
+// native projectiles retain their separate identifiers.
 struct BattleNeutralObservation {
     u8 owner=0,recipient=0,row=0,descriptor=0;
     u16 token=0;
     bool projected=false,refused=false;
     std::array<f32,3> point{};
+    bool applied=false,ko=false;
+    u16 amount=0,hp=0;
+    u8 tier=0,visual=255,sound=255;
 };
 struct BattleNeutralReceiver {
     std::vector<BorgMeleeBody> bodies;
