@@ -26,13 +26,16 @@ def check_banks(archive):
     data = archive.payload(art.EFFECT_MEMBER, MEMBER_LIMIT)
     assert sha256(data).hexdigest() == art.EFFECT_SHA
     effects = PzzArchive(RangeFile(BytesIO(data), 0, len(data)))
+    banks = []
     for slot in (1, 2):
         size, digest, _ = art.EFFECT_BLOCKS[slot]
-        receipt = art.record_receipts(effects.read(slot, size)[0], (15, 16))
+        banks.append(effects.read(slot, size)[0])
+        receipt = art.record_receipts(banks[-1], (15, 16))
         assert receipt["archive_sha256"] == digest
         for record in receipt["records"].values():
             assert record["material_table_offset"] is not None
             assert record["joint_table_offset"] is None and record["shape_table_offset"] is None
+    return banks
 
 
 def native_step(image, linker, commands, choice):
@@ -57,7 +60,7 @@ def native_step(image, linker, commands, choice):
     return descriptor + allocation[1:] + struct.pack(">BH", len(events)//4, len(motion)) + events + motion
 
 
-def check_model(image, archive, model, native, roster):
+def check_model(image, archive, model, native, roster, effects):
     member, digest, *_ = PILOTS[model]
     bank, actual = archive.member(member, model)
     assert actual == digest
@@ -82,7 +85,7 @@ def check_model(image, archive, model, native, roster):
     assert cap == image.read(CONFIGS[1]+0x54, 4) == struct.pack(">f", 40)
     assert image.read(0x804392B0, 12) == struct.pack(">3f", 60, 0, -1)
     assert image.read(0x804392C8, 8) == struct.pack(">2f", 3, 1/16)
-    steps = []
+    steps, children = [], []
     profiles = action_candidates(image, installer, model)["profiles"]
     configs = [p["config"] for p in profiles]
     assert sorted(configs) == [f"{addr:08X}" for addr in CONFIGS]
@@ -132,10 +135,16 @@ def check_model(image, archive, model, native, roster):
         row = image.read(0x802F3DD8 + 60*key, 60)
         assert struct.unpack_from(">BBhhh8fhH", row) == (
             15, 16, 0, 4, 15, 0, 100, 50, 30, -2, .25, .25, .25, -8192*i, 1)
+        assert row[44:] == struct.pack(">IIIhH", 0, 0, 0, -1, 0)
+        children.append(row)
         child, = reaction_emit.resolve_group(image, hit, table, 4)
         assert (child["step"], child["index"], child["mode"]) == (6, 4, 0)
         assert struct.unpack_from(">BBHhhh", hit, reaction_emit.STEPS + child["step"]*reaction_emit.STEP_SIZE) == (
             3, 0, 1, 4, 0, -1)
+        assert struct.unpack_from(">16f", hit, reaction_emit.STEPS + child["step"]*reaction_emit.STEP_SIZE + 12) == (
+            0, 0, 650, 5, -150, 0, -750, -50, 0, 0, 150, 0, -750, 50, 0, 0)
+        reaction = image.read(table + 24*child["index"], 24)
+        assert reaction[16:18] == b"\0\1" and reaction[22] == 0
         print(f"{model:04x} 3:{choice}: both lanes 1:{choice}, hand {first}..{last}, "
               f"projected key {key} after wait {waits[-2]}, separate group 4", flush=True)
     if native:
@@ -147,7 +156,8 @@ def check_model(image, archive, model, native, roster):
             data = read_bounded(folder / f"body.{suffix}", 4 << 20)
             assert sha256(data).hexdigest() == digest
             inputs.append(data)
-        inputs.extend((motion, hit, approach + turn + cap + b"".join(steps)))
+        inputs.extend((motion, hit, approach + turn + cap + b"".join(steps),
+                       struct.pack(">H", model) + reaction + b"".join(children), *effects))
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 
@@ -170,9 +180,9 @@ def main():
         before = archive_stamp(stream)
         verify_archive(stream)
         archive = RetailArchive(stream)
-        check_banks(archive)
+        effects = check_banks(archive)
         for model in PILOTS:
-            check_model(image, archive, model, args.native, args.roster)
+            check_model(image, archive, model, args.native, args.roster, effects)
         assert archive_stamp(stream) == before
 
 

@@ -17,6 +17,7 @@ int main(){
     GRedBeamProximityPlan prox;
     check(!normal_gred_beam_proximity_plan(source,slots,{},0,&prox),"unknown six slots are not empty slots");
     slots.declared=true;
+    check(!normal_gred_beam_proximity_plan({0x0616,0,3},slots,{},0,&prox),"foreign source refused before generic proximity");
     slots.slots[0]={true,true,{350,0,0}};
     slots.slots[4]={true,true,{0,0,300}};
     check(normal_gred_beam_proximity_plan(source,slots,{},0,&prox)&&prox.examined_mask==0x11&&

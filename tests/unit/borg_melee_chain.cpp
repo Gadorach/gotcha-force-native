@@ -1,7 +1,11 @@
 #include "engine/gameplay/borg_melee_chain.hpp"
-#include "engine/gameplay/collider_attack_sphere.hpp"
+#include "engine/core/headless_backends.hpp"
+#include "engine/gameplay/borg_projected_slash_view.hpp"
+#include "engine/gameplay/collider_attack_quad.hpp"
+#include "engine/gameplay/model_pass_queue.hpp"
 #include "tests/unit/character_motion_directional_fixture.hpp"
 #include "tests/unit/collider_plane_fixture.hpp"
+#include "tests/unit/projectile_grid_fixture.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -108,10 +112,129 @@ ColliderSphereSeed receiver(const CharacterPoseRig& rig,const CharacterMotionBan
     return body;
 }
 
+// Fixture scheduling assumption: visit new children after the class event,
+// then visit contacts with the newly composed matrix. A second slash can
+// coexist with the first one's fade and must not reset its transform or age.
+struct SlashFixture {
+    struct Child {
+        BorgProjectedSlash effect;
+        ColliderAttackQuad contact;
+        ColliderAttackCounters counters;
+        int start=-1;
+        unsigned registered=0,visible=0;
+    };
+    std::array<Child,2> children;
+    std::array<BorgSlashSpec,2> rows;
+    s16 model=0;
+    u16 flags=0;
+    u8 repeat=0;
+    StihGrid floor;
+    headless::Render backend;
+    RenderEngine render{backend};
+    std::array<HsdRecordAnimationBank,2> banks;
+    std::array<BorgProjectedSlashView,2> views;
+    void load(){
+        const auto data=block(146);const auto b=view(data);
+        check(b.size==146,"child row extent");
+        model=s16(b.be16(0));flags=b.be16(18);repeat=b.data[24];
+        for(unsigned i=0;i<2;++i){
+            const unsigned a=26+60*i;
+            rows[i]={b.data[a],b.data[a+1],s16(b.be16(a+2)),s16(b.be16(a+4)),s16(b.be16(a+6)),
+                     {b.bef32(a+8),b.bef32(a+12),b.bef32(a+16)},b.bef32(a+20),b.bef32(a+24),
+                     {b.bef32(a+28),b.bef32(a+32),b.bef32(a+36)},s16(b.be16(a+40)),b.be16(a+42),s16(b.be16(a+56))};
+            check(rows[i].roll==-8192*int(i)&&rows[i].record==15&&rows[i].fade_record==16,"child turns and records");
+        }
+        check(floor.load(view(projectile_grid_fixture::grid(-200)),&error)&&render.initialize({},nullptr,&error),"fixture stage");
+        for(unsigned i=0;i<2;++i){
+            const auto bank=block(512<<10);
+            check(banks[i].load(view(bank),&error,true)&&
+                  views[i].load(banks[i],rows[0],render,1000+100*i,1100+100*i,&error),"common effect art");
+        }
+    }
+    void draw(){
+        ModelPassQueue queue;
+        check(queue.load_global(kModelPassQueues)&&queue.begin(1),"queue");
+        for(unsigned i=0;i<2;++i)if(children[i].effect.visible())
+            check(queue.register_model(i+1,BorgProjectedSlashView::queue_mask,true),"register slash");
+        std::vector<ModelPassVisit> plan;
+        check(queue.plan(&plan)&&!plan.empty(),"slash plan");
+        for(unsigned layout=0;layout<2;++layout)for(u8 team:{0,1}){
+            Camera camera;
+            camera.eye[1]=450;camera.eye[2]=-520;camera.target[1]=100;camera.target[2]=180;
+            camera.far_plane=3000;camera.viewport_height=layout?240:480;
+            render.begin_frame({});
+            check(render.begin_model_pass(plan.front().pass),"open slash pass");
+            for(auto item:plan){
+                check(item.queue==4&&item.pass==2,"mask 36 uses translucent group 2");
+                auto& effect=children.at(item.model-1).effect;
+                auto* scene=views[layout].prepare(effect,team,&error);
+                check(scene&&scene->pose()&&scene->pose()->materials.size()==(effect.fading()?1u:2u),"slash pose");
+                const auto& m=scene->pose()->materials[0];
+                const auto rgb=std::array<int,3>{int(std::lround(m.diffuse[0]*255)),int(std::lround(m.diffuse[1]*255)),
+                                                 int(std::lround(m.diffuse[2]*255))};
+                check(rgb==(team?std::array<int,3>{255,0,101}:
+                                 std::array<int,3>{0,effect.fading()?0:layout?75:127,255}),"layout and team colours");
+                check(std::abs(m.alpha-effect.alpha())<=1.f/255&&scene->draw(render,camera)>0,"slash alpha and submission");
+            }
+            check(render.end_model_pass()&&render.end_frame(),"submit shared pass");
+        }
+    }
+    void visit(int tick,const BorgMeleeRequests& action,s16 heading,const CharacterWorldPose& pose,
+               const CharacterCollisionBank& contacts,u16& serial){
+        if(action.event&&action.event->selector==1){
+            const unsigned i=action.event->argument;
+            check(i<2&&children[i].start==-1,"one child per event");
+            auto& child=children[i];child.start=tick;
+            check(child.effect.spawn(rows[i],{model,heading,0,1,1},pose.matrices),"spawn at current joint");
+        }
+        bool visible=false;
+        for(auto& child:children){
+            auto& effect=child.effect;
+            if(effect.phase()==BorgSlashPhase::Free)continue;
+            const int age=tick-child.start;
+            BorgSlashVisit in;
+            in.declared=in.slots.declared=true;in.owner_model=model;in.owner_phase=1;
+            in.bounds={{-249,249,-100,399,500,true},500,true};in.grids={&floor,&floor,&floor};
+            if(effect.needs_contact(in)){
+                const auto ids=contacts.attack_ids(effect.contact_group());
+                CharacterCollisionDescriptor d;
+                check(age==0&&ids.size()==1&&ids[0]==6&&contacts.descriptor(CharacterCollisionTable::Attack,ids[0],&d,&error)
+                      &&d.parameter4==4&&child.contact.bind(d,flags,repeat),"independent projected shape");
+                in.allocation=BorgSlashAllocation::Bound;
+            }
+            BorgSlashRequests out;
+            check(effect.visit(in,&out,&error)&&!out.stage_impact&&out.release==(age==26)&&
+                  out.retire_contacts==(age==14||age==25)&&effect.visible()==(age<24),"projected lifecycle");
+            check(out.select_record.has_value()==(age==0||age==14)&&
+                  (!out.select_record||*out.select_record==(age?16:15))&&
+                  out.replace_alpha.has_value()==(age>=15&&age<=24),"source record and alpha visits");
+            if(age<=14){
+                ColliderPlaneLifecycleOwnerFields owner;
+                owner.lifecycle_declared=owner.registration.declared=owner.registration.present=true;
+                owner.registration.active00=1;owner.registration.kind83=3;owner.retire1d8=out.retire_contacts;
+                ColliderAttackVisit contact;
+                child.counters.serial=serial;child.counters.initialized1ca=0;
+                check(child.contact.visit(collider_plane_fixture::profile(),owner,{true,true,0,0},effect.frame(),
+                      effect.collision_scale(),&child.counters,&contact,&error),"child registration");
+                serial=child.counters.serial;
+                if(age==14)check(!child.contact.shape()&&!contact.membership.lists,"collision retired before fade");
+                else{
+                    check(contact.membership.contains(CollisionRegistrationList::L477C)&&child.contact.shape()&&
+                          child.contact.shape()->radius88==5&&child.contact.shape()->broad_radius7c>190,"transformed quad");
+                    ++child.registered;
+                }
+            }
+            if(effect.visible()){visible=true;++child.visible;}
+        }
+        if(visible)draw();
+    }
+};
+
 // Read only the qualified fixture piped by tests/host/retail_ninja_chain.py.
 void bank(){
     const auto model=block(4<<20),prefix=block(256),pose=block(4096),motions=block(4<<20),
                hit=block(7840),sequence=block(4096);
+    SlashFixture slashes;slashes.load();
     check(std::cin.peek()==EOF,"no trailing inputs");
     HsdModelBones bones;CharacterPoseRig rig;CharacterMotionBank motion;CharacterLocalPose initial;
     CharacterCollisionBank contacts;
@@ -144,6 +267,7 @@ void bank(){
     check(at==b.size&&driver.load_frozen_target_transitions(view(model),rig,asset,clips,initial,&error),"motion driver");
     const auto body=receiver(rig,motion,contacts);
     for(int pulse:{-1,2,3,31,32,33}){
+        slashes.children={};
         BorgMeleeChain c;
         check(c.bind(spec,asset,driver,0,{},&error),"chain binding");
         const bool second=pulse>=3;
@@ -169,6 +293,7 @@ void bank(){
             check(c.pose(&local,&error)&&character_pose_initial_frame(rig,{},&frame,&error)&&
                   character_pose_direct_world(rig,local,frame,&world,&error)&&world.matrices.size()==20,"composed skeleton");
             if(out.event)events.push_back(tick);
+            slashes.visit(tick,out,c.heading(),world,contacts,counters.serial);
             if(out.contact_group){
                 ++requests;
                 check(out.contact_group==requests+1&&tick==(requests==1?0:switch_at)&&
@@ -209,8 +334,14 @@ void bank(){
                 check(requests==(second?2u:1u)&&events==(second?std::vector<int>{8,22,32,switch_at+4,switch_at+13,switch_at+22}:
                       std::vector<int>{8,22,32}),"event and continuation visits");
                 check(!hand&&registered==(second?std::vector<int>{23,24,25,switch_at+14,switch_at+15,switch_at+16,switch_at+17}:
-                      std::vector<int>{23,24,25})&&counters.serial==requests&&counters.target40c==requests,
-                      "two independently retired hand windows");
+                       std::vector<int>{23,24,25})&&counters.serial==2*requests&&counters.target40c==requests,
+                       "two independently retired hand windows");
+                for(unsigned i=0;i<requests;++i){
+                    const auto& child=slashes.children[i];
+                    check(child.start==(i?switch_at+13:22)&&child.visible==24&&child.registered==14&&
+                          child.effect.phase()==BorgSlashPhase::Free&&child.counters.token26c==2*i+1,
+                          "each slash has its own token, contact and visual lifetime");
+                }
                 check(overlaps==(second?std::vector<int>{switch_at+15,switch_at+16}:std::vector<int>{}),
                       "fixed 120-unit body-9 sweep visits");
                 check(tick==(second?switch_at+48:64),"completion visit");

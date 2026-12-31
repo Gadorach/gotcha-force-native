@@ -270,11 +270,21 @@ and visit 0 as the first request, both banks give these native results:
   nonzero token before the column filter and registration. A freeze holds
   the prior geometry. Program changes retire finite hand shapes.
 
-The fixture supplies the target measurements and the current joint matrices.
-It does not establish the live floor, target refresh, pool or matrix schedule.
-The controller emits movement and effect requests; normal matches still
-use their existing declarations. Damage, full receiver ordering, projected
-shape handling and child drawing remain separate integration work.
+The same fixture now spawns an independent [projected slash](../engine/gameplay/borg_projected_slash.hpp)
+on visit 22 and 13 visits after the second request. It uses the flags-1
+type-10 rows without extra launch angle or speed/scale modifiers. Each
+child registers its own group-4 [quad](../engine/gameplay/collider_attack_quad.hpp)
+for 14 visits and draws for 24. Record 16 replaces 15 on contact retirement.
+The first fade can coexist with the second swing. The headless draw check
+uses mask 36 (queue 4, pass 2), both original effect banks and both team
+relations. Record 15's friendly green channel is 127 in single view and
+75 in split view. Alpha is applied after sampling the material.
+
+The fixture supplies target measurements and visits new children after
+the class event with current joint matrices. Live floor travel, target
+refresh, allocation and matrix scheduling, quad/receiver tests, hit
+ordering and damage remain open. Ordinary matches still use their existing
+declarations.
 
 ## The trace harness exists
 
