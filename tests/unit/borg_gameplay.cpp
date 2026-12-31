@@ -2446,11 +2446,12 @@ void movement_and_attraction_cases(){
         check(world.package_action(0).stocks[0].previous==2,"field debit keeps the previous count");
     }
     {
-        const auto charge=parse(std::string(player)+
+        const std::string rules=std::string(player)+
             "move=charge-move|x|80|any|20|none\n"
             "field=charge-move|1|sphere|90|90|90|30|60|40|190|90|220|120\n"
             "field-follow=charge-move|source\nfield-core-damage=charge-move|enemies|90|10|6\n"
-            "move-charge=charge-move|20\n");
+            "move-charge=charge-move|20\n";
+        const auto charge=parse(rules);
         NativeBattleMvp world;BattleMvpConfig config;config.packages={charge,parse(target)};
         config.spawn={BattlePoint{0,0},BattlePoint{0,140}};
         check(world.start(config),"move charge fixture");
@@ -2459,6 +2460,30 @@ void movement_and_attraction_cases(){
         check(world.actors()[0].position[2]>10,"move charge moves the actor forward");
         check(world.fields()[0].id&&world.actors()[1].health<500,
               "move charge keeps the following field and damages");
+        const std::string art=
+            "impact-record-bank=visual/impact.hsd\narea-visual-split-bank=visual/split.hsd\n"
+            "ground-pulse=100|1\nground-pulse-key=dash|1|0|1|1\nground-pulse-key=dash|1|5|2|1\n"
+            "ground-pulse-key=tail|2|0|1|1\nground-pulse-key=tail|2|10|1|0\n"
+            "ground-pulse-key=landing|3|0|1|1\nground-pulse-key=landing|3|10|1|0\n"
+            "ground-pulse-trail=dash|8|100|50\nground-pulse-key=trail|4|0|1|1|1|1\n"
+            "ground-pulse-key=trail|4|20|1|2|1|0\n";
+        const auto walking=rules+"ground-walk=10|9.5|9|8.5|8|12|0.0399999991|11|19|clear\n";
+        check(!borg_read_gameplay_profile(rules+art,&invalid,nullptr)&&
+              !borg_read_gameplay_profile(walking+art+"ground-drive=10|12|30\n",&invalid,nullptr),
+              "native pulse path requires a walker without partial dash overrides");
+        config.packages[0]=parse(walking+art);
+        config.spawn[1]={0,1000};
+        check(world.start(config),"charge with independent ground art");
+        for(int i=0;i<24;++i){
+            check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
+                {BorgBattleInputs{u8(i==0?BorgBattleInputs::x:0),0,0},BorgBattleInputs{}}),"charge travel");
+            check((i!=1||world.actors()[0].dash_ticks)&&!world.actors()[0].package_ground_trail.elapsed80c&&
+                  !world.ground_pulses()[0].state.allocated,"charge cannot inherit ordinary trail");
+        }
+        GamePadState press;press.l=true;
+        check(world.step({press,{}},false)&&world.ground_pulses()[0].state.visible&&
+              world.step({},false)&&world.ground_pulses()[1].state.kind==1&&world.ground_pulses()[1].state.visible,
+              "ordinary dash owns entry and active effects");
     }
     for(unsigned scenario=0;scenario<4;++scenario){
         NativeBattleMvp world;BattleMvpConfig config;config.packages={pulse,parse(target)};

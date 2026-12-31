@@ -796,7 +796,9 @@ release=arc-twin|6|arc-stock|1|arc
   existing procedural ring remains available and damage is unaffected.
 - `ground-pulse=height|factor` enables a directional ground dash and
   landing effect for grounded profiles with all four `ground-dash-timing`
-  rows. Height is 1–4000 world units and factor is 0.01–4. Body size
+  rows. A normal `ground-walk` profile may also use the native dash
+  controller without `ground-drive` or timing rows. It has no separate
+  recovery phase. Height is 1–4000 world units and factor is 0.01–4. Body size
   scales both. The accepted root must be strictly less than half this
   scaled height from the floor. The effect stays at the sampled floor
   position. A dash uses travel yaw; a landing uses zero yaw.

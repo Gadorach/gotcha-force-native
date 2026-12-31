@@ -1225,9 +1225,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(unsigned i=0;i<p.ground_dash.size();++i)
         if(const auto& dash=p.ground_dash[i];dash&&(!p.ground_drive||!dash->valid()||p.static_body()||
                                                    (i&&!p.directional_dash[i-1])))return false;
-    if(p.ground_pulse&&(!p.ground_pulse->valid()||p.movement!=BorgBattleMovement::Grounded||
-       p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks||
-       !std::all_of(p.ground_dash.begin(),p.ground_dash.end(),[](const auto& dash){return dash.has_value();})))return false;
+    if(p.ground_pulse){
+        const auto timings=std::count_if(p.ground_dash.begin(),p.ground_dash.end(),[](const auto& dash){return dash.has_value();});
+        if(!p.ground_pulse->valid()||p.movement!=BorgBattleMovement::Grounded||
+           p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks||
+           (timings?timings!=4:(!p.ground_walk||p.variant!="normal"||p.ground_drive)))return false;
+    }
     if(p.ground_jump&&(!p.ground_jump->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.air_dash_drive&&(!p.air_dash_drive->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||

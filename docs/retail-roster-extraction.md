@@ -1665,6 +1665,47 @@ declared Workshop placement, the first hit moves from tick 26
 to 25, and with continuation the second moves from 29 to 28.
 Those are fixture timings, not universal or original hit frames.
 
+#### Ordinary ground effects
+
+Add `--ground-pulse-test` to a normal-only `--source-pace --basic-shot-test`
+conversion. Each eligible profile must already have ground walking, a dash
+clip, one installed actor record and type-zero movement. All candidate
+configurations must agree on dimensions, the travel flag and both handler
+addresses for selectors 7, 12, 13 and 14. The binder checks the selector
+bytes and dispatch tables before publishing either archive. The
+`--ninja-bomb-test` profiles retain their existing equipment and melee
+effect declarations.
+
+The combined 198-profile picker has **119** ground burst and landing
+bindings. **74** have `config+8 & 4` set and can also leave a record-69
+trail. The two Ninja melee declarations do not enable this dash flag.
+`0802` has conflicting flags; `0104` and `0303` disable dash inputs.
+Alternate handlers, hover and flight families, and ambiguous dimensions
+stay out. Practice replacements retain their own rules.
+
+The native untimed dash supplies the active visits and commanded
+heading. Charge moves reuse the native dash countdown but do not
+own the ordinary trail. `80060EC4` checks spacing after travel. Where a timed dash
+has separate recovery, `80061084` checks positive speed and spacing
+before travel. Both use the moved parent to initialize artwork.
+The cosmetic stream starts with `800055E0`'s initializer bytes as a
+deterministic stand-in. Original intervening draws, actor masking,
+pool contention, steering and stage collision remain unverified.
+
+Compare picker installs built with the same attack options, including
+the two Ninja bomb profiles, and the ground option off/on:
+
+```sh
+python3 -B tests/host/retail_ground_pulses.py local/walk-picker-v21 local/walk-picker-v22 --opengl
+```
+
+The comparison runs 150 visits per install for each of the 117 added
+profiles. It checks unchanged movement, body and action traces alongside
+draw counts at dash entry, active travel, the tail and landing. The
+optional OpenGL comparison checks separate burst and landing frames for
+`0002`, `0004` and `0615`. These comparisons isolate the new visuals;
+original hardware pixels remain unverified.
+
 #### Normal Ninja and Sasuke grounded X bomb test
 
 Add `--ninja-bomb-test` to a fresh `--basic-shot-test` extraction. It

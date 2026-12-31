@@ -140,6 +140,7 @@ struct BattleMvpActor {
     bool package_ground_jump=false;
     std::optional<u16> package_dash_frame;
     BattleGroundTrail package_ground_trail{};
+    bool package_untimed_dash=false;
     std::optional<f32> package_air_dash_speed;
     std::optional<BattleMvpAirDashWindup> package_air_dash_windup;
     std::optional<BattleMvpAirDashRecovery> package_air_dash_recovery;
@@ -2356,6 +2357,7 @@ private:
                 actor.package_dash_frame.reset();
                 actor.dash_ticks=0;
             }
+            if(!actor.health||!actor.grounded||pulled[i]||source_ready[i])actor.package_untimed_dash=false;
             if(!actor.health||actor.grounded||pulled[i]||source_ready[i]||package_interrupted[i]){
                 if(actor.package_air_dash_speed||actor.package_air_dash_windup||actor.package_air_dash_recovery)
                     actor.dash_ticks=0;
@@ -2466,6 +2468,7 @@ private:
                 phase->falling=true;
             if(!actor.dash_ticks){
                 actor.package_dash_frame.reset();
+                actor.package_untimed_dash=false;
                 if(recovery&&actor.package_air_dash_speed)
                     actor.package_air_dash_recovery=BattleMvpAirDashRecovery{*actor.package_air_dash_speed,0};
                 actor.package_air_dash_speed.reset();
@@ -2537,11 +2540,12 @@ private:
                 }else{
                     actor.dash_ticks=actor.dash_duration=config_.dash_duration;actor.dash_cooldown=config_.dash_cooldown;actor.dash_airborne=!actor.grounded;
                     if(definition&&!actor.dash_airborne){
+                        ground_dash_entry[i]=true;
+                        actor.package_ground_trail.reset_timer();
+                        actor.package_untimed_dash=!definition->ground_dash[unsigned(actor.dash_motion)];
                         if(const auto& timing=definition->ground_dash[unsigned(actor.dash_motion)];timing){
                             actor.dash_ticks=actor.dash_duration=timing->duration();
                             actor.package_dash_frame=0;
-                            ground_dash_entry[i]=true;
-                            actor.package_ground_trail.reset_timer();
                         }
                     }
                     if(actor.dash_airborne){
@@ -2698,6 +2702,9 @@ private:
                             actor.dash_ticks=unsigned(timing.settle.size())+1;
                     }
                 }else{
+                    // Untimed native dashes have no separate recovery visit.
+                    // Charge attacks also use dash_ticks but have their own effects.
+                    dash_drive[i]=actor.package_untimed_dash&&!ground_dash_entry[i];
                     const auto dash=actor.dash_direction;const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
                     actor.dash_motion=std::abs(side)>std::abs(front)?(side<0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right):(front<0?BattleMvpDashDirection::Backward:BattleMvpDashDirection::Forward);
                 }
@@ -2998,6 +3005,7 @@ private:
                             actor.walk_idle.reset();
                             actor.walk_brake.reset();
                             actor.package_dash_frame.reset();
+                            actor.package_untimed_dash=false;
                             actor.clear_package_air_dash();
                             actor.dash_ticks=actor.dash_duration=ticks;
                             actor.dash_direction=actor.facing;

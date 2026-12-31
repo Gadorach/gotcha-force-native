@@ -125,6 +125,44 @@ class RosterFormatTests(unittest.TestCase):
                 tanks.battle_test(model,joints,roles,{"native_units_per_tick_x100":333},[300,20,20,0,60],source,{})
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_ordinary_ground_art_requires_agreeing_handlers_dimensions_and_gate(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            member = roster.RetailArchive(stream).payload(dragon_art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
+        archive = roster.PzzArchive(roster.RangeFile(BytesIO(member), 0, len(member)))
+        solo, split = (archive.read(i, dragon_art.EFFECT_BLOCKS[i][0])[0] for i in (1, 2))
+        rules = b"variant=normal\nmovement=grounded-v1|5|13|15\nground-walk=fixture\ndash=0:2\n"
+        binding = {"status": "one-static-slot-0-record"}
+        def profile(config, table, lanes=3):
+            roles = [dict(selector=i, states=[i+1]*2, handler_addresses=[
+                dol.read(base+4*(i+1), 4).hex().upper() for base in HANDLERS]) for i in (7, 12, 13, 14)]
+            return dict(config=config, selector_table=table, movement_type=0, configured_lanes=lanes, roles=roles)
+        enabled = profile("8034C8A0", "8034C9B8", 7)
+        disabled = profile("8031AD70", "8031AE88")
+        for p, expected in ((enabled, True), (disabled, False)):
+            files = {"gameplay.txt": rules}
+            result = roster.bind_ordinary_ground_art(dol, [p], binding, files, solo, split)
+            self.assertEqual(b"ground-pulse-trail=dash|" in files["gameplay.txt"], expected)
+            self.assertEqual(result["records"], [31, 32, 5]+([69] if expected else []))
+            self.assertIs(files["visual/impact.hsd"], solo)
+            self.assertIs(files["visual/impact-split.hsd"], split)
+        for profiles in ([], [disabled, enabled], [enabled | {"movement_type": 2}],
+                         [enabled | {"roles": enabled["roles"][:-1]}],
+                         [profile("80339B80", "80339C98"), profile("8033D3A0", "80339C98")]):
+            files = {"gameplay.txt": rules}
+            self.assertIsNone(roster.bind_ordinary_ground_art(dol, profiles, binding, files, solo, split))
+            self.assertEqual(files, {"gameplay.txt": rules})
+        for extra, bank in (({}, solo), ({"visual/impact.hsd": solo}, split)):
+            files = {"gameplay.txt": rules, **extra}
+            with self.assertRaises(ValueError):
+                roster.bind_ordinary_ground_art(dol, [enabled], binding, files, solo, bank)
+            self.assertEqual(files, {"gameplay.txt": rules, **extra})
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_dragon_borrowed_endpoints_and_neutral_branch(self):
         from tools.extract.battle_initial_target import SOURCE_SHA256
         from tools.extract.source_image import DolImage

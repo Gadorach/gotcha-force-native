@@ -1144,6 +1144,61 @@ def basic_shot_damage_lines(dol, model):
             row["content"]["line"]]
 
 
+def bind_ordinary_ground_art(dol, profiles, binding, files, solo, split):
+    """Require unanimous type-zero handlers, dimensions and travel gates."""
+    from tools.analyze.retail_motion_roles import HANDLERS
+    rules = files["gameplay.txt"]
+    lines = rules.splitlines()
+    if (not profiles or binding["status"] != "one-static-slot-0-record" or
+            lines.count(b"variant=normal") != 1 or
+            any(sum(line.startswith(key) for line in lines) != 1 for key in
+                (b"movement=grounded-v1|", b"ground-walk=", b"dash=")) or
+            any(line.startswith((b"cruise-boost=", b"powered-flight=", b"fly-toggle=", b"dash-policy=",
+                                 b"movement-effect=", b"ground-pulse")) for line in lines)):
+        return None
+    routes = {7: (0x800601D0, 0x80060228), 12: (0x80060BE8, 0x80060C48),
+              13: (0x80060E94, 0x80060EC4), 14: (0x80061048, 0x80061084)}
+    configs = []
+    for p in profiles:
+        if p["movement_type"] != 0 or p["configured_lanes"] & 3 != 3:
+            return None
+        config, table = int(p["config"], 16), int(p["selector_table"], 16)
+        if dol.read(config+1, 2) != bytes((0, p["configured_lanes"])):
+            raise ValueError("ground effect class mismatch")
+        for selector, pair in routes.items():
+            state = selector+1
+            roles = [r for r in p["roles"] if r["selector"] == selector]
+            if (len(roles) != 1 or roles[0]["states"] != [state, state] or
+                    roles[0]["handler_addresses"] != [f"{address:08X}" for address in pair]):
+                return None
+            if (dol.read(table+2*selector, 2) != bytes((state, state)) or
+                    any(dol.read(base+4*state, 4) != struct.pack(">I", address)
+                        for base, address in zip(HANDLERS, pair, strict=True))):
+                raise ValueError("ground effect selector or handler mismatch")
+        configs.append(config)
+    gates = {dol.read(config+11, 1)[0] & 4 for config in configs}
+    if len(gates) != 1 or len({dol.read(config+76, 8) for config in configs}) != 1:
+        return None
+    # Build a candidate before claiming either archive or extending gameplay.
+    candidate = {"gameplay.txt": rules}
+    for key, path, data in (("impact-record-bank", "visual/impact.hsd", solo),
+                            ("area-visual-split-bank", "visual/impact-split.hsd", split)):
+        row = f"{key}={path}".encode("ascii")
+        declared = [line for line in lines if line.startswith((key+"=").encode("ascii"))]
+        if declared or path in files:
+            if declared != [row] or files.get(path) != data:
+                raise ValueError("ordinary ground effect archive conflict")
+        else:
+            candidate["gameplay.txt"] += row+b"\n"
+        candidate[path] = data
+    receipt = {}
+    retail_ninja_presentation.bind_ground_art(dol, candidate, receipt, configs, "dash" if gates == {4} else None)
+    if len(candidate["gameplay.txt"]) > 16 << 10:
+        raise ValueError("ground effect gameplay byte budget")
+    files.update(candidate)
+    return dict(receipt["ground_pulses"], configs=[f"{c:08X}" for c in configs], retail_behavior_verified=False)
+
+
 def package(archive, dol, row, *, preview_extras=False, role_clips=False, source_variants=False,
             move_labels=(), launch_tables=None, linker=None, landing_pcm=None, origin_markers=False, action_clips=False,
              cruise_lab=False, movement_operands=False, source_pace=False, basic_shot=False, stock_guards=None,
@@ -1156,7 +1211,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
-                  split_impact_art=None):
+                  split_impact_art=None,ground_pulse_test=False):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1761,6 +1816,10 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                     axes = "xz" if classes == {2} else "xyz"
                     arrival, amplitude = cpu_pursuit
                     files["gameplay.txt"] += f"cpu-pursuit={axes}|{arrival:g}|{speed:.9g}|{amplitude:g}\n".encode("ascii")
+    ordinary_art = None
+    if ground_pulse_test and "gameplay.txt" in files and not ninja_bomb_pilot:
+        ordinary_art = bind_ordinary_ground_art(dol, role_mapping["profiles"], operands["class_installer_binding"],
+                                                files, dragon_impact_art, split_impact_art)
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1786,6 +1845,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         "movement_and_move_mapping": "unresolved",
         "asset_sha256": {name: sha256(data).hexdigest() for name, data in files.items()},
     }
+    if ordinary_art:
+        summary["ground_pulses"] = ordinary_art
     if ground_drop_source is not None and row.model in ground_drop_source and (
             row.model in ground_drop_binding.SHORT_BINDINGS or row.model in ground_drop_binding.P125_SPEC_SHA):
         # Keep this movement evidence out of shared combat/charge receipts.
@@ -1907,7 +1968,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                    ground_drop_short_ledge_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
-                  remote_bomber_battle_test=False):
+                  remote_bomber_battle_test=False,ground_pulse_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -1951,6 +2012,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--ground-drop-short-ledge-test requires --basic-shot-test")
     if ninja_bomb_test and not basic_shot:
         raise ValueError("--ninja-bomb-test requires --basic-shot-test")
+    if ground_pulse_test and (not basic_shot or not source_pace or source_variants):
+        raise ValueError("--ground-pulse-test requires normal-only --basic-shot-test and --source-pace")
     if basic_melee and not (source_pace and action_clips):
         raise ValueError("--basic-melee-test requires --source-pace and --action-clips")
     if ko_force_cost_test and not basic_melee:
@@ -2293,6 +2356,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                         dragon_carrier=dragon_carriers["borgs"].get(row.id),
                                           dragon_impact_art=art_files["effects/common-single.hsd"],dragon_impact_pcm=impact_pcm,
                                           split_impact_art=art_files["effects/common-split.hsd"],
+                                          ground_pulse_test=ground_pulse_test,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2541,6 +2605,8 @@ def main():
                           help="use the witnessed downward limits on six exact normal short-ledge walkers; requires --basic-shot-test")
     parser.add_argument("--ninja-bomb-test", action="store_true",
                          help="append an authored grounded X bomb for normal Normal Ninja and Sasuke; requires --basic-shot-test")
+    parser.add_argument("--ground-pulse-test", action="store_true",
+                        help="bind ordinary ground bursts, landing dust and gated trails; requires normal-only --basic-shot-test and --source-pace")
     parser.add_argument("--basic-melee-test", action="store_true",
                          help="add a normal-only authored close-B Battle Test to the qualified melee cohort")
     parser.add_argument("--ko-force-cost-test", action="store_true",
@@ -2597,6 +2663,7 @@ def main():
                                            rifle_action_test=args.rifle_action_test,
                                             projectile_speed_ramp_test=args.projectile_speed_ramp_test,
                                              ninja_bomb_test=args.ninja_bomb_test,
+                                             ground_pulse_test=args.ground_pulse_test,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

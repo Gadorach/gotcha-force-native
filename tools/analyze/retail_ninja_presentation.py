@@ -270,7 +270,17 @@ def bind_split_explosion_bank(files, archive):
 
 
 def bind_ground_pulses(image, files, receipt, *, trail=True):
-    """Type 11, ordinary parent. No ascent or air-dash trigger."""
+    """Normal Ninja/Sasuke: bit 2 clear on dash, independent melee calls."""
+    lines = files["gameplay.txt"].splitlines()
+    if (sum(line.startswith(b"ground-dash-timing=") for line in lines) != 4 or
+            any(image.read(config+76, 8) != bytes.fromhex("4327c28f41e7ae14") or
+                image.read(config+8, 4) != bytes(4) for config in CONFIGS)):
+        raise ValueError("Ninja ground effect dimensions or bindings changed")
+    bind_ground_art(image, files, receipt, CONFIGS, "melee" if trail else None)
+
+
+def bind_ground_art(image, files, receipt, configs, trigger):
+    """Shared type-11 operands from an already matched ordinary movement route."""
     for at, size, pin in (
         (0x80029434, 320, "6b951fb1955f3acb931beff0831af002d9b6ff9b108a15796a3114b5020b1b6c"),
         (0x80053A2C, 104, "1a8719769697cc0f7a8a1a711983175c6b9823e6c5e080885fa83dd1430cb177"),
@@ -291,21 +301,25 @@ def bind_ground_pulses(image, files, receipt, *, trail=True):
         (0x802FC5D0, 96, "ed91ad9f61dbe415fd90b11188f117c72e421b6ecdc9516f646566e07a2b548f"),
     ):
         if sha256(image.read(at, size)).hexdigest() != pin:
-            raise ValueError("Ninja ground effect source mismatch")
+            raise ValueError("ground effect source mismatch")
     lines = files["gameplay.txt"].splitlines()
-    if (any(line.startswith(b"ground-pulse") for line in lines) or
-            sum(line.startswith(b"ground-dash-timing=") for line in lines) != 4 or
+    if (not configs or trigger not in (None, "dash", "melee") or
+            any(line.startswith(b"ground-pulse") for line in lines) or
             lines.count(b"area-visual-split-bank=visual/impact-split.hsd") != 1 or
             image.read(0x8043838C, 4) != struct.pack(">f", .5) or
             image.read(0x80437620, 4) != bytes.fromhex("4327c28f") or
-            any(image.read(config+76, 8) != bytes.fromhex("4327c28f41e7ae14") for config in CONFIGS)):
-        raise ValueError("Ninja ground effect dimensions or bindings changed")
-    height, width = struct.unpack(">ff", image.read(CONFIGS[0]+76, 8))
+            len({image.read(config+76, 8) for config in configs}) != 1 or
+            any(bool(image.read(config+11, 1)[0] & 4) != (trigger == "dash") for config in configs)):
+        raise ValueError("ambiguous ground effect dimensions or bindings")
+    height, width = struct.unpack(">ff", image.read(configs[0]+76, 8))
     divisor, = struct.unpack(">f", image.read(0x80437620, 4))
-    rows = [f"ground-pulse={height:.9g}|{max(height, width)/divisor:.9g}"]
+    if not (1 <= height <= 4000 and 0 < width <= 4000 and .01 <= max(height, width)/divisor <= 4):
+        raise ValueError("ground effect dimensions outside the portable range")
+    factor, = struct.unpack(">f", struct.pack(">f", max(height, width)/divisor))
+    rows = [f"ground-pulse={height:.9g}|{factor:.9g}"]
     records = []
     segments = [("dash", 0, 0), ("tail", 0, 1), ("landing", 2, 0)]
-    if trail:
+    if trigger:
         for at, size, pin in (
             (0x800055E0, 80, "6e89b4d8edf58361603d7faf323192aee6488d889aeac88779aa3b1b7e00e393"),
             (0x800457D4, 100, "5834ba9c6bf11389b74fe25a13eaaf04a90d4aa5e6ba376d7a0ea3004613a2e5"),
@@ -317,20 +331,19 @@ def bind_ground_pulses(image, files, receipt, *, trail=True):
             (0x80438368, 52, "a7078f162051b23c645c365fd0477d93c7b9d84f1cef22841c1168331f835c2e"),
         ):
             if sha256(image.read(at, size)).hexdigest() != pin:
-                raise ValueError("Ninja ground trail source mismatch")
+                raise ValueError("ground trail source mismatch")
         # Both beq instructions skip the call with +4B0->+8 bit 2 clear.
         # The neutral melee handlers instead test current +44 strictly > 3.
-        if (any(image.read(config+8, 4) != bytes(4) for config in CONFIGS) or
-                any(image.read(at, 8) != bytes.fromhex("5400077b4182000c") for at in (0x80060F3C, 0x800610B4)) or
+        if (any(image.read(at, 8) != bytes.fromhex("5400077b4182000c") for at in (0x80060F3C, 0x800610B4)) or
                 image.read(0x804392C8, 4) != struct.pack(">f", 3) or
                 image.read(0x80437078, 4) != bytes.fromhex("38c90fdb")):
-            raise ValueError("Ninja trail handler gates or angle unit changed")
+            raise ValueError("trail handler gates or angle unit changed")
         interval, distance, offset = (struct.unpack(">f", image.read(addr, 4))[0]
                                       for addr in (0x8043836C, 0x80438380, 0x80438398))
         segments.append(("trail", 1, 0))
     for name, kind, segment in segments:
         if kind == 1:
-            rows.append(f"ground-pulse-trail=melee|{interval:.9g}|{distance:.9g}|{offset:.9g}")
+            rows.append(f"ground-pulse-trail={trigger}|{interval:.9g}|{distance:.9g}|{offset:.9g}")
         base, = struct.unpack(">I", image.read(0x802FC794+kind*4, 4))
         record, end, scale, alpha = struct.unpack(">hhII", image.read(base+segment*12, 12))
         records.append(record)
@@ -340,23 +353,23 @@ def bind_ground_pulses(image, files, receipt, *, trail=True):
             if frame == at == -1:
                 break
             if at != frame or not 0 <= frame <= end or (kind != 1 and not x == y == z):
-                raise ValueError("Ninja ground effect curve mismatch")
+                raise ValueError("ground effect curve mismatch")
             axes = f"{x:.9g}|{y:.9g}|{z:.9g}" if kind == 1 else f"{x:.9g}"
             rows.append(f"ground-pulse-key={name}|{record}|{frame}|{axes}|{opacity:.9g}")
         if frame != -1 or at != -1 or not rows[-1].startswith(f"ground-pulse-key={name}|{record}|{end}|"):
-            raise ValueError("Ninja ground effect duration mismatch")
+            raise ValueError("ground effect duration mismatch")
     for slot, path in enumerate(("visual/impact.hsd", "visual/impact-split.hsd"), 1):
         bank = files.get(path)
         if not bank or sha256(bank).hexdigest() != EFFECT_BLOCKS[slot][1]:
-            raise ValueError("Ninja ground effect archive mismatch")
+            raise ValueError("ground effect archive mismatch")
         for r in record_receipts(bank, records)["records"].values():
             if r["empty_static"] or any(r[c+"_table_offset"] is not None for c in ("joint", "material", "shape")):
-                raise ValueError("Ninja ground effect needs static artwork")
+                raise ValueError("ground effect needs static artwork")
     files["gameplay.txt"] += ("\n".join(rows)+"\n").encode("ascii")
     receipt["ground_pulses"] = dict(records=records, unit_rate=True, native_movement=True,
                                     archives=["common-single", "common-split"])
-    if trail:
-        receipt["ground_pulses"]["trail"] = dict(trigger="melee", interval=interval, distance=distance, offset=offset,
+    if trigger:
+        receipt["ground_pulses"]["trail"] = dict(trigger=trigger, interval=interval, distance=distance, offset=offset,
                                                 rng="native round cosmetic stream", retail_phase_verified=False)
 
 
