@@ -1347,6 +1347,29 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"exact pose"):
             knight.melee_battle_test(*args,clip_metadata=(loop,loop))
 
+    def test_capsule_placed_ring_tracks_and_limits(self):
+        from tools.analyze.capsule_effects import placed_ring
+        data = bytearray(512)
+        struct.pack_into(">4B3f2I6B3h", data, 0, 9, 2, 68, 10, 0, 0, 0, 64, 384,
+                         3, 0, 1, 0, 5, 3, 0, 0, 0)
+        for i, (tick, value) in enumerate(((0, 1.0), (10, 3.0), (-1, 0))):
+            struct.pack_into(">i3f", data, 64+i*16, tick, value, value, value)
+        for i, (tick, value) in enumerate(((0, 1.0), (5, 1.0), (10, 0.0), (-1, 0))):
+            struct.pack_into(">if", data, 384+i*8, tick, value)
+
+        class Image:
+            def read(self, at, size):
+                return data[at:at+size]
+
+        self.assertEqual(placed_ring(Image(), 0), (9, 2, [(0, 1, 1), (5, 2, 1), (10, 3, 0)]))
+        for at, fmt, bad in ((29, "B", 7), (64, "i", 1), (72, "f", 2), (84, "f", float("inf")),
+                             (96, "i", 11), (392, "i", 0), (396, "f", 2), (400, "i", 9)):
+            prior = bytes(data)
+            struct.pack_into(">"+fmt, data, at, bad)
+            with self.assertRaises(ValueError):
+                placed_ring(Image(), 0)
+            data[:] = prior
+
     def test_capsule_shared_strikes_lower_only_reviewed_stages(self):
         from tools.analyze import capsule_strikes as capsule
         plans = capsule.SamuraiStrikes(turn=1024, strike_speed=35)
@@ -1662,6 +1685,19 @@ class RosterFormatTests(unittest.TestCase):
             effect = archive.payload(roster.dragon_art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
             pack = roster.PzzArchive(roster.RangeFile(roster.BytesIO(effect), 0, len(effect)))
             atlas, _ = pack.read(0, roster.dragon_art.EFFECT_BLOCKS[0][0])
+            banks = {path: pack.read(i, roster.dragon_art.EFFECT_BLOCKS[i][0])[0] for i, path in
+                     enumerate(("visual/impact.hsd", "visual/impact-split.hsd"), 1)}
+        ring_base = bound + b"impact-record-bank=visual/impact.hsd\narea-visual-split-bank=visual/impact-split.hsd\n"
+        ring, receipt = sonic_moves.bind_air_ring(dol, ring_base, banks)
+        self.assertEqual(receipt["keys"], [(0, 1, 1), (10, 2.5, 1), (20, 4, 0)])
+        self.assertIn(b"air-strike-ring-key=nitoryu-air|1|38|10|2.5|1\n", ring)
+        for at in (0x80149467, 0x80093224, 0x802DC562, 0x802DC4C0, 0x802DC505):
+            with self.assertRaises(ValueError):
+                sonic_moves.bind_air_ring(Changed(at), ring_base, banks)
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_air_ring(dol, ring, banks)
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_air_ring(dol, ring_base, {**banks, "visual/impact-split.hsd": b""})
         files = {}
         bound = roster.retail_trails.bind(dol, atlas, bound, files)
         self.assertIn(b"trail-atlas=visual/trails.tpl|visual/trails.uv\n", bound)

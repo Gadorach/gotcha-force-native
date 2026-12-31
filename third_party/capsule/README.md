@@ -12,6 +12,10 @@ or network connection are needed at runtime.
 
 Adapted source at that revision:
 
+* `tools/analyze/capsule_effects.py`: placed piece and track reading from
+  `crates/capsule_content/src/import/effect/effect_reader.rs`. The
+  `boost_ring` binding follows `content/import.toml` and the dash effect
+  selection in `content/definitions/actions/planned_strike.toml`.
 * `tools/analyze/capsule_strikes.py`: `content/definitions/actions/planned_strike.toml`
   (stage inheritance and starts), `crates/capsule_content/src/import/clip_writer.rs`
   (signed drive units) and `content/import/borgs/pl0703.toml` (strike speed

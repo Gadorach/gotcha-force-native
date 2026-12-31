@@ -10,10 +10,11 @@ import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
 from tools.analyze.capsule_strikes import SamuraiStrikes, driven_steps
+from tools.analyze.capsule_effects import placed_ring
 from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dash import root_speeds
-from tools.analyze.retail_dragon_art import record_receipts
+from tools.analyze.retail_dragon_art import EFFECT_BLOCKS, record_receipts
 from tools.analyze.retail_projectile_sfx import tone_candidate
 from tools.analyze.retail_swing import flight_rows, sequence_hits, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
@@ -673,6 +674,36 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "opening-slash", "nitoryu-2", "nitoryu-3", "nitoryu-air", "nitoryu-land", "x-musou", "x-musou-air",
         "shinkuu-giri", "shinkuu-giri-air", "nitoryu-step"))
     return lines
+
+
+def bind_air_ring(dol, gameplay, files):
+    """Bind the placed boost_ring when the two common banks are available."""
+    if (dol.read(0x80149460, 12, "text") != bytes.fromhex("7fc3f378388000004bf49965") or
+            sha256(dol.read(0x80092DCC, 0x8F4, "text")).hexdigest() !=
+            "5d93a8145bff9fd6e81049631672baa67cda719cbcec7d3088624cb14bedcb3b" or
+            dol.read(0x802DC5F0, 16) != struct.pack(">4I", 0x80092FD0, 0x800934D4, 0x800935CC, 0x800935E0)):
+        raise ValueError("Sonic Samurai air ring dispatch changed")
+    record, joint, keys = placed_ring(dol, 0x802DC560)
+    if (record, joint, keys) != (38, 1, [(0, 1, 1), (10, 2.5, 1), (20, 4, 0)]):
+        raise ValueError("Sonic Samurai air ring operands changed")
+    rows = gameplay.splitlines()
+    if (sum(r.startswith(b"air-strike=nitoryu-air|") for r in rows) != 1 or
+            any(r.startswith(b"air-strike-ring-key=") for r in rows)):
+        raise ValueError("missing strike or duplicate air ring")
+    for slot, (field, path) in enumerate((("impact-record-bank", "visual/impact.hsd"),
+                                          ("area-visual-split-bank", "visual/impact-split.hsd")), 1):
+        bank = files.get(path)
+        size, digest, _ = EFFECT_BLOCKS[slot]
+        if (rows.count(f"{field}={path}".encode()) != 1 or not bank or len(bank) != size or
+                sha256(bank).hexdigest() != digest):
+            raise ValueError("Sonic Samurai air ring bank mismatch")
+        art = record_receipts(bank, (record,))["records"][record]
+        if art["empty_static"] or any(art[c+"_table_offset"] is not None for c in ("joint", "material", "shape")):
+            raise ValueError("Sonic Samurai air ring requires static artwork")
+    for tick, size, alpha in keys:
+        rows.append(f"air-strike-ring-key=nitoryu-air|{joint}|{record}|{tick}|{size:g}|{alpha:g}".encode())
+    return b"\n".join(rows)+b"\n", dict(record=record, joint=joint, keys=keys, unit_rate=True,
+                                         rng="native round cosmetic stream", retail_phase_verified=False)
 
 
 def bind_rush_pulses(gameplay):

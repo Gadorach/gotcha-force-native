@@ -104,7 +104,7 @@ This table is generated from converted source packages. It distinguishes source 
 | `gg4e08:0503` | CYBER DEATH DRAGON | Dragon | long-range | boost | 4 | 3 | recovered flight/hover controller not joined |
 | `gg4e08:0709` | MUSASHI | Musha | short-range | air:3 | 0 | 2 | none identified in bound body records |
 | `gg4e08:0700` | NORMAL SAMURAI | Musha | short-range | air:3 | 0 | 2 | source-verified B cross-slash/X-shaped projectile record, close-B Nitoryu stages, X Kaiten Giri and source trail lifetime/opacity/blend/follows semantics bound; trail picture-atlas draw, GX material parity and retail replay remain open |
-| `gg4e08:0703` | SONIC SAMURAI | Musha | short-range | air:3 | 0 | 2 | B Shinkuu Giri, driven Nitoryu chain, landing/air/step close B, posed contacts, pitched X with a socket child, body pass, flash, ground effects, single-view hit camera, textured trails and optional B/X sounds bound; airborne approach effect, collision and retail capture checks remain open |
+| `gg4e08:0703` | SONIC SAMURAI | Musha | short-range | air:3 | 0 | 2 | B Shinkuu Giri, driven Nitoryu chain, landing/air/step close B, airborne approach ring, posed contacts, pitched X with a socket child, body pass, flash, ground effects, single-view hit camera, textured trails and optional B/X sounds bound; collision and retail capture checks remain open |
 | `gg4e08:0704` | SAMURAI SHOGUN | Musha | short-range | air:3 | 0 | 2 | none identified in bound body records |
 | `gg4e08:0706` | BEAM SAMURAI | Musha | short-range | air:3 | 0 | 2 | unbound secondary source rows 4 |
 | `gg4e08:0707` | CHRONO SAMURAI | Musha | short-range | air:3 | 0 | 2 | none identified in bound body records |

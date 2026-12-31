@@ -22,6 +22,7 @@
 #include "engine/gameplay/borg_melee_ground.hpp"
 #include "engine/gameplay/battle_neutral_contacts.hpp"
 #include "engine/gameplay/battle_neutral_impact.hpp"
+#include "engine/gameplay/battle_strike_ring.hpp"
 #include "engine/gameplay/actor_sound_events.hpp"
 #include "engine/gameplay/actor_fade.hpp"
 #include "engine/gameplay/battle_neutral_duel.hpp"
@@ -2510,6 +2511,7 @@ private:
         std::array<bool,kBattleMvpMaxActors> ground_dash_entry{},landing_entry{};
         std::array<bool,kBattleMvpMaxActors> dash_drive{};
         std::array<bool,kBattleMvpMaxActors> rush_entry{},rush_travel{};
+        std::array<bool,kBattleMvpMaxActors> strike_ring_entry{};
         std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> strike_entries{};
         std::array<BorgLand::Stance,kBattleMvpMaxActors> land_stance{};
         std::array<bool,kBattleMvpMaxActors> stepping{},jump_preempts_attack{};
@@ -3675,6 +3677,8 @@ private:
                     actor.joint_aim->pitch=s16(f32(actor.joint_aim->pitch)*move.shot_aim->damping);
             }
             const bool selecting_land=action.move==BorgBattleActionState::none&&config_.packages[i]->landing_end;
+            const bool aiming_ring=action.move<moves.size()&&moves[action.move].strike_ring&&
+                action.air_strike.phase==BorgAirStrikeState::Phase::Align;
             std::optional<BorgPlannedStrikeState> finished_drive;
             const bool grounded_request=actor.grounded&&(!selecting_land||
                 (previously_grounded[i]&&land_stance[i]!=BorgLand::Stance::Airborne));
@@ -3785,6 +3789,8 @@ private:
                 },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
+            strike_ring_entry[i]=aiming_ring&&action.move<moves.size()&&
+                action.air_strike.phase==BorgAirStrikeState::Phase::Approach;
             if(action.move>=moves.size()||!moves[action.move].joint_aim())actor.joint_aim.reset();
             else if(!action.frame){
                 const auto& current=moves[action.move];
@@ -3966,6 +3972,17 @@ private:
         if(package)for(unsigned i=0;i<actor_count();++i)visit_package_anchor_markers(i);
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_guard(i);
         // 294A8 visits group 24 and then 31 before 294F4's pair pass.
+        for(auto& ring:strike_rings_)ring.advance();
+        for(unsigned i=0;i<actor_count();++i)if(strike_ring_entry[i]&&terrain){
+            const auto slot=std::find_if(strike_rings_.begin(),strike_rings_.end(),[](const auto& r){return !r.generation;});
+            if(slot==strike_rings_.end())break;
+            const auto& attack=package_actions_[i];
+            const auto& ring=*config_.packages[i]->moves[attack.move].strike_ring;
+            CharacterWorldPose pose;
+            if(terrain->swing_contact_pose(*this,i,&pose)&&ring.joint<pose.matrices.size())
+                slot->start(u8(i),actor_generation(i),attack.move,ring,pose.matrices[ring.joint],
+                            attack.air_strike.aim.yaw,cosmetic_stream_);
+        }
         if(!neutral_impacts_.slots.empty())
             neutral_impacts_.visit(config_.packages,actors_,actor_generations_,cosmetic_stream_);
         if(package&&!step_projected_slashes(terrain,area_amount_mirrors)){ready_=false;return false;}
@@ -4265,6 +4282,7 @@ public:
     u8 last_attacker()const{return last_attacker_;}u8 last_receiver()const{return last_receiver_;}
     const auto& impact_records()const{return impact_records_;}
     const auto& ground_pulses()const{return ground_pulses_.slots;}
+    const auto& strike_rings()const{return strike_rings_;}
     const auto& projected_slashes()const{return projected_slashes_;}
     const auto& neutral_observations()const{return neutral_observations_;}
     const auto& neutral_impacts()const{return neutral_impacts_.slots;}
@@ -8169,6 +8187,7 @@ private:
     std::array<BattleMvpImpact,16> impacts_{};std::array<GamePadState,kBattleMvpMaxActors> previous_{};unsigned impact_cursor_=0;u32 tick_=0,next_id_=0,shots_=0,hits_=0;
     std::array<BattleMvpImpactRecord,16> impact_records_{};
     BattleGroundPulses ground_pulses_{};
+    std::array<BattleStrikeRing,BattleStrikeRing::capacity> strike_rings_{};
     std::array<BattleMvpSlash,2*kBattleMvpMaxActors> projected_slashes_{};
     std::array<BattleNeutralHand,kBattleMvpMaxActors> neutral_hands_{};
     struct NeutralHistory {u32 generation=0;std::array<u16,48> tokens{};u8 cursor=0;};

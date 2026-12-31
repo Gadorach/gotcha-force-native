@@ -1886,6 +1886,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                                                 files, dragon_impact_art, split_impact_art)
         if ordinary_art and battle_receipt and "sonic_samurai_moves" in battle_receipt:
             files["gameplay.txt"] = sonic_moves.bind_rush_pulses(files["gameplay.txt"])
+            files["gameplay.txt"], ring = sonic_moves.bind_air_ring(dol, files["gameplay.txt"], files)
+            battle_receipt["sonic_samurai_moves"]["air_strike_ring"] = ring
             ordinary_art["rush_moves"] = ["x-musou", "x-musou-air"]
     anchor = None
     if target_anchor_test and "gameplay.txt" in files:

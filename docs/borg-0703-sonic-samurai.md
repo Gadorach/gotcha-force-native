@@ -358,7 +358,24 @@ turned heading, with `.92` damping. `80067310` integrates velocity before
 applying acceleration and the ordinary downward limit (40, statistics
 `+7C` via `80055E48`). The shared `80068030` ceiling test uses the scaled
 height of 175 from configuration `+4C`. Native solid collisions do not set the unverified
-`+1DD & 0x80` early-exit latch. The `80092DCC` effect is unbound.
+`+1DD & 0x80` early-exit latch.
+
+With the common effect banks (`--ground-pulse-test`), the transition
+from alignment to approach requests Capsule's placed `boost_ring`.
+`80149468` calls `80092DCC` with selector zero. The type-8 child runs
+in group 24. `80092FD0` selects row zero of `802DC560`: static record
+38, joint 1, mask `0x44`, duration 20. Its basis uses travel yaw for
+forward and the joint's Y column for up. The joint origin and column
+lengths are captured once, and one random byte selects a roll in 32
+increments. The ring stays behind as the fighter advances. The two
+tracks at `802DC4C0` and `802DC4F0` grow the model from 1 to 4 and
+fade it from full opacity at age 10 to zero at 20. `800934D4` processes
+the last key, `800935CC` hides it and `800935E0` releases it.
+
+The port uses the shared current pose, cosmetic stream and effect model
+queue. Its eight-slot budget, unit-rate clock and random sequence are
+native assumptions. The original frame of pose publication and pool
+pressure have not been compared with a retail execution.
 
 Action frames count animation updates, excluding stalled visits:
 
@@ -435,6 +452,9 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   against `test:target` and 204 against G-Red.
 - Offscreen OpenGL captures against G-Red at 450 show the approach,
   opposite white sword trails on ticks 179 and 191, and recovery.
+  With the ring enabled, record 38 drew on ticks 163–183 against G-Red
+  and the training target. Enabling the effect preserved the battle
+  event and weapon-trail streams in 20 headless duels.
   The 1200-unit B traces and all four X battle event streams match the
   preceding checkpoint.
 - Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
@@ -465,8 +485,8 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Verify step wall response, special airborne
-  conditions, solid-contact latch, approach effect and movement handoffs.
+- Verify step wall response, special airborne conditions, the
+  solid-contact latch, approach pose timing and movement handoffs.
 - Verify the shot's incoming movement, speed-gated ground effects,
   stage contacts and flight cleanup.
 - Verify source timing and presentation against an original execution.

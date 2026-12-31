@@ -400,6 +400,8 @@ public:
                 return fail("Borg gameplay: unbound aim joint for "+move.id);
             if(move.air_strike&&!scene_.rig().binding.has_identity(move.air_strike->joint))
                 return fail("Borg gameplay: unbound flight pitch joint for "+move.id);
+            if(move.strike_ring&&!scene_.rig().binding.has_identity(move.strike_ring->joint))
+                return fail("Borg gameplay: unbound strike ring joint for "+move.id);
             const auto bound=[&](const BorgBattleMelee& window){
                 for(const auto& v:window.volumes)
                     if(!scene_.rig().binding.has_identity(v.shape.bone))return false;

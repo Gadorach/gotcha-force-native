@@ -96,6 +96,7 @@ public:
             any(world.impact_hazards_,[](const auto& row){return row.id;})||
             any(world.impact_records_,[](const auto& row){return row.ticks;})||
             any(world.ground_pulses_.slots,[](const auto& row){return row.state.allocated;})||
+            any(world.strike_rings_,[](const auto& row){return row.generation!=0;})||
             any(world.walk_pulses_,[](const auto& row){return row.id;})||
             any(world.remote_requests_,[](const auto& row){return row.active;});
         for(unsigned slot=0;slot<world.actor_count();++slot){

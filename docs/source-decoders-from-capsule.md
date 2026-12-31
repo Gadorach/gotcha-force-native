@@ -52,6 +52,17 @@ not import the full scripting language, all possible stage fields, or
 Capsule's complete locomotion and collision systems. Authored `strike-slide`
 and the airborne attack retain their own clocks.
 
+## Placed airborne effect
+
+`tools/analyze/capsule_effects.py` adapts the placed record and curve
+reader in Capsule's `effect_reader.rs`. `content/import.toml` selects
+`unit_effects` row zero for `boost_ring`. The US handler supplies the
+table address, placement and lifetime. Only the reviewed heading and
+joint-up recipe, static art, random roll and uniform scale are accepted.
+The portable keys combine size and opacity times, preserving the exact
+stored values at the original knots. The engine samples the existing
+visual layer and draws it in the shared model pass.
+
 ## Source trail records and ribbon geometry
 
 - `engine/assets/source_trail.hpp` decodes the 0x2c-byte weapon-trail record:

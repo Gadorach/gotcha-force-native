@@ -396,6 +396,21 @@ struct BorgAirStrike {
     f32 cap=0,gap=0,share=0,damping=0,glide=0,gravity=0,fall_limit=0,height=0;
     f32 speed(f32 range)const{return std::min(cap,range/f32(travel));}
 };
+struct BorgStrikeRing {
+    u8 joint=0;
+    BorgAreaVisualLayer art;
+    bool valid()const{
+        if(joint>=32||!art.record||art.record>127||art.material_zero||art.keys.size()<2||
+           art.keys.size()>16||art.keys.front().age||art.keys.back().age>120)return false;
+        for(unsigned i=0;i<art.keys.size();++i){
+            const auto& key=art.keys[i];
+            if((i&&art.keys[i-1].age>=key.age)||!(key.alpha>=0&&key.alpha<=1)||
+               !(key.scale[0]>=.001f&&key.scale[0]<=8)||key.scale[0]!=key.scale[1]||
+               key.scale[1]!=key.scale[2])return false;
+        }
+        return true;
+    }
+};
 struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
 struct BorgShotPhases {
     u16 turn_budget=0;
@@ -803,6 +818,7 @@ struct BorgBattleMove {
     std::optional<BorgDrivenStrike> chain_strike{};
     std::optional<BorgStepStrike> step_strike{};
     std::optional<BorgAirStrike> air_strike{};
+    std::optional<BorgStrikeRing> strike_ring{};
     const BorgDrivenStrike* driven_strike()const{
         return landing_strike?&*landing_strike:chain_strike?&*chain_strike:nullptr;
     }
@@ -1770,7 +1786,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        q->start<4||q->end<=q->start||q->end>300||!q->height||q->height>150||!q->ticks||q->ticks>60||
        !q->damage||q->damage>10000))return false;
     if(p.movement==BorgBattleMovement::Stationary&&(!p.stocks.empty()||!p.projectiles.empty()))return false;
-    const bool needs_impact_bank=p.ground_pulse||std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
+    const bool rings=std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return bool(m.strike_ring);});
+    const bool needs_impact_bank=p.ground_pulse||rings||std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
         return a.impact_record||a.size_recipient_effect||(a.area_layers()&&!a.area_layers()->empty());
     })||
         std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return !m.contact_impacts[0].empty()||!m.contact_impacts[1].empty();});
@@ -1783,7 +1800,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(!p.area_visual_split_bank.empty()&&
        (p.variant!="normal"||p.area_visual_split_bank==p.impact_record_bank||
         !borg_package_asset_path_valid(p.area_visual_split_bank)||
-        (!p.ground_pulse&&std::none_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
+        (!p.ground_pulse&&!rings&&std::none_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
             return a.area_layers()&&!a.area_layers()->empty();
         }))))return false;
     for(const auto& c:p.locomotion)if(!clip(c))return false;
@@ -2400,6 +2417,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         }
         if(m.combo_next&&(m.combo_next->next>=p.moves.size()||
            (p.moves[m.combo_next->next].chain_strike&&!m.chain_strike)))return false;
+        if(m.strike_ring&&(!m.air_strike||!m.strike_ring->valid()))return false;
         if(const auto& s=m.air_strike;s){
             if(m.strike_slide||m.rush||m.attached_swing||m.context!=BorgBattleContext::Airborne||
                p.movement!=BorgBattleMovement::Grounded||m.activation!=BorgBattleActivation::Press||
@@ -2744,6 +2762,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgShotPhases>> shot_phases;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgAirStrike>> air_strikes;
+    std::vector<std::tuple<unsigned,std::string,u8,u16,BorgAreaVisualKey>> ring_keys;
     std::vector<std::tuple<unsigned,std::string,BorgDrivenStrike,bool>> driven_strikes;
     std::vector<std::tuple<unsigned,std::string,BorgStepStrike>> step_strikes;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
@@ -4608,6 +4627,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                         !number(a[11],0,599,&spec.renew)))
                 return fail("invalid driven strike");
             driven_strikes.emplace_back(line,std::string(a[0]),spec,landing);
+        }else if(key=="air-strike-ring-key"){
+            std::array<std::string_view,6> a;u16 joint=0,record=0;BorgAreaVisualKey sample;
+            if(ring_keys.size()>=16*kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],0,31,&joint)||!number(a[2],1,127,&record)||!number(a[3],0,120,&sample.age)||
+               !scalar(a[4],.001f,8,&sample.scale[0])||!scalar(a[5],0,1,&sample.alpha))
+                return fail("invalid air strike ring key");
+            sample.scale.fill(sample.scale[0]);
+            ring_keys.emplace_back(line,std::string(a[0]),u8(joint),record,sample);
         }else if(key=="air-strike"){
             std::array<std::string_view,17> a;BorgAirStrike spec;u16 joint=0;
             if(air_strikes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -5624,6 +5651,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         line=at;const auto mi=index(next.moves,move);
         if(mi==next.moves.size()||next.moves[mi].air_strike)return fail("unknown or duplicate air strike");
         next.moves[mi].air_strike=spec;
+    }
+    for(const auto& [at,move,joint,record,sample]:ring_keys){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||!next.moves[mi].air_strike)return fail("ring needs an air strike");
+        auto& ring=next.moves[mi].strike_ring;
+        if(!ring)ring=BorgStrikeRing{joint,{record,false,{}}};
+        if(ring->joint!=joint||ring->art.record!=record||ring->art.keys.size()>=16||
+           (!ring->art.keys.empty()&&ring->art.keys.back().age>=sample.age))
+            return fail("conflicting air strike ring keys");
+        ring->art.keys.push_back(sample);
     }
     for(const auto& [at,move,spec]:slides){
         line=at;const auto mi=index(next.moves,move);

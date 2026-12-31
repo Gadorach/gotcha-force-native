@@ -5,6 +5,7 @@
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/gameplay/borg_shot_aim.hpp"
 #include "engine/gameplay/borg_step_dash.hpp"
+#include "engine/gameplay/battle_strike_ring.hpp"
 
 namespace {
 using namespace gf;
@@ -548,6 +549,44 @@ int main(){
     check(state.move==255&&!state.planned_strike.stage_ticks,"interruption clears alignment");
     const auto& aerial=p.moves[air];
     const auto& strike=*aerial.air_strike;
+    {
+        const auto art=std::string(profile_text)+"impact-record-bank=visual/impact.hsd\n";
+        const std::string keys="air-strike-ring-key=nitoryu-air|1|38|0|1|1\n"
+                               "air-strike-ring-key=nitoryu-air|1|38|10|2.5|1\n"
+                               "air-strike-ring-key=nitoryu-air|1|38|20|4|0\n";
+        BorgGameplayProfile with_ring;
+        check(borg_read_gameplay_profile(art+keys,&with_ring,&error)&&with_ring.moves[air].strike_ring,
+              "static placed ring bound to the airborne approach");
+        const auto& spec=*with_ring.moves[air].strike_ring;
+        const auto half=borg_area_visual_sample(spec.art,15);
+        check(half&&half->scale[0]==3.25f&&half->alpha==.5f&&spec.joint==1&&spec.art.record==38,
+              "scale and opacity use the two original tracks");
+        for(auto invalid:{std::string(profile_text)+keys,art+keys+keys,art+keys.substr(keys.find('\n')+1),
+                          art+keys+"air-strike-ring-key=nitoryu-air|1|39|21|4|0\n",
+                          art+keys+"air-strike-ring-key=opening-slash|1|38|0|1|1\n"})
+            check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"ring requires a bank, unique timeline and air owner");
+        BattleStrikeRing effect;
+        SourceByteRngState rng{0xc3,1},expected=rng;
+        auto joint=mat4_identity();
+        joint.at(0,3)=25;joint.at(1,3)=50;joint.at(2,3)=-3;
+        auto parallel=joint;parallel.at(1,1)=0;parallel.at(2,1)=1;
+        check(!effect.start(0,1,u8(air),spec,parallel,0,rng)&&rng==expected&&!effect.visible(),
+              "degenerate up hint refuses without consuming roll");
+        source_byte_rng_step(expected);
+        check(effect.start(0,1,u8(air),spec,joint,16384,rng)&&rng==expected&&effect.visible()&&
+              effect.basis.at(0,3)==25&&effect.basis.at(1,3)==50&&effect.basis.at(2,3)==-3&&
+              std::abs(effect.basis.at(0,2)-1)<.0001f,"snapshot joint, travel yaw and one random roll");
+        const auto saved=effect.basis;
+        for(unsigned age=1;age<=20;++age){
+            effect.advance();
+            check(effect.visible()&&effect.age==age&&effect.basis==saved,"placed transform stays fixed through end key");
+        }
+        effect.advance();
+        check(!effect.visible()&&effect.generation&&!effect.start(0,2,u8(air),spec,joint,0,rng)&&rng==expected,
+              "hidden visit retains ownership");
+        effect.advance();
+        check(!effect.generation&&effect.start(0,2,u8(air),spec,joint,0,rng),"release precedes reuse");
+    }
     check(strike.joint==3&&strike.turn==2560&&strike.speed(1200)==50&&
           aerial.pose_segments[0].wait_visit(2)==strike.hold&&aerial.pose_segments[0].wait_visit(45)==51&&
           aerial.melee->volumes.size()==2&&aerial.extra_melee.front().volumes[1].last==31,

@@ -1384,6 +1384,17 @@ release=arc-twin|6|arc-stock|1|arc
   The second segment begins one visit after the first clip reaches its
   end. Floor contact from this point requests landing and `recovery + 1`;
   otherwise the action ends one visit after the final blend completes.
+- `air-strike-ring-key=move|joint|record|age|scale|alpha` attaches an
+  optional placed visual to the transition from alignment to approach.
+  Supply 2–16 increasing keys starting at zero and ending by tick 120.
+  `joint` (0–31) and `record` (1–127) must agree across the keys. The
+  static record must support material alpha in `impact-record-bank` and
+  in `area-visual-split-bank` when supplied. Scale is uniform (.001–8),
+  opacity is 0–1, and both interpolate linearly. The effect snapshots the
+  joint position, up direction and axis lengths with the travel yaw and
+  a single random roll. It stays in world space through its last key.
+  Missing poses, degenerate axes and a full eight-slot cosmetic pool
+  suppress the visual without changing movement or contact.
 - `rush=move|start|travel|speed|brake|miss share|through|hit share|lift|damping|aim ticks|turn degrees|glide`
   controls a full-body melee action. The final pose segment starts at
   `start + travel + brake` on a miss. A hit moves that transition to the
