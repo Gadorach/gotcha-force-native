@@ -10,6 +10,7 @@ import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
 from tools.analyze.lane_descriptors import descriptor_lanes
+from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dragon_art import record_receipts
 from tools.analyze.retail_projectile_sfx import tone_candidate
 from tools.analyze.retail_swing import flight_rows, swing_rows
@@ -70,6 +71,17 @@ SLASH_ARCS = {
     38: (11, (-7.600000, -3.400000, 204.200000), (6.300000, -3.400000, 18.232000),
          0x4040FFFF, 15, b"\x00\x02\x00\x00\x02\x00"),
 }
+
+
+def rush_camera(dol):
+    """Retain the hit-only request without enabling an unverified view transition."""
+    if dol.read(0x80164F40, 4, "text") != bytes.fromhex("3880000d"):
+        raise ValueError("Sonic Samurai camera request changed")
+    camera = duel_group(dol, 13)
+    if (camera["choices"] != [26, 26, 27, 27] or
+            [(s["pitch"], s["start"]) for s in camera["shots"]] != [(-2048, 12288), (-2048, -12288)]):
+        raise ValueError("Sonic Samurai camera angles changed")
+    return camera
 
 
 def verify_dol(dol):
@@ -173,6 +185,7 @@ def verify_dol(dol):
                          (0x8002BD9C, 0x8002D35C), (0x8002D510, 0x80030420),
                          (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
                          (0x80164E60, 0x800B2190), (0x80164E74, 0x800061A8),
+                         (0x80164F78, 0x800107A0),
                          (0x80164F80, 0x800B22F4), (0x80165090, 0x800B22F4), (0x8005418C, 0x80006284),
                          (0x8016CA74, 0x8016CA94), (0x8016CAFC, 0x80083244),
                          (0x800FBFAC, 0x8000726C),

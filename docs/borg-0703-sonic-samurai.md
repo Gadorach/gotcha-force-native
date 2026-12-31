@@ -77,6 +77,23 @@ has a zero alpha byte. The shared renderer applies additive RGB to the
 body and rigid swords. The native clock advances once per simulation
 tick, independently of any interrupted action or extra view draws.
 
+### Hit camera (decoded only)
+
+The hit arm `80164F40 → 80164F78` requests group **13**. `800107A0`
+checks the current view mode via `80010514` and the scene flag at `+1F`
+before writing the actor's request and duration override. `8000D7D0`
+selects one of four entries at `802DDEC0`: **26, 26, 27, 27**. A second
+draw can mirror the start angle and turn. Both records frame the two
+participants, with pitch −11.25°, start ±67.5°, zero turn and drift,
+and distance scale 1. The zero duration uses a ceiling of 600 visits.
+
+`8000D990` checks distance to `+518` against ten times `+770` for
+these rows. The alternate touch gate is clear. `8000DF28` places the
+focus halfway toward that point in X/Z, with Y at the actor's root plus
+`0.7 × +668`. The extraction receipt preserves the choices separately
+from gameplay. Source camera ownership, visibility, early exit and return
+to the ordinary camera still need verification before playback.
+
 ### X child and battle sounds
 
 `8016C7EC` requests a zero-delay child. `8016C810` asks for class 3,
@@ -218,7 +235,7 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 ## Remaining work before Sonic is finished
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
-  coverage, camera requests and the landing/fall controller handoffs.
+  coverage, camera transitions and the landing/fall controller handoffs.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
 - Verify the shot's moving, airborne and recovery transitions, including

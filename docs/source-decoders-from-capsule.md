@@ -62,6 +62,16 @@ beside the legacy raw 80-byte record:
 The existing retail consumers keep their verified scalar view; the semantic
 fields are available to new shared collision/action code and authored content.
 
+## Battle camera shots
+
+`tools/analyze/retail_camera_shots.py` uses Capsule's `shot_table.rs`
+layout with the US tables at `802DD8E0` and `802DDE90`. It reads one
+fixed group at a time and preserves all four choices, including repeats.
+It admits only the distance-gated two-body records with no turn or drift
+used by Sonic Samurai's hit request. The GG4E08 selector, framing and
+request handlers are checked independently. The resulting `rush_hit_camera`
+receipt is for review; the native view still uses the ordinary camera.
+
 ## Animation AObj loop flag
 
 `engine/assets/hsd_anim.hpp` now accepts the known authored AObj loop bit

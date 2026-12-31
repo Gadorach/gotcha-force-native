@@ -1538,6 +1538,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             battle_receipt["sonic_samurai_moves"] = {
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "sound_ids":[sonic_moves.SWING_SOUND,sonic_moves.WAVE_SOUND] if launch_pcm is not None else [],
+                "rush_hit_camera":sonic_moves.rush_camera(dol),
                 "retail_behavior_verified":False,
                 "scope":"posed sword contacts, single-strike socket child, pitched rush, marker-driven rest, joint aim and guided wave with two capsules and team material; native contact and movement adapters; alternate close-B contexts unbound",
             }

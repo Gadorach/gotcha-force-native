@@ -1433,6 +1433,21 @@ class RosterFormatTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "span"):
                 swing_rows(block, 0, "orbit", {3: (7, end)}, placed=placed)
 
+    def test_duel_camera_rejects_unbound_record_modes(self):
+        import struct
+        from tools.analyze.retail_camera_shots import duel_shot
+        raw = bytearray(32)
+        struct.pack_into(">h2xhhff", raw, 8, -2048, -12288, 0, 1, 0)
+        self.assertEqual(duel_shot(raw)["start"], -12288)
+        for index in (0, 2, 3, 4, 5, 6, 7, 10, 14, 16, 20, 24, 31):
+            bad = raw.copy()
+            bad[index] = 1
+            with self.assertRaises(ValueError):
+                duel_shot(bad)
+        for bad in (raw[:-1], raw+bytes(1)):
+            with self.assertRaises(ValueError):
+                duel_shot(bad)
+
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_sonic_samurai_sound_bindings_are_atomic(self):
         from tools.extract import retail_borg_roster as roster
@@ -1472,6 +1487,15 @@ class RosterFormatTests(unittest.TestCase):
         root = Path(os.environ["GF_RETAIL_ROOT"])
         dol = DolImage((root / "sys/main.dol").read_bytes(), SOURCE_SHA256)
         sonic_moves.verify_dol(dol)
+        camera = sonic_moves.rush_camera(dol)
+        self.assertEqual(camera["choices"], [26, 26, 27, 27])
+        self.assertEqual([s["start"] for s in camera["shots"]], [12288, -12288])
+        self.assertEqual(camera["default_ticks"], 600)
+        self.assertFalse(camera["native_camera_bound"])
+        from tools.analyze.retail_camera_shots import duel_group
+        for group in (0, 29, 127, True):
+            with self.assertRaises(ValueError):
+                duel_group(dol, group)
         clips = [(g, c, i) for i, (g, c) in enumerate(sonic_moves.EXPECTED_CLIPS)]
         sonic_moves.verify_programs(dol, clips)
         timing = [{"archive_offset": i, "authored_end_frames": [end], "strict_metadata_refusals": []}
