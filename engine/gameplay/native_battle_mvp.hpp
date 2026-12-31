@@ -42,6 +42,7 @@
 #include "engine/gameplay/native_placement_shape.hpp"
 #include "engine/gameplay/projectile_ballistics.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
+#include "engine/gameplay/borg_metered_lift.hpp"
 #include "engine/gameplay/character_fly_toggle.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
 #include "engine/gameplay/borg_gameplay.hpp"
@@ -138,6 +139,7 @@ struct BattleMvpAirDashRecovery {
     f32 speed=0;
     unsigned frame=0;
     bool falling=false,following=false;
+    f32 planar_loss=0; // early meter depletion bypasses 800616AC
 };
 struct BattleMvpNeutralChain {
     BorgGroundMelee action;
@@ -165,10 +167,13 @@ struct BattleMvpActor {
     std::optional<CharacterMovementTurn> package_air_dash_turn;
     std::optional<BattleMvpAirDashWindup> package_air_dash_windup;
     std::optional<BattleMvpAirDashRecovery> package_air_dash_recovery;
+    CharacterAirResourceState package_air_meter{};
+    std::optional<BorgMeteredLift> package_lift;
     std::optional<BorgGroundBlend> package_air_blend;
     f32 package_floor_offset=0;
     bool package_landing_pending=false;
     void clear_package_air_dash(){
+        package_lift.reset();
         package_air_dash_speed.reset();
         package_air_dash_turn.reset();
         package_air_dash_windup.reset();
@@ -2442,6 +2447,11 @@ private:
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
         for(unsigned i=0;i<actor_count();++i){
             previously_grounded[i]=actors_[i].grounded;
+            if(const auto& p=config_.packages[i];p&&p->air_meter&&actors_[i].health){
+                auto& meter=actors_[i].package_air_meter;
+                if(!character_air_resource_recover(meter,borg_air_meter_rules(*p->air_meter),0,
+                                                   !previously_grounded[i],&meter)){ready_=false;return false;}
+            }
             if(actors_[i].health&&previously_grounded[i]&&config_.packages[i]&&config_.packages[i]->air_points_reset_next_grounded)
                 actors_[i].package_air_points_used=0;
             package_interrupted[i]=actors_[i].hit_flash!=0;
@@ -2474,6 +2484,8 @@ private:
             }
             if(!actor.health||!actor.grounded||pulled[i]||source_ready[i])actor.package_untimed_dash=false;
             if(!actor.health||actor.grounded||pulled[i]||source_ready[i]||package_interrupted[i]){
+                if(config_.packages[i]&&config_.packages[i]->air_meter&&
+                   (!actor.health||pulled[i]||source_ready[i]||package_interrupted[i]))actor.takeoff_ticks=0;
                 if(actor.package_air_dash_speed||actor.package_air_dash_windup||actor.package_air_dash_recovery)
                     actor.dash_ticks=0;
                 actor.clear_package_air_dash();
@@ -2596,12 +2608,45 @@ private:
             const auto* ground_jump=definition&&definition->ground_jump?&*definition->ground_jump:nullptr;
             const auto* air_dash=definition&&definition->air_dash_drive?&*definition->air_dash_drive:nullptr;
             const auto* recovery=definition&&definition->air_dash_recovery?&*definition->air_dash_recovery:nullptr;
+            const auto* meter=definition&&definition->air_meter?&*definition->air_meter:nullptr;
+            auto& fuel=actor.package_air_meter;
+            auto& lift=actor.package_lift;
+            f32 x=axis(pads[i].stick_x),z=axis(pads[i].stick_y);
+            x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
+            auto direction=native_borg_move_direction(x,z,input_frame?*input_frame:NativeBorgMovementFrame{});
+            bool has_input=direction.x!=0||direction.z!=0;
+            // Local pads use the existing camera-relative octants. CPUs
+            // already supply world-space axes. Keep neutral input distinct.
+            auto air_direction=direction;
+            std::optional<s16> air_heading;
+            if(definition&&definition->air_dash_turn&&(!actor.grounded||meter)){
+                if((i==0||input_frame)&&definition->walk_stick_radius){
+                    const auto forward=area_heading_word(input_frame?input_frame->forward:BattlePoint{0,-1});
+                    if(!forward){ready_=false;return false;}
+                    air_heading=borg_walk_heading(pads[i],definition->walk_stick_radius,*forward);
+                    air_direction=air_heading?opening_heading(u16(*air_heading)):BattlePoint{};
+                }else if(has_input){
+                    air_heading=area_heading_word(direction);
+                    if(!air_heading){ready_=false;return false;}
+                }
+            }
             const auto blends=definition&&definition->air_dash_blend?*definition->air_dash_blend:BorgAirDashBlend{};
             const auto air_entry=[&](u16 duration){
                 if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
                 else actor.package_air_blend.reset();
             };
             const bool was_walking=std::exchange(actor.package_ground_walk,false);
+            const bool lift_entry=meter&&actor.grounded&&actor.takeoff_ticks==1;
+            const bool active_before=meter&&actor.package_air_dash_speed.has_value();
+            const bool recovery_before=meter&&actor.package_air_dash_recovery.has_value();
+            const bool released=meter&&lift&&!lift->falling&&(!pads[i].b||!fuel.value736);
+            const bool relaunch_ready=meter&&!actor.grounded&&!package_interrupted[i]&&fuel.value736&&
+                (active_before||recovery_before||(lift&&lift->falling&&!lift->delay)||
+                 (!lift&&!actor.package_air_dash_windup&&!actor.dash_ticks));
+            if(lift){
+                ++lift->age;
+                if(lift->delay)--lift->delay;
+            }
             if(actor.landing_ticks)--actor.landing_ticks;
             if(actor.takeoff_ticks)--actor.takeoff_ticks;
             if(actor.dash_cooldown)--actor.dash_cooldown;
@@ -2610,7 +2655,12 @@ private:
             if(actor.lab_air_recovery_ticks)--actor.lab_air_recovery_ticks;
             if(lab_air&&actor.dash_airborne&&actor.dash_ticks==1)
                 actor.lab_air_recovery_ticks=BattleMvpActor::lab_air_recovery;
-            if(actor.dash_ticks)--actor.dash_ticks;
+            // Policy 1: the countdown opens release/landing. Active travel
+            // continues with held direction until the post-debit transition.
+            const bool depleted_early=active_before&&!fuel.value736&&actor.dash_ticks>1;
+            if(active_before&&!fuel.value736)actor.dash_ticks=0;
+            else if(active_before&&actor.dash_ticks==1&&air_heading)++actor.dash_duration;
+            else if(actor.dash_ticks)--actor.dash_ticks;
             if(actor.package_air_blend)++actor.package_air_blend->visits;
             // Program 12 tests the previous motion's completion before
             // advancing. 8004A00C holds the target during mode 1. Its
@@ -2628,6 +2678,7 @@ private:
                 }else if(frame>end+1){
                     phase->falling=true;
                     phase->following=false;
+                    phase->planar_loss=0; // 8005FF24
                     air_entry(blends.fall);
                 }
             }
@@ -2636,8 +2687,9 @@ private:
                 actor.package_untimed_dash=false;
                 if(recovery&&actor.package_air_dash_speed){
                     actor.package_air_dash_recovery=BattleMvpAirDashRecovery{*actor.package_air_dash_speed,0};
+                    if(depleted_early)actor.package_air_dash_recovery->planar_loss=air_dash->planar_loss;
                     air_entry(blends.recovery);
-                }else if(!actor.package_air_dash_recovery)actor.package_air_blend.reset();
+                }else if(!actor.package_air_dash_recovery&&!lift)actor.package_air_blend.reset();
                 actor.package_air_dash_speed.reset();
                 actor.package_air_dash_turn.reset();
             }
@@ -2651,7 +2703,35 @@ private:
             if(actor.package_fly.phase==CharacterFlyPhase::Recovery)
                 actor.vertical_speed=std::max(actor.vertical_speed,-BattleMvpActor::lab_glide_sink);
             bool ground_jump_entry=false;
-            if(!fly_owns_input[i]&&pads[i].b&&!previous_[i].b){
+            const bool jump_press=pads[i].b&&!previous_[i].b;
+            if(meter){
+                const auto& clips=*definition->metered_lift_clips;
+                if(lift_entry||(jump_press&&relaunch_ready)){
+                    const auto body=area_heading_word(actor.facing);
+                    const f32 incoming=actor.package_air_dash_recovery?actor.package_air_dash_recovery->speed:
+                        lift?lift->speed:actor.package_air_dash_speed.value_or(0.f);
+                    actor.clear_package_air_dash();
+                    if(!body||!lift.emplace().enter(*definition->metered_lift,*body,air_heading,!lift_entry,
+                                                   incoming,actor.vertical_speed)){ready_=false;return false;}
+                    actor.grounded=false;actor.dash_ticks=0;
+                    if(lift_entry){ground_jump_entry=true;ground_sound(BorgGroundEntry::Jump);}
+                    else airborne_jump[i]=true;
+                }else if(actor.grounded&&jump_press&&!actor.takeoff_ticks&&!package_interrupted[i]){
+                    // Program 2 has an old-motion terminal wait. Its entire
+                    // takeoff remains grounded; fuel is paid on ascent entry.
+                    actor.takeoff_ticks=clips.takeoff_end+2;
+                    actor.landing_ticks=actor.dash_ticks=0;
+                    actor.package_dash_frame.reset();actor.package_untimed_dash=false;
+                    actor.vertical_speed=0;
+                }else if(released){
+                    lift->release();
+                    if(!lift->relaunch)air_entry(clips.fall_blend);
+                }else if(lift&&lift->falling&&!lift->relaunch&&!lift->tail&&
+                         lift->age>unsigned(clips.fall_end)+clips.fall_blend){
+                    lift->tail=true;lift->age=0;
+                    air_entry(clips.tail_blend);
+                }
+            }else if(!fly_owns_input[i]&&jump_press){
                 if(actor.grounded){
                     ground_jump_entry=true;
                     ground_sound(BorgGroundEntry::Jump);
@@ -2670,27 +2750,10 @@ private:
                     airborne_jump[i]=true;
                 }
             }
-            f32 x=axis(pads[i].stick_x),z=axis(pads[i].stick_y);
-            x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
-            auto direction=native_borg_move_direction(x,z,input_frame?*input_frame:NativeBorgMovementFrame{});
-            bool has_input=direction.x!=0||direction.z!=0;
-            // Local pads use the existing camera-relative octants. CPUs
-            // already supply world-space axes. Keep neutral input distinct.
-            auto air_direction=direction;
-            std::optional<s16> air_heading;
-            if(definition&&definition->air_dash_turn&&!actor.grounded){
-                if((i==0||input_frame)&&definition->walk_stick_radius){
-                    const auto forward=area_heading_word(input_frame?input_frame->forward:BattlePoint{0,-1});
-                    if(!forward){ready_=false;return false;}
-                    air_heading=borg_walk_heading(pads[i],definition->walk_stick_radius,*forward);
-                    air_direction=air_heading?opening_heading(u16(*air_heading)):BattlePoint{};
-                }else if(has_input){
-                    air_heading=area_heading_word(direction);
-                    if(!air_heading){ready_=false;return false;}
-                }
-            }
             const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
             const auto can_start_dash=[&]{
+                if(meter&&(actor.takeoff_ticks||released||active_before||package_interrupted[i]||
+                   (!actor.grounded&&(!fuel.value736||!air_heading))))return false;
                 if(fly_owns_input[i]||!dash_held||previous_dash||actor.dash_ticks||actor.lab_air_windup_ticks||
                    actor.lab_air_recovery_ticks||(actor.dash_cooldown&&(!lab_air||actor.grounded))||
                    (air_dash&&(ground_jump_entry||airborne_jump[i])))return false;
@@ -2716,6 +2779,7 @@ private:
                 unit(dash.x,dash.z,true);
                 const f32 front=dash.x*actor.facing.x+dash.z*actor.facing.z,side=-dash.x*actor.facing.z+dash.z*actor.facing.x;
                 actor.dash_motion=std::abs(side)>std::abs(front)?(side<0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right):(front<0?BattleMvpDashDirection::Backward:BattleMvpDashDirection::Forward);
+                const auto prior_dash=actor.dash_direction;
                 actor.dash_direction=dash;
                 if(!actor.grounded&&definition&&definition->air_dash_seeds_point){
                     u8 used=0;
@@ -2740,6 +2804,16 @@ private:
                     if(actor.dash_airborne){
                         ++actor.air_dashes_used;actor.takeoff_ticks=0;
                         actor.package_ground_jump=false;
+                        // 800613BC carries the scalar speed, excluding
+                        // independent drift and the previous contact delta.
+                        if(lift){
+                            const auto travel=opening_heading(u16(lift->travel));
+                            actor.velocity={travel.x*lift->speed,travel.z*lift->speed};
+                            lift.reset();
+                        }else if(meter&&actor.package_air_dash_recovery){
+                            const auto speed=actor.package_air_dash_recovery->speed;
+                            actor.velocity={prior_dash.x*speed,prior_dash.z*speed};
+                        }
                         actor.package_air_dash_recovery.reset();
                         if(const auto* windup=definition&&definition->air_dash_windup?&*definition->air_dash_windup:nullptr;windup){
                             CharacterMovementTurn turn;
@@ -2781,8 +2855,19 @@ private:
                 ready_=false;return false;
             }
             const bool windup_entry=actor.package_air_dash_windup&&actor.dash_ticks==actor.dash_duration;
+            bool drive_landing=actor.package_air_dash_speed&&actor.dash_ticks==1;
+            if(meter&&actor.package_air_dash_speed){
+                MeteredAirDashActiveDebit debit;
+                if(!metered_air_dash_active_debit(borg_air_meter_rules(*meter),fuel,1,
+                                                  u8(drive_landing),&debit)){ready_=false;return false;}
+                fuel=debit.resource; // even a depleting visit still moves
+                // 80061734 restores readiness but 8006A750 cleared the
+                // callback before the current visit's floor probe.
+                drive_landing=debit.ready588&&debit.selector==16;
+            }
             actor.package_floor_offset=0;
             const bool ground_jump_fall=actor.package_ground_jump&&!actor.takeoff_ticks;
+            f32 lift_distance=0;
             const bool was_gliding=actor.lab_gliding;
             actor.lab_gliding=config_.provisional_glide&&!actor.grounded&&!actor.takeoff_ticks&&
                 pads[i].b&&actor.vertical_speed<=0;
@@ -2796,7 +2881,20 @@ private:
                     ++actor.package_flight_used;
                 }
                 const bool package_air_dash_motion=actor.package_air_dash_speed||actor.package_air_dash_windup;
-                if(!windup_entry&&(package_air_dash_motion||lab_air||!(actor.dash_ticks&&actor.dash_airborne))){
+                if(lift){
+                    const auto& spec=*definition->metered_lift;
+                    actor.position[1]+=actor.vertical_speed;
+                    if(lift->falling){
+                        lift->speed*=recovery->retention;
+                        lift_distance=lift->speed;
+                        actor.vertical_speed-=recovery->gravity;
+                    }else{
+                        if(!lift->lift(spec,*meter,air_heading,fuel,actor.vertical_speed,lift_distance)){
+                            ready_=false;return false;
+                        }
+                        actor.facing=opening_heading(u16(lift->turn.body72));
+                    }
+                }else if(!windup_entry&&(package_air_dash_motion||lab_air||!(actor.dash_ticks&&actor.dash_airborne))){
                     f32 gravity=config_.gravity;
                     if(package_air_dash_motion)gravity=air_dash->gravity;
                     else if(actor.package_air_dash_recovery)gravity=recovery->gravity;
@@ -2804,6 +2902,7 @@ private:
                     actor.position[1]+=actor.vertical_speed;
                     actor.vertical_speed-=gravity;
                 }
+                if(meter)actor.vertical_speed=std::max(-definition->metered_lift->fall_limit,actor.vertical_speed);
                 const bool dash_fall=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->falling;
                 const bool dash_height=(package_air_dash_motion||(actor.package_air_dash_recovery&&!dash_fall))&&
                     definition->air_dash_floor_offset;
@@ -2811,7 +2910,7 @@ private:
                     actor.package_floor_offset=*definition->air_dash_floor_offset*recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
                 if(actor.position[1]<=ground[i]){
                     NativeBorgStaticSurface surface;
-                    const bool flat=(dash_height||dash_fall||ground_jump_fall)&&(!terrain||
+                    const bool flat=(dash_height||dash_fall||ground_jump_fall||meter)&&(!terrain||
                         (terrain->static_surface(actor.position[0],actor.position[2],before[i][1]+actor.package_floor_offset,&surface)&&
                          surface.normal==BattleMvpVec{0,1,0}&&surface.height==ground[i]));
                     if(flat){
@@ -2821,8 +2920,11 @@ private:
                         if(gate==BattleFlatLandingResult::Candidate){
                             actor.position=corrected;
                             // Wind-up and pre-expiry drive can snap without a landing callback.
-                            actor.package_landing_pending=ground_jump_fall||actor.package_air_dash_recovery||
-                                (actor.package_air_dash_speed&&actor.dash_ticks==1);
+                            actor.package_landing_pending=ground_jump_fall||actor.package_air_dash_recovery||drive_landing||
+                                (meter&&!package_air_dash_motion&&(!lift||lift->falling));
+                            if(meter&&actor.package_air_dash_windup)actor.vertical_speed=0;
+                            if(lift&&lift->relaunch&&!lift->falling&&actor.vertical_speed<0)
+                                actor.vertical_speed*=definition->metered_lift->snap_damping;
                         }else if(gate!=BattleFlatLandingResult::AbovePlane&&gate!=BattleFlatLandingResult::Separating){
                             ready_=false;return false;
                         }
@@ -2843,7 +2945,7 @@ private:
             f32 dash_speed=definition?(ground_dash?ground_dash->dash:definition->dash)*slo:config_.dash_speed;
             const bool strafe=config_.package_strafe&&actor.grounded&&(pads[i].r||pads[i].trigger_r_pressed);
             const bool ordinary=actor.grounded&&previously_grounded[i]&&!actor.landing_ticks&&
-                !package_interrupted[i]&&!pulled[i];
+                !package_interrupted[i]&&!pulled[i]&&!(meter&&actor.takeoff_ticks);
             const auto* walk_spec=ordinary&&definition&&definition->ground_walk&&!strafe&&!fly_owns_input[i]?
                 &*definition->ground_walk:nullptr;
             std::optional<s16> walk_heading;
@@ -2863,7 +2965,18 @@ private:
                 (!actor.walk_aim||package_actions_[i].throwing.stationary_pending);
             if(stationary_throw){has_input=false;direction={};}
             const bool ground_walk=ground_drive&&has_input&&ordinary;
-            if(auto& windup=actor.package_air_dash_windup;windup){
+            if(meter&&actor.takeoff_ticks){
+                actor.velocity={};
+            }else if(lift){
+                const auto travel=opening_heading(u16(lift->travel));
+                const f32 pace=lift_distance*slo;
+                actor.velocity={travel.x*pace,travel.z*pace};
+                if(lift->falling&&air_heading){
+                    const auto drift=opening_heading(u16(*air_heading));
+                    actor.velocity.x+=drift.x*recovery->steer*walk_scale;
+                    actor.velocity.z+=drift.z*recovery->steer*walk_scale;
+                }
+            }else if(auto& windup=actor.package_air_dash_windup;windup){
                 if(windup_entry)actor.velocity={};
                 else{
                     bool turned=false;
@@ -2872,6 +2985,12 @@ private:
                     }
                     source_heading_xz(windup->turn.body72,&actor.facing.x,&actor.facing.z);
                     actor.velocity=windup->travel;
+                    if(meter){
+                        MeteredAirDashWindupStep result;
+                        if(!metered_air_dash_windup_step(borg_air_meter_rules(*meter),fuel,f32(actor.dash_ticks),
+                                                        1,1,&result)){ready_=false;return false;}
+                        fuel=result.resource;
+                    }
                 }
             }else if(actor.dash_ticks){
                 if(auto& turn=actor.package_air_dash_turn;turn){
@@ -2922,6 +3041,7 @@ private:
                 phase->speed*=recovery->retention;
                 const f32 pace=phase->speed*slo,steer=recovery->steer*walk_scale;
                 actor.velocity={actor.dash_direction.x*pace+drift.x*steer,actor.dash_direction.z*pace+drift.z*steer};
+                if(phase->planar_loss)phase->speed=std::max(0.f,phase->speed-phase->planar_loss);
             }else if(ground_jump_fall){
                 auto travel=direction;
                 unit(travel.x,travel.z,true);
@@ -3013,9 +3133,11 @@ private:
                 contact.position=actor.position;contact.actual_delta={};contact.grounded=true;
             }
             actor.position=contact.position;actor.grounded=contact.grounded;actor.velocity=contact.actual_delta;
+            if(meter&&!actor.grounded)actor.takeoff_ticks=0;
             if(!actor.grounded){actor.walk.reset();actor.walk_idle.reset();actor.walk_brake.reset();}
             if(actor.package_air_dash_recovery&&(contact.terrain_blocked||contact.body_hit||contact.bounds_hit))
                 actor.package_air_dash_recovery->speed=0;
+            if(lift&&(contact.terrain_blocked||contact.body_hit||contact.bounds_hit))lift->speed=0;
             actor.package_ground_walk=ground_walk&&!was_dashing&&actor.grounded;
             actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);actor.travel_distance+=actor.movement_speed;
             const bool dash_blocked=(actor.package_dash_frame||actor.package_air_dash_speed||actor.package_air_dash_windup)?
@@ -3033,7 +3155,7 @@ private:
             const bool moving=actor.movement_speed>.05f;
             if(has_input&&!was_dashing&&actor.grounded&&previously_grounded[i]&&!actor.landing_ticks&&!package_interrupted[i])
                 walk_distance[i]=actor.movement_speed;
-            if(has_input&&!was_dashing&&!strafe&&!actor.walk&&!actor.package_air_dash_recovery){
+            if(has_input&&!was_dashing&&!strafe&&!actor.walk&&!actor.package_air_dash_recovery&&!lift){
                 if(moving)actor.facing=native_borg_turn(actor.facing,actor.velocity,config_.turn_per_tick);
                 // A grounded roster CPU can steer even if a solid peer
                 // canceled translation. Use its stick direction, not its
@@ -3712,6 +3834,7 @@ private:
             if(package.stocks[package.placement_command->stock].capacity>rule->parity)
                 actor.placement_part_scale[rule->parity]=rule->growth;
         if(package.fly_toggle)actor.package_fly.meter.value736=s16(package.fly_toggle->capacity);
+        if(package.air_meter)actor.package_air_meter.value736=s16(package.air_meter->capacity);
     }
     bool resolve_native_body_motion(unsigned owner,unsigned legacy_peer,BattlePoint delta,bool grounded,
                                     const IBattleMvpTerrain* terrain,NativeBorgContactResult* out,

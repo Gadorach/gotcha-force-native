@@ -78,6 +78,9 @@ class InteractiveDemoTest(TestCase):
 
     def test_owned_clips_and_jump_pair_precede_preview_roles(self):
         self.assertEqual(demo.source_movement_rules(self.source, self.ident, self.rules), self.rules)
+        metered = self.rules.replace(b"ground-jump-clips=0:7|0:8", b"metered-lift-clips=0:6|4|0:7|0:8|1|15|25")
+        self.bind(metered)
+        self.assertEqual(demo.source_movement_rules(self.source, self.ident, metered), metered)
         partial = self.rules.replace(b"dash-left=0:4\n", b"").replace(b"landing-clip=0:9\n", b"")
         self.bind(partial)
         self.assertEqual(demo.source_movement_rules(self.source, self.ident, partial),

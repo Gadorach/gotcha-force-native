@@ -2227,7 +2227,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 std::string mobility=source_movement?"FLIGHT "+std::to_string(source.resource())+"/10000":
                     meter?borg_mobility_text(*meter):"";
                 std::string keys=source_movement?"ARROWS MOVE  SHIFT FLY  ALT+ARROW DASH  SPACE B":
-                    p.cruise?"ARROWS STEER  SHIFT BOOST  SPACE B":"ARROWS MOVE  SHIFT JUMP  R STRAFE  SPACE B";
+                    p.cruise?"ARROWS STEER  SHIFT BOOST  SPACE B":p.air_meter?"ARROWS MOVE  SHIFT FLY  SPACE B":
+                    "ARROWS MOVE  SHIFT JUMP  R STRAFE  SPACE B";
                 if(!source_movement&&!p.cruise&&!p.dash_disabled)keys+="  ALT+ARROW DASH";
                 auto state=render.state();render.state()={};render.state().blend=true;render.state().blend_src=5;
                 render.state().blend_dst=6;render.state().depth_test=render.state().depth_write=render.state().cull_backface=false;
@@ -2415,6 +2416,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             if(config.packages[0]->air_jump_points)pads[0].b|=frame==64||frame==70||frame==104;
             if(config.packages[0]->flight_ticks)pads[0].b=(frame>=51&&frame<85)||(frame>=98&&frame<134);
             if(options.exercise_battle_mobility){
+                if(config.packages[0]->air_meter)pads[0].b=frame>=56&&frame<=75;
                 pads[0].r=frame>=2&&frame<=4;
                 pads[0].l=frame==46||frame==77;
                 pads[0].dpad_left=frame==46||(frame>=74&&frame<=79);
@@ -2705,11 +2707,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 const auto& actor=world.actors()[0];
                 if(options.trace_package_battle){
                     const auto& recovery=actor.package_air_dash_recovery;
+                    const auto& lift=actor.package_lift;
                     const char* phase=actor.package_air_dash_windup?"windup":actor.package_air_dash_speed?"drive":
+                        lift?(lift->falling?"fall":lift->relaunch?"relaunch":"lift"):
+                        actor.grounded&&actor.takeoff_ticks&&config.packages[0]->air_meter?"takeoff":
                         recovery?(recovery->falling?"fall":"recovery"):actor.grounded?(actor.landing_ticks?"landing":"ground"):"air";
                     log_info(context,"borg-motion","round=%u tick=%u actor=0 generation=%u phase=%s visit=%u y=%.5f vy=%.5f speed=%.5f offset=%.5f pending=%u",
                              restarts,world.tick(),world.actor_generation(0),phase,
-                             recovery&&!recovery->falling?recovery->frame:actor.dash_ticks?actor.dash_duration-actor.dash_ticks:0u,
+                             lift?lift->age:recovery&&!recovery->falling?recovery->frame:actor.dash_ticks?actor.dash_duration-actor.dash_ticks:0u,
                              double(actor.position[1]),double(actor.vertical_speed),double(actor.movement_speed),
                              double(actor.package_floor_offset),unsigned(actor.package_landing_pending));
                 }

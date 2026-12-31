@@ -813,6 +813,31 @@ struct BorgBattleGroundJump {
 struct BorgAirDashBlend {
     u16 windup=0,drive=0,recovery=0,fall=0;
 };
+struct BorgAirMeter {
+    u16 capacity=0,delay=0,refill=0;
+    std::array<u16,4> costs{}; // lift entry/update, dash handoff/active
+    bool valid()const{
+        return capacity&&capacity<=10000&&delay<=120&&refill&&refill<=capacity&&
+            std::all_of(costs.begin(),costs.end(),[&](u16 n){return n&&n<=capacity;});
+    }
+};
+struct BorgMeteredLiftSpec {
+    f32 launch=0,relaunch=0,acceleration=0,turn=0,initial_speed=0;
+    f32 speed_limit=0,rise_limit=0,fall_limit=0,damping=0,snap_damping=0;
+    u16 pitch=0,ready_delay=0;
+    std::array<u16,5> turns{};
+    bool valid()const{
+        return launch>0&&launch<=32&&relaunch>0&&relaunch<=32&&acceleration>0&&acceleration<=4&&
+            pitch<=16384&&turn>=0&&turn<=1&&initial_speed>=0&&initial_speed<=32&&
+            speed_limit>0&&speed_limit<=32&&rise_limit>0&&rise_limit<=32&&fall_limit>0&&fall_limit<=48&&
+            damping>=0&&damping<=1&&snap_damping>=0&&snap_damping<=1&&ready_delay<=120&&
+            std::all_of(turns.begin(),turns.end(),[](u16 n){return n>=1&&n<=120;});
+    }
+};
+struct BorgMeteredLiftClips {
+    BorgBattleClip takeoff{},rise{},fall{};
+    u16 takeoff_end=0,fall_end=0,fall_blend=0,tail_blend=0;
+};
 struct BorgBattleAirDashDrive {
     u16 visits=0,loop_start=0;
     f32 speed=0,planar_loss=0,gravity=0;
@@ -930,6 +955,9 @@ struct BorgGameplayProfile {
     std::optional<BorgBattleGroundJump> ground_jump;
     std::optional<std::array<BorgBattleClip,2>> ground_jump_clips;
     std::optional<BorgBattleAirDashDrive> air_dash_drive;
+    std::optional<BorgAirMeter> air_meter;
+    std::optional<BorgMeteredLiftSpec> metered_lift;
+    std::optional<BorgMeteredLiftClips> metered_lift_clips;
     std::optional<f32> air_dash_turn;
     std::optional<BorgBattleAirDashWindup> air_dash_windup;
     std::optional<BorgBattleAirDashRecovery> air_dash_recovery;
@@ -1392,6 +1420,15 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.air_dash_drive&&(!p.air_dash_drive->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
                           !p.air_dash_clip||p.air_dash_disabled||p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.air_dash_windup&&(!p.air_dash_drive||!p.air_dash_windup->valid()))return false;
+    if(bool(p.air_meter)!=bool(p.metered_lift)||bool(p.air_meter)!=bool(p.metered_lift_clips))return false;
+    if(p.air_meter){
+        const auto& c=*p.metered_lift_clips;
+        if(!p.air_meter->valid()||!p.metered_lift->valid()||p.variant!="normal"||p.air_action_budget||
+           p.air_jump_points||p.ground_jump||p.takeoff_clip||!p.air_dash_turn||!p.air_dash_windup||
+           !p.air_dash_recovery||!p.air_dash_blend||p.air_dash_floor_offset||p.air_dash_recovery_followup||
+           !clip(c.takeoff)||!clip(c.rise)||!clip(c.fall)||!c.takeoff_end||c.takeoff_end>120||
+           !c.fall_end||c.fall_end>120||c.fall_blend>60||c.tail_blend>60)return false;
+    }
     if(p.air_dash_turn&&(!p.air_dash_windup||!(*p.air_dash_turn>=0&&*p.air_dash_turn<=1)))return false;
     if(p.air_dash_drive&&p.air_dash_drive->hold_frame&&*p.air_dash_drive->hold_frame<p.air_dash_start)return false;
     if(p.ground_jump_clips&&(!p.ground_jump||p.takeoff_clip||p.static_body()||
@@ -1831,7 +1868,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             (m.field&&!m.releases.empty())||
             (!m.free_release&&std::any_of(m.releases.begin(),m.releases.end(),
                                           [](const auto& r){return !r.cost;}))))return false;
-        if(m.charge&&(m.charge->ticks<2||m.charge->ticks>60))return false;
+        if(m.charge&&(p.air_meter||m.charge->ticks<2||m.charge->ticks>60))return false;
         if(m.free_release&&(m.releases.empty()||m.entry_stock||
            std::any_of(m.releases.begin(),m.releases.end(),[](const auto& r){return r.cost;})))return false;
         if(m.entry_stock&&(m.entry_stock->stock>=p.stocks.size()||!m.entry_stock->minimum||
@@ -2942,6 +2979,33 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],0,60,&b.drive)||!number(a[2],0,60,&b.recovery)||!number(a[3],0,60,&b.fall))
                 return fail("invalid or duplicate air dash blend");
             next.air_dash_blend=b;
+        }else if(key=="air-meter"){
+            std::array<std::string_view,7> a;
+            BorgAirMeter m;
+            if(next.air_meter||!split_fields(value,&a)||!number(a[0],1,10000,&m.capacity)||
+               !number(a[1],0,120,&m.delay)||!number(a[2],1,m.capacity,&m.refill))
+                return fail("invalid or duplicate air meter");
+            for(unsigned i=0;i<4;++i)if(!number(a[3+i],1,m.capacity,&m.costs[i]))return fail("invalid air meter cost");
+            next.air_meter=m;
+        }else if(key=="metered-lift"){
+            std::array<std::string_view,17> a;
+            BorgMeteredLiftSpec s;
+            if(next.metered_lift||!split_fields(value,&a)||!scalar(a[0],0,32,&s.launch)||
+               !scalar(a[1],0,32,&s.relaunch)||!scalar(a[2],0,4,&s.acceleration)||!number(a[3],0,16384,&s.pitch)||
+               !scalar(a[4],0,1,&s.turn)||!scalar(a[5],0,32,&s.initial_speed)||!scalar(a[6],0,32,&s.speed_limit)||
+               !scalar(a[7],0,32,&s.rise_limit)||!scalar(a[8],0,48,&s.fall_limit)||!scalar(a[9],0,1,&s.damping)||
+               !scalar(a[10],0,1,&s.snap_damping)||!number(a[11],0,120,&s.ready_delay))
+                return fail("invalid or duplicate metered lift");
+            for(unsigned i=0;i<5;++i)if(!number(a[12+i],1,120,&s.turns[i]))return fail("invalid metered lift turn");
+            next.metered_lift=s;
+        }else if(key=="metered-lift-clips"){
+            std::array<std::string_view,7> a;
+            BorgMeteredLiftClips c;
+            if(next.metered_lift_clips||!split_fields(value,&a)||!clip(a[0],&c.takeoff)||
+               !number(a[1],1,120,&c.takeoff_end)||!clip(a[2],&c.rise)||!clip(a[3],&c.fall)||
+               !number(a[4],1,120,&c.fall_end)||!number(a[5],0,60,&c.fall_blend)||!number(a[6],0,60,&c.tail_blend))
+                return fail("invalid or duplicate metered lift clips");
+            next.metered_lift_clips=c;
         }else if(key=="air-dash-turn"){
             f32 gain;
             if(next.air_dash_turn||!scalar(value,0,1,&gain))return fail("invalid or duplicate air dash turn");

@@ -1517,12 +1517,45 @@ with slot 3 before steering and movement. Depletion can request
 recovery even before release opens. `80055A4C` uses the cached
 airborne bit for regeneration.
 
-The [shared debit helpers](../engine/gameplay/metered_air_dash_scalar.hpp)
-and [Tank/Girl checks](borg-controller-audit.md) cover parts of that
-sequence. Battle admission still needs the live ascent, relaunch,
-release, contact and refill order. The 66 retain their native burst
-until those owners are connected. This leaves type-2 glide and
-perpetual flight independent.
+`--metered-air-test` requires `--air-dash-blends`. The
+[converter](../tools/analyze/retail_metered_air.py) checks one static
+record, matching selector pairs, both primary lanes, the local programs
+and descriptor controls, indexed end frames and the previous budget
+receipt. It replaces that budget with `air-meter`, `metered-lift`,
+`metered-lift-clips` and the timed dash fields. The V41 conversion
+qualifies Sapphire Knight `0208`, Ruby Knight `020e` and Robots `0400`–`0405`
+and `0407`–`040a`. Only these 12 gameplay declarations change from V40.
+The other 54 metered profiles retain the native burst.
+
+* `8005F978` clears planar speed on the reviewed class flags and waits for
+  program 2. Launch uses record `+48`; `80062458` adds `+4C` to existing
+  vertical speed on relaunch. `80055DCC` copies `+74/+78/+7C` to the
+  three actor limits. `80067458` clamps planar speed only with positive
+  planar acceleration, after displacement. `8005FECC` publishes readiness
+  when `+690` expires; `80069210` tests the prior latch. Active dash
+  uses `800692BC` without this readiness test.
+* The [shared meter helpers](../engine/gameplay/metered_air_dash_scalar.hpp)
+  charge 200/100/450/80 on the Knights and 200/100/450/100 on the Robots.
+  `80061734` requests recovery on depletion, preserving readiness while
+  clearing the landing callback. Early depletion bypasses `800616AC`:
+  recovery retains planar loss until `8005FF24` clears it on fall.
+  Flat contact during descending relaunch multiplies negative vertical
+  speed by 0.8 and leaves the actor airborne.
+* The scripted exercise holds lift on frames 56–75. The Knights launch on
+  tick 71 at speed 9; the Robots launch on tick 63 at speed 4 (Drill Robot
+  `0401`: 5). Acceleration is 0.6 and 0.4 respectively, except 0.3 on
+  `0405/0409`. Wind-up starts at 78, drive at 85 and recovery at 116.
+  Fuel reaches 6370 and 4950 respectively before grounded refill.
+  Run `python3 -B tests/host/retail_air_motion.py V40_PICKER V41_PICKER --metered --opengl`
+  for the 12 timelines and four captures. Set `GF_METERED_AIR_ROSTER` to
+  the converted `borgs` directory for `test_native_battle_mvp_borg` to
+  compare the packed poses against the animation VM, including a 50-visit drive.
+
+This is a unit-rate experiment. Input, dash counts and cooldown, body
+and terrain resolution and landing duration still use native rules.
+Relaunch uses the ordinary air pose pending the independent upper and
+lower program 14→15 handoff. The numeric fuel readout, sustained audio,
+alternate glide and perpetual flight still need separate qualification.
 
 #### Opponent reticle and target status
 
@@ -1719,7 +1752,7 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   local/picker-input/borgs --role-clips --source-pace --action-clips \
   --basic-shot-test --basic-melee-test --sasuke-air-points-test \
   --normal-ninja-air-test --air-dash-clips --air-dash-blends --timed-air-dash \
-  --ordinary-air-points --air-dash-followup \
+  --ordinary-air-points --air-dash-followup --metered-air-test \
   --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test \
   --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
@@ -1740,7 +1773,7 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V40 conversion declares sounds on 186 of the 198.
+The combined V41 conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
 action sounds on nine, ordinary ground sounds on 179 and air dash
 sounds on 145, with overlap.
@@ -1779,7 +1812,8 @@ The native movement controller supplies the actual entry time.
   the dry mixer has no positional processing.
 * Takeoff `8005F978` installs selector 5 after the lower program completes.
   On ascent entry `8005FD38` or `80062108` requests 30 when the selected
-  actor record byte `041` is zero. Native jump starts directly at ascent.
+  actor record byte `041` is zero. Metered profiles wait through takeoff;
+  the native jump starts directly at ascent.
   The conversion binds 100 jumps. Selector 12 states 13 and 44 call
   `80060C94` through `80060C48` and `80064710` respectively. The same
   byte test at `80060D9C` gives 100 ground dash bindings, including
@@ -1801,10 +1835,10 @@ the conditional point seed, requests lower program `0:10`, then calls
 `800F036C` with 37 at `80061460`. No call repeats when the countdown
 hands off to active travel. The sound is independent of the `+041`
 ground cue gate. The converter binds only enabled animated type-0
-and type-1 packages. The V40 picker has 28 wind-ups and 117
-native burst starts. Among those 117, 49 have a zero policy byte
-across all candidates (10 with an active clip), 66 have a nonzero
-byte (32 with a clip), and two (`0304`, `0308`) have conflicting
+and type-1 packages. The V41 picker has 40 wind-ups and 105
+native burst starts. Among those 105, 49 have a zero policy byte
+across all candidates (10 with an active clip), 54 have a nonzero
+byte (20 with a clip), and two (`0304`, `0308`) have conflicting
 candidates. The policy byte alone cannot qualify movement timing.
 Admission still uses the package controller's
 button, resource and cooldown rules. These are dry one-shots.

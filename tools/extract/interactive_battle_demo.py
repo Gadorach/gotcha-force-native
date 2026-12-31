@@ -135,7 +135,7 @@ def source_movement_rules(source, id, data, *, generated=False):
     bound={line.partition(b"=")[0] for line in data.splitlines()}
     additions=[]
     for key,role in (("takeoff-clip","ground-takeoff"),("landing-clip","landing")):
-        if key.encode() in bound or (key=="takeoff-clip" and b"ground-jump-clips" in bound):
+        if key.encode() in bound or (key=="takeoff-clip" and bound & {b"ground-jump-clips",b"metered-lift-clips"}):
             continue
         if pair:=qualified(role):
             additions.append(f"{key}={pair[0]}:{pair[1]}")

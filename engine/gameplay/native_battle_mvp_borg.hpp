@@ -289,6 +289,13 @@ public:
                 for(unsigned i=0;i<clips->size();++i)
                     if(!load_package_clip((*clips)[i],&package_locomotion_[12+i],error))return false;
             }
+            if(const auto& c=profile->metered_lift_clips;c){
+                if(!load_package_clip(c->takeoff,&package_locomotion_[8],error)||
+                   !load_package_clip(c->rise,&package_locomotion_[12],error)||
+                   !load_package_clip(c->fall,&package_locomotion_[13],error)||
+                   package_locomotion_[8].end_frame!=c->takeoff_end||package_locomotion_[13].end_frame!=c->fall_end)
+                    return fail("Borg gameplay: metered lift needs exact takeoff and fall clips");
+            }
             if((profile->takeoff_clip&&!load_package_clip(*profile->takeoff_clip,&package_locomotion_[8],error))||
                (profile->landing_clip&&!load_package_clip(*profile->landing_clip,&package_locomotion_[9],error)))return false;
             if(const auto& recovery=profile->area_reaction_recovery;recovery)
@@ -929,6 +936,15 @@ private:
     unsigned package_locomotion_role(const BattleMvpActor& actor)const{
         // The explicit cruise entry plays once per spawn; boost and B never restart it.
         if(package_profile_->cruise_entry)return 2;
+        if(package_profile_->metered_lift_clips){
+            if(actor.takeoff_ticks&&actor.grounded)return 8;
+            if(const auto& lift=actor.package_lift;lift){
+                // The single-lane fallback for relaunch cannot reproduce
+                // the separately latched upper/lower 14 -> 15 requests.
+                if(lift->relaunch||lift->tail)return 2;
+                return lift->falling?13:12;
+            }
+        }
         if(actor.package_air_dash_windup)return 10;
         if(const auto& recovery=actor.package_air_dash_recovery;recovery)
             return recovery->falling||recovery->following?2:11;
@@ -974,12 +990,17 @@ private:
         const unsigned start=role==7?package_profile_->air_dash_start:
             role==11?package_profile_->air_dash_recovery->start_frame:0;
         const auto& air=actor.package_air_blend;
+        const auto& lift=actor.package_lift;
+        if(lift&&(!package_profile_->metered_lift_clips||actor.grounded||actor.dash_ticks||
+                  actor.package_air_dash_recovery||actor.package_air_dash_windup))return false;
         const bool following=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->following;
         if(following&&(!package_profile_->air_dash_recovery_followup||!air||role!=2||actor.package_air_dash_recovery->falling))
             return false;
         if(air){
             const auto& spec=package_profile_->air_dash_blend;
-            const unsigned duration=!spec?0:following?package_profile_->air_dash_recovery_followup->blend:
+            const unsigned duration=!spec?0:lift&&lift->falling&&!lift->relaunch?
+                (lift->tail?package_profile_->metered_lift_clips->tail_blend:package_profile_->metered_lift_clips->fall_blend):
+                following?package_profile_->air_dash_recovery_followup->blend:
                 role==7?spec->drive:role==10?spec->windup:
                 role==11?spec->recovery:role==2&&actor.package_air_dash_recovery?spec->fall:0;
             if(!duration||duration!=air->duration||air->visits>tick){
@@ -996,6 +1017,7 @@ private:
         const auto* idle=role==0&&actor.walk_idle&&package_profile_->walk_stop?&*actor.walk_idle:nullptr;
         if(idle)frame=idle->frame({0,package_profile_->walk_stop->end});
         if(air)frame=std::min(start+air->held_samples(),length-1);
+        else if(lift)frame=std::min<u32>(lift->age,length-1);
         if(role==7&&actor.package_air_dash_speed){
             const auto& drive=*package_profile_->air_dash_drive;
             const u32 loop=drive.loop_start,end=length-1;

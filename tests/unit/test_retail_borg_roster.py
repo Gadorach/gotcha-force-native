@@ -183,6 +183,8 @@ class RosterFormatTests(unittest.TestCase):
                 convert(None, None, None, dest, timed_air_dash=True)
             with self.assertRaisesRegex(ValueError, "--air-dash-followup requires --timed-air-dash"):
                 convert(None,None,None,dest,air_dash_followup=True)
+            with self.assertRaisesRegex(ValueError, "--metered-air-test requires --air-dash-blends"):
+                convert(None,None,None,dest,metered_air_test=True)
             for options in ({},dict(basic_shot=True,source_variants=True)):
                 with self.assertRaisesRegex(ValueError,"--ordinary-air-points requires normal-only"):
                     convert(None,None,None,dest,ordinary_air_points=True,**options)
@@ -406,6 +408,63 @@ class RosterFormatTests(unittest.TestCase):
         self.assertTrue(bind(prior,pilot,True))
         self.assertEqual(prior,files)
         self.assertEqual(pilot[p125.KEY],known)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_metered_air_requires_matching_policy_costs_and_programs(self):
+        from tools.analyze import retail_metered_air as powered
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root/"sys/main.dol").read_bytes(),SOURCE_SHA256)
+        powered.verify(dol)
+        robot = self.ordinary_air_profile(dol,"802D4F60","802D5078","802C0980","802C0660")
+        roles = robot["roles"]
+        roles.append(dict(selector=8))
+        for role in roles:
+            selector = role["selector"]
+            state = {5:22,8:23}.get(selector,selector+1)
+            role.update(states=[state,state],handler_addresses=[
+                dol.read(base+4*state,4).hex().upper() for base in HANDLERS])
+            if selector in (4,7):
+                sites = ("8005F958","8005FA1C") if selector==4 else ("80060208","800602F8")
+                role["program_candidates"] = [
+                    dict(site=site,lanes=mask,program_group=0,program_choice=2 if selector==4 else 8)
+                    for site,mask in zip(sites,(13,2),strict=True)]
+        ends = {6:4,7:25,8:1,9:25,14:1,23:36,24:1}
+        clips = [(0,c,c*32) for c in ends]
+        timing = [dict(archive_offset=at,aobj_timing="indexed",aobj_flags=[0],animated_joint_count=19,
+                       authored_end_frames=[ends[c]]) for _,c,at in clips]
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            bank,_ = roster.RetailArchive(stream).member(539,0x400)
+            actor = bank.read(0,roster.BLOCK_LIMIT)[0]
+        binding = dict(status="one-static-slot-0-record",selected_record=0,
+                       return_candidates=[dict(record_sha256=sha256(actor[:ACTOR_BYTES]).hexdigest())])
+        rules = (b"variant=normal\nmovement=grounded-v1|5|13|15\nbody-record=0\ndash=0:2\n"
+                 b"air=0:24\nair-action-budget=5\nwalk-stick=30\nair-dash=0:23|0\nair-dash-blend=0|8|0|0\n")
+        files = {"gameplay.txt":rules}
+        receipt = dict(source_level=1,retail_behavior_verified=False,air_action_budget=powered.timed.budget_receipt(5))
+        active = dict(source_blend=[1,8])
+        blend = dict(durations=[0,8,0,0])
+        def bind(profiles,record=actor,metadata=timing):
+            return powered.bind(dol,profiles,binding,record,clips,metadata,active,blend,files,receipt)
+        ordinary = self.ordinary_air_profile(dol,"802D4920","802D4B50","802BFF80","802BFC20")
+        self.assertIsNone(bind([robot,ordinary]))
+        self.assertIsNone(bind([robot],metadata=timing[1:]))
+        with self.assertRaisesRegex(ValueError,"record mismatch"):
+            bind([robot],bytes(len(actor)))
+        files["gameplay.txt"]+=b"air-jump-points=3\n"
+        with self.assertRaisesRegex(ValueError,"conflicting metered"):
+            bind([robot])
+        self.assertEqual(blend["durations"],[0,8,0,0])
+        self.assertIn("air_action_budget",receipt)
+        files["gameplay.txt"]=rules
+        proof = bind([robot])
+        self.assertEqual(proof["meter"],(10000,0,2000,200,100,450,100))
+        self.assertEqual(blend["durations"],[10,8,40,40])
+        self.assertIn(b"metered-lift-clips=0:6|4|0:7|0:8|1|15|25\n",files["gameplay.txt"])
+        self.assertNotIn("air_action_budget",receipt)
+        self.assertNotIn(b"air-action-budget=",files["gameplay.txt"])
 
     def test_air_blend_active_duration_and_budget(self):
         from tools.analyze import retail_air_motion as air

@@ -160,8 +160,12 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     const auto stop=profile->air_dash_drive->hold_frame;
     const bool loop=!stop;
     const bool follow=bool(profile->air_dash_recovery_followup);
-    const unsigned recovery_visits=follow?38:loop?11:*stop==40?13:*stop==23?34:26;
-    if(follow){
+    const bool metered=bool(profile->air_meter),knight=metered&&stop==16;
+    const unsigned recovery_visits=metered?(knight?9:43):follow?38:loop?11:*stop==40?13:*stop==23?34:26;
+    if(metered){
+        check(spec.windup==(knight?2:10)&&spec.drive==(knight?2:8)&&spec.recovery==(knight?0:40)&&
+              spec.fall==(knight?10:40)&&stop==(knight?16:36),"metered dash blend operands");
+    }else if(follow){
         check(spec.windup==5&&!spec.drive&&!spec.recovery&&spec.fall==10&&stop==20&&
               profile->air_dash_windup->elapsed_wait==5&&profile->air_dash_recovery_followup->blend==20,
               "two-clip recovery operands");
@@ -178,9 +182,10 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     if(!loop){
         // Test-only split for the VM's two-lane input contract. The two
         // source requests agree; the installed body stays whole-body.
-        check(rig.lane_mask==1&&(rig.cuts[1]==20||(follow&&rig.cuts[1]==28)),"whole-body timed bank");
+        check(rig.lane_mask==1&&(rig.cuts[1]==20||(follow&&rig.cuts[1]==28)||
+              (metered&&rig.cuts[1]>=20)),"whole-body timed bank");
         rig.lane_mask=3;
-        if(follow){
+        if(follow||metered){
             // Both requests address the 20 primary joints. Compare all
             // extra joints in the installed whole-body rig as well.
             rig.cuts[1]=11;rig.cuts[2]=rig.cuts[3]=20;
@@ -192,8 +197,8 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     CharacterProgramAsset asset;
     asset.loaded=asset.control_flow=true;asset.model_hash=character_program_model_hash(model);asset.lane_mask=rig.lane_mask;
     std::vector<CharacterMotionClipBinding> clips;
-    for(u8 index:{8,14,23,25,24}){
-        if(!loop&&(index==8||index==(follow?14:25)))continue;
+    for(u8 index:{6,7,8,14,23,25,24}){
+        if(metered?index==25:index<8||(!loop&&(index==8||index==(follow?14:25))))continue;
         CharacterMotionSelection selection;
         auto& clip=clips.emplace_back();clip.index=index;
         check(character_motion_select(bank,0,index,&selection,&error)&&!selection.fallback&&
@@ -207,21 +212,27 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     const auto program=[&](u8 choice,u8 clip,u8 duration,u8 start=0,u8 flags=1,u16 wait=65535){
         asset.programs.push_back({0,choice,{1,0,clip,u8(duration!=0),duration,0,0,start,0,flags,u8(wait>>8),u8(wait)}});
     };
-    program(8,loop?8:24,0);
+    if(metered){
+        program(6,6,0);
+        program(7,7,0);
+        program(8,8,knight?0:15,0,0);
+        auto& bytes=asset.programs.back().bytes;
+        bytes.insert(bytes.end(),{1,0,24,u8(!knight),u8(knight?0:25),0,0,0,0,1,255,255});
+    }else program(8,loop?8:24,0);
     if(follow)program(14,23,5,0,1,5);
     else program(14,14,spec.windup);
     if(loop)program(23,23,4,0,1,100);
     else if(follow)program(23,23,0);
-    else if(*stop==40)program(23,23,2);
+    else if(*stop==40||*stop==36)program(23,23,spec.drive);
     else program(23,23,spec.drive,0,3,*stop);
     if(follow){
         program(25,25,0,0,0);
         auto& bytes=asset.programs.back().bytes;
         bytes.insert(bytes.end(),{1,0,24,1,20,0,0,0,0,1,255,255});
     }else if(loop)program(25,25,4);
-    else if(*stop==40)program(25,24,10);
+    else if(*stop==40||*stop==36)program(25,24,spec.recovery);
     else program(25,23,0,*stop+1);
-    program(24,24,10);
+    program(24,24,spec.fall);
     CharacterMotionDriver driver;
     CharacterProgramVm vm;
     std::vector<CharacterProgramOperation> ops;
@@ -239,13 +250,23 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
         if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
         else actor.package_air_blend.reset();
         for(unsigned age=0;age<visits;++age,++tick){
+            if(metered&&index==6)actor.takeoff_ticks=visits-age;
+            if(actor.package_lift){
+                const unsigned at=knight?35:17;
+                auto& lift=*actor.package_lift;
+                if(index==8&&age==at){
+                    lift.tail=true;
+                    if(!knight)actor.package_air_blend=BorgGroundBlend{25,0};
+                }
+                lift.age=lift.tail?age-at:age;
+            }
             if(follow&&index==25&&age==15){
                 actor.package_air_dash_recovery->following=true;
                 actor.package_air_blend=BorgGroundBlend{20,0};
             }
             if(actor.package_air_blend){
                 const bool second=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->following;
-                actor.package_air_blend->visits=second?age-15:age;
+                actor.package_air_blend->visits=actor.package_lift?actor.package_lift->age:second?age-15:age;
             }
             if(actor.dash_airborne)actor.dash_ticks=visits-age;
             if(actor.package_air_dash_recovery)actor.package_air_dash_recovery->frame=age;
@@ -253,6 +274,9 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
             check(age?vm.update(rig.lane_mask,1,driver,&ops,&error):vm.request(0,index,rig.lane_mask,-1,1,driver,&ops,&error),
                   "VM air pose request or advance");
             const auto& lanes=vm.state().lanes;
+            if(metered&&index==6)check(lanes[1].done==(age+1==visits),"takeoff waits for the lower lane");
+            if(metered&&index==8)check(lanes[1].descriptor_choice==(age<(knight?35u:17u)?8:24),
+                                       "ordinary fall hands off on the nonterminal wait");
             if(follow&&index==14)check(lanes[1].motion.frame==0&&lanes[1].done==(age>=6),
                                        "elapsed windup wait freezes frame zero through the longest turn");
             if(follow&&index==25)check(lanes[1].descriptor_choice==(age<15?25:24),
@@ -284,15 +308,21 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
             }
         }
     };
-    phase(8,1,0);
+    if(metered){
+        actor.grounded=true;phase(6,knight?14:6,0);
+        actor.grounded=false;actor.takeoff_ticks=0;actor.package_lift.emplace();
+        phase(7,27,0);
+        actor.package_lift->release();phase(8,knight?38:45,knight?0:15);
+        actor.package_lift.reset();
+    }else phase(8,1,0);
     actor.package_ground_jump=false;actor.dash_airborne=true;
     actor.package_air_dash_windup.emplace();actor.dash_duration=follow?10:7;phase(14,actor.dash_duration,spec.windup);
-    actor.package_air_dash_windup.reset();actor.package_air_dash_speed=30;actor.dash_duration=31;
-    phase(23,31,spec.drive);
+    actor.package_air_dash_windup.reset();actor.package_air_dash_speed=30;actor.dash_duration=metered?50:31;
+    phase(23,actor.dash_duration,spec.drive);
     actor.package_air_dash_speed.reset();actor.dash_airborne=false;actor.dash_ticks=0;
     actor.package_air_dash_recovery.emplace();phase(25,recovery_visits,spec.recovery);
     actor.package_air_dash_recovery->following=false;
-    actor.package_air_dash_recovery->falling=true;phase(24,13,spec.fall);
+    actor.package_air_dash_recovery->falling=true;phase(24,spec.fall+3,spec.fall);
     actor.package_air_blend=BorgGroundBlend{4,13};
     check(!live.update(actor,tick,&error),"a completed drive clock cannot own the carried fall");
     live.reset_control_test_pose();
@@ -310,26 +340,29 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
         }
     }
 }
-void timed_air_poses(const std::string& root,bool follow=false){
+void timed_air_poses(const std::string& root,bool follow=false,bool metered=false){
     using namespace gf;
     const std::vector<std::string> basic={"0200","0201","0203","0204","020a","020c","020d","020f",
                                          "0700","0702","0703","0704","0707","0709","070a"};
     const std::vector<std::string> continued={"0900","0902","0903","0906","0907","0908","0909","090a","090b","090c","090d"};
-    for(const auto& id:follow?continued:basic){
+    const std::vector<std::string> powered={"0208","020e","0400","0401","0402","0403","0404","0405","0407","0408","0409","040a"};
+    for(const auto& id:metered?powered:follow?continued:basic){
         const auto path=root+"/gg4e08-"+id+"/";
         const auto rules=read(path+"gameplay.txt");
         auto profile=std::make_shared<BorgGameplayProfile>();
         check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),profile.get(),nullptr)&&
               profile->air_dash_blend&&profile->air_dash_turn&&profile->air_dash_recovery&&
               bool(profile->air_dash_recovery_followup)==follow&&
-              profile->air_dash_drive->hold_frame==(follow?20:id.starts_with("07")?9:id=="0204"||id=="020d"?23:40),
+              bool(profile->air_meter)==metered&&profile->air_dash_drive->hold_frame==
+                  (metered?(id.starts_with("02")?16:36):follow?20:id.starts_with("07")?9:id=="0204"||id=="020d"?23:40),
               "installed timed air profile");
         const auto base=path+"visual/body.";
         const auto model=read(base+"hsd"),prefix=read(base+"prefix"),pose=read(base+"pose"),motions=read(base+"motions");
         auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
         air_blends(profile,view(model),view(prefix),view(pose),view(motions));
     }
-    std::puts(follow?"11 recovery followup banks: elapsed waits and both VM requests passed":
+    std::puts(metered?"12 metered banks: VM takeoff, lift, fall, extended drive and recovery passed":
+              follow?"11 recovery followup banks: elapsed waits and both VM requests passed":
                      "15 timed air banks: VM drive waits, recovery starts, sockets and redraws passed");
 }
 void ninja_walk_poses(const std::string& root){
@@ -894,6 +927,7 @@ int main(){
     if(const auto* root=std::getenv("GF_NINJA_ROSTER"))ninja_walk_poses(root);
     if(const auto* root=std::getenv("GF_TIMED_AIR_ROSTER"))timed_air_poses(root);
     if(const auto* root=std::getenv("GF_AIR_FOLLOWUP_ROSTER"))timed_air_poses(root,true);
+    if(const auto* root=std::getenv("GF_METERED_AIR_ROSTER"))timed_air_poses(root,false,true);
     check(!borg.update(actor,0,&error)&&!borg.bone_point(0,{},&point)&&!borg.bounds(&low,&high),"no prepared/missing model can supply a live pose");
     check(!borg.load(0,{}, {}, {}, {},&error),"unsupported model identity refuses");
     check(!borg.load(0x615,{}, {}, {}, {},&error),"missing normal model data refuses");

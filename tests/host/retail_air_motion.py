@@ -9,7 +9,44 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 
-def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None):
+def check_meter(log,model,motion):
+    knight = model in ("0208","020e")
+    launch = 71 if knight else 63
+    cost = 80 if knight else 100
+    samples = [dict(re.findall(r"(\w+)=(\S+)", row)) for row in motion]
+    landing = next(i for i,s in enumerate(samples,1) if s["phase"]=="landing")
+    assert 128<=landing<=135, (model,landing)
+    actual = [(int(t),int(left)) for t,left in re.findall(
+        r"borg-mobility: round=0 tick=(\d+) actor=0 resource=flight remaining=(\d+)/10000",log)]
+    expected = [(1,10000)]
+    for tick in range(launch,77):
+        expected.append((tick,9800-(tick-launch)*100))
+    expected.append((84,expected[-1][1]-450))
+    for tick in range(85,116):
+        expected.append((tick,expected[-1][1]-cost))
+    assert expected[-1][1]==(6370 if knight else 4950)
+    while expected[-1][1]<10000:
+        landing+=1
+        expected.append((landing,min(10000,expected[-1][1]+2000)))
+    assert actual==expected,(model,actual,expected)
+    assert all(s["phase"]=="takeoff" and float(s["speed"])==0 for s in samples[56:launch-1])
+    assert all(s["phase"]=="lift" for s in samples[launch-1:76])
+    launch_speed = 9 if knight else 5 if model=="0401" else 4
+    acceleration = .6 if knight else .3 if model in ("0405","0409") else .4
+    assert float(samples[launch-1]["y"])-float(samples[launch-2]["y"])==launch_speed, model
+    assert abs(float(samples[launch-1]["vy"])-launch_speed-acceleration)<.001,model
+    assert samples[76]["phase"]=="fall" and samples[76]["y"]==samples[77]["y"]
+    assert all(s["phase"]=="windup" for s in samples[77:84])
+    for age,s in enumerate(samples[84:115]):
+        assert s["phase"]=="drive" and int(s["visit"])==age
+        assert abs(float(s["speed"])-((29 if knight else 30)-age*.05))<.001,(model,s)
+        assert abs(float(s["vy"])+(age+1)*(.07 if knight else .05))<.001
+    assert samples[115]["phase"]=="recovery"
+    if knight:
+        assert samples[123]["phase"]=="recovery" and samples[124]["phase"]=="fall"
+
+
+def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None, metered=False):
     args = [root/"show-attacks.sh", f"gg4e08:{model}", "--exercise-battle-mobility",
             "--continuous-battle-demo", "--frames", str(visits), "--size", "640", "448"]
     if capture:
@@ -26,6 +63,8 @@ def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None):
     body = [s for s in log.splitlines() if "borg-body:" in s and "actor=0 " in s]
     events = [s for s in log.splitlines() if "borg-api:" in s]
     assert len(motion) == len(body) == visits, model
+    if metered:
+        check_meter(log,model,motion)
     if jump_limit:
         jumps = [(int(t),int(left),int(cap)) for t,left,cap in re.findall(
             r"borg-mobility: round=0 tick=(\d+) actor=0 resource=jumps remaining=(\d+)/(\d+)",log)]
@@ -177,6 +216,7 @@ def main():
     modes.add_argument("--blends", action="store_true", help="compare V37 with the mode-1 transition conversion")
     modes.add_argument("--timed", action="store_true", help="compare V38 with timer-controlled movement")
     modes.add_argument("--counts", action="store_true", help="compare V39 with separate jump points and recovery followups")
+    modes.add_argument("--metered", action="store_true", help="compare V40 with metered lift, drive and refill")
     args = parser.parse_args()
     totals = Counter()
     for path in sorted((args.enabled/"borgs").glob("gg4e08-*/gameplay.txt")):
@@ -189,8 +229,16 @@ def main():
         visits = 175 if args.counts else 150
         limit = index.get("ordinary_air_points",index.get("timed_air_dash",{})).get("point_limit") if args.counts else None
         before = play(args.baseline,model,visits=visits)
-        after = play(args.enabled,model,visits=visits,jump_limit=limit)
-        if args.counts:
+        after = play(args.enabled,model,visits=visits,jump_limit=limit,metered=args.metered)
+        if args.metered:
+            proof = index["metered_air"]
+            assert proof["policy"]==1 and proof["unit_rate"] and proof["release_visits"]==31
+            assert not proof["retail_behavior_verified"] and "air_action_budget" not in index
+            assert b"air-action-budget=" in previous and b"air-action-budget=" not in current
+            assert before[0][:56]==after[0][:56] and before[1][:56]==after[1][:56]
+            assert before[1][56:116]!=after[1][56:116]
+            totals["knight" if model in ("0208","020e") else "robot"]+=1
+        elif args.counts:
             totals[compare_counts(args.baseline,model,index,current,previous,before,after)] += 1
         elif args.timed:
             totals[compare_timed(args.baseline,model,index,current,previous,before,after)] += 1
@@ -215,22 +263,29 @@ def main():
             captures = ("0200","0201","0204","0700")
         if args.counts:
             captures = ("0107","0802","0900","0902")
+        if args.metered:
+            captures = ("0208","020e","0400","0405")
         if args.opengl and model in captures:
             frame = 116 if args.blends and model in ("0000","000a") else 82
             if args.timed:
                 frame = 110 if model=="0204" else 102
             if args.counts:
                 frame = 131 if model=="0902" else 98
+            if args.metered:
+                frame = 103 if model.startswith("02") else 95
             with TemporaryDirectory() as temp:
                 paths = [Path(temp)/f"{i}.ppm" for i in range(2)]
                 for i, root in enumerate((args.baseline, args.enabled)):
-                    assert play(root, model, paths[i], frame,visits=visits,jump_limit=limit if i else None) == (before,after)[i]
+                    assert play(root,model,paths[i],frame,visits=visits,jump_limit=limit if i else None,
+                                metered=args.metered and i==1)==(before,after)[i]
                 assert paths[0].read_bytes() != paths[1].read_bytes(), model
             totals["capture"] += 1
     expected = (Counter({"steer":2,"hold-40":6,"hold-23":2,"hold-9":7}) if args.timed else
                 Counter(clip=46 if args.blends else 70,ninja=2 if args.blends else 1))
     if args.counts:
         expected = Counter({"points-2":2,"points-3":46,"points-4":1,"followup":11})
+    if args.metered:
+        expected = Counter(knight=2,robot=10)
     if args.opengl:
         expected["capture"] = 4
     assert totals == expected, totals

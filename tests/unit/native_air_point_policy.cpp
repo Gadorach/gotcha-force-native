@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "engine/gameplay/native_battle_mvp.hpp"
+#include "engine/gameplay/borg_mobility_hud.hpp"
 
 namespace {
 using namespace gf;
@@ -514,6 +515,186 @@ void air_recovery_followup(){
         check(!borg_read_gameplay_profile(mover+rows,&bad,nullptr),"unowned or invalid second recovery and windup waits");
 }
 
+void metered_air(){
+    const std::string meter="air-meter=10000|0|2000|200|100|450|100\n";
+    const std::string lift="metered-lift=4|4|0.4|4096|0.05|6|5|15|30|0.98|0.8|20|11|13|15|17|19\n";
+    const std::string clips="metered-lift-clips=0:6|4|0:7|0:8|1|15|25\n";
+    const std::string dash="air-dash=0:23|0\nair-dash-drive=31|30|0.05|0.05|hold:36\n"
+        "air-dash-windup=0:14|0.5|5|6|7|8|9\nair-dash-turn=0.02\n"
+        "air-dash-recovery=0:24|1|0.99|0.6|3\nair-dash-blend=10|8|40|40\n";
+    const auto c=config(meter+lift+clips+dash);
+    GamePadState jump{};jump.b=true;
+    GamePadState right{};right.dpad_right=true;
+    auto burst=right;burst.l=true;
+    const auto close=[](f32 x,f32 y){return std::abs(x-y)<.001f;};
+    NativeBattleMvp world;
+    check(world.start(c),"metered takeoff starts");
+    const auto& actor=world.actors()[0];
+    const auto& fuel=actor.package_air_meter;
+    check(borg_mobility_hud(*c.packages[0],actor)==BorgMobilityHud{BorgMobilityKind::Flight,10000,10000},
+          "meter initialized independently of jump counts");
+    for(int n=0;n<6;++n){
+        step(world,jump);
+        check(actor.grounded&&actor.takeoff_ticks==unsigned(6-n)&&actor.position[1]==0&&fuel.value736==10000,
+              "ground takeoff through old-frame wait costs no fuel");
+    }
+    step(world,jump);
+    check(!actor.grounded&&actor.package_lift&&actor.position[1]==4&&close(actor.vertical_speed,4.4f)&&
+          fuel.value736==9800,"first lift pays slot zero and moves before acceleration");
+    step(world,jump);
+    check(close(actor.position[1],8.4f)&&close(actor.vertical_speed,4.8f)&&fuel.value736==9700,
+          "held lift pays slot one");
+    step(world);
+    check(actor.package_lift->falling&&actor.package_air_blend->duration==15&&fuel.value736==9700,
+          "release selects fall without an extra debit");
+    step(world,jump);
+    check(actor.package_lift->falling&&fuel.value736==9700,"early relaunch held off by the prior ready latch");
+    for(unsigned n=0;n<60&&!actor.grounded;++n)step(world);
+    check(actor.grounded&&!actor.package_lift&&!actor.package_air_blend&&fuel.value736==9700,
+          "landing releases the lift without immediate refill");
+    step(world);
+    check(fuel.value736==10000,"first subsequent grounded update refills up to capacity");
+    for(unsigned attempt:{20u,21u}){
+        check(world.start(c),"fall readiness fixture");
+        for(unsigned n=0;n<7;++n)step(world,jump);
+        for(unsigned age=1;age<attempt;++age)step(world,age<12?jump:GamePadState{});
+        const auto left=fuel.value736;
+        step(world,jump);
+        check(actor.package_lift&&actor.package_lift->relaunch==(attempt==21)&&
+              fuel.value736==left-(attempt==21?200:0),"fall publishes readiness after its timer reaches zero");
+    }
+    {
+        check(world.start(c),"directed lift fixture");
+        auto steer=jump;steer.dpad_right=true;
+        for(unsigned n=0;n<7;++n)step(world,steer);
+        check(actor.package_lift&&actor.package_lift->turn.body72==0&&actor.package_lift->travel==16384&&
+              close(actor.velocity.x,6)&&close(actor.package_lift->speed,5),
+              "entry moves along the chosen heading before positive acceleration clamps speed");
+        step(world,jump);
+        check(actor.package_lift->turn.body72==16384/15&&close(actor.velocity.x,5),
+              "initial turn retains travel despite released stick");
+        for(unsigned i=0;i<15;++i)step(world,jump);
+        check(actor.package_lift->turn.body72==16384&&!actor.package_lift->turning&&close(actor.velocity.x,5),
+              "signed turn consumes the residual before steering");
+        step(world,jump);
+        check(close(actor.velocity.x,4.9f)&&close(actor.package_lift->speed,4.9f),
+              "neutral damping applies before displacement");
+    }
+    for(unsigned attack:{1u,4u}){
+        auto setup=c;setup.spawn[1]={0,100};
+        check(world.start(setup),"metered hit interruption fixture");
+        for(unsigned n=1;n<=attack+4;++n){
+            std::array<GamePadState,kBattleMvpMaxActors> pads{};
+            std::array<BorgBattleInputs,kBattleMvpMaxActors> inputs{};
+            pads[0].b=n<8;
+            if(n==attack)inputs[1].pressed=inputs[1].held=BorgBattleInputs::b;
+            check(world.step_roster(pads,inputs,false),"incoming melee");
+        }
+        check(actor.hit_flash&&actor.health==168&&(attack==1?bool(actor.takeoff_ticks):bool(actor.package_lift)),
+              "incoming hit overlaps takeoff or airborne fall");
+        const auto left=fuel.value736;
+        step(world,jump);
+        check(!actor.takeoff_ticks&&!actor.package_lift&&!actor.package_air_blend&&fuel.value736==left,
+              "interruption cancels takeoff or fall without readmitting a fresh lift");
+    }
+    {
+        Ledge terrain;
+        check(world.start(c,&terrain),"negative relaunch snap fixture");
+        for(unsigned n=0;n<24&&actor.grounded;++n)step(world,right,&terrain);
+        for(unsigned n=0;n<19;++n)step(world,{},&terrain);
+        const auto previous=actor.vertical_speed;
+        step(world,jump,&terrain);
+        check(actor.package_lift&&actor.package_lift->relaunch&&!actor.grounded&&!actor.package_landing_pending&&
+              actor.position[1]==0&&actor.vertical_speed<0&&close(actor.vertical_speed,(previous+4.4f)*.8f),
+              "descending relaunch damps after acceleration and flat snap without a landing callback");
+    }
+    check(world.start(c),"held lift restart");
+    for(int n=0;n<105;++n)step(world,jump);
+    check(!fuel.value736&&actor.package_lift&&!actor.package_lift->falling&&actor.vertical_speed==15,
+          "held lift saturates the rising speed and integrates the depleting visit");
+    step(world,jump);
+    check(actor.package_lift->falling,"zero fuel releases lift before the next debit");
+    step(world,burst);
+    check(!actor.dash_ticks&&!actor.package_air_dash_windup,"empty meter refuses dash");
+    for(unsigned n=0;n<200&&!actor.grounded;++n)step(world);
+    check(actor.grounded&&!fuel.value736,"long fall reaches ground without replenishment");
+    for(int n=1;n<=5;++n){
+        step(world);check(fuel.value736==n*2000,"ground refill increments");
+    }
+    for(int mode=0;mode<5;++mode){
+        auto setup=c;setup.arena_half=6000;
+        Ledge terrain;terrain.upper=1000;terrain.second_drop=5500;
+        if(mode==0)setup.air_dashes=2;
+        if(mode==2)setup.packages[0]=load(mover+"air-meter=800|0|200|200|100|450|100\n"+lift+clips+dash);
+        if(mode==3)setup.packages[0]=load(mover+"air-meter=450|0|200|200|100|450|100\n"+lift+clips+dash);
+        if(mode==4){
+            terrain.upper=20;setup.step_height=5;
+            setup.packages[0]=load(mover+"air-meter=3550|0|200|200|100|450|100\n"+lift+clips+dash);
+        }
+        const int capacity=setup.packages[0]->air_meter->capacity;
+        check(world.start(setup,&terrain),"metered ledge fixture");
+        for(unsigned n=0;n<24&&actor.grounded;++n)step(world,right,&terrain);
+        check(!actor.grounded&&fuel.value736==capacity,"ledge keeps full fuel");
+        step(world,burst,&terrain);
+        check(actor.package_air_dash_windup&&fuel.value736==capacity,"windup entry has no charge");
+        while(actor.dash_ticks>1){
+            step(world,right,&terrain);
+            check(fuel.value736==capacity-(actor.dash_ticks==1?450:0),"handoff paid only on final windup visit");
+        }
+        const unsigned visits=mode==3?1:mode==2?4:mode==1?35:31;
+        for(unsigned n=0;n<visits;++n){
+            step(world,mode==0?GamePadState{}:right,&terrain);
+            check(actor.package_air_dash_speed&&close(actor.movement_speed,30-.05f*std::min(n,30u))&&
+                  fuel.value736==std::max(0,capacity-450-int(n+1)*100),
+                  "active spends before travel, speed holds after release opens");
+        }
+        const auto remaining=fuel.value736;
+        if(mode==1){
+            const auto old=actor.vertical_speed;
+            step(world,jump,&terrain);
+            check(actor.package_lift&&actor.package_lift->relaunch&&!actor.package_air_dash_speed&&
+                  !actor.package_air_dash_recovery&&fuel.value736==remaining-200&&
+                  close(actor.vertical_speed,old+4.4f),"relaunch beats release and adds to vertical velocity");
+        }else if(mode==4){
+            check(!remaining&&actor.position[1]==0&&!actor.package_landing_pending,
+                  "depletion at expiry clears landing callback before contact");
+            step(world,{},&terrain);
+            check(actor.package_air_dash_recovery&&actor.package_landing_pending&&!actor.grounded,
+                  "recovery reinstalls the callback and requests landing");
+            step(world,{},&terrain);
+            check(actor.grounded&&!actor.package_air_dash_recovery&&!fuel.value736,"landing precedes refill");
+        }else{
+            step(world,{},&terrain);
+            check(actor.package_air_dash_recovery&&!actor.dash_ticks&&fuel.value736==remaining,
+                  "direction release or depletion selects recovery without further charge");
+            if(mode==0){
+                GamePadState drift{};drift.dpad_down=true;
+                step(world,drift,&terrain);
+                const auto speed=actor.package_air_dash_recovery->speed;
+                const auto heading=actor.dash_direction;
+                check(close(actor.velocity.z,heading.z*speed+3),"recovery adds the independent drift");
+                step(world,burst,&terrain);
+                check(actor.package_air_dash_windup&&close(actor.package_air_dash_windup->travel.x,heading.x*speed*.5f)&&
+                      close(actor.package_air_dash_windup->travel.z,heading.z*speed*.5f),"new windup excludes recovery stick drift");
+            }else{
+                f32 speed=30-.05f*visits;
+                for(unsigned age=0;age<=44;++age){
+                    if(age)step(world,{},&terrain);
+                    speed*=.99f;
+                    check(close(actor.movement_speed,speed),"early depletion retains loss through recovery only");
+                    if(age<43)speed-=.05f;
+                }
+            }
+        }
+    }
+    BorgGameplayProfile bad;
+    for(const auto& text:{meter+dash,lift+clips+dash,meter+lift+dash,meter+lift+clips,
+                         meter+lift+clips+dash+meter,meter+lift+clips+dash+jump_points,
+                         meter+lift+clips+dash+"air-action-budget=5\n",meter+lift+clips+dash+"air-dash-floor-offset=5\n",
+                         lift+clips+dash+"air-meter=10000|0|2000|200|100|450|0\n"})
+        check(!borg_read_gameplay_profile(mover+text,&bad,nullptr),"incomplete, duplicate or conflicting air meter");
+}
+
 void installed_p125(){
     const auto peer=load(mover);
     constexpr std::array hp{150u,180u,180u};
@@ -544,6 +725,7 @@ int main(int argc,char** argv){
     refuse();
     timed_air_dash();
     air_recovery_followup();
+    metered_air();
     jumps_and_landing(false);
     jumps_and_landing(true);
     ledge_dash(false);

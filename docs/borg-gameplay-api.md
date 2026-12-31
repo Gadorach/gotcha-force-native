@@ -463,7 +463,8 @@ it on the next update if the actor is still on that plane.
 sets the active burst for a grounded-movement profile with a bound
 `air-dash` clip. The entry clears vertical velocity and travels at
 `speed`. The burst subtracts `planar-loss` and `gravity` each update;
-`visits` includes the entry. Numeric `playback` is the loop start used
+`visits` includes the entry. With `air-meter`, this count opens release
+and landing, and held direction can extend travel. Numeric `playback` is the loop start used
 when the clip reaches its end. `hold:N` instead stops playback at
 absolute frame N while the drive timer continues. N must be between
 the declared start and the loaded clip end, inclusive, and at most 600.
@@ -1558,6 +1559,45 @@ Two optional rows require `air-jump-points`:
 
 These rows reproduce the [scoped Sasuke count edges](sasuke-air-points-checkpoint.md),
 not his original jump requests, animation clocks, or dash trajectory.
+
+For a normal animated `grounded-v1` package, these three rows together
+enable metered ascent and air dash at unit rate:
+
+```text
+air-meter=10000|0|2000|200|100|450|100
+metered-lift=4|4|0.4|4096|0.05|6|5|15|30|0.98|0.8|20|11|13|15|17|19
+metered-lift-clips=0:6|4|0:7|0:8|1|15|25
+```
+
+* `air-meter` gives capacity (1–10,000), refill delay (0–120), refill
+  increment and four costs: lift entry, held lift, dash handoff and active
+  dash. Each cost and the increment must be positive and at most capacity.
+  The meter starts full. Each debit reloads the delay. Only updates that
+  began grounded count down the delay or refill. Landing itself gives no fuel.
+* `metered-lift` gives launch speed, additive relaunch speed (both positive,
+  up to 32), acceleration (positive, up to 4), pitch (0–16384 angle units),
+  steering gain (0–1), minimum directed entry speed (0–32), then positive
+  planar, rise and fall speed limits (up to 32, 32 and 48). Next are neutral
+  and descending relaunch floor damping (0–1), relaunch readiness delay
+  (0–120) and five turn counts (1–120, same order as `air-dash-windup`).
+  The initial ascent keeps the entry direction through its turn. Relaunch
+  steers immediately. Releasing lift or spending the remaining fuel selects
+  fall on the following movement decision.
+* `metered-lift-clips` gives takeoff clip and end, rise clip, fall clip and
+  end, then mode-1 durations for fall and its continuation into `air` (0–60).
+  Both ends must match loaded frames (1–120). Takeoff stays grounded through
+  its terminal wait. The first lift debit occurs on launch. The native
+  relaunch pose currently uses `air`.
+
+These rows require `air-dash`, `air-dash-drive`, `air-dash-windup`,
+`air-dash-turn`, `air-dash-recovery` and `air-dash-blend`. They exclude
+jump counts, shared air budgets, `ground-jump`, `takeoff-clip`,
+`air-dash-floor-offset`, `air-dash-recovery-followup`, `move-charge`,
+cruise, powered flight and Fly toggles. Wind-up spends once on its last
+movement update. Active travel spends before movement, including the
+depleting visit. Early depletion carries the drive's planar loss into
+recovery until fall. The numeric `FLIGHT` readout shows available fuel;
+native dash count, cooldown and input admission still apply.
 
 `fly-toggle=capacity|refill|handoff-cost|active-cost|windup|recovery|lift`
 opts a grounded normal record-zero package into an X movement toggle.
