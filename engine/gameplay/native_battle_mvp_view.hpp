@@ -565,6 +565,18 @@ private:
             HsdRecordAnimationBank projectile_bank,impact_bank,split_area_bank;
             const bool split_layers=!definitions[i]->area_visual_split_bank.empty();
             if(split_layers&&!split_area_bank.load(a.area_visual_split_bank,error,true))return false;
+            const auto bind_layer=[&](ImpactRecordDraw& entry,u16 record,bool fade,bool material_zero){
+                if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
+                return bind_record(entry.scene,impact_bank,record,fade,material_zero)&&
+                    (!split_layers||bind_record(entry.split.emplace(),split_area_bank,record,fade,material_zero));
+            };
+            if(const auto& pulse=definitions[i]->ground_pulse;pulse){
+                for(unsigned k=0;k<pulse->entries.size();++k){
+                    const auto& e=pulse->entries[k];
+                    const bool fade=std::any_of(e.alpha.begin(),e.alpha.end(),[](const auto& key){return key.value[0]!=1;});
+                    if(!bind_layer(impact_record_scenes_[i][pulse_binding+k],e.record,fade,false))return false;
+                }
+            }
             const auto bind_impact=[&](u16 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
                 auto& entry=impact_record_scenes_[i][slot];
@@ -573,16 +585,13 @@ private:
             };
             for(u8 j=0;j<definitions[i]->projectiles.size();++j){
                 if(const auto* layers=definitions[i]->projectiles[j].area_layers();layers&&!layers->empty()){
-                    if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
                     for(unsigned k=0;k<layers->size();++k){
                         auto& entry=impact_record_scenes_[i][borg_area_visual_binding(j,k)];
                         entry.layer=(*layers)[k];entry.ticks=borg_area_visual_ticks(*layers);
                         entry.layer_count=u8(layers->size());
                         const auto& layer=entry.layer;
                         const bool fade=std::any_of(layer.keys.begin(),layer.keys.end(),[](const auto& key){return key.alpha!=1;});
-                        if(!bind_record(entry.scene,impact_bank,layer.record,fade,layer.material_zero))return false;
-                        if(split_layers&&!bind_record(entry.split.emplace(),split_area_bank,layer.record,fade,layer.material_zero))
-                            return false;
+                        if(!bind_layer(entry,layer.record,fade,layer.material_zero))return false;
                     }
                 }
                 if(const auto& effect=definitions[i]->projectiles[j].impact_record;effect){
@@ -1271,15 +1280,17 @@ public:
         // Each viewport collects fresh wrapper identities. Register stage
         // first, then each live body and its visible slots. The queue walks
         // newest first; the renderer sorts deferred draws within each queue.
-        enum class Kind {Stage,Obstacle,Body,Part};
+        enum class Kind {Stage,Obstacle,Body,Part,Pulse};
         struct Instance {Kind kind;unsigned owner,slot;};
-        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(1+kBorgBattlePartSlots)> instances;
+        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(1+kBorgBattlePartSlots)+BattleGroundPulses::capacity> instances;
+        std::array<AnimatedModelScene*,BattleGroundPulses::capacity> pulses{};
         unsigned count=0;
         ModelPassQueue queue;
         if(!queue.load_global(kModelPassQueues)||!queue.begin(1))return 0;
         const auto enqueue=[&](Kind kind,unsigned owner,unsigned slot=0){
             if(count>=instances.size())return false;
             instances[count++]={kind,owner,slot};
+            if(kind==Kind::Pulse)return queue.register_model(count,BattleGroundPulses::queue_mask,true);
             const bool actor=kind==Kind::Body||kind==Kind::Part;
             const bool mounted=kind==Kind::Part&&borgs_[model_slot(world,owner)].package_profile_->part_slots[slot].placement;
             return queue.register_model(count,mounted?1:actor?0x47:0x0f,true);
@@ -1292,6 +1303,19 @@ public:
             if(!enqueue(Kind::Body,i))return 0;
             for(unsigned j=0;j<borg.active_parts_.size();++j)
                 if(borg.active_parts_[j].record&&!borg.active_parts_[j].hidden&&!enqueue(Kind::Part,i,j))return 0;
+        }
+        for(unsigned j=0;j<world.ground_pulses().size();++j){
+            const auto& pulse=world.ground_pulses()[j];
+            if(!pulse.state.visible)continue;
+            auto& records=impact_record_scenes_[pulse.owner];
+            const auto it=records.find(pulse_binding+pulse.state.entry);
+            if(it==records.end()){
+                if(error)*error="Borg Battle Test: ground pulse not bound";
+                return 0;
+            }
+            auto& entry=it->second;
+            pulses[j]=split_view&&entry.split?&*entry.split:&entry.scene;
+            if(!enqueue(Kind::Pulse,pulse.owner,j))return 0;
         }
         std::vector<ModelPassVisit> visits;
         if(!queue.plan(&visits))return 0;
@@ -1307,6 +1331,14 @@ public:
                     auto& obstacle=stage_fades_[i];
                     if(obstacle.views[viewer].alpha<1)draws+=obstacle.faded.draw(render,camera);
                     else draws+=(obstacle.profile.normal==2?stage_[1]:obstacle.normal).draw(render,camera);
+                }else if(instance.kind==Kind::Pulse){
+                    auto& scene=*pulses[instance.slot];
+                    const auto& pulse=world.ground_pulses()[instance.slot].state;
+                    if(!scene.set_root_world(pulse.world,error)||!scene.replace_static_alpha(pulse.alpha,error)){
+                        render.end_model_pass();return 0;
+                    }
+                    const auto submitted=scene.draw(render,camera);
+                    impact_record_draws_+=submitted;draws+=submitted;
                 }else{
                     auto& borg=borgs_[model_slot(world,i)];
                     const bool part=instance.kind==Kind::Part;
@@ -2426,6 +2458,7 @@ private:
     struct ProjectileRecordDraw {AnimatedModelScene scene;std::optional<AnimatedModelScene> trail,opposing;
                                  BorgProjectileRecordLook look;u16 trail_scale=100,period=0;u8 trail_capacity=0;};
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
+    static constexpr u16 pulse_binding=0x8100; // above area layer range 0x8000..0x802f
     struct ImpactRecordDraw {
         AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;
         std::optional<AnimatedModelScene> split;

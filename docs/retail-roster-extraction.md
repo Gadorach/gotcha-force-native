@@ -1709,6 +1709,32 @@ shows distinct polygon bands; material playback and hardware appearance
 still need comparison. The picker can exercise the full window with
 `show-attacks.sh gg4e08:0000 --continuous-battle-demo --frames 134 --no-audio`.
 
+The same opt-in packages bind type-11 ground effects from both archives.
+`80060C48` requests kind 0 after dash entry travel. `80060228` requests
+kind 2 on the landing handler's first visit. The ordinary actor loop
+`80029434 → 80053A2C` precedes the group-24 call at `800294AC`.
+For an ordinary parent, `80088AA0` adds seat + 1 to that group.
+`80089A94 → 8008997C` visits its active, unmasked seat list. `800B2708`
+copies the current parent position and samples the floor there. The
+Ninja configuration height is 167.76 and `80068004` gives a unit size
+factor before parent scaling. `800B2CE4` registers mask 36.
+
+| Event | Record | Unit-rate samples |
+| --- | ---: | --- |
+| Ground dash | 31 | Ages 0–9, scale 1 to 1.225 |
+| Dash tail | 32 | Ages 10–25, starting at the preceding scale and ending at 1.53125, alpha 1 to 0 |
+| Landing | 5 | Ages 0, 5 and 25: scale 1, 1.25 and 1.5, alpha 1, 1 and 0 |
+
+The native ground controller supplies accepted travel and floor queries.
+The dash command stands in for `+5AE`: `80060C94` seeds camera forward,
+then `80065EB0` applies the coarse sector and target distance before
+travel. The Ninja record's side thresholds are 800 and 2000. Full
+steering still needs the live selected shape. Normal Ninja retains the
+native jump and landing timing. Changed owner clocks, masked seats,
+original pool contention and the separate randomized kind-1 trail
+(`800B22F4`) remain outside the ordinary package test.
+The practice Sasuke override retains its own effects.
+
 To compare it against the same extraction without the flag and
 exercise both impact paths in a generated Workshop:
 

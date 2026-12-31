@@ -1,5 +1,6 @@
 """Limit the authored bomb to a fresh, exact normal Workshop bind."""
 from hashlib import sha256
+from io import BytesIO
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -86,6 +87,43 @@ class RetailNinjaBombTest(unittest.TestCase):
             self.assertFalse(out.exists())
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, ninja_bomb_test=True)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_source_pulse_curves_and_both_banks(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.source_image import DolImage
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        image = DolImage((root/"sys/main.dol").read_bytes(), bomb.SOURCE_SHA256)
+        art = roster.dragon_art
+        with (root/"files/afs_data.afs").open("rb") as inp:
+            data = roster.RetailArchive(inp).payload(art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
+        archive = roster.PzzArchive(roster.RangeFile(BytesIO(data), 0, len(data)))
+        solo, split = (archive.read(i, art.EFFECT_BLOCKS[i][0])[0] for i in (1, 2))
+        rules = (b"ground-dash-timing=fixture\n"*4 + b"area-visual-split-bank=visual/impact-split.hsd\n")
+        files = {"visual/impact.hsd": solo, "visual/impact-split.hsd": split, "gameplay.txt": rules}
+        for changed in ({"visual/impact.hsd": split}, {"visual/impact-split.hsd": solo},
+                        {"visual/impact-split.hsd": split[:-1]}, {"gameplay.txt": rules.split(b"\n", 1)[1]}):
+            bad = files | changed
+            with self.assertRaises(ValueError):
+                presentation.bind_ground_pulses(image, bad, {})
+            self.assertEqual(bad, files | changed)
+
+        class Changed:
+            def read(self, at, size):
+                return bytes(size) if at == site else image.read(at, size)
+
+        for site in (0x80060228, 0x80060BE8, 0x80065EB0, 0x800B26CC, 0x802FC510, 0x802FC5D0,
+                     0x802FC740, 0x8043838C, 0x80437620, 0x802D3EE0+76):
+            with self.subTest(site=hex(site)), self.assertRaises(ValueError):
+                presentation.bind_ground_pulses(Changed(), files, {})
+            self.assertEqual(files["gameplay.txt"], rules)
+        receipt = {}
+        presentation.bind_ground_pulses(image, files, receipt)
+        self.assertEqual(receipt["ground_pulses"]["records"], [31, 32, 5])
+        self.assertIn(b"ground-pulse-key=tail|32|15|1.25|0\n", files["gameplay.txt"])
+        self.assertIn(b"ground-pulse-key=landing|5|5|1.25|1\n", files["gameplay.txt"])
+        with self.assertRaises(ValueError):
+            presentation.bind_ground_pulses(image, files, {})
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_both_grounded_programs_and_held_bomb(self):

@@ -1742,6 +1742,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         if ninja_bomb_pilot:
             retail_ninja_presentation.bind_split_explosion_bank(files, split_impact_art)
             battle_receipt["ninja_bomb_test"]["area_visual"]["split_archive"] = "common-split"
+            retail_ninja_presentation.bind_ground_pulses(dol, files, battle_receipt)
     if shot_pilot and row.model in retail_ninja_presentation.THROW_KEYS:
         files["gameplay.txt"] = retail_ninja_presentation.bind_star(
             dol, row.model, actor, operands["class_installer_binding"], files["gameplay.txt"], battle_receipt,

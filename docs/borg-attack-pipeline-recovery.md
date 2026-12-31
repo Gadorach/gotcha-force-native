@@ -253,6 +253,23 @@ one the numerator is the selected reach. The approach and swing each
 multiply speed by `.95`; the swing also applies `.8` when the saved
 distance is strictly below 150. Entry and approach do not latch B.
 
+`800FEF6C` and `800FF124` request a directional type-11 kind-0 pulse
+on approach and continuation. In the moving-root fixture the first
+request is on visit 1 and the buffered follow-up is on 32. Each leaves
+its own ground anchor. The tests use the converted dash and tail curves.
+These controlled requests do not enable close B in ordinary battles.
+
+The speed-gated calls at `800FF03C` and `800FF1D0` instead reach
+`800B22F4`, also called from `80060F48` and `800610C0`. It requests
+kind 1 when `+80C` is zero, at least 8, or the parent has moved at
+least `100 × +B4 × +7FC` from the saved position at `+800`. It resets
+the timer and saves the point before allocation, then adds `+768`.
+Static record 69 has a 20-visit nonuniform scale curve ending at
+`(1.25, 2.5, 1.25)`. `800B2924` consumes a shared `800055FC` random
+byte for yaw and offsets the anchor along travel before floor selection.
+The native pulse binding leaves that trail out until the shared RNG
+order and caller gates are qualified.
+
 With unit steps, fixed opposing roots 120 units apart, a rest-pose entry,
 and visit 0 as the first request, both banks give these native results:
 
@@ -541,6 +558,14 @@ visits relative to that landing handoff:
 | +39 | Neutral get-up entry and voice request 7 |
 | +61 | Local idle clip is visible during recovery |
 | +66 | Secondary selector 0 requested |
+
+With the converted `ground-pulse` rows, the recovery test allocates one
+record-5 instance after accepted landing travel. The sound request keeps
+the pre-travel position. The effect samples the moved root during the
+later group-24 visit, then stays there as the receiver slides. The
+transparent terminal sample falls on +26, hide on +27 and release on
++28. This uses the same [effect lifetime](../engine/gameplay/battle_ground_pulse.hpp)
+as ordinary landings. Playback of the sound is still pending.
 
 These are native measurements with a supplied common bank, flat static
 grids, zero incoming spring velocity, an unmodified status rate and no

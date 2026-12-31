@@ -794,9 +794,26 @@ release=arc-twin|6|arc-stock|1|arc
   lifetime independently of damage queries. A terminal area starts its
   artwork only after shape admission. If the cosmetic pool is full, the
   existing procedural ring remains available and damage is unaffected.
+- `ground-pulse=height|factor` enables a directional ground dash and
+  landing effect for grounded profiles with all four `ground-dash-timing`
+  rows. Height is 1–4000 world units and factor is 0.01–4. Body size
+  scales both. The accepted root must be strictly less than half this
+  scaled height from the floor. The effect stays at the sampled floor
+  position. A dash uses travel yaw; a landing uses zero yaw.
+  Air dashes, takeoff and pending floor snaps do not trigger these rows.
+- `ground-pulse-key=dash/tail/landing|record|age|scale|alpha` follows
+  `ground-pulse`. Each of the three segments needs 2–16 increasing
+  keys starting at zero, one static record (1–255) from `impact-record-bank`,
+  age 0–119, uniform scale 0.001–4 and alpha 0–1. Each final age defines
+  the segment duration. Dash switches to tail at that age, preserving
+  the previous sampled scale as the tail's multiplier. Landing plays
+  independently. Both effects sample their final key, hide on the next
+  simulation tick and release one tick later. The native eight-slot
+  cosmetic pool drops requests when full.
 - `area-visual-split-bank=path` optionally selects a second package-local
-  archive for all `area-visual-key` layers in both split viewports.
-  A normal profile must declare layers and a distinct `impact-record-bank`.
+  archive for `area-visual-key` layers and `ground-pulse-key` records
+  in both split viewports. A normal profile must declare at least one
+  of those effects and a distinct `impact-record-bank`.
   Both archives must load (4 MiB each at most) and bind the same declared
   record numbers and channels, even in solo play. Missing, linked or
   invalid declared archives refuse the package. Omitting this row keeps

@@ -25,6 +25,7 @@
 #include "engine/gameplay/battle_reaction_heading.hpp"
 #include "engine/gameplay/battle_flat_landing.hpp"
 #include "engine/gameplay/battle_landing_program.hpp"
+#include "engine/gameplay/battle_ground_pulse.hpp"
 #include "engine/gameplay/battle_area_amount.hpp"
 #include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/borg_size_lease.hpp"
@@ -2316,6 +2317,7 @@ private:
         for(auto& effect:accuracy_)if(effect.object&&tick_-effect.born>effect.spec.ticks)effect={};
         child_request_count_=0;
         std::array<bool,kBattleMvpMaxActors> previously_grounded{},airborne_jump{},package_interrupted{},pulled{},fly_owns_input{};
+        std::array<bool,kBattleMvpMaxActors> ground_dash_entry{},landing_entry{};
         std::array<f32,kBattleMvpMaxActors> walk_distance{};
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
         for(unsigned i=0;i<actor_count();++i){
@@ -2410,6 +2412,7 @@ private:
                 actor.package_landing_pending=false;
             if(actor.package_landing_pending){
                 begin_native_landing(actor,ground[i],definition);
+                landing_entry[i]=true;
                 actor.velocity={};actor.movement_speed=actor.move_forward=actor.move_right=0;
                 actor.action=BattleMvpAction::Land;
                 continue;
@@ -2530,6 +2533,7 @@ private:
                         if(const auto& timing=definition->ground_dash[unsigned(actor.dash_motion)];timing){
                             actor.dash_ticks=actor.dash_duration=timing->duration();
                             actor.package_dash_frame=0;
+                            ground_dash_entry[i]=true;
                         }
                     }
                     if(actor.dash_airborne){
@@ -2611,7 +2615,10 @@ private:
                         }else if(gate!=BattleFlatLandingResult::AbovePlane&&gate!=BattleFlatLandingResult::Separating){
                             ready_=false;return false;
                         }
-                    }else begin_native_landing(actor,ground[i],definition);
+                    }else{
+                        begin_native_landing(actor,ground[i],definition);
+                        landing_entry[i]=true;
+                    }
                 }
             }
             if(start_air_burst&&!actor.grounded){
@@ -2831,6 +2838,10 @@ private:
             actor.package_movement_cues=!previously_grounded[0]&&actor.grounded&&actor.landing_ticks?
                 u8(BorgMovementCue::Landing):0;
         }
+        // Actor allocation precedes group 24. A returning slot stays occupied
+        // for these requests, and a new instance only initializes this visit.
+        std::array<bool,BattleGroundPulses::capacity> prior_pulses{};
+        for(unsigned j=0;j<prior_pulses.size();++j)prior_pulses[j]=ground_pulses_.slots[j].state.allocated;
         if(package)for(unsigned i=0;i<actor_count();++i){
             auto& actor=actors_[i];
             u8 cues=0;
@@ -2840,6 +2851,26 @@ private:
             if((airborne_jump[i]&&!actor.grounded)||(source_ready[i]&&native_borg_motion_relaunch_entry(offered(i)->kind)))
                 cues|=u8(BorgMovementCue::AirJump);
             actor.package_movement_cues=cues;
+            const auto& pulse=config_.packages[i]->ground_pulse;
+            if(pulse&&actor.grounded&&(ground_dash_entry[i]||landing_entry[i])){
+                // 800B2708 snapshots the parent after actor travel. The native
+                // dash command stands in for 80065EB0's +5AE steering result.
+                f32 support=0;
+                if(!floor(terrain,actor.position[0],actor.position[2],actor.position[1],&support))continue;
+                const auto size=recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
+                if(landing_entry[i])ground_pulses_.request(u8(i),*pulse,actor.position,support,size,{});
+                if(ground_dash_entry[i]){
+                    const auto yaw=area_heading_word(actor.dash_direction);
+                    if(yaw)ground_pulses_.request(u8(i),*pulse,actor.position,support,size,yaw);
+                }
+            }
+        }
+        for(unsigned j=0;j<prior_pulses.size();++j)if(prior_pulses[j]){
+            auto& pulse=ground_pulses_.slots[j];
+            const auto& profile=config_.packages[pulse.owner]->ground_pulse;
+            if(!profile||!pulse.advance(*profile,1)){
+                ready_=false;return false;
+            }
         }
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_emitters(i);
         if(package)for(unsigned i=0;i<actor_count();++i){
@@ -3280,6 +3311,7 @@ public:
     const auto& force_counter10a()const{return force_counter10a_;}
     u8 last_attacker()const{return last_attacker_;}u8 last_receiver()const{return last_receiver_;}
     const auto& impact_records()const{return impact_records_;}
+    const auto& ground_pulses()const{return ground_pulses_.slots;}
     const auto& walk_pulses()const{return walk_pulses_;}
     const auto& smoke_clouds()const{return smoke_clouds_;}
     const auto& fields()const{return fields_;}
@@ -6407,6 +6439,7 @@ private:
     std::array<u32,kBattleMvpMaxActors> actor_generations_{};
     std::array<BattleMvpImpact,16> impacts_{};std::array<GamePadState,kBattleMvpMaxActors> previous_{};unsigned impact_cursor_=0;u32 tick_=0,next_id_=0,shots_=0,hits_=0;
     std::array<BattleMvpImpactRecord,16> impact_records_{};
+    BattleGroundPulses ground_pulses_{};
     std::array<ImpactPattern<BorgImpactTrail>,8> impact_trails_{};
     std::array<ImpactPattern<BorgImpactHazard>,8> hazard_patterns_{};
     std::array<ImpactHazard,32> impact_hazards_{};

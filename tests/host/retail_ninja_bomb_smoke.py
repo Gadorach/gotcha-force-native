@@ -46,13 +46,25 @@ def verify_profiles(baseline, opt_in):
         original = b.read_bytes()
         at = original.index(b"\npart-record=hand-a|7|1\n")+1
         current = a.read_bytes()
+        data = json.loads((new/"source-index.json").read_bytes())
+        if "ground_pulses" in data["basic_shot_battle_test"]:
+            pulses = b"""ground-pulse=167.759995|1
+ground-pulse-key=dash|31|0|1|1
+ground-pulse-key=dash|31|10|1.25|1
+ground-pulse-key=tail|32|0|1|1
+ground-pulse-key=tail|32|15|1.25|0
+ground-pulse-key=landing|5|0|1|1
+ground-pulse-key=landing|5|5|1.25|1
+ground-pulse-key=landing|5|25|1.5|0
+"""
+            assert current.count(SPLIT_BANK+pulses) == 1
+            current = current.replace(pulses, b"")
         if SPLIT_BANK in current:
             assert current.count(SPLIT_BANK) == 1
             assert (new/"visual/impact-split.hsd").read_bytes() == (opt_in/"effects/common-split.hsd").read_bytes()
             current = current.replace(SPLIT_BANK, b"")
         assert current.count(held_bomb_rows()) == 1
         assert current.replace(held_bomb_rows(), b"") == original[:at]+addition+original[at:], name
-        data = json.loads((new/"source-index.json").read_bytes())
         proof = data["basic_shot_battle_test"]["ninja_bomb_test"]
         assert data["selectable_variants"] == ["normal"] and not proof["retail_behavior_verified"], name
         assert proof["source_factory_key"] == PILOTS[int(name[-4:], 16)][4], name

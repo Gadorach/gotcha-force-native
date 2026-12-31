@@ -6,6 +6,71 @@
 #include "engine/gameplay/native_battle_mvp_borg.hpp"
 namespace {unsigned checks=0;void check(bool ok,const char* why){++checks;if(!ok){std::fprintf(stderr,"MVP Borg animation: %s\n",why);std::abort();}}
 std::vector<gf::u8> read(const std::string& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const std::string& text){
+    using namespace gf;
+    const auto& p=*profile->ground_pulse;
+    check(p.valid()&&p.height==167.76f&&p.factor==1&&p.entries[0].record==31&&
+          p.entries[1].record==32&&p.entries[2].record==5,"ground pulse records and parent dimensions");
+    for(const auto& change:{"ground-pulse=1|1","ground-pulse-key=landing|5|25|1|0",
+                            "ground-pulse-key=landing|6|26|1|0","ground-pulse-key=tail|32|120|1|0"}){
+        BorgGameplayProfile bad;std::string error;
+        check(!borg_read_gameplay_profile(text+change+"\n",&bad,&error),"reject duplicate or invalid pulse rows");
+    }
+    auto invalid=*profile;
+    invalid.ground_pulse->entries[1]={};
+    check(!borg_gameplay_profile_valid(invalid),"missing dash successor refuses");
+    BattleGroundPulses pool;
+    check(pool.request(0,p,{0,p.height,0},0,2,{})&&!pool.slots[0].state.visible&&
+          pool.slots[0].state.phase==2,"exact half-height distance rejects artwork");
+    for(unsigned j=1;j<pool.slots.size();++j)
+        check(pool.request(0,p,{0,4,0},3,2,s16(123))&&pool.slots[j].state.scale[0]==2&&
+              pool.slots[j].state.position[1]==3,"scaled pulse snaps to accepted floor");
+    check(!pool.request(1,p,{},0,1,{})&&!pool.slots[0].state.visible,"full pool keeps previous entries");
+    struct Floor final:IBattleMvpTerrain {
+        bool height(f32,f32,f32,f32* out)const override{*out=12;return true;}
+        bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{out->height=12;return true;}
+        bool supports_projectile_stage()const override{return true;}
+    } floor;
+    BattleMvpConfig config;config.packages[0]=config.packages[1]=profile;
+    NativeBattleMvp world;
+    check(world.start(config,&floor),"pulse world starts");
+    std::array<GamePadState,2> pads{};
+    const auto live=[&]{return std::count_if(world.ground_pulses().begin(),world.ground_pulses().end(),
+        [](const auto& pulse){return pulse.state.allocated;});};
+    auto step=[&]{check(world.step(pads,false,&floor),"pulse world tick");};
+    pads[0].l=pads[0].dpad_right=pads[1].l=pads[1].dpad_left=true;
+    step();
+    const auto& dash=world.ground_pulses()[0].state;
+    const auto anchor=world.actors()[0].position;
+    check(live()==2&&dash.position==anchor&&anchor[1]==12&&dash.time==0&&dash.scale[0]==1&&
+          std::abs(int(dash.yaw))==16384&&world.ground_pulses()[1].state.yaw==-dash.yaw&&
+          world.ground_pulses()[1].owner==1,"independent directional entry after accepted travel");
+    pads={};
+    for(int age=1;age<=27;++age){
+        step();
+        check(dash.position==anchor&&live()==(age<27?2:0)&&dash.visible==(age<=25),"frozen anchor, hide then release");
+        if(age==9)check(dash.entry==0&&dash.scale[0]==1.225f,"last first-segment sample");
+        if(age==10)check(dash.entry==1&&!dash.time&&dash.scale[0]==1.225f&&dash.alpha==1,"transition preserves prior scale");
+        if(age==25)check(dash.entry==1&&dash.scale[0]==1.225f*1.25f&&!dash.alpha,"transparent final tail");
+    }
+    check(world.start(config,&floor),"fresh jump");
+    pads[0].b=true;step();pads={};
+    for(int i=0;i<150&&!world.actors()[0].grounded;++i){
+        check(!live(),"no ascent, airborne or pending dust");
+        step();
+    }
+    const auto& dust=world.ground_pulses()[0].state;
+    check(live()==1&&dust.kind==2&&dust.entry==2&&!dust.time&&!dust.yaw&&dust.position==world.actors()[0].position,
+          "one independent landing request");
+    for(int age=1;age<=25;++age){
+        step();
+        check(live()==1&&dust.time==age&&dust.visible,"landing clock independent of draw");
+        if(age==5)check(dust.scale[0]==1.25f&&dust.alpha==1,"dust peak");
+        if(age==15)check(dust.scale[0]==1.375f&&dust.alpha==.5f,"dust fade");
+    }
+    check(!dust.alpha&&dust.scale[0]==1.5f,"last landing sample");
+    pads[0].y=true;step();check(!live(),"restart clears pending return");
+}
 void ninja_walk_poses(const std::string& root){
     using namespace gf;
     for(const std::string id:{"0000","000a"}){
@@ -17,6 +82,7 @@ void ninja_walk_poses(const std::string& root){
               profile->moves[0].walk_aim&&profile->ground_walk&&profile->walk_stop&&
               (profile->part_slots.size()==3||profile->part_slots.size()==4),
               "converted Ninja throw profile");
+        if(profile->ground_pulse)ninja_pulses(profile,std::string(rules.begin(),rules.end()));
         const auto& move=profile->moves[0];
         check(!borg_part_active_swap(0,&move,8)&&borg_part_active_swap(0,&move,9)&&
               borg_part_active_swap(0,&move,9)->record==3&&!borg_part_active_swap(1,&move,9),"old-frame hand cue");

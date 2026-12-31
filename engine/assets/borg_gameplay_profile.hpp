@@ -8,6 +8,7 @@
 #include "engine/assets/character_preview_mount.hpp"
 #include "engine/assets/borg_cruise_boost.hpp"
 #include "engine/assets/borg_fly_toggle.hpp"
+#include "engine/assets/startup_landing.hpp"
 #include "engine/assets/battle_damage_indices.hpp"
 #include <optional>
 #include "engine/assets/borg_catalog_profile.hpp"
@@ -64,6 +65,26 @@ enum class BorgMovementLook:u8 {Jet,Puff};
 struct BorgMovementFx {
     std::string id;BorgMovementCue event=BorgMovementCue::Takeoff;BorgMovementLook style=BorgMovementLook::Puff;
     u8 bone=0,duration=0;u16 size=0;std::array<f32,3> local{};
+};
+// Two successive dash records and one independent landing record. Durations
+// are local to each record; a dash tail inherits the preceding sampled scale.
+struct BorgGroundPulse {
+    f32 height=0,factor=0;
+    std::array<StartupLandingEntry,3> entries{};
+    bool valid()const{
+        if(!(height>=1&&height<=4000&&factor>=.01f&&factor<=4))return false;
+        for(const auto& e:entries){
+            if(!e.record||e.record>255||e.scale.size()<2||e.scale.size()>16||
+               e.scale.size()!=e.alpha.size()||e.scale.front().time||e.scale.back().time!=e.duration||
+               e.duration>119)return false;
+            for(unsigned i=0;i<e.scale.size();++i){
+                const auto& k=e.scale[i];const auto& a=e.alpha[i];
+                if((i&&k.time<=e.scale[i-1].time)||k.time!=a.time||!(a.value[0]>=0&&a.value[0]<=1)||
+                   !(k.value[0]>=.001f&&k.value[0]<=4&&k.value[0]==k.value[1]&&k.value[1]==k.value[2]))return false;
+            }
+        }
+        return true;
+    }
 };
 struct BorgWalkPulse {u16 stride=0,start=0,end=0,height=0,ticks=0,damage=0;};
 enum class BorgProjectileFloor:u8 {Ignore,Retire,Land,StageRetire,StageClip};
@@ -780,6 +801,7 @@ struct BorgGameplayProfile {
     std::optional<BorgBattleWalkStop> walk_stop;
     std::optional<BorgBattleWalkBrake> walk_brake;
     std::array<std::optional<BorgBattleGroundDash>,4> ground_dash; // forward, back, left, right
+    std::optional<BorgGroundPulse> ground_pulse;
     std::optional<BorgBattleGroundJump> ground_jump;
     std::optional<std::array<BorgBattleClip,2>> ground_jump_clips;
     std::optional<BorgBattleAirDashDrive> air_dash_drive;
@@ -1192,6 +1214,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(unsigned i=0;i<p.ground_dash.size();++i)
         if(const auto& dash=p.ground_dash[i];dash&&(!p.ground_drive||!dash->valid()||p.static_body()||
                                                    (i&&!p.directional_dash[i-1])))return false;
+    if(p.ground_pulse&&(!p.ground_pulse->valid()||p.movement!=BorgBattleMovement::Grounded||
+       p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks||
+       !std::all_of(p.ground_dash.begin(),p.ground_dash.end(),[](const auto& dash){return dash.has_value();})))return false;
     if(p.ground_jump&&(!p.ground_jump->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.air_dash_drive&&(!p.air_dash_drive->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
@@ -1314,7 +1339,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        q->start<4||q->end<=q->start||q->end>300||!q->height||q->height>150||!q->ticks||q->ticks>60||
        !q->damage||q->damage>10000))return false;
     if(p.movement==BorgBattleMovement::Stationary&&(!p.stocks.empty()||!p.projectiles.empty()))return false;
-    const bool needs_impact_bank=std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
+    const bool needs_impact_bank=p.ground_pulse||std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
         return a.impact_record||a.size_recipient_effect||(a.area_layers()&&!a.area_layers()->empty());
     })||
         std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return !m.contact_impacts[0].empty()||!m.contact_impacts[1].empty();});
@@ -1323,9 +1348,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(!p.area_visual_split_bank.empty()&&
        (p.variant!="normal"||p.area_visual_split_bank==p.impact_record_bank||
         !borg_package_asset_path_valid(p.area_visual_split_bank)||
-        std::none_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
+        (!p.ground_pulse&&std::none_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
             return a.area_layers()&&!a.area_layers()->empty();
-        })))return false;
+        }))))return false;
     for(const auto& c:p.locomotion)if(!clip(c))return false;
     for(const auto& s:p.stocks)if(!s.capacity||s.capacity>kBorgStockCapacity||s.refill_ticks>3600||(s.add_on_debit&&!s.refill_ticks))return false;
     const bool can_start_area_hits=std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& projectile){
@@ -2562,6 +2587,23 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !scalar(a[1],drive.entry,16,&drive.walk)||!scalar(a[2],drive.walk,32,&drive.dash))
                 return fail("invalid or duplicate ground drive");
             next.ground_drive=drive;
+        }else if(key=="ground-pulse"){
+            std::array<std::string_view,2> a;
+            BorgGroundPulse pulse;
+            if(next.ground_pulse||!split_fields(value,&a)||!scalar(a[0],1,4000,&pulse.height)||
+               !scalar(a[1],.01f,4,&pulse.factor))return fail("invalid or duplicate ground pulse");
+            next.ground_pulse=pulse;
+        }else if(key=="ground-pulse-key"){
+            std::array<std::string_view,5> a;
+            u16 record=0,time=0;f32 scale=0,alpha=0;
+            if(!next.ground_pulse||!split_fields(value,&a)||(a[0]!="dash"&&a[0]!="tail"&&a[0]!="landing")||
+               !number(a[1],1,255,&record)||!number(a[2],0,119,&time)||
+               !scalar(a[3],.001f,4,&scale)||!scalar(a[4],0,1,&alpha))return fail("invalid ground pulse key");
+            auto& e=next.ground_pulse->entries[a[0]=="dash"?0:a[0]=="tail"?1:2];
+            if(e.scale.size()>=16||(e.record&&(e.record!=record||time<=e.duration)))
+                return fail("conflicting ground pulse keys");
+            e.record=record;e.duration=time;
+            e.scale.push_back({time,{scale,scale,scale}});e.alpha.push_back({time,{alpha}});
         }else if(key=="ground-dash-timing"){
             constexpr std::array<std::string_view,4> directions{"forward","back","left","right"};
             std::array<std::string_view,4> a;

@@ -16,7 +16,7 @@ from tools.analyze.retail_action_links import ActionLinker
 from tools.analyze.retail_action_tables import action_candidates
 from tools.analyze.retail_code_atlas import CLOSE_SUBTABLES, read_bounded
 from tools.analyze.retail_ninja_bomb_test import MOTION_SHA256, PILOTS, POSE_BANKS
-from tools.analyze.retail_ninja_presentation import BODY, CONFIGS, PREFIX
+from tools.analyze.retail_ninja_presentation import BODY, CONFIGS, PREFIX, bind_ground_pulses
 from tools.extract.battle_initial_target import SOURCE_SHA256
 from tools.extract.pzz import PzzArchive
 from tools.extract.retail_borg_placeholders import open_regular
@@ -123,6 +123,7 @@ def check_ground(image):
         (0x8006BDA8, 0x1D8, "175c8cf36b7dc4bb7bc5c76ce86651b067ff08ff5cfdc0eb0c394411acb28dc9"),
         (0x8006660C, 0xBC, "0805ebaf566c682fe0604a684e4de825f78cdc1cbafc9ceea69d1de44bbb9004"),
         (0x80066838, 0x120, "7c155cd452321671020f35375b10e4def52405c25175a259b8d88d6d4c135878"),
+        (0x800669D0, 0xF0, "e2dc89715dc80f06710ee845da27194ed96bbf7e85f873a44e22e33ee63ba37d"),
         (0x800FED6C, 0x550, "70793d70c16cdc12ad60cb5b4e162b17fe98a6aed559a22dbab1e50eb143887a"),
         (0x800670DC, 0x234, "6c6a07dc509880f833baaa6e15c2115ba88791863783bf67d314910f4a856c22"),
         (0x8006D144, 0x64, "9192553250e34d5b4747df230f7eea747fbdeaa373bdf5436c086e45021c8707"),
@@ -446,6 +447,14 @@ def check_model(image, archive, model, native, roster, effects, recovery):
                              for group in (4, 0)) + b"".join(bytes.fromhex(c["raw"]) for c in commands)
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
                        struct.pack(">H", model) + reactions + b"".join(children), damage, *effects, *recovery))
+        gameplay = read_bounded(folder.parent / "gameplay.txt", 16 << 10)
+        if b"ground-pulse=" in gameplay:
+            base = b"".join(line for line in gameplay.splitlines(True) if not line.startswith(b"ground-pulse"))
+            files = {"gameplay.txt": base, "visual/impact.hsd": effects[0], "visual/impact-split.hsd": effects[1]}
+            bind_ground_pulses(image, files, {})
+            rows = files["gameplay.txt"][len(base):]
+            assert gameplay.count(rows) == 1 and gameplay.replace(rows, b"") == base
+            inputs.append(gameplay)
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 

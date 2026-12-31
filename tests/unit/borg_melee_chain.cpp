@@ -2,6 +2,7 @@
 #include "engine/gameplay/borg_melee_hand.hpp"
 #include "engine/gameplay/battle_reaction_selection.hpp"
 #include "engine/gameplay/battle_reaction_playback.hpp"
+#include "engine/gameplay/battle_ground_pulse.hpp"
 #include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/character_program_height_control.hpp"
 #include "engine/core/headless_backends.hpp"
@@ -535,6 +536,7 @@ Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
 
 struct ReactionFixture:BattleReactionBank {
     std::array<f32,5> dimensions{};
+    std::optional<BorgGroundPulse> dust;
 };
 ReactionFixture load_reactions(ByteView model,const CharacterPoseRig& rig,const CharacterMotionBank& local){
     const auto data=block(1628),motions=block(512<<10);
@@ -854,6 +856,8 @@ void reaction_visits(const ReactionFixture& bank,const BattleReactionSelection& 
               "pose-aware landing selects subtype ten");
         using P=BattleLandingPhase;
         int stopped=0,rise=0,idle=0,complete=0;
+        BattleGroundPulses effects;
+        CharacterMotionVector dust_anchor{};
         for(int age=1;age<=120;++age){
             const auto before=playback.state();
             ground.actor.current24=before.motion.position[1];
@@ -869,6 +873,19 @@ void reaction_visits(const ReactionFixture& bank,const BattleReactionSelection& 
             if(age==1)check(cues.sound==16&&cues.effect_kind==2&&cues.sound_position[2]==before.motion.position[2]&&
                 s.motion.speed44==before.motion.speed44*.5f&&s.landing->phase==P::Drag,"landing before first travel");
             else check(!cues.sound&&!cues.effect_kind,"one landing effect per handoff");
+            if(bank.dust){
+                auto& pulse=effects.slots[0];
+                if(cues.effect_kind){
+                    f32 height=0;
+                    dust_anchor=s.motion.position;
+                    check(ground.height(dust_anchor,&height,&error)&&dust_anchor!=cues.sound_position&&
+                          effects.request(1,*bank.dust,dust_anchor,height,in.scale_b4,{}),
+                          "group 24 snapshot after travel, sound retains pre-travel position");
+                }else if(pulse.state.allocated)check(pulse.advance(*bank.dust,1),"reaction dust playback");
+                const auto& dust=pulse.state;
+                check(dust.kind==2&&pulse.owner==1&&dust.position==dust_anchor&&dust.visible==(age<=26)&&
+                      dust.allocated==(age<=27)&&dust.time==std::min(age-1,25),"one stationary dust instance through drag");
+            }
             if(before.landing->phase==P::Drag)check(s.motion.speed44==before.motion.speed44*.95f,"drag before movement");
             if(s.landing->phase==P::LandingWait&&!stopped)stopped=age;
             if(cues.voice){check(*cues.voice==7&&!rise,"one get-up cue");rise=age;}
@@ -1376,6 +1393,8 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
     };
     for(int pulse:{-1,2,3}){
         begin();unsigned swings=0;
+        BattleGroundPulses effects;
+        unsigned starts=0;
         for(int tick=0;tick<100;++tick){
             in.pressed=tick==pulse;
             if(tick==2){
@@ -1389,6 +1408,23 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
             }
             check(visit(),"moving melee visit");
             swings+=result.requests.contact_group!=0;
+            if(const auto& art=slashes.pairs.recovery.dust;art){
+                for(auto& slot:effects.slots)if(slot.state.allocated)
+                    check(slot.advance(*art,1),"approach pulse playback");
+                // 800FEF6C and 800FF124 request kind 0. The independent
+                // 800B22F4 travel trail requests kind 1 and owns its own RNG.
+                if(result.requests.start_effect){
+                    f32 height=0;
+                    check(tick==(starts?32:1)&&ground.height(in.root,&height,&error)&&
+                          effects.request(0,*art,in.root,height,in.scale,action.chain().heading()),
+                          "one directional pulse on each accepted approach");
+                    ++starts;
+                }
+                const auto& effect=effects.slots[0].state;
+                if(tick==2)check(effect.visible&&effect.position==b.root&&effect.position!=in.root,
+                                 "melee approach leaves its pulse behind");
+                if(result.requests.finish)check(starts==swings&&!effect.allocated,"all approach pulses retired");
+            }
             check(action.chain().animation().actor.control0[2]==0,"both swings retain the hand dagger");
             if(tick==2)check(result.saved_distance==160&&result.moved_distance&&
                 std::abs(*result.moved_distance-144.8f)<.001f&&action.chain().phase()==Phase::Swing,
@@ -1528,6 +1564,13 @@ void bank(){
           character_motion_bank_load(view(motions),&motion,&error)&&contacts.load(view(hit),&error),"two-lane rig and banks");
     equipment(view(model),rig,motion,initial,bones,bomb);
     slashes.pairs.recovery=load_reactions(view(model),rig,motion);
+    if(std::cin.peek()!=EOF){
+        const auto rules=block(kBorgGameplayBytes);
+        BorgGameplayProfile p;
+        check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),&p,&error)&&p.ground_pulse&&
+              p.ground_pulse->height==slashes.pairs.recovery.dimensions[2],"qualified reaction dust dimensions");
+        slashes.pairs.recovery.dust=p.ground_pulse;
+    }
     reaction_sectors(slashes.pairs.recovery);
     check(std::cin.peek()==EOF,"no trailing inputs");
     auto b=view(sequence);check(b.contains(0,42)&&b.be32(0)==1&&b.be32(8)==20,"approach row");

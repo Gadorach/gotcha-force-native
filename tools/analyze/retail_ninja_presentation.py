@@ -269,6 +269,67 @@ def bind_split_explosion_bank(files, archive):
     files[path] = archive
 
 
+def bind_ground_pulses(image, files, receipt):
+    """Type 11, ordinary parent, kinds 0 and 2. No ascent or air-dash trigger."""
+    for at, size, pin in (
+        (0x80029434, 320, "6b951fb1955f3acb931beff0831af002d9b6ff9b108a15796a3114b5020b1b6c"),
+        (0x80053A2C, 104, "1a8719769697cc0f7a8a1a711983175c6b9823e6c5e080885fa83dd1430cb177"),
+        (0x80088AA0, 416, "800882bf558ba7e7f9e955e1884be71e0c9aad8870807bf7dc0876f56baaeab6"),
+        (0x8008997C, 280, "3d628d2b7b32b3cd2c7e0816370547898bb863673bd68351246c797720e57eab"),
+        (0x80089A94, 88, "dcb8bf7edce7313e0e258ee526af82153e5e35eac0987938a42cccc6a270dde4"),
+        (0x80089554, 260, "14d54d2183c44456974e44418019670cfd857a373e5baced583924c4c74280df"),
+        (0x80055DCC, 280, "7f60ab140ba8c7261c2ad34d87e1f41962e0c870e435a5c0efc12f216e6fb4a2"),
+        (0x80068004, 44, "f6b33009231fcc4c680dd16c4bbe7b6c08575ee1404186b0c9c499d134b03b76"),
+        (0x80065E64, 76, "639d986cce7856b16e4cc71c6a88e2b20df50b7561a816f3e90805d96f37281f"),
+        (0x80060228, 340, "6aea155fb310e59309a9ded7745296119e2933376552ba2331cdcd0973b289cf"),
+        (0x80060BE8, 684, "05773a7d329eeb2bbc6db85ef6dd0727c6591724b57289b3ad05b75ec02ca287"),
+        (0x80065EB0, 520, "22d0b00153a8203bf93062024fc99cba88465631ff55b01b6f920aa51652b5e2"),
+        (0x800B2190, 256, "7bd98e5bb7a8aeacb510dee8fdb75c2aea943b7ae401aab6245315270525d624"),
+        (0x800B26CC, 1624, "5ca005f1465ed56ee136ba171e1932bafde525f27a6b3cd9e4980852561c0a2b"),
+        (0x802FC740, 148, "38770b0f654273b7760b7aa2c5c1b7bc98ad835250c3f605e538263f2d6123ea"),
+        (0x802FC510, 120, "5fe3c65c2c7b4f2f0a6f9e4b7062878db7b215dded5b107ffdfbd82e3df4eb34"),
+        (0x802FC5D0, 96, "ed91ad9f61dbe415fd90b11188f117c72e421b6ecdc9516f646566e07a2b548f"),
+    ):
+        if sha256(image.read(at, size)).hexdigest() != pin:
+            raise ValueError("Ninja ground effect source mismatch")
+    lines = files["gameplay.txt"].splitlines()
+    if (any(line.startswith(b"ground-pulse") for line in lines) or
+            sum(line.startswith(b"ground-dash-timing=") for line in lines) != 4 or
+            lines.count(b"area-visual-split-bank=visual/impact-split.hsd") != 1 or
+            image.read(0x8043838C, 4) != struct.pack(">f", .5) or
+            image.read(0x80437620, 4) != bytes.fromhex("4327c28f") or
+            any(image.read(config+76, 8) != bytes.fromhex("4327c28f41e7ae14") for config in CONFIGS)):
+        raise ValueError("Ninja ground effect dimensions or bindings changed")
+    height, width = struct.unpack(">ff", image.read(CONFIGS[0]+76, 8))
+    divisor, = struct.unpack(">f", image.read(0x80437620, 4))
+    rows = [f"ground-pulse={height:.9g}|{max(height, width)/divisor:.9g}"]
+    records = []
+    for name, kind, segment in (("dash", 0, 0), ("tail", 0, 1), ("landing", 2, 0)):
+        base, = struct.unpack(">I", image.read(0x802FC794+kind*4, 4))
+        record, end, scale, alpha = struct.unpack(">hhII", image.read(base+segment*12, 12))
+        records.append(record)
+        for j in range(4):
+            frame, x, y, z = struct.unpack(">i3f", image.read(scale+16*j, 16))
+            at, opacity = struct.unpack(">if", image.read(alpha+8*j, 8)) if alpha else (frame, 1.)
+            if frame == at == -1:
+                break
+            if at != frame or not 0 <= frame <= end or x != y or y != z:
+                raise ValueError("Ninja ground effect curve mismatch")
+            rows.append(f"ground-pulse-key={name}|{record}|{frame}|{x:.9g}|{opacity:.9g}")
+        if frame != -1 or at != -1 or not rows[-1].startswith(f"ground-pulse-key={name}|{record}|{end}|"):
+            raise ValueError("Ninja ground effect duration mismatch")
+    for slot, path in enumerate(("visual/impact.hsd", "visual/impact-split.hsd"), 1):
+        bank = files.get(path)
+        if not bank or sha256(bank).hexdigest() != EFFECT_BLOCKS[slot][1]:
+            raise ValueError("Ninja ground effect archive mismatch")
+        for r in record_receipts(bank, records)["records"].values():
+            if r["empty_static"] or any(r[c+"_table_offset"] is not None for c in ("joint", "material", "shape")):
+                raise ValueError("Ninja ground effect needs static artwork")
+    files["gameplay.txt"] += ("\n".join(rows)+"\n").encode("ascii")
+    receipt["ground_pulses"] = dict(records=records, unit_rate=True, native_movement=True,
+                                    archives=["common-single", "common-split"])
+
+
 def explosion_rows(image, archive, *, key=0):
     # 80085E00 allocates type 5. The first successful bind starts both
     # 80086504 draws; 80086350 exchanges the primary model on unlink.
