@@ -2,7 +2,7 @@
 
 [ゆっち — 【ガチャフォース】全ボーグ紹介 / All Gotcha Borg](https://www.youtube.com/watch?v=QzswM8ApGvY)
 shows Japanese gameplay with a separate information panel. Use the gameplay
-rectangle for proportions. The panel identifies the featured Borg; the
+rectangle for comparison. The panel identifies the featured Borg; the
 camera can follow its opponent. The times below are video positions supplied
 by the player. They locate examples for comparison with GG4E08; cuts, replay
 speed, inputs and simulation visits cannot be inferred from the timestamps.
@@ -30,6 +30,31 @@ speed, inputs and simulation visits cannot be inferred from the timestamps.
 | [02:08:04](https://www.youtube.com/watch?v=QzswM8ApGvY&t=7684s) | ドラゴンボーグ | Dragon |
 | [02:25:17](https://www.youtube.com/watch?v=QzswM8ApGvY&t=8717s) | デスボーグ | Death |
 | [02:45:21](https://www.youtube.com/watch?v=QzswM8ApGvY&t=9921s) | パートナーボーグ | Partner |
+
+## Frame references
+
+The 1080p copy has square video pixels, 60000/1001 frames per second
+and a zero start time. Frame numbers below start at zero. For a frame
+`n`, the presentation timestamp is `n × 1001` in units of 1/60000 s.
+On these shots the gameplay occupies `[32,1356) × [28,1044)` in the
+1920×1080 image. The unscaled 1324×1016 crop excludes the editorial
+border and right panel. Its aspect ratio differs slightly from 4:3.
+Keep the engine's 640×480 reference when comparing the HUD; the edit
+does not establish the original viewport, pixel aspect or simulation clock.
+
+| Video frame | Time | Comparison |
+| ---: | --- | --- |
+| 23991 | 00:06:40.250 | Remote Bomber: a suspended bomb and the remaining stock |
+| 24066 | 00:06:41.501 | White ring beside a bomb during deployment |
+| 24201 / 24216 | 00:06:43.753 / 44.004 | Overlapping orange-edged white blasts, then grey rings |
+| 65485 / 65500 | 00:18:12.508 / 12.758 | Normal Ninja: blade visible, then extended reticle spikes |
+| 65510 / 65515 | 00:18:12.925 / 13.009 | Angular white burst, then blue-white flash near the target |
+| 65566 / 65570 | 00:18:13.859 / 13.926 | Broad white-blue slash visible below the target flash and through its retreat |
+| 66833 / 66893 | 00:18:34.997 / 35.998 | Shuriken Ninja: oblique and face-on views of the rear star |
+| 67433 / 67613 | 00:18:45.007 / 48.010 | White rear star under fire; large blue-edged star in front of the camera |
+| 292149 / 292269 | 01:21:14.019 / 16.021 | Sapphire Knight: white lance with magenta outline, translucent pink disc and dark shield hub |
+| 294429 | 01:21:52.057 | Sapphire Knight: angular ground burst below the shield and lance |
+| 333582 / 333597 / 333612 | 01:32:45.260 / 45.510 / 45.760 | Ultimate Cannon: beam crosses left, centre and right with notes surrounding the body |
 
 ## Checked examples
 

@@ -327,10 +327,59 @@ continuation on visit 32 these repeat on **45/46** with independent
 tokens. The receiver records each token at `+20C` before subsequent
 descriptors or visits can repeat it. Those four proposals cover the
 contact writes through `8002E6BC`, including the distinct attack and
-credit latches, binding, rank and reaction fields. The fixture carries
-the receiver history forward with the pose fixed. It does not run the
-later status, damage or interruption logic, so these visits cannot
-establish four HP deductions in a live battle.
+credit latches, binding, rank and reaction fields. Only the contact
+prefix carries forward in this frozen test. Each response below starts
+from an independent snapshot, so these visits cannot establish four HP
+deductions in a live battle.
+
+### Neutral contact response
+
+The [response proposal](../engine/gameplay/borg_melee_response.hpp)
+covers ordinary unlinked opposing fighters. `8002E6C0` requests fade
+curve 1 on channel 1 unless the struck binding is masked at `+5A0` or
+behaviour `+5E0 & 0x20000000` inhibits the fade. The receiving descriptors
+here have flag `0x40` clear. `8002EC6C` can still set `+1DA & 2` on the
+receiver and `+1D9 & 2` on a kind-16 type-10 sender when the receiver
+has `+5E0 & 0x10000000`. The direct hand bypasses this check. The blocked
+slash skips ordinary credit and amount selection but still reaches the
+team tally, angle writes, zero-amount HP writer and surviving counters.
+
+`800300BC` reads the complete root +Z column for the hand. For the
+projected actor it subtracts the previous position from the current
+position and uses velocity for zero displacement. A resulting squared
+length below `.01` selects `(0,0,-1)`. Pitch uses the squared horizontal
+length. Signed byte offsets subtract multiples of 256 from the signed
+angle words. The existing host math approximation for `800452A0` yields
+zero yaw and pitches **−6144 / −10240** for the two frozen hand strikes,
+and **−6144** for both slashes.
+
+`8002ED64` checks the sender's receiver-seat mask separately from token
+history. The eight-entry credit ring and the capped hit count have
+different gates. `8002F108` uses the [shared amount calculation](../engine/gameplay/battle_area_amount.hpp);
+`8002F110` credits the request before `8003D344` clamps HP. A new zero
+crossing needs the separate `8002F8DC` continuation. Surviving fighters
+use [shared reaction counters](../engine/gameplay/battle_reaction_counters.hpp)
+through `8002F444`. The three attack rows have power 40, impact 100,
+wear 100 and tier charge 100. Wear can reset the tier before charge.
+
+The test reads both sets of original rate tables and compares all 64
+tier results with an independent Python calculation, including the
+float word before the minimum. It deliberately fixes both HP mirrors
+and caps at 150, Force at 300/300, difficulty at 7, rank at 0 and both
+relative scales at 1, with banks 0 and 1. Requests at tiers 0, 1, 2 and
+63 are **40, 32, 20 and 1**. These are test inputs and results; live
+round configuration, roster HP and changing mirrors remain caller-owned.
+
+For surviving ordinary contacts the visual and sound latches at `+2AF`
+and `+2AE` independently take 4. `80019550` gets selector 2 then 4 for
+the hands and 1 for each projected child. The hand selectors choose
+variants 0 and 2 of the same three-layer family (144–146). Selector 1
+uses the parent lane for the particle record (2/3). `8002FC18` selects
+sound lane 0 for either Ninja configuration at size 1. These are requests
+only. The [video frames](borg-video-reference.md#frame-references) show
+the arc and flash together; their appearance cannot identify a particular
+receiver or damage award. Special blocked effects, KO handling, particle
+scheduling, audio playback and interruption remain outside this fixture.
 
 ### Grounded admission and travel
 

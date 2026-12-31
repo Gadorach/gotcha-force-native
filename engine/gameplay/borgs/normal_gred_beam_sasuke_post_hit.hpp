@@ -1,19 +1,10 @@
 #pragma once
-#include <bit>
+#include "engine/gameplay/battle_reaction_counters.hpp"
 #include "engine/gameplay/borgs/normal_gred_beam_sasuke_damage_tables.hpp"
 
 namespace gf {
-struct GRedBeamSasukeReceiverCounters {
-    s16 restore6be=0,remaining6c2=0,threshold6c4=0,impact6c6=0,progress6c8=0;
-    u8 tier6ca=0,flags6fd=0,inhibit7de=0;
-    u32 behaviour5e0=0;
-    f32 timer684=0,timer688=0,timer68c=0;
-};
-struct GRedBeamSasukeReactionPlan {
-    GRedBeamSasukeReceiverCounters fields;
-    s32 row2_impact=0,receiver_threshold=0;
-    bool visited=false,reduced6c6=false,reset6c2=false;
-};
+using GRedBeamSasukeReceiverCounters=BattleReactionCounters;
+using GRedBeamSasukeReactionPlan=BattleReactionCounterPlan;
 // Ordinary, unbuffed Sasuke scalar tail at 2F304..2F444. These
 // receiver counters are not HP, a selected reaction, or a KO outcome.
 inline bool normal_gred_beam_sasuke_reaction_tail(NormalGRedNeutralBSource source,
@@ -23,30 +14,7 @@ inline bool normal_gred_beam_sasuke_reaction_tail(NormalGRedNeutralBSource sourc
        contact.beam_receiver290!=receiver_slot||contact.credit_receiver290!=receiver_slot||
        contact.receiver_impact704||contact.receiver_reaction702!=4||contact.receiver_binding71a!=2||
        in.flags6fd!=contact.receiver_flags6fd||hp_after<0)return false;
-    GRedBeamSasukeReactionPlan next;next.fields=in;
-    if(!hp_after){*out=next;return true;}
-    auto& f=next.fields;
-    if(!std::isfinite(beam_c4)||beam_c4<=0||beam_c4>16||!std::isfinite(receiver_b4)||receiver_b4<=0||receiver_b4>16||
-       f.restore6be<=0||f.remaining6c2<0||f.threshold6c4<0||f.progress6c8<0||f.progress6c8>=100||f.tier6ca>63)return false;
-    next.visited=true;
-    const auto half_delta=[](f32 scale){return f32(.5f*f32(scale-1.f));};
-    next.row2_impact=50+s32(f32(50.f*half_delta(beam_c4)));
-    next.receiver_threshold=s32(f.threshold6c4)+s32(f32(f32(f.threshold6c4)*half_delta(receiver_b4)));
-    if(!f.inhibit7de&&(!(f.behaviour5e0&0x01000000u)||next.receiver_threshold<=next.row2_impact)){
-        f.impact6c6=std::bit_cast<s16>(u16(s32(f.impact6c6)-next.row2_impact));
-        next.reduced6c6=true;
-    }
-    f.timer684=f.timer688=f.timer68c=60;
-    if(!(f.flags6fd&0x80u)){
-        f.remaining6c2=s16(f.remaining6c2-50); // exact row +4
-        if(f.remaining6c2<=0){
-            f.remaining6c2=f.restore6be;f.progress6c8=0;f.tier6ca=0;f.flags6fd|=0xa6u;
-            next.reset6c2=true;
-        }
-    }
-    f.progress6c8=s16(f.progress6c8+50); // independent row +5
-    if(f.progress6c8>=100){f.progress6c8=0;if(f.tier6ca<63)++f.tier6ca;}
-    *out=next;return true;
+    return battle_reaction_counters(hp_after,beam_c4,receiver_b4,50,50,50,in,out);
 }
 
 struct GRedBeamSasukePostHitInput {

@@ -1,5 +1,6 @@
 """Check Ninja equipment cues, neutral B, hand contacts and projected children offline."""
 from argparse import ArgumentParser
+from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 
 from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_capsule_pair
 from tools.analyze import retail_dragon_art as art, retail_target_hud
+from tools.analyze import contact_impact_visuals, contact_sound, retail_remote_area_damage as amounts
 from tools.analyze.gred_animation_controller import decode_program
 from tools.analyze.retail_action_input import archive_stamp, request_tables, verify_archive
 from tools.analyze.retail_action_links import ActionLinker
@@ -42,6 +44,12 @@ def check_banks(archive):
 def check_quad_pairs(image):
     retail_capsule_pair.verify_source(image)  # pair loop, scratch and swapped dispatch
     for at, size, pin in (
+        (0x8002E2A8, 0x1628, "3f79bf55474f2fdc4d39b4436d481b713312b1477289db13deb902ffa26c0f1e"),
+        (0x8002FC18, 0x164, "76dee0c8c25e606d371e2a7931a29771a501b4a5efc45f88bfd89e1e1e8b42b4"),
+        (0x800300BC, 0x28C, "2c64eae85e2f68d6781125747ab25ab24d96f9c16c1e93df52b92b38fe2380a5"),
+        (0x800452A0, 0x44, "cda6ef97281052cb1f03422007ce4b07056ec9232342bd6e0c2fd6c07fdd38b8"),
+        (0x8003CD5C, 0x68C, "1fd4f5caf696aa9186854337a027168749f4b834fbeab71e80852cfbffab54f2"),
+        (0x800061A8, 0x90, "f1a0941aa2ce27962b30db6375917ea93462b874ba38df979c2d67d4cbbce865"),
         (0x80099E94, 0x248, "ed6f2154d9aa01d067535f5c88b22bb4e8c6bcd744a9fee81020375a4e4ce721"),
         (0x8008AC80, 0xA0, "f85afb8421b5ea6a3f0dd5d948b3f6d915d7725f531ed1784be281e1e7334db0"),
         (0x80030500, 0xD8, "7ac306d984c3e0161de2c58373ddafab7c4603b0cd4a0da50d522f84cf285169"),
@@ -58,6 +66,8 @@ def check_quad_pairs(image):
         (0x80039DA4, 0x1C8, "49211bdef98464db15d88feb784a88e40f3511b5e5c00e8444c3bb299898f66c"),
     ):
         assert sha256(image.read(at, size, "text")).hexdigest() == pin
+    assert image.read(0x80436FC0, 4) == struct.pack(">f", .01)
+    assert image.read(0x80436FAC, 4) == struct.pack(">f", 60)
     assert image.read(0x8003A0C8, 4, "text") == bytes.fromhex("4e800020")
     assert image.read(0x802CFF98, 16) == struct.pack(">4I", 0x8003A0C8, 0x8003A0CC, 0x8003A260, 0x8003A2B8)
     for attack, body, code, handler in (
@@ -127,6 +137,36 @@ def native_step(image, linker, commands, choice):
     return descriptor + allocation[1:] + struct.pack(">BH", len(events)//4, len(motion)) + events + motion
 
 
+def response_bank(image, model, actor, reactions):
+    """Controlled mirrors/round settings, actual row, matrix and ladders. No live battle implied."""
+    assert len(actor) == 432 and actor[156:159] == bytes([1, 1, 0])
+    assert all(reactions[24*i:24*i+8] == struct.pack(">HH4B", 40, 100, 100, 100, 0, 0) for i in (2, 3, 4))
+    assert [reactions[24*i+9:24*i+11] for i in (2, 3, 4)] == [bytes([v, 128]) for v in (2, 4, 1)]
+    visuals = contact_impact_visuals.recover(image)
+    assert [visuals["descriptors"][str(i)]["variant"] for i in (2, 4, 1)] == [0, 2, 0]
+    sounds = contact_sound.recover(image)
+    sizes = contact_sound.configuration_samples(sounds, image, [f"{i:08X}" for i in CONFIGS])
+    assert [s["size"] for s in sizes] == [1., 1.] and contact_sound.normal_pairs(sounds, 128)[0] == (0, 48)
+    tiers = image.read(0x802C7CA0, 256)
+    assert sha256(tiers).hexdigest() == "cc6f06a453579d06c7014a0b1e306ce28e5000ea892aef95788beacb8d7257ba"
+    # Both banks use the same test HP, Force, rank and difficulty mirrors.
+    credit, defense = (amounts.Actor(side, side, f"{model:04X}", side, 0, 7, 150, 150, 150, 300, 300,
+                                    0, 0, tuple(actor[156:159]), amounts.ONE, 0) for side in (0, 1))
+    hit = amounts.Hit(40, 0, 0, 1, 0, amounts.ONE, 2, 0, 1, 0)
+    outgoing = amounts.probe_bank(image, credit, "credit_difficulty", "attacker_rank", "attacker_hp_row",
+                                  hit.hp_row, "team_force_row", hit.force_row)
+    cls, hp, force = defense.selectors
+    incoming = amounts.probe_bank(image, defense, "defender_class_row", "receiver_rank", "defender_hp_row_157",
+                                  hp, "defender_force_row_158", force, cls)
+    factors = bytes.fromhex("".join(outgoing[4:] + incoming[4:]))
+    expected = bytearray()
+    for tier in range(64):
+        receiver = replace(defense, tier=tier)
+        request, _, before_min, _, _ = amounts.evaluate(image, hit, credit, receiver)
+        expected.extend(struct.pack(">HI", request, int(before_min, 16)))
+    return factors + struct.pack(">f", amounts.model.matchup_cell(image, model, model)) + tiers + expected
+
+
 def check_model(image, archive, model, native, roster, effects):
     member, digest, *_ = PILOTS[model]
     bank, actual = archive.member(member, model)
@@ -153,11 +193,13 @@ def check_model(image, archive, model, native, roster, effects):
     for i, flags, mode in ((2, 1, 2), (3, 2, 4), (4, 1, 3)):
         row = reactions[24*i:24*(i+1)]
         assert (row[8], row[11], row[13], row[16:20], row[22]) == (4, flags, mode, b"\0\1\0\0", 0)
+        assert (row[14], row[20], row[21]) == (0 if i == 4 else 4, 0, 40 if i == 3 else 24)
     linker = ActionLinker(image, {}, ())
     assert linker.read_word(CLOSE_SUBTABLES[model == 10]) == 0x80070670
     approach = image.read(0x802D3BFC, 24)
     assert approach == struct.pack(">IfI3f", 1, 150, 20, .95, .95, .8)
     actor = bank.read(0, BLOCK_LIMIT)[0]
+    damage = response_bank(image, model, actor, reactions)
     turn = actor[0xac:0xae]
     ranges = actor[0x140:0x14c]
     assert ranges == struct.pack(">3f", 800, 800, 800)
@@ -243,7 +285,7 @@ def check_model(image, archive, model, native, roster, effects):
         equipment = b"".join(image.read(linker.table_choice(POSE_BANKS[2], group, 0), 20)
                              for group in (4, 0)) + b"".join(bytes.fromhex(c["raw"]) for c in commands)
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
-                       struct.pack(">H", model) + reactions + b"".join(children), *effects))
+                       struct.pack(">H", model) + reactions + b"".join(children), damage, *effects))
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 
