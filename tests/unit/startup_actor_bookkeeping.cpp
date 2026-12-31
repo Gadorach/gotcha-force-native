@@ -34,6 +34,12 @@ int main(){
     s=initial;s.value736=0;s.counter73a=2;check(startup_actor_pre_update(p,s,{},&next,&error)&&next.value736==0&&next.counter73a==1,"regeneration hold decrements without refill");s.cached87=1;check(startup_actor_pre_update(p,s,{},&next,&error)&&next.counter73a==2,"cached87 predicate uses retained previouspostvalue");
     s=initial;s.field661=2;s.klass.flags5e0=0x80;s.field747=7;check(startup_actor_pre_update(p,s,{},&next,&error)&&next.value736==s.value736&&next.field747==7,"specialresource mode80gate retains747");
     s=initial;s.timers684[0]=.5f;s.field6be=-17;s.field6c2=99;s.timers684[3]=.5f;s.field6c8=5;s.field6ca=1;s.timer720=.5f;s.klass.field272=0xffff;check(startup_actor_pre_update(p,s,{},&next,&error)&&next.field6c2==-17&&!next.field6c8&&!next.field6ca&&!next.klass.field272,"source expiry copies and clears scalarstatus");
+    s=initial;s.field707=0x18;s.field708=0x19;s.field709=0x18;
+    check(startup_actor_pre_update(p,s,{},&next,&error)&&next.counters_a8[3]==1&&next.counters_a8[4]==1&&
+          next.field707==0x18,"suppression mask excludes sound while both auxiliary counters refresh");
+    s.field709|=1;
+    check(!startup_actor_pre_update(p,s,{},&next,&error)&&error.find("800F0104")!=std::string::npos,
+          "one unmasked active channel still requires a sound consumer");
     for(unsigned branch=0;branch<4;++branch){s=initial;if(branch<2)s.timers684[1+branch]=.5f;else if(branch==2){s.field708=s.field709=1;}else{s.field7d4=1;s.klass.flags5e0=0x02000000;}
         next=initial;const auto before=fields(next);check(!startup_actor_pre_update(p,s,{},&next,&error)&&fields(next)==before,"dependentactor/audio/recovery callback boundary refuses atomically, no unconsumed continuation");}
     s=initial;s.peers={11,22,33,0,0,0,0,0};s.peer_count=3;const std::array<StartupActorPeerObservation,3> observations={StartupActorPeerObservation{11,2},{22,2},{33,1}};

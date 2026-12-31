@@ -2,6 +2,8 @@
 #include <cstdlib>
 #include <limits>
 #include "tests/unit/startup_thruster_fixture.hpp"
+#include "tests/unit/startup_sound_fixture.hpp"
+#include "engine/gameplay/startup_sound_manager.hpp"
 #include "engine/core/headless_backends.hpp"
 namespace {
 unsigned checks=0;
@@ -17,14 +19,51 @@ int main(){
     jets.upload_textures(render);check(jets.draw(actor,render,camera)==0,"no draw before accepted frame");
     StartupActorFrameInput input;input.isolated_external_mutations=input.placement_declared=true;input.position={3,4,5};
     check(actor.request(0,&out,&error)&&actor.state()->vm.state().actor.auxiliary==5,"request prefix sets both owned auxiliary bits before scalar preupdate");
+    // Observe the pre-actor requirement against a private manager plan.
+    // No parent mutation, sound acknowledgement or PCM in this fixture.
+    const auto raw=startup_sound_fixture::profile();
+    StartupSoundProfile sound;
+    check(startup_sound_load({raw.data(),raw.size()},&sound,&error),"thruster sound descriptor");
+    StartupSoundState manager;
+    unsigned refreshes=0,starts=0,stops=0;
     std::array<u8,6> expected{};std::array<StartupAuxiliaryState,2> previous{};
     for(unsigned frame=1;frame<=10;++frame){
         const auto bits=actor.state()->vm.state().actor.auxiliary;
         for(unsigned c=0;c<6;++c){if((5u&(1u<<c))&&(bits&(1u<<c)))expected[c]=2;if(expected[c])--expected[c];}
         input.position[0]+=1;
         check(jets.before_actor(actor,input,frame,&error)&&!jets.states()&&jets.draw(actor,render,camera)==0,"pre stage suppresses previous publication");
+        StartupThrusterSoundRequirement request;
+        check(jets.sound_preupdate_requirement(actor,frame,&request,&error)&&request.requires_parent_sound_completion&&
+              !request.native_parent708&&request.construction708==5&&!request.pre707&&request.pre709==bits&&
+              request.refresh_required==bool(bits&5),"sustained auxiliary bits refresh on each pre-actor visit");
+        StartupSoundOperation op;
+        op.tick_declared=true;op.tick=frame;op.bus_clock=500000;
+        StartupSoundPlan plan;
+        if(request.refresh_required){
+            op.owner=1;op.slot=5;op.descriptor=0;
+            check(startup_sound_plan(sound,manager,op,&plan,&error)&&plan.candidate.rows[5].lease==2&&
+                  plan.pending_count==unsigned(!refreshes),"one start across consecutive manager refreshes");
+            if(plan.pending_count){
+                check(plan.pending[0]==StartupSoundPendingCall{StartupSoundCallKind::StartBiased,40,1,sound.viewer_bias},
+                      "powered movement starts the biased cue");
+                ++starts;
+            }
+            ++refreshes;
+            manager=plan.candidate;
+        }
         check(actor.step(input,&out,&error)&&actor.state()->declared_position==input.position&&actor.state()->have_declared_position,"accepted placement belongs to current staged actor");
         check(jets.after_actors(actor,frame,0,&error)&&*jets.leases()==expected&&actor.state()->scalars.field708==0,"pre-VM lease snapshot and parent guard preserved");
+        op.kind=StartupSoundOperationKind::Update;
+        check(startup_sound_plan(sound,manager,op,&plan,&error)&&
+              plan.candidate.rows[5].lease==int(request.refresh_required)&&
+              plan.pending_count==unsigned(!request.refresh_required&&manager.rows[5].lease==1),
+              "end-of-visit decrement expires the first unrefreshed row");
+        if(plan.pending_count){
+            check(plan.pending[0]==StartupSoundPendingCall{StartupSoundCallKind::StartDirect,41,1,0},
+                  "expiry issues the direct stop command");
+            ++stops;
+        }
+        manager=plan.candidate;
         check(jets.motion()->current20==input.position&&jets.motion()->previous2c==input.position,"history is entry5685C copy, not previous accepted position/root");
         StartupAuxiliaryParent parent;parent.model94=0x615;parent.phase18=actor.state()->scalars.phase18;parent.bones=actor.state()->world.matrices;
         for(unsigned e=0;e<2;++e){
@@ -38,6 +77,7 @@ int main(){
         render.begin_frame({});render.reset_arena();check(jets.draw(actor,render,camera)==(expected[0]?4u:0u)+(expected[2]?4u:0u),"every owned mesh of each active instance drawn");render.end_frame();
     }
     check(expected[0]==0&&expected[2]==0,"cleared VM bits expire leases naturally");
+    check(refreshes>1&&starts==1&&stops==1&&!manager.rows[5].owner,"one start and one stop for the entire hold");
     check(actor.request(0,&out,&error)&&jets.draw(actor,render,camera)==0&&!jets.ready(),"request invalidates parent publication; old jets not replayed");
     check(f.bind(actor,jets,&error)&&actor.request(0,&out,&error),"explicit fresh bind after refusal");
     check(jets.before_actor(actor,input,120,&error)&&actor.step(input,&out,&error)&&jets.after_actors(actor,120,1,&error)&&jets.draw(actor,render,camera)==0,"first global frame may be120; scene34 suppresses display only in explicit observation subset");
