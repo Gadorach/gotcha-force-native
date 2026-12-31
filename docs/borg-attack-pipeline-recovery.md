@@ -378,8 +378,64 @@ uses the parent lane for the particle record (2/3). `8002FC18` selects
 sound lane 0 for either Ninja configuration at size 1. These are requests
 only. The [video frames](borg-video-reference.md#frame-references) show
 the arc and flash together; their appearance cannot identify a particular
-receiver or damage award. Special blocked effects, KO handling, particle
-scheduling, audio playback and interruption remain outside this fixture.
+receiver or damage award.
+
+### Blocked and lethal contacts
+
+The [combined proposal](../engine/gameplay/borg_melee_resolve.hpp) adds
+the ordinary blocked and mode-zero KO continuations. For a blocked
+type-10 child with the default receiver route, `8002F64C` calls `800DB250`
+at the contact point with the **receiver** as parent. Variant 0 requests
+definition 2, even with `+2AF` held. `8002FCBC` separately checks `+2AE`
+before requesting sound 38. Attack visual `FF` skips both calls. Other
+receiver variants require separate declarations.
+
+The `8002F200` call to `8002F8DC` passes the credited fighter. A new zero
+crossing skips the surviving counters and rejoins the cue dispatch after
+the KO work. The [cost](../engine/gameplay/battle_ko_prefix.hpp),
+[observer](../engine/gameplay/battle_ko_observers.hpp) and
+[single-key tally](../engine/gameplay/battle_ko_tally.hpp) operations
+are shared with the reviewed G-Red/Sasuke beam test. Both Ninja level-one
+cost entries are 150. Their level-one HP values are 150 and 180.
+These operands remain distinct from the controlled HP mirrors above.
+
+With 7 HP and a request of 40, the damage ledgers gain 40. A declared
+runtime cost of 150 exhausts a 140 Force budget. The reserve gate can
+also succeed with debit disabled. `8002EDF0` and `8002FB14` use the same
+eight-entry ring: the test appends `(1,1)` at 7, then `(3,1)` at 0.
+Here the defeated physical slot is **2**, and its `+3E4` subject is **1**.
+The active ally appends `(4,1)` and records a loss of 150. `8002F050`
+and `8002FB10` both update the same team halfword. The original contact
+charge and KO bonus each add 100 at tier zero. A stale ring, wrong
+credit identity, invalid observer or full unmatched tally refuses the
+whole proposal, including the prospective `800055FC` RNG step. No
+inventory, save, victory, respawn or actor removal is performed here.
+
+### Reaction selection after the pair pass
+
+`8002BB14` revisits the active fighters after contact processing. The
+[selection helper](../engine/gameplay/battle_reaction_selection.hpp)
+accepts the final fields of one ordinary unlinked survivor, with both
+scene overrides and `+599` clear. Positive `+6C6` retains the action
+unless both `+6FD & 0x82` bits are set. At the threshold, `8003D3E8`
+restores the scaled `+6C4` before `8002C6C0` calls `8005C290`. A blocked
+contact checks `+7DC` and uses `8003D444` instead.
+
+Both Ninja configurations use `+591 = 0`. The class table at `802D3580`
+selects `8005C4A4 → 8005F00C`. With a fresh receiver and no overrides,
+contact Y below `+920` (joint 1 translation Y) selects subtype 2 instead
+of 1; the second hand's flag 2 selects 6 or 5. The wear reset can set
+bit `0x80`, which installs `+720 = 60` and ORs `0x43` into `+272` on
+this route. The selector request is **46**, secondary then primary
+(`8006A750 → 8006A6FC`); its table pair is `[0,62]`. Scene mask `+D2`
+can defer `8005C694` after selection.
+
+The next live checks are `1161/8005C694`, `1153/8005C15C` and
+`1152/8005C080` for cleanup and class callbacks; `1163/8005C810` and
+`1164/8005C95C` for subtypes 1 and 2; `1166/8005CC00` and
+`1184/8005ED38` for the launch; and `1145/8005BBC0` for zero HP.
+These are integration checkpoints. Selection alone does not cancel a
+live program or decide the pose hold, child retirement or movement.
 
 ### Grounded admission and travel
 
@@ -404,11 +460,33 @@ On a synthetic level floor at unit rank, a retained shape 160 units ahead
 is 144.8 units away after the first approach step. The following swing
 step travels 11.552 units. Both banks advance 63.333 units for one swing
 or 101.587 for the visit-3 continuation. These are native regression
-measurements with a permissive body predicate. The frozen contact runs
-still schedule children after the class event with current joint matrices.
+measurements with a permissive body predicate.
+
+The moving contact run places the attacker at `(-400,0,-400)` and the
+receiver at `(-400,0,-240)`. It advances the receiver's `0:0` clip one
+sample per visit, uses sphere 9 as the selected target, accepts flat
+travel and composes the two attack lanes at the resulting position and
+heading. Both runs schedule children after the class event. The
+[hand slot](../engine/gameplay/borg_melee_hand.hpp) binds the upper
+program and the descriptor's joint, with explicit allocation failure.
+The visit-12 continuation gives the following results on both banks:
+
+| Visit | Owner | Frozen descriptor | Moving descriptor | Moving subtype with fresh counters |
+| ---: | --- | ---: | ---: | ---: |
+| 22 | First slash | 12 | 12 | 1 |
+| 23 | First hand | 13 | 13 | 1 |
+| 45 | Second slash | 12 | 7 | 1 |
+| 46 | Second hand | 13 | 13 | 5 |
+
+The frozen comparison uses its visit-3 continuation; both request the
+second swing on 32 and finish on 80. The fresh-counter control starts
+each proposal with the Ninja actor values 500 wear and 100 impact. It
+keeps the receiver idle for geometry comparisons. A reacting opponent
+can change the later contacts.
+
 Live target publication, body acceptance, allocation and matrix scheduling,
-cross-actor ordering and damage remain open. Ordinary matches still use
-their existing declarations.
+cross-actor ordering, damage, particle scheduling and audio playback
+remain open. Ordinary matches still use their existing declarations.
 
 ## The trace harness exists
 

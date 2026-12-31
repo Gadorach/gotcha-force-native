@@ -49,6 +49,7 @@ does not establish the original viewport, pixel aspect or simulation clock.
 | 24201 / 24216 | 00:06:43.753 / 44.004 | Overlapping orange-edged white blasts, then grey rings |
 | 65485 / 65500 | 00:18:12.508 / 12.758 | Normal Ninja: blade visible, then extended reticle spikes |
 | 65510 / 65515 | 00:18:12.925 / 13.009 | Angular white burst, then blue-white flash near the target |
+| 65555–65578 | 00:18:13.676–14.060 | Consecutive frames: blue-white burst clears above the arc, angular ground fragments disperse below, and the visible hit counter stays at one |
 | 65566 / 65570 | 00:18:13.859 / 13.926 | Broad white-blue slash visible below the target flash and through its retreat |
 | 66833 / 66893 | 00:18:34.997 / 35.998 | Shuriken Ninja: oblique and face-on views of the rear star |
 | 67433 / 67613 | 00:18:45.007 / 48.010 | White rear star under fire; large blue-edged star in front of the camera |

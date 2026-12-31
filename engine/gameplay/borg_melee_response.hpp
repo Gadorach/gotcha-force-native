@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/core/source_heading.hpp"
 #include "engine/gameplay/battle_area_amount.hpp"
+#include "engine/gameplay/battle_ko_observers.hpp"
 #include "engine/gameplay/battle_reaction_counters.hpp"
 #include "engine/gameplay/borg_melee_contact.hpp"
 #include "engine/gameplay/native_battle_reaction.hpp"
@@ -55,7 +56,7 @@ struct BorgMeleeResponseInput {
 struct BorgMeleeLedger {
     bool first_contact_seen=false,credit436=false;
     u8 sender_mask2ad=0,credit_cursor484=0,receiver7d0=0,receiver7d1=0;
-    std::array<std::array<s16,2>,8> credit464{};
+    std::array<BattleKoObserverEvent,8> credit464{};
     u32 credit408=0,receiver40c=0,receiver410=0,receiver414=0;
     u16 credit4f4=0,credit4f8=0,team_total=0;
     u32 credit418=0,receiver41c=0;
@@ -150,16 +151,15 @@ struct BorgMeleeImpact {
     u8 visual2af=0,sound2ae=0;
     std::optional<u8> visual_request,sound_lane;
 };
-// Surviving ordinary tail, 2F850..2F894. 19550 receives the actual
+// Ordinary tail, 2F850..2F894. 19550 receives the actual
 // sender and the pair point. 2FC18 selects the lane; the shared audio
 // owner still has to look up the receiver's render index and parity.
 // Special blocked impacts use different helpers and are excluded.
-inline bool borg_melee_impact(const BorgMeleeResponse& response,u8 visual2af,u8 sound2ae,
-                              f32 size7fc,BorgMeleeImpact* out){
-    const auto& row=response.contact.sender.row;
-    if(!out||!response.reaction.visited||response.reaches_zero||response.ledger.current1c6<=0||
-       (response.contact.receiver.flags1da&2)||row.flags10!=1||row.flags12||
-       !source_intersection_detail::valid(response.contact.point))return false;
+namespace borg_melee_detail {
+inline bool ordinary_impact(const BorgMeleeContact& contact,u8 visual2af,u8 sound2ae,f32 size7fc,BorgMeleeImpact* out){
+    const auto& row=contact.sender.row;
+    if(!out||(contact.receiver.flags1da&2)||row.flags10!=1||row.flags12||
+       !source_intersection_detail::valid(contact.point))return false;
     BorgMeleeImpact next{visual2af,sound2ae,{},{}};
     if(row.visual9!=255){
         if(!visual2af){
@@ -172,5 +172,11 @@ inline bool borg_melee_impact(const BorgMeleeResponse& response,u8 visual2af,u8 
         }
     }
     *out=next;return true;
+}
+}
+inline bool borg_melee_impact(const BorgMeleeResponse& response,u8 visual2af,u8 sound2ae,
+                              f32 size7fc,BorgMeleeImpact* out){
+    return response.reaction.visited&&!response.reaches_zero&&response.ledger.current1c6>0&&
+           borg_melee_detail::ordinary_impact(response.contact,visual2af,sound2ae,size7fc,out);
 }
 } // namespace gf

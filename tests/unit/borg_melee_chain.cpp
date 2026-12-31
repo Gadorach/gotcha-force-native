@@ -1,8 +1,11 @@
 #include "engine/gameplay/borg_melee_ground.hpp"
+#include "engine/gameplay/borg_melee_hand.hpp"
+#include "engine/gameplay/battle_reaction_selection.hpp"
+#include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/character_program_height_control.hpp"
 #include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/borg_projected_slash_view.hpp"
-#include "engine/gameplay/borg_melee_response.hpp"
+#include "engine/gameplay/borg_melee_resolve.hpp"
 #include "engine/gameplay/model_pass_queue.hpp"
 #include "tests/unit/character_motion_directional_fixture.hpp"
 #include "tests/unit/collider_initial_fixture.hpp"
@@ -186,7 +189,126 @@ void direct_pairs(){
     bodies[0].plan.fields.center64={};
     check(!scan()&&!hit,"broad overlap cannot turn invalid axis into miss");
 }
+void continuations(BorgMeleeContact pair,const BorgMeleeResponseInput& in,u16 model){
+    // Both teams have distinct physical slots and +3E4 identities.
+    BorgMeleeLedger before;
+    before.current1c6=7;before.max1c4=150;before.credit_cursor484=7;before.team_total=65500;
+    before.counters={200,200,100,150};
+    StoryRewardCounters counters;
+    BorgMeleeKoInput ko;
+    ko.single_key_declared=true;ko.rewards=&counters;ko.credit_actor=pair.sender.credit;ko.receiver_actor=pair.receiver.actor;
+    auto& cost=ko.cost;
+    cost.direct_mode_zero_declared=true;cost.credit_slot=3;cost.receiver_slot=2;
+    cost.credit_team88=pair.sender.team;cost.receiver_team88=pair.receiver.team;cost.context32=0;
+    cost.credit_team_bonus=before.team_total;cost.receiver_cost4aa=150;cost.receiver_team_remaining118=140;
+    cost.debit108=cost.reserve_enabled109=cost.receiver_flag1ea=1;cost.reserves10a=2;
+    auto& slots=ko.observers.slots;
+    ko.observers.six_physical_slots_declared=true;
+    slots[3]={1,pair.sender.team,in.credit_seat,7};slots[2]={1,pair.receiver.team,in.receiver_seat};
+    slots[5]={1,pair.receiver.team,4,2};
+    auto& tally=ko.tally;
+    tally.caller_and_rng_declared=true;tally.credit_slot=3;tally.receiver_slot=2;tally.receiver_model3ea=model;
+    tally.context32=tally.credit_selector3e6=tally.credit_kind83=tally.receiver_kind83=0;
+    tally.receiver_link4a0=tally.receiver_variant3ed=0;tally.rng={5,1};
+    BorgMeleeCueInput cues{0,0,1,true};
+    BorgMeleeResolution out;
+    auto run=[&](){return borg_melee_resolve(pair,in,before,cues,&ko,&out);};
+    check(!borg_melee_resolve(pair,in,before,cues,nullptr,&out)&&run()&&out.knockout&&!out.block,
+          "lethal response requires complete KO context");
+    const auto& end=*out.knockout;
+    const auto& s=out.response.ledger;
+    check(out.response.reaches_zero&&!s.current1c6&&s.previous1c8==7&&s.credit418==40&&s.receiver41c==40&&
+          !out.response.reaction.visited&&s.counters.impact6c6==150&&end.cost.team_debited&&end.cost.team_zero_store&&
+          end.cost.receiver_team_remaining118==0&&end.cost.reserve_decremented&&end.cost.reserves10a==1&&
+          end.cost.scene_credit_b4==3&&end.cost.scene_receiver_b8==2&&!end.cost.observer_scan_pending&&
+          end.cost.credit_ko_cost420==150&&end.cost.receiver_loss_cost424==150&&s.team_total==164&&
+          s.team_total==end.cost.credit_team_bonus,"raw damage, separate Force cost, reserve and combined tally");
+    check(s.credit464[7]==BattleKoObserverEvent{1,1}&&s.credit464[0]==BattleKoObserverEvent{3,1}&&
+          s.credit_cursor484==1&&s.credit464==end.observers.slots[3].queue464&&
+          end.observers.slots[3].cursor484==1&&end.observers.slots[5].queue464[2]==BattleKoObserverEvent{4,1}&&
+          end.observers.slots[5].ally_loss_cost430==150&&end.observers.queue_write_mask==0x28&&
+          end.observers.ally_stat_mask==0x20,"KO appends after contact in the same ring");
+    check(end.tally.appended&&end.tally.stored_word==~((u32(model)<<16)|9u)&&end.tally.receiver_credit5a4_slot==3&&
+          end.tally.rng==SourceByteRngState{8,3}&&!counters.active_count&&tally.rng==SourceByteRngState{5,1}&&
+          out.cues.visual_request==pair.sender.row.visual9&&out.cues.sound_lane==0,"KO tally and subsequent ordinary cues");
+    slots[5].cursor484=8;
+    check(!run()&&out.knockout&&out.response.ledger.team_total==164,"late observer refusal leaves proposal intact");
+    slots[5].cursor484=2;slots[3].cursor484=0;
+    check(!run(),"stale credit ring");slots[3].cursor484=7;
+    ko.credit_actor=99;check(!run(),"carrier cannot replace credit");ko.credit_actor=pair.sender.credit;
+    ko.single_key_declared=false;check(!run(),"unknown tally route");ko.single_key_declared=true;
+    counters.active_count=kStoryRewardCounterCapacity;counters.active.fill(~0x10000000u);
+    check(!run()&&out.knockout&&out.knockout->tally.active_count==1,"tally overflow refuses whole transaction");
+    counters.active_count=0;before.sender_mask2ad=2;before.current1c6=40;cost.debit108=0;
+    check(run()&&out.knockout&&!out.knockout->cost.team_debited&&out.knockout->cost.reserve_decremented&&
+          !out.response.ledger.credit_cursor484&&out.response.ledger.credit464[7]==BattleKoObserverEvent{3,1},
+          "exact zero with prior contact still appends KO");
+    before.current1c6=41;before.counters.behaviour5e0=0x10000000u;
+    cues={3,0,1,true};
+    check(run()&&!out.knockout&&out.response.reaction.visited,"survival does not consume KO inputs");
+    if(pair.sender.actor==pair.sender.credit){
+        check(!out.block&&out.response.ledger.current1c6==1&&out.cues.sound_lane==0,"hand still uses ordinary cues");
+        return;
+    }
+    check(out.block&&out.block->parent==pair.receiver.actor&&out.block->point==pair.point&&
+          !out.block->variant&&out.block->definition==2&&out.block->sound_id==38&&out.cues.sound2ae==4&&
+          out.cues.visual2af==3&&!out.cues.visual_request&&!out.cues.sound_lane&&out.response.ledger.current1c6==41,
+          "blocked slash requests receiver effect and fixed sound despite held visual");
+    cues={0,2,NAN,true};
+    check(run()&&out.block&&!out.block->sound_id&&out.cues.sound2ae==2&&!out.cues.visual2af,"held block sound");
+    cues.default_block_declared=false;
+    check(!run()&&out.block,"unqualified block variant refuses");
+    pair.sender.row.visual9=255;
+    check(run()&&!out.block&&!out.cues.sound_lane,"FF bypasses block dispatch");
+}
+BattleReactionSelectionInput ordinary_selection(){
+    BattleReactionSelectionInput s;
+    s.ordinary_pass=true;s.class3=s.class4=0;s.selector=46;s.primary=0;s.secondary=62;
+    s.hp1c6=100;s.flags1da=1;s.seat_bit3e5=2;s.scale_b4=1;
+    s.counters={500,400,100,0,0,1,1};s.counters.timer68c=60;
+    s.threshold7d6=s.remaining7dc=100;
+    return s;
+}
+void selections(){
+    auto s=ordinary_selection();BattleReactionSelection p;
+    auto run=[&](){return battle_reaction_select(s,&p);};
+    check(run()&&p.interrupt&&p.dispatch_now&&p.reset_impact&&p.counters.impact6c6==100&&
+          p.subtype6fe==1&&p.prior_flags6ff==1&&p.selector==46&&p.primary==0&&p.secondary==62&&
+          p.counters.behaviour5e0==0x01000000u&&p.stop_channels&&p.request680d4==1&&
+          p.timer6b4==30&&p.timer6b6==300,"height equality and ordinary interruption");
+    s.reference_y=1;s.scene_mask_d2=2;
+    check(run()&&p.interrupt&&!p.dispatch_now&&p.subtype6fe==2,"low contact and masked handler dispatch");
+    s.counters.flags6fd=2;
+    check(run()&&p.subtype6fe==6&&p.counters.behaviour5e0==0x03000000u,"low second hand launch");
+    s.counters.impact6c6=1;
+    check(run()&&!p.interrupt&&!p.reset_impact&&p.request680d4==0,"positive impact retains action");
+    s.counters.flags6fd=0x82;s.suppression272=0x100;
+    check(run()&&p.interrupt&&p.timer720==60&&p.suppression272==0x143&&p.subtype6fe==6,
+          "paired flags bypass positive impact and install protection");
+    battle_protection_visit(p.timer720,p.suppression272,59);
+    check(p.timer720==1&&p.suppression272==0x143,"protection retains status before expiry");
+    battle_protection_visit(p.timer720,p.suppression272,1);
+    check(!p.timer720&&!p.suppression272,"protection expiry clears the status");
+    s.counters.impact6c6=0;s.counters.flags6fd=0xa7;
+    check(run()&&p.subtype6fe==7,"wear reset selects subtype seven");
+    s.subtype6fe=1;s.prior_flags6ff=0x40;s.counters.flags6fd=0x41;
+    check(run()&&p.subtype6fe==7&&p.prior_subtype700==1&&p.prior_flags6ff==1&&p.counters.flags6fd==1,
+          "repeated high flag clears before history write");
+    s.counters.timer68c=0;
+    check(run()&&p.subtype6fe==1&&p.prior_flags6ff==0x41,"repeat gate needs positive timer");
+    s.flags1da=3;s.remaining7dc=1;
+    check(run()&&!p.interrupt&&!p.request680d4&&!p.reset_block&&!p.reset_impact,"positive block counter");
+    s.remaining7dc=0;s.scale_b4=.93f;
+    check(!run()&&!p.interrupt,"unknown block recovery refuses");
+    s.default_block_reset=true;
+    check(run()&&p.reset_block&&p.remaining7dc==97&&!p.reset_impact&&p.request680d4==0,"block reset truncation");
+    s.class4=1;
+    check(!run()&&p.remaining7dc==97,"other classes refuse without publication");
+    s.class4=0;s.hp1c6=0;
+    check(!run(),"zero HP goes to the separate exit handler");
+}
 void responses(){
+    selections();
     BorgMeleeContact pair;
     auto& src=pair.sender;auto& dst=pair.receiver;
     src.actor=src.credit=1;src.token26c=1;
@@ -227,10 +349,11 @@ void responses(){
     BorgMeleeResponse out;
     auto run=[&](){return borg_melee_response(pair,in,ledger,&out);};
     row.visual9=2;row.sound_a=128;
+    continuations(pair,in,0);
     check(run()&&out.receiver290==1&&out.receiver298==1&&out.request_fade_1&&out.contact.receiver.flags1da==1&&
           out.ledger.first_contact_seen&&out.ledger.credit436&&out.ledger.sender_mask2ad==2&&
           out.ledger.credit408==1&&out.ledger.receiver410==1&&!out.ledger.receiver414&&
-          out.ledger.credit464[7]==std::array<s16,2>{1,1}&&!out.ledger.credit_cursor484&&
+          out.ledger.credit464[7]==BattleKoObserverEvent{1,1}&&!out.ledger.credit_cursor484&&
           out.ledger.receiver7d0==0&&out.ledger.receiver7d1==15&&out.ledger.credit4f4==1&&out.ledger.credit4f8==60&&
           out.ledger.team_total==100&&out.ledger.credit418==40&&out.ledger.receiver41c==40&&
           out.ledger.previous1c8==150&&out.ledger.current1c6==110&&out.ledger.counters.impact6c6==50&&
@@ -265,6 +388,10 @@ void responses(){
     check(run()&&out.ledger.current1c6==110,"body hand bypasses type ten latch");
     src.actor=3;row.direction_e=0;in.direction.root_z.reset();
     in.direction.travel=BorgMeleeDirection::Travel{{0,0,28},{},{0,0,28}};
+    continuations(pair,in,10);
+    src.team=1;dst.team=0;
+    continuations(pair,in,10);
+    src.team=0;dst.team=1;
     in.credit={};in.defense={};
     check(run()&&out.contact.receiver.flags1da==3&&out.contact.sender.latch1d9==2&&
           !out.ledger.credit408&&out.ledger.credit4f4==999&&out.ledger.team_total==100&&
@@ -342,22 +469,28 @@ void synthetic(){
     check(secondary.state43d==2&&secondary.parameter6f9==4,"same selector ignores parameter");
 }
 
-// Frozen opposing pose. Preserve registration order independently of
+// Opposing pose. Preserve registration order independently of
 // the two individual geometry controls.
 struct Receiver {
     std::vector<BorgMeleeBody> bodies;
+    f32 reference_y=0;
     const ColliderInitialFields& sphere()const{return bodies.at(4).plan.fields;}
     const ColliderInitialFields& capsule()const{return bodies.at(2).plan.fields;}
 };
-Receiver receiver(const CharacterPoseRig& rig,const CharacterMotionBank& motion,
-                  const CharacterCollisionBank& contacts){
+HsdBoneMotionClip idle_clip(const CharacterPoseRig& rig,const CharacterMotionBank& motion){
     CharacterMotionSelection selection;
-    HsdBoneMotionClip clip;HsdBoneMotionSample sample;
+    HsdBoneMotionClip clip;
     check(character_motion_select(motion,0,0,&selection,&error)&&!selection.fallback&&
-          hsd_bone_motion_load(selection.archive,rig.binding,&clip,&error)&&
-          hsd_bone_motion_sample(clip,0,&sample,&error),"receiver idle");
+          hsd_bone_motion_load(selection.archive,rig.binding,&clip,&error)&&clip.end_frame==120,"receiver idle");
+    return clip;
+}
+Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
+                  const CharacterCollisionBank& contacts,u32 time,CharacterMotionVector position){
+    HsdBoneMotionSample sample;
+    check(hsd_bone_motion_sample(idle,time,&sample,&error),"sample receiver");
     CharacterLocalPose local;CharacterPoseFrame frame;CharacterWorldPose world;
-    auto base=mat4_rotation_y(3.14159265f);base.at(2,3)=120;
+    auto base=mat4_rotation_y(3.14159265f);
+    for(unsigned i=0;i<3;++i)base.at(i,3)=position[i];
     std::array<CharacterPoseLane,4> lanes{};
     lanes[0].current=lanes[1].current=&sample;
     check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
@@ -367,6 +500,7 @@ Receiver receiver(const CharacterPoseRig& rig,const CharacterMotionBank& motion,
     owner.registration.active00=1;owner.registration.active76c=0xfffff;
     const auto profile=collider_initial_fixture::profile();
     Receiver result;
+    result.reference_y=world.matrices.at(1).at(1,3); // 8D4 + 48 + 1C
     // 8AB30 allocates forward; 89AEC visits the tail first through +8.
     const auto ids=contacts.body_ids();
     for(auto it=ids.rbegin();it!=ids.rend();++it){
@@ -375,7 +509,7 @@ Receiver receiver(const CharacterPoseRig& rig,const CharacterMotionBank& motion,
         if(!(d.flags2&2))continue;
         check(collider_initial_plan(profile,d,owner,{},world.matrices.at(d.binding1),1,&plan,&error)&&
               plan.fields.conditional_complete&&plan.membership.contains(CollisionRegistrationList::L417C),
-              "frozen body registration");
+               "posed body registration");
         result.bodies.push_back({*it,d.binding1,d.flags2,plan});
     }
     check(result.bodies.size()==9&&result.bodies[4].descriptor==9&&result.bodies[2].descriptor==11,
@@ -384,6 +518,8 @@ Receiver receiver(const CharacterPoseRig& rig,const CharacterMotionBank& motion,
 }
 
 struct ContactFixture {
+    u16 receiver_model=0;
+    bool moving=false;
     std::array<BorgMeleeReaction,5> rows{};
     std::array<f32,132> factors{};
     std::array<f32,64> tiers{};
@@ -401,7 +537,8 @@ struct ContactFixture {
         for(unsigned i=0;i<64;++i){requests[i]=b.be16(at);before_min[i]=b.be32(at+2);at+=6;}
         check(requests[0]==40&&requests[1]==32&&requests[2]==20&&requests[63]==1,"authored mirror controls");
     }
-    void response(const BorgMeleeContact& first,const BorgMeleeDirection& direction){
+    void response(const BorgMeleeContact& first,const BorgMeleeContact& fresh,
+                  const BorgMeleeDirection& direction,f32 reference_y){
         auto bank=[&](unsigned i){
             const auto f=std::span<const f32>(factors).subspan(i,66);
             return BattleAreaAmountBank{f[0],f[1],f.subspan(2,32),f.subspan(34,32),150,150,300,300};
@@ -410,8 +547,23 @@ struct ContactFixture {
         in.ordinary=true;in.credit_seat=0;in.receiver_seat=1;in.retained_actor_cc=2;
         in.carrier_c4=in.receiver_b4=1;in.direction=direction;
         in.credit=bank(0);in.defense=bank(66);in.matchup=matchup;in.tiers=tiers;
+        continuations(first,in,receiver_model);
         BorgMeleeLedger initial;
-        initial.current1c6=initial.max1c4=150;initial.counters={200,200,100,150};
+        initial.current1c6=initial.max1c4=150;initial.counters={500,500,100,100};
+        BorgMeleeResolution resolved;
+        check(borg_melee_resolve(fresh,in,initial,{0,0,1,true},nullptr,&resolved)&&
+              !resolved.knockout&&!resolved.block&&resolved.response.ledger.current1c6==110&&
+              !resolved.response.ledger.counters.impact6c6,"fresh unbuffed receiver reaches threshold");
+        auto input=ordinary_selection();
+        const auto& result=resolved.response;
+        input.hp1c6=result.ledger.current1c6;input.flags1da=result.contact.receiver.flags1da;
+        input.counters=result.ledger.counters;input.contact_y=result.contact.point[1];input.reference_y=reference_y;
+        BattleReactionSelection reaction;
+        check(battle_reaction_select(input,&reaction)&&reaction.interrupt&&reaction.dispatch_now&&
+              reaction.subtype6fe==(fresh.sender.row.index==3?5:1)+(input.contact_y<input.reference_y),
+              "class-zero reaction uses struck point and current joint height");
+        subtypes.push_back(reaction.subtype6fe);
+        initial.counters={200,200,100,150};
         for(u8 i=0;i<64;++i){
             initial.counters.tier6ca=i;
             BorgMeleeResponse out;
@@ -420,8 +572,8 @@ struct ContactFixture {
                   out.ledger.credit418==requests[i]&&out.ledger.receiver41c==requests[i]&&
                   out.ledger.counters.tier6ca==std::min(63,i+1)&&out.ledger.counters.impact6c6==50&&
                   out.ledger.counters.remaining6c2==100&&out.ledger.counters.timer688==60&&
-                  out.angles==BorgMeleeAngles{0,s16(first.sender.row.index==3?-10240:-6144)},
-                  "frozen reaction words, amount cells and surviving counters");
+                  out.angles.pitch282==(first.sender.row.index==3?-10240:-6144)&&(moving||!out.angles.yaw284),
+                  "reaction words, amount cells and surviving counters");
             BorgMeleeImpact cues;
             check(borg_melee_impact(out,0,0,1,&cues)&&cues.sound_lane==0&&cues.visual2af==4&&cues.sound2ae==4&&
                   cues.visual_request==(first.sender.row.index==4?1:first.sender.row.index==2?2:4),
@@ -430,10 +582,12 @@ struct ContactFixture {
     }
     BorgMeleeRecipient state{};
     std::vector<std::array<int,3>> admitted;
-    void reset(){
+    std::vector<u8> subtypes;
+    void reset(bool animated=false){
+        moving=animated;
         state={};state.actor=2;state.team=1;state.index26e=47;state.flags6fd=0x40;state.rank71c=5;
         state.row_flags10=rows[0].flags10;state.row_flags12=rows[0].flags12;
-        admitted.clear();
+        admitted.clear();subtypes.clear();
     }
     template<class Attack>
     void scan(int tick,const Attack& attack,u16 token,const ColliderAttackVisit& visit,const Receiver& target,
@@ -450,8 +604,15 @@ struct ContactFixture {
         check(query(state),"ordered opposing contact");
         if(!hit)return;
         const auto first=*hit;
-        response(first,direction);
-        check(first.receiver.binding71a==(slash?9:10),"first admitted binding in receiver order");
+        // Independent fresh actor control. The history stress test uses a
+        // deliberately pre-set +6FD bit, so do not feed it to this case.
+        auto fresh=state;fresh.flags6fd=0;
+        check(query(fresh)&&hit,"fresh receiver repeats the geometry control");
+        response(first,*hit,direction,target.reference_y);
+        const auto body=std::find_if(target.bodies.begin(),target.bodies.end(),
+            [&](const auto& b){return b.descriptor==first.descriptor;});
+        check(body!=target.bodies.end()&&first.receiver.binding71a==body->binding&&
+              (moving||first.receiver.binding71a==(slash?9:10)),"first admitted binding in receiver order");
         check(first.sender.latch1d9==0x11&&first.sender.credit_latch1d9==(slash?4:0x11)&&
               first.sender.rank71c==(slash?0:4)&&first.sender.last703==(slash?0:source.row.index)&&
               first.receiver.impact704==source.row.index&&first.receiver.reaction702==source.row.reaction_d&&
@@ -510,7 +671,7 @@ struct SlashFixture {
     std::array<BorgSlashSpec,2> rows;
     s16 model=0;
     ContactFixture pairs;
-    StihGrid floor;
+    StihGrid floor,wide_floor;
     headless::Render backend;
     RenderEngine render{backend};
     std::array<HsdRecordAnimationBank,2> banks;
@@ -519,6 +680,7 @@ struct SlashFixture {
         const auto data=block(242);const auto b=view(data);
         check(b.size==242,"child row extent");
         model=s16(b.be16(0));
+        pairs.receiver_model=u16(model);
         for(u8 i=0;i<5;++i){
             const unsigned a=2+24*i;
             pairs.rows[i]={i,b.data[a+8],b.data[a+11],b.data[a+13],b.be16(a+16),b.be16(a+18),b.data[a+22],
@@ -533,7 +695,9 @@ struct SlashFixture {
                      {b.bef32(a+28),b.bef32(a+32),b.bef32(a+36)},s16(b.be16(a+40)),b.be16(a+42),s16(b.be16(a+56))};
             check(rows[i].roll==-8192*int(i)&&rows[i].record==15&&rows[i].fade_record==16,"child turns and records");
         }
-        check(floor.load(view(projectile_grid_fixture::grid(-200)),&error)&&render.initialize({},nullptr,&error),"fixture stage");
+        check(floor.load(view(projectile_grid_fixture::grid(-200)),&error)&&
+              wide_floor.load(view(stage_ground_fixture::bytes({stage_ground_fixture::triangle(-200)})),&error)&&
+              render.initialize({},nullptr,&error),"fixture stage");
         for(unsigned i=0;i<2;++i){
             const auto bank=block(512<<10);
             check(banks[i].load(view(bank),&error,true)&&
@@ -550,6 +714,10 @@ struct SlashFixture {
         for(unsigned layout=0;layout<2;++layout)for(u8 team:{0,1}){
             Camera camera;
             camera.eye[1]=450;camera.eye[2]=-520;camera.target[1]=100;camera.target[2]=180;
+            if(pairs.moving){
+                camera.eye[0]=camera.target[0]=-400;
+                camera.eye[2]-=400;camera.target[2]-=400;
+            }
             camera.far_plane=3000;camera.viewport_height=layout?240:480;
             render.begin_frame({});
             check(render.begin_model_pass(plan.front().pass),"open slash pass");
@@ -583,7 +751,9 @@ struct SlashFixture {
             const int age=tick-child.start;
             BorgSlashVisit in;
             in.declared=in.slots.declared=true;in.owner_model=model;in.owner_phase=1;
-            in.bounds={{-249,249,-100,399,500,true},500,true};in.grids={&floor,&floor,&floor};
+            if(pairs.moving)in.bounds={{-999,999,-999,999,500,true},500,true};
+            else in.bounds={{-249,249,-100,399,500,true},500,true};
+            in.grids.fill(pairs.moving?&wide_floor:&floor);
             if(effect.needs_contact(in)){
                 const auto ids=contacts.attack_ids(effect.contact_group());
                 CharacterCollisionDescriptor d;
@@ -659,8 +829,55 @@ void equipment(ByteView model,const CharacterPoseRig& rig,const CharacterMotionB
     }
 }
 
+struct HandFixture {
+    BorgMeleeHand hand;
+    ColliderAttackCounters counters;
+    std::vector<int> registered,overlaps;
+    HandFixture(){counters.source_ordinary=counters.target_ordinary_opponent=true;}
+    void visit(int tick,const BorgMeleeChain& chain,const BorgMeleeRequests& out,const CharacterProgramAsset& asset,
+               const CharacterCollisionBank& contacts,const CharacterWorldPose& world,const Receiver& target,
+               SlashFixture& slashes){
+        slashes.visit(tick,out,chain.heading(),world,contacts,target,counters.serial);
+        ColliderPlaneLifecycleOwnerFields owner;
+        owner.lifecycle_declared=owner.registration.declared=owner.registration.present=true;
+        owner.registration.active00=1;owner.registration.active76c=0xfffff;
+        counters.initialized1ca=0;
+        ColliderAttackVisit contact;
+        auto run=[&](BorgHandAllocation allocation,std::span<const Mat4> pose){
+            return hand.visit(contacts,slashes.pairs.rows,out.contact_group,allocation,asset,chain.animation().lanes[0],
+                              collider_plane_fixture::profile(),owner,pose,1,&counters,&contact,&error);
+        };
+        if(out.contact_group){
+            const auto serial=counters.serial;
+            check(!run(BorgHandAllocation::None,world.matrices)&&!run(BorgHandAllocation::Bound,{})&&
+                  !hand.allocated()&&counters.serial==serial,"incomplete allocation and pose refuse before publication");
+            check(run(BorgHandAllocation::Failed,{})&&!hand.allocated()&&!contact.membership.lists&&
+                  counters.serial==serial,"failed hand allocation has no registration");
+        }
+        check(run(out.contact_group?BorgHandAllocation::Bound:BorgHandAllocation::None,world.matrices),
+              "upper clock to hand registration");
+        if(!contact.membership.contains(CollisionRegistrationList::L477C))return;
+        const auto* sphere=hand.sphere();
+        check(sphere&&sphere->shape(),"registered hand has geometry");
+        registered.push_back(tick);
+        const auto root=source_basis_detail::column(world.matrices[0],2);
+        slashes.pairs.scan(tick,*sphere,counters.token26c,contact,target,{root,{}});
+        if(sphere->segment()){
+            const auto& body=target.sphere();
+            collider_segment_detail::PairPoint pair;
+            check(collider_segment_detail::sphere_pair(*sphere->segment(),sphere->shape()->radius88,
+                  body.center64,body.sphere.radius88,&pair),"swept hand vs body");
+            if(pair.hit)overlaps.push_back(tick);
+            auto distant=body.center64;distant[2]+=1000;
+            check(collider_segment_detail::sphere_pair(*sphere->segment(),sphere->shape()->radius88,
+                  distant,body.sphere.radius88,&pair)&&!pair.hit,"distant body miss");
+        }
+    }
+};
+
 void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,const CharacterMotionDriver& driver,
-            std::array<f32,3> ranges){
+            std::array<f32,3> ranges,const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
+            const CharacterCollisionBank& contacts,SlashFixture& slashes){
     // Unit movement rank and a synthetic level floor isolate the action.
     CharacterMovementProfile p;p.loaded=true;p.model_hash=1;p.epsilon=.0001f;
     p.rank.fill(1);p.dimensions.fill(1);p.angle_unit=bits_to_f32(0x38c90fdbu);
@@ -715,6 +932,48 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
         }
         check(action.chain().phase()==Phase::Finished,"bounded moving completion");
     }
+    // Controlled visit order: sample one idle pose per tick, refresh the
+    // selected sphere, accept floor travel, then compose the attack pose.
+    const auto saved=b.selected;
+    for(int pulse:{-1,12}){
+        HandFixture hand;slashes.children={};slashes.pairs.reset(true);
+        const CharacterMotionVector position{-400,0,-240};
+        b.selected=BorgMeleeTarget{{3,9,9},receiver(rig,idle,contacts,0,position).sphere().center64};
+        begin();
+        bool changed=false;
+        for(int tick=0;tick<120;++tick){
+            auto target=receiver(rig,idle,contacts,u32(tick),position);
+            check(in.retained.has_value(),"animated target retained");
+            in.retained->center64=target.sphere().center64;
+            changed|=in.retained->center64!=b.selected->center64;
+            in.pressed=tick==pulse;
+            const auto distance=borg_melee_distance(in.root,in.retained->center64);
+            check(visit()&&result.saved_distance==distance,"moving pose uses current shape and saved distance");
+            const auto& chain=action.chain();
+            CharacterLocalPose local;CharacterPoseFrame frame;CharacterWorldPose world;
+            auto base=mat4_rotation_y(chain.heading()*p.angle_unit);
+            for(unsigned i=0;i<3;++i)base.at(i,3)=in.root[i];
+            check(chain.pose(&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
+                  character_pose_direct_world(rig,local,frame,&world,&error),"accepted travel to both pose lanes");
+            hand.visit(tick,chain,result.requests,asset,contacts,world,target,slashes);
+            if(!result.requests.finish)continue;
+            check(changed&&!hand.hand.allocated()&&!action.target()&&in.root[2]>b.root[2]&&
+                  hand.counters.serial==(pulse<0?2:4),"animated chain completes and retires hand");
+            std::vector<std::array<int,3>> expected{{22,1,12},{23,2,13}};
+            if(pulse>=0){expected.push_back({45,3,7});expected.push_back({46,4,13});}
+            check(slashes.pairs.admitted==expected&&tick==(pulse<0?64:80),"posed first receivers and completion");
+            check(slashes.pairs.subtypes==(pulse<0?std::vector<u8>{1,1}:std::vector<u8>{1,1,1,5}),
+                  "posed subtype regression with independent fresh receivers");
+            std::printf("posed: edge %d complete %d XZ %.3f %.3f; visit/token/body:",pulse,tick,in.root[0],in.root[2]);
+            for(auto [t,token,id]:slashes.pairs.admitted)std::printf(" %d/%d/%d",t,token,id);
+            std::printf("; independent subtypes:");
+            for(auto subtype:slashes.pairs.subtypes)std::printf(" %u",unsigned(subtype));
+            std::puts("");
+            break;
+        }
+        check(action.chain().phase()==Phase::Finished,"bounded posed completion");
+    }
+    b.selected=saved;
     begin(12000);check(visit()&&action.chain().heading()==9440,"first turn");
     ++in.retained->id.generation;
     check(!visit()&&action.chain().heading()==9440,"seat reuse cannot redirect a swing");
@@ -772,9 +1031,9 @@ void bank(){
     }
     CharacterMotionDriver driver;
     check(at==b.size&&driver.load_frozen_target_transitions(view(model),rig,asset,clips,initial,&error),"motion driver");
-    moving(spec,asset,driver,{b.bef32(30),b.bef32(34),b.bef32(38)});
-    const auto target=receiver(rig,motion,contacts);
-    const auto& body=target.sphere();
+    const auto idle=idle_clip(rig,motion);
+    moving(spec,asset,driver,{b.bef32(30),b.bef32(34),b.bef32(38)},rig,idle,contacts,slashes);
+    const auto target=receiver(rig,idle,contacts,0,{0,0,120});
     for(int pulse:{-1,2,3,31,32,33}){
         slashes.children={};slashes.pairs.reset();
         BorgMeleeChain c;
@@ -782,14 +1041,10 @@ void bank(){
         const bool second=pulse>=3;
         const int switch_at=std::max(32,pulse);
         std::vector<int> events;
-        std::vector<int> registered,overlaps;
-        std::optional<ColliderAttackSphere> hand;
-        ColliderAttackCounters counters;
-        counters.source_ordinary=counters.target_ordinary_opponent=true;
-        ColliderPlaneLifecycleOwnerFields owner;
-        owner.lifecycle_declared=owner.generation_declared=owner.clock_declared=true;
-        owner.registration.declared=owner.registration.present=true;
-        owner.registration.active00=1;owner.registration.active76c=0xfffff;
+        HandFixture hand;
+        const auto& counters=hand.counters;
+        const auto& registered=hand.registered;
+        const auto& overlaps=hand.overlaps;
         unsigned requests=0;
         for(int tick=0;tick<120;++tick){
             // Fixed distance and rest-pose entry isolate the two lane clocks.
@@ -802,42 +1057,17 @@ void bank(){
             check(c.pose(&local,&error)&&character_pose_initial_frame(rig,{},&frame,&error)&&
                   character_pose_direct_world(rig,local,frame,&world,&error)&&world.matrices.size()==20,"composed skeleton");
             if(out.event)events.push_back(tick);
-            slashes.visit(tick,out,c.heading(),world,contacts,target,counters.serial);
             if(out.contact_group){
                 ++requests;
                 check(out.contact_group==requests+1&&tick==(requests==1?0:switch_at)&&
                      (requests==1||c.secondary().selector6f8==127),"hand entry timing");
                 const auto ids=contacts.attack_ids(out.contact_group);
                 CharacterCollisionDescriptor d;
-                check(!hand&&ids.size()==1&&contacts.descriptor(CharacterCollisionTable::Attack,ids.front(),&d,&error)&&
-                      d.binding1==7&&d.parameter4==out.contact_group&&hand.emplace().bind(d,3,u8(requests),
-                      slashes.pairs.rows.at(d.parameter4).flags10,slashes.pairs.rows.at(d.parameter4).repeat16),
+                check(!hand.hand.allocated()&&ids.size()==1&&contacts.descriptor(CharacterCollisionTable::Attack,ids.front(),&d,&error)&&
+                      d.binding1==7&&d.parameter4==out.contact_group,
                       "independent hand allocation");
             }
-            if(hand){
-                const auto& program=asset.programs.at(lanes[0].program);
-                owner.clock1cdc=lanes[0].clock;
-                owner.generation1cec=program.group;owner.generation1ced=program.choice;
-                counters.initialized1ca=0;
-                ColliderAttackVisit contact;
-                check(hand->visit(collider_plane_fixture::profile(),owner,world.matrices[7],1,&counters,&contact,&error),
-                      "upper clock to hand registration");
-                if(contact.operation==ColliderPlaneLifecycleOperation::RetirementRequired)hand.reset();
-                else if(contact.membership.contains(CollisionRegistrationList::L477C)){
-                    registered.push_back(tick);
-                    const auto root=source_basis_detail::column(world.matrices[0],2);
-                    slashes.pairs.scan(tick,*hand,counters.token26c,contact,target,{root,{}});
-                    if(hand->segment()){
-                        collider_segment_detail::PairPoint pair;
-                        check(collider_segment_detail::sphere_pair(*hand->segment(),hand->shape()->radius88,
-                              body.center64,body.sphere.radius88,&pair),"swept hand vs body");
-                        if(pair.hit)overlaps.push_back(tick);
-                        auto distant=body.center64;distant[2]+=1000;
-                        check(collider_segment_detail::sphere_pair(*hand->segment(),hand->shape()->radius88,
-                              distant,body.sphere.radius88,&pair)&&!pair.hit,"distant body miss");
-                    }
-                }
-            }
+            hand.visit(tick,c,out,asset,contacts,world,target,slashes);
             const bool chained=second&&tick>=switch_at;
             int age=chained?tick-switch_at:tick;
             const auto* sample=driver.snapshot(lanes[0].motion);
@@ -846,7 +1076,7 @@ void bank(){
             if(out.finish){
                 check(requests==(second?2u:1u)&&events==(second?std::vector<int>{8,22,32,switch_at+4,switch_at+13,switch_at+22}:
                       std::vector<int>{8,22,32}),"event and continuation visits");
-                check(!hand&&registered==(second?std::vector<int>{23,24,25,switch_at+14,switch_at+15,switch_at+16,switch_at+17}:
+                check(!hand.hand.allocated()&&registered==(second?std::vector<int>{23,24,25,switch_at+14,switch_at+15,switch_at+16,switch_at+17}:
                        std::vector<int>{23,24,25})&&counters.serial==2*requests&&counters.target40c==requests,
                        "two independently retired hand windows");
                 for(unsigned i=0;i<requests;++i){

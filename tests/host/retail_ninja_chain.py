@@ -20,7 +20,7 @@ from tools.analyze.retail_ninja_presentation import BODY, CONFIGS, PREFIX
 from tools.extract.battle_initial_target import SOURCE_SHA256
 from tools.extract.pzz import PzzArchive
 from tools.extract.retail_borg_placeholders import open_regular
-from tools.extract.retail_borg_roster import BLOCK_LIMIT, MEMBER_LIMIT, RangeFile, RetailArchive, bank_clips, clip_timing
+from tools.extract.retail_borg_roster import BLOCK_LIMIT, MEMBER_LIMIT, RangeFile, RetailArchive, bank_clips, clip_timing, levels
 from tools.extract.source_image import DolImage
 
 
@@ -44,7 +44,23 @@ def check_banks(archive):
 def check_quad_pairs(image):
     retail_capsule_pair.verify_source(image)  # pair loop, scratch and swapped dispatch
     for at, size, pin in (
+        (0x8002BB14, 0xE80, "9aa80c3f876242ebee4cbf8afd5ede6938e90b767f8da7f4f8d9ab6d4fad1911"),
+        (0x8003D3E8, 0x5C, "029c02b480e2afb11381d7ff2f595f03c46dabff6c4a410a249d2b4eb53ef1af"),
+        (0x8003D444, 0x5C, "38e165f8b714575694c3f29ce4efea45dd1b1f16c3b10e3900e39fe2fb2b8902"),
+        (0x800562B8, 0x5A4, "f2cd0805aa1b4be0c29b96adf31b92c0f289b243496d863c0262909316ad7e95"),
+        (0x8005C290, 0x214, "7483434c1849ecd1a10b99e10c8b58f71daa7568f273ebf8f29f0be4dc2a8bc6"),
+        (0x8005C4A4, 0x24, "6206ef3fc7d97b099f2254eba91399eec79cb381d1fc4aaf9b7db0bd07e052a7"),
+        (0x8005F00C, 0x108, "619f4f7f6f1100f60d23698aa9e81befea58a22a9622131a99cf6afb9a08bec2"),
+        (0x8005EFC4, 0x48, "ac52dba33e0853b0f66113fbe7b79af39495cb15ba707004ac296cf9a58a002a"),
+        (0x8005C694, 0x15C, "9bf7fda439176e6b1264d4f63736c71ea95b7478df8f00be3b08b77491a53814"),
+        (0x8006A6FC, 0x54, "4efe53e520303e6ad0cf238f8a53d503a8f6ad394e161cc93649b7484b847b0c"),
+        (0x8006A750, 0x64, "0512ba29e89a10d5dc9786ce20496633ed39f7b752b7c0313fa5afa0673e7233"),
+        (0x8006F4F8, 0x114, "9bedc00559917b9e5fa76d02977c59be604bed473605fc394e3df7af750ee800"),
         (0x8002E2A8, 0x1628, "3f79bf55474f2fdc4d39b4436d481b713312b1477289db13deb902ffa26c0f1e"),
+        (0x8002F8DC, 0x33C, "a43da7a452462e71cf27cdfe9965001b9dfb306fdc5c693d6df8f4d2df14bb00"),
+        (0x8018214C, 220, "e0996eb254bae537b09699eb277bae355de21bc2c2035d93c6dc9f0cae561a1c"),
+        (0x800055FC, 52, "74fb9a01b91b2d60cd400a8a96d2781782ea688ddd992f4e5eb472d4b9426438"),
+        (0x800DB250, 0x128, "093657bd03d7325ead28f19fce94eb88daec1ff4e2e0b6770ff9501cd3901f00"),
         (0x8002FC18, 0x164, "76dee0c8c25e606d371e2a7931a29771a501b4a5efc45f88bfd89e1e1e8b42b4"),
         (0x800300BC, 0x28C, "2c64eae85e2f68d6781125747ab25ab24d96f9c16c1e93df52b92b38fe2380a5"),
         (0x800452A0, 0x44, "cda6ef97281052cb1f03422007ce4b07056ec9232342bd6e0c2fd6c07fdd38b8"),
@@ -68,6 +84,12 @@ def check_quad_pairs(image):
         assert sha256(image.read(at, size, "text")).hexdigest() == pin
     assert image.read(0x80436FC0, 4) == struct.pack(">f", .01)
     assert image.read(0x80436FAC, 4) == struct.pack(">f", 60)
+    assert image.read(0x8031227C, 8) == struct.pack(">II", 2, 0x80312210)
+    assert image.read(0x80436F78, 8) == struct.pack(">ff", 1, .5)
+    assert image.read(0x80437444, 8) == struct.pack(">ff", 0, 60)
+    assert image.read(0x802D3580, 4) == struct.pack(">I", 0x8005C4A4)
+    assert image.read(0x802D35A8, 8*4) == struct.pack(">8I", 0x8005C810, 0x8005C95C, 0x8005CA80, 0x8005CA80,
+                                                    0x8005CC00, 0x8005CC00, 0x8005CE14, 0x8005D0A8)
     assert image.read(0x8003A0C8, 4, "text") == bytes.fromhex("4e800020")
     assert image.read(0x802CFF98, 16) == struct.pack(">4I", 0x8003A0C8, 0x8003A0CC, 0x8003A260, 0x8003A2B8)
     for attack, body, code, handler in (
@@ -140,6 +162,13 @@ def native_step(image, linker, commands, choice):
 def response_bank(image, model, actor, reactions):
     """Controlled mirrors/round settings, actual row, matrix and ladders. No live battle implied."""
     assert len(actor) == 432 and actor[156:159] == bytes([1, 1, 0])
+    assert actor[:4] == struct.pack(">hh", 500, 100)
+    assert all(image.read(config + 3, 2) == b"\0\0" for config in CONFIGS)
+    pairs, = struct.unpack(">I", image.read(0x802D3B10, 4))
+    assert pairs == 0x802D3FF8 and image.read(pairs + 2*46, 2) == bytes([0, 62])
+    cost_base, = struct.unpack(">I", image.read(0x802DD3B4, 4))
+    assert model in (0, 10) and levels(image, model)[0][0] == (150 if model == 0 else 180)
+    assert image.read(cost_base + 12*model, 2) == struct.pack(">h", 150)
     assert all(reactions[24*i:24*i+8] == struct.pack(">HH4B", 40, 100, 100, 100, 0, 0) for i in (2, 3, 4))
     assert [reactions[24*i+9:24*i+11] for i in (2, 3, 4)] == [bytes([v, 128]) for v in (2, 4, 1)]
     visuals = contact_impact_visuals.recover(image)
