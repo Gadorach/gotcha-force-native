@@ -13,6 +13,7 @@ using BorgImpactSoundBank=std::array<std::vector<s16>,kBorgBattleAttacks>;
 struct BorgReleaseSound {u8 move=255;u16 frame=0;std::vector<s16> pcm;};
 using BorgReleaseSoundBank=std::array<BorgReleaseSound,kBorgReleaseSounds>;
 using BorgActionSoundBank=std::array<std::vector<s16>,kBorgBattleMoves>;
+using BorgMotionSoundBank=std::array<std::vector<s16>,kBorgMotionSamples>;
 inline constexpr unsigned kBorgContactSoundClips=kBorgContactSoundBands*2;
 inline constexpr unsigned kBorgNeutralSoundOffset=kBorgBattleMoves*kBorgContactSoundClips;
 using BorgContactSoundBank=std::array<std::vector<s16>,kBorgNeutralSoundOffset+2>;
@@ -26,6 +27,7 @@ struct BorgAudioSlot {
     const BorgImpactSoundBank* impact=nullptr;
     const BorgActionSoundBank* action=nullptr;
     const BorgContactSoundBank* contact=nullptr;
+    const BorgMotionSoundBank* motion=nullptr;
     bool operator==(const BorgAudioSlot&)const=default;
 };
 
@@ -38,6 +40,7 @@ public:
     unsigned release_started()const{return release_started_;}
     unsigned impact_started()const{return impact_started_;}
     unsigned contact_started()const{return contact_started_;}
+    unsigned motion_started()const{return motion_started_;}
     bool contact_nonzero()const{return contact_nonzero_;}
     unsigned mixed_actors()const{return mixed_actors_;}
     unsigned dropped()const{return dropped_;}
@@ -101,6 +104,13 @@ public:
                 clip=unsigned(found-bank->begin());kind=ShotCue::Release;break;
             }
             case BorgBattleEventKind::ActionSound:kind=ShotCue::Action;break;
+            case BorgBattleEventKind::MotionSound:{
+                const auto& sounds=world.config().packages[event.actor]->neutral_motion_sounds;
+                if(!sounds||event.object)continue;
+                clip=sounds->index(event.value);
+                if(clip>=sounds->samples.size())continue;
+                kind=ShotCue::Motion;break;
+            }
             case BorgBattleEventKind::NeutralContactSound:
                 if(event.move!=255||clip>=2||event.recipient>=slots.size())continue;
                 clip+=kBorgNeutralSoundOffset;
@@ -127,6 +137,7 @@ public:
             if(kind==ShotCue::Release)++release_started_;
             else if(kind==ShotCue::Impact)++impact_started_;
             else if(kind==ShotCue::Contact)++contact_started_;
+            else if(kind==ShotCue::Motion)++motion_started_;
             else if(kind==ShotCue::Launch)++launch_started_;
         }
         for(unsigned slot=0;slot<slots.size();++slot)for(auto& voice:shot_voices_[slot]){
@@ -151,7 +162,7 @@ public:
 private:
     struct Voice {bool active=false;std::size_t cursor=0;};
     std::array<std::array<Voice,4>,kBattleMvpMaxActors> voices_{};
-    enum class ShotCue:u8 {Launch,Release,Impact,Action,Contact};
+    enum class ShotCue:u8 {Launch,Release,Impact,Action,Contact,Motion};
     struct ShotVoice {bool active=false;ShotCue cue=ShotCue::Launch;u8 clip=0;std::size_t cursor=0;};
     std::array<std::array<ShotVoice,8>,kBattleMvpMaxActors> shot_voices_{};
     std::array<BorgAudioSlot,kBattleMvpMaxActors> bindings_{};
@@ -164,15 +175,16 @@ private:
         case ShotCue::Impact:return lookup(banks.impact);
         case ShotCue::Action:return lookup(banks.action);
         case ShotCue::Contact:return lookup(banks.contact);
+        case ShotCue::Motion:return lookup(banks.motion);
         case ShotCue::Release:return banks.release&&clip<banks.release->size()?&(*banks.release)[clip].pcm:nullptr;
         }
         return nullptr;
     }
     void clear_visit(){
-        launch_started_=release_started_=impact_started_=contact_started_=mixed_actors_=dropped_=0;
+        launch_started_=release_started_=impact_started_=contact_started_=motion_started_=mixed_actors_=dropped_=0;
         contact_nonzero_=false;
     }
-    unsigned launch_started_=0,release_started_=0,impact_started_=0,contact_started_=0;
+    unsigned launch_started_=0,release_started_=0,impact_started_=0,contact_started_=0,motion_started_=0;
     unsigned mixed_actors_=0,dropped_=0,movement_slots_=0;
     bool contact_nonzero_=false;
     std::weak_ptr<const NativeBorgMotionScope> scope_;

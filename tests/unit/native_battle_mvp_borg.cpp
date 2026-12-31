@@ -75,7 +75,7 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
     auto movement=std::make_shared<BorgGameplayProfile>(*profile);
     if(profile->neutral_chain){
         check(!world.start(config,&floor),"a height stub cannot authorize a close-chain stage");
-        movement->neutral_sound.reset();movement->neutral_impact.reset();movement->neutral_response.clear();
+        movement->neutral_motion_sounds.reset();movement->neutral_sound.reset();movement->neutral_impact.reset();movement->neutral_response.clear();
         movement->neutral_contacts.reset();movement->neutral_chain.reset();
         config.packages[0]=config.packages[1]=movement;
     }
@@ -210,6 +210,20 @@ void ninja_walk_poses(const std::string& root){
                 invalid.replace(text.find(path),path.size(),"../bad.gfnr");
                 check(!borg_read_gameplay_profile(invalid,&duplicate,&error),"response asset cannot escape package");
             }
+            if(profile->neutral_motion_sounds){
+                const auto& s=*profile->neutral_motion_sounds;
+                check(s.samples.size()==4&&s.scripts==std::array<u8,2>{22,23}&&s.end_frame==45&&
+                      s.bank.find(23)&&s.bank.find(23)->rows.size()==2,"Ninja sound scripts including unreachable last row");
+                for(const auto& [source,change]:std::array<std::pair<std::string,std::string>,5>{{
+                    {"|22|23|45|47465345","|22|23|45|47465344"},
+                    {"|22|23|45|47465345","|22|21|45|47465345"},
+                    {"|22|23|45|47465345","|22|23|39|47465345"},
+                    {"neutral-motion-sample=10|","neutral-motion-sample=9|"},
+                    {"neutral-motion-sample=15|audio/","neutral-motion-sample=15|../"}}}){
+                    auto edited=text;edited.replace(text.find(source),source.size(),change);
+                    check(!borg_read_gameplay_profile(edited,&duplicate,&error),"invalid motion scripts, clock or sample binding");
+                }
+            }
             if(profile->neutral_sound){
                 const auto& cue=*profile->neutral_sound;
                 check(!cue.lane&&cue.paths[0]=="audio/contact-48.pcm"&&cue.paths[1]=="audio/contact-49.pcm",
@@ -242,7 +256,8 @@ void ninja_walk_poses(const std::string& root){
             ++copy->motion.model_hash;copy->movement.model_hash=copy->motion.model_hash;bad->neutral_chain=copy;
             if(profile->neutral_contacts){
                 check(!borg_gameplay_profile_valid(*bad),"contacts and motion must match");
-                bad->neutral_sound.reset();bad->neutral_impact.reset();bad->neutral_response.clear();bad->neutral_contacts.reset();
+                bad->neutral_motion_sounds.reset();bad->neutral_sound.reset();bad->neutral_impact.reset();
+                bad->neutral_response.clear();bad->neutral_contacts.reset();
                 const std::string key="neutral-contacts-preview=";
                 const auto offset=text.find(key)+key.size();
                 const auto payload=text.substr(offset,text.find('\n',offset)-offset);
@@ -264,6 +279,7 @@ void ninja_walk_poses(const std::string& root){
             bad->neutral_response=profile->neutral_response;
             bad->neutral_impact=profile->neutral_impact;
             bad->neutral_sound=profile->neutral_sound;
+            bad->neutral_motion_sounds=profile->neutral_motion_sounds;
             bad->neutral_contacts=profile->neutral_contacts;
         }
         bad->moves[0].walk_aim->clips[1]={0,1};

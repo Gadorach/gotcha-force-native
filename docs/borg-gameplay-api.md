@@ -794,6 +794,21 @@ release=arc-twin|6|arc-stock|1|arc
   melee token and variant 0 or 1. It uses the shared contact mixer
   without claiming a ranged move or projectile identity. Muting leaves
   events intact. Missing declarations leave the damage path unchanged.
+- `neutral-motion-sounds=move|upper|lower|end|hex` follows the
+  `neutral-chain-preview` row. It binds a model-matched GFSE1 bank to
+  the two swings and one grounded `pose-both` action. The swing descriptors
+  supply their own script indices. Upper and lower (0–127) select the
+  action scripts; end must equal the loaded clip's end frame. The action
+  starts at zero and cannot repeat, charge or use a separate action cue.
+  Each selected script has one or two positive frame thresholds, with
+  direct or unit-size sound selection. Rows outside the played window
+  remain silent. `motion-sound` reports the sampled pose frame and cue
+  number; the melee programs have no ordinary move ID.
+- `neutral-motion-sample=cue|path` follows that bank and supplies a local
+  stereo 48 kHz s16le clip (at most three seconds). Bind each referenced
+  cue once, up to eight cues in 0–383. Missing samples and unused bindings
+  refuse the profile. Motion events do not require a contact or a damaging
+  duel.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767
@@ -2208,6 +2223,19 @@ For example, `impact-area=ball|stage|3.1|31|65.1|4|17` starts at radius
 65.1, and 65.1 on the next four ticks. Initial radius is nonnegative,
 gain is 0.01–100 per query, cap is greater than initial radius and at
 most 1200, and query count is 1–60.
+
+`impact-area-scaled=carrier|trigger|base radius|initial scale|scale gain|scale cap|queries|damage`
+uses the same triggers and budgets, with the scale limits of
+`placement-terminal-area-scaled`. The clock adds and clamps the scale
+in binary32 before multiplying by the base radius on each query.
+The original `impact-area` format still adds world radii directly.
+
+`impact-area-sound=carrier|path` binds a single local impact sample
+(up to four seconds) to an area using `impact-area-shapes=carrier|shared`.
+The child emits `impact-sound` once at successful binding, with the
+child ID in `object` and the parent ID in `source`. Neither a refused
+allocation nor a later damage query plays it. A parent cannot also
+declare a retirement `impact-sound` when this row is present.
 
 The area receives a separate object ID and uses the existing
 sphere-versus-capsule query. Each living opponent can be hit or block

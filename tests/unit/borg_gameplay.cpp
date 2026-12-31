@@ -629,7 +629,7 @@ void roster_walks(const char* root){
         if(p->neutral_chain){
             check(!world.start(c,&floor),"refuse unsupported neutral stage");
             auto movement=std::make_shared<BorgGameplayProfile>(*p);
-            movement->neutral_sound.reset();movement->neutral_impact.reset();movement->neutral_response.clear();
+            movement->neutral_motion_sounds.reset();movement->neutral_sound.reset();movement->neutral_impact.reset();movement->neutral_response.clear();
             movement->neutral_contacts.reset();movement->neutral_chain.reset();
             c.packages[0]=movement;
         }
@@ -3770,7 +3770,7 @@ release=toss|1|ball|1|ball
     const std::string row="impact-area=ball|stage|3.1|31|65.1|4|17\n";
     const auto definition=parse(body+row);
     const auto& spec=definition->projectiles[0].impact_area;
-    check(spec&&spec->initial_radius==3.1f&&spec->gain==31.f&&spec->cap==65.1f&&spec->queries==4&&spec->damage==17,
+    check(spec&&!spec->clock.base_radius&&spec->clock.value==3.1f&&spec->clock.gain==31.f&&spec->clock.cap==65.1f&&spec->queries==4&&spec->damage==17,
           "impact area is an explicit authored projectile capability");
     BorgGameplayProfile rejected;
     for(const std::string_view extra:{"impact-area=missing|stage|3.1|31|65.1|4|17\n",
@@ -3783,7 +3783,7 @@ release=toss|1|ball|1|ball
                                       "impact-hazard=ball|stage|1|1|0|0|0|1|60|0|4|17\n"})
         check(!borg_read_gameplay_profile(body+row+std::string(extra),&rejected,nullptr),
               "a carrier cannot bind two incompatible damage areas");
-    auto invalid=*definition;invalid.projectiles[0].impact_area->gain=std::numeric_limits<f32>::quiet_NaN();
+    auto invalid=*definition;invalid.projectiles[0].impact_area->clock.gain=std::numeric_limits<f32>::quiet_NaN();
     check(!borg_gameplay_profile_valid(invalid),"programmatic nonfinite impact growth is refused");
 
     const auto guard=parse(std::string(player)+"move=block|x|50|grounded|18|0:1\nguard=block|1|12|0.5|1|all\n");
@@ -3935,6 +3935,21 @@ release=toss|1|ball|1|ball
         "impact-area=ball|stage|1|1|2|1|1\n"+std::string(shared));
     const auto staged=profile(2);
     BorgGameplayProfile rejected;
+    const std::string sound="impact-area-sound=ball|audio/area.pcm\n";
+    const std::string scaled="impact-area-scaled=ball|stage|310|0.01|0.1|1.25|16|20\n";
+    const auto scaled_rules=staged.substr(0,staged.find("impact-area="))+scaled+std::string(shared);
+    auto clock=parse(scaled_rules+sound)->projectiles[0].impact_area->clock;
+    constexpr u32 radii[]{0x40466666,0x42086666,0x42823334,0x42c03333,0x42fe3333,0x431e1999,0x433d199a,
+                          0x435c199a,0x437b199b,0x438d0cce,0x439c8cce,0x43ac0cce,0x43bb8cce,0x43c1c000,
+                          0x43c1c000,0x43c1c000,0x43c1c000};
+    for(unsigned age=0;age<17;++age)
+        check(std::bit_cast<u32>(age?clock.advance():clock.radius(clock.value))==radii[age],
+              "advance scale before multiplying by the original radius");
+    for(const auto& bad:{staged+scaled,staged+sound,scaled_rules+sound+sound,
+                         scaled_rules+sound+"impact-sound=ball|stage|audio/other.pcm\n",
+                         scaled_rules+"impact-area-sound=ball|../bad.pcm\n",
+                         scaled_rules+"impact-area-sound=nope|audio/area.pcm\n"})
+        check(!borg_read_gameplay_profile(bad,&rejected,nullptr),"ambiguous, unshared or invalid child sound");
     const std::string art="impact-record-bank=visual/impact.hsd\n"
         "area-visual-key=ball|22|material-zero|0|0.01|0.01|0.01|1\n"
         "area-visual-key=ball|22|material-zero|16|1.25|1.25|1.25|1\n"
@@ -3986,7 +4001,7 @@ release=toss|1|ball|1|ball
         NativeBattleMvp world;BattleMvpConfig config;WallGround wall;wall.plane=150;
         config.actor_radius=22;config.actor_height=120;config.impact_shape_slots=slots;
         config.declared_actors=3;config.teams_declared=true;config.teams={0,1,0};
-        config.packages={parse(profile(lane,slots==2)+std::string(shared)+art),idle,probe};
+        config.packages={parse(profile(lane,slots==2)+std::string(shared)+art+sound),idle,probe};
         config.spawn={BattlePoint{0,0},BattlePoint{0,lane==1?135.f:206.f},BattlePoint{-300,0}};
         check(world.start(config,&wall),"shared impact shapes start");
         std::array<GamePadState,kBattleMvpMaxActors> pads{};
@@ -4001,7 +4016,7 @@ release=toss|1|ball|1|ball
         check(world.impact_records()[0].ticks==(slots==2?48:0),"area effects require successful shape allocation");
         check(expected_impact&&world.start(config,&wall)&&!world.impact_records()[0].ticks,
               "restart clears cosmetic state before the timed probe");
-        u32 impact_tick=0,area_id=0;
+        u32 impact_tick=0,area_id=0,parent_id=0,sounds=0;
         unsigned area_refusals=0,area_hits=0,direct_hits=0,probe_attempts=0,probe_refusals=0;
         for(unsigned i=0;i<24;++i){
             inputs[0].pressed=!i?BorgBattleInputs::b:0;
@@ -4011,6 +4026,12 @@ release=toss|1|ball|1|ball
             check(world.step_roster(pads,inputs,false,&wall),"shared attack shape visit");
             for(const auto& event:world.package_events()){
                 if(event.actor==0){
+                    if(event.kind==BorgBattleEventKind::Emitted)parent_id=event.object;
+                    if(event.kind==BorgBattleEventKind::ImpactSound){
+                        ++sounds;
+                        check(area_id&&parent_id&&parent_id!=area_id&&event.object==area_id&&
+                              event.source_object==parent_id&&event.tick==impact_tick,"bound child owns the area cue");
+                    }
                     if(event.kind==BorgBattleEventKind::ImpactHazardRefused){impact_tick=event.tick;++area_refusals;}
                     if(event.kind==BorgBattleEventKind::ImpactHazardPlaced){impact_tick=event.tick;area_id=event.object;}
                     if(event.kind==BorgBattleEventKind::Hit){
@@ -4031,7 +4052,7 @@ release=toss|1|ball|1|ball
                 }
             }
         }
-        check(impact_tick==expected_impact&&area_refusals==unsigned(slots==1)&&area_hits==unsigned(slots==2)&&direct_hits==unsigned(!lane)&&
+        check(sounds==unsigned(slots==2)&&impact_tick==expected_impact&&area_refusals==unsigned(slots==1)&&area_hits==unsigned(slots==2)&&direct_hits==unsigned(!lane)&&
               probe_attempts==2&&probe_refusals==unsigned(lane!=0)&&world.actors()[1].health==500-12*direct_hits-17*area_hits&&
               world.package_action(0).stocks[0].current==1&&!world.package_action(2).stocks[0].current,
               "same-pass area needs a spare, actor and terrain recycle separately, and refusal never refunds or retries");

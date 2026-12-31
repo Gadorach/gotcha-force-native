@@ -551,6 +551,40 @@ pixel equivalence. The native 48-slot pool, initial random state and
 CPU transforms are approximations. Coincident axes without a valid
 basis suppress the affected draw. The duel remains single-view.
 
+### Ninja motion audio
+
+The normal installer at `8006F4F8` copies the word at `802D3AD4+34`
+to actor `+4E8`. Both rigs select `802D3CA0`. `8004D244` writes
+descriptor bytes 8 and 16 to the primary lanes' script selectors.
+The actor update calls `8005B880` at `80055670`. Each selected script
+starts at `table + 8 * index`, ending at row byte 6 equal to `FF`.
+`8005B98C` tests the previous and current pose frames for these rows.
+The shared [actor sound rule](../engine/gameplay/actor_sound_events.hpp)
+handles the crossings. The native binding covers the two primary lanes
+and the unit-size path. It leaves other actor lanes and biased requests
+unbound.
+
+| Action | Lane | Script | Pose frame → cue | Native exercise tick |
+| --- | --- | ---: | --- | ---: |
+| First swing | Lower | 12 | 15 → 15 | 26 |
+| First swing | Upper | 11 | 16 → 10 | 27 |
+| Second swing | Upper | 13 | 10 → 10 | 50 |
+| Second swing | Lower | 14 | 23 → 103 | 63 |
+| Grounded X | Upper | 22 | 22 → 9 | 122 |
+| Grounded X | Lower | 23 | 35 → 103 | 135 |
+
+Ticks here use the continuous `play-chain.sh` exercise. The two neutral
+programs read the last accepted VM snapshots. A held snapshot has no
+new crossing. If a visit replaces a program, only the final lanes are
+observed. The independent contact sounds below still require a resolved
+pair. The grounded X controller uses the visible native pose clock.
+Action frame 22 releases the bomb at tick 116, while the six-frame entry
+hold puts pose frame 22 at tick 122. A close hit can bind the explosion
+first. Lower script 23 also contains frame 46; the non-looping clip ends
+at 45 and the native action last samples 41. The row is preserved without
+extending the animation or moving the cue. The X schedule remains a
+native approximation pending a continuous comparison of both lanes.
+
 ### Neutral contact audio
 
 `8002F894` calls `8002FC18` with the receiver, contact point and row

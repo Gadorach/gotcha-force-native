@@ -42,7 +42,7 @@ def gameplay_rows(model):
         "look=ninja-bomb|18|232|146|43",
         "ballistic-aim=ninja-bomb|0.8",
         "ballistic-gravity-refit=ninja-bomb|4|0|7.5|0.15",
-        f"impact-area=ninja-bomb|impact|3.1|31|387.5|{timing['area_queries']}|20",
+        f"impact-area-scaled=ninja-bomb|impact|310|0.01|0.1|1.25|{timing['area_queries']}|20",
         "impact-area-shapes=ninja-bomb|shared",
         f"move=ninja-bomb|x|20|grounded|{timing['move_ticks']}|4:0",
         f"release=ninja-bomb|{timing['release_tick']}|bomb-stock|1|ninja-bomb",
@@ -85,6 +85,8 @@ def qualify(image, evidence_dir=None):
         if (row[2:4] != b"\x0b\x01" or struct.unpack_from(">4f", row, 4) != (55, 0, 0, 40)
                 or row[44:46] != b"\x00\x00" or struct.unpack_from(">H", row, 46) != (model,)
                 or reports["area"]["source"]["common_collision"]["group"] != 3
+                or reports["area"]["source"]["common_collision"]["raw_radius"] != 310
+                or image.read(0x802DA0B8,36,"data") != struct.pack(">4H6fi",22,3,4,0,.01,1.25,.1,9,.02,0,12)
                 or not any(r["borg"] == f"gg4e08:{model:04x}" and (r["key"], r["release_site"]) == (key, site)
                            for r in reports["aim"]["pilots"])):
             raise ValueError("Ninja bomb origin or factory evidence disagrees")
@@ -129,3 +131,89 @@ def bind(model, member, digest, gameplay, receipt, evidence, *, motion, clips, t
         "source_timing_converted": True, "continuous_completion_verified": key == 0, "launch_audio_bound": False,
     }
     return gameplay+("\n".join(gameplay_rows(model))+"\n").encode("ascii")
+
+
+def action_sounds(image, banks):
+    """Installer +0x4e8, the two primary descriptor lanes and type-5 key zero."""
+    from tools.analyze.retail_projectile_sfx import tone_candidate
+    if image.sha256 != SOURCE_SHA256:
+        raise ValueError("unqualified Ninja sound source")
+    for at, size, digest in (
+            (0x8006F4F8, 276, "9bedc00559917b9e5fa76d02977c59be604bed473605fc394e3df7af750ee800"),
+            (0x8004D244, 0x1F4, "a513df92ad8226964348a82c762732d13251847ef6fe670ffce25b330976fbdf"),
+            (0x80055630, 0x80, "6187cadd9b32692c6ff90b7d458651fc951198e4cfcffb4cbd07fb2ef04a5803"),
+            (0x8005B880, 0x238, "71bfba1f134f138a8122336cb53b1994997f2d7cf855ecad35babd8655cecd70"),
+            (0x802D3CA0, 8*25, "7ff06ecc2b6706e140809fbc0621237bc28bc6c4f12170c338f525de56fad080"),
+            (0x80086084, 0x1E4, "336ef667addefcfec2d795c35aeadcde026a043547a27f977f14529362b6dcfd"),
+            (0x802DA0B8, 36, "2238d112e70aa6c08ad908f1a1956d14cbd9fe8518b0efe1e9bf1393e53b9a19")):
+        if sha256(image.read(at,size)).hexdigest()!=digest:
+            raise ValueError(f"Ninja sound callback or table changed at {at:08X}")
+    root, = struct.unpack(">I",image.read(0x802D3AD4+52,4))
+    if root!=0x802D3CA0:
+        raise ValueError("unexpected Ninja actor sound table")
+    linker = ActionLinker(image, {}, ())
+    scripts, cues = {}, set()
+    for group, choice, clip, expected in ((3,0,(1,1),(11,12)),(3,1,(1,2),(13,14)),(4,0,(4,0),(22,23))):
+        address = linker.table_choice(POSE_BANKS[2],group,choice)
+        descriptor = image.read(address,20)
+        if (tuple(descriptor[4:6])!=clip or tuple(descriptor[12:14])!=clip or
+                (descriptor[8],descriptor[16])!=expected):
+            raise ValueError("Ninja sound scripts disagree with motion descriptors")
+        for script in expected:
+            rows = bytearray()
+            for offset in range(2):
+                row = image.read(root+8*(script+offset),8)
+                frame,clock,branch,cue,last,_ = struct.unpack(">HBBHBB",row)
+                if not frame or clock!=1 or branch>1:
+                    raise ValueError("unsupported actor sound clock or branch")
+                rows.extend(row)
+                cues.add(cue)
+                if last==255:
+                    break
+            else:
+                raise ValueError("unterminated Ninja sound script")
+            scripts[script]=bytes(rows)
+    blast, = struct.unpack(">i",image.read(0x802DA0B8+32,4))
+    if cues!={9,10,15,103} or blast!=12:
+        raise ValueError("unexpected Ninja sound selectors")
+    # All five are direct, single-layer common effects. The reader rejects
+    # randomized/linked samples; the unit-size branch keeps cue 103.
+    tones={}
+    for cue,digest in (
+            (9,"f3fd6766fb8b2149194b35cab5b2913fb1f0766404e38b45b846cf0a9f896e37"),
+            (10,"aa28c08b98f5ebd0dd96f4d9af2f83a53ecc68f98fc8824afc2413854a3eed46"),
+            (15,"e69249208f16738b564bb5ec2d5ba07f8780a5c9acd4fb4853c67822e2acf84a"),
+            (103,"40967ef008dbe16212912423313ed6b65d8f21420a35f139458896fe4c1570dc"),
+            (12,"5102f8b4918eb3643c40ccb9eabff35bacc420a75b1288fde414c6d137b1b0d9")):
+        tone=tone_candidate(cue,banks)
+        if tone.get("bank")!="snd_com01" or tone.get("tone_record_sha256")!=digest:
+            raise ValueError("Ninja sound tone mismatch")
+        tones[cue]=(tone["bank"],tone["tone"])
+    return scripts, tones
+
+
+def bind_action_sounds(model, files, receipt, scripts, pcm):
+    from tools.extract.native_bundle import fnv32
+    rules=files["gameplay.txt"]
+    if (model not in PILOTS or "neutral_chain_preview" not in receipt or "ninja_bomb_test" not in receipt or
+            b"pose-both=ninja-bomb|6\n" not in rules or b"neutral-motion-" in rules or b"impact-area-sound=" in rules):
+        raise ValueError("Ninja motion sounds need the exact unbound chain and grounded X")
+    payload=b"".join(struct.pack(">BBH",idx,len(rows)//8,0)+rows for idx,rows in scripts.items())
+    bank=struct.pack(">4sHHIIHHIIII",b"GFSE",1,len(scripts),36+len(payload),fnv32(files["visual/body.hsd"]),
+                     model,0,0,0x3e4ccccd,0x3f333333,0x40000000)+payload
+    lines=[f"neutral-motion-sounds=ninja-bomb|22|23|45|{bank.hex()}"]
+    clips={}
+    for cue in (9,10,15,103,12):
+        path=f"audio/motion-{cue}.pcm" if cue!=12 else "audio/explosion.pcm"
+        data=pcm[cue]
+        if path in files or not 0<len(data)<=48000*4*(4 if cue==12 else 3) or len(data)%4:
+            raise ValueError("conflicting or invalid Ninja sound PCM")
+        clips[path]=data
+        lines.append(f"neutral-motion-sample={cue}|{path}" if cue!=12 else f"impact-area-sound=ninja-bomb|{path}")
+    rules+=("\n".join(lines)+"\n").encode("ascii")
+    if len(rules)>16<<10:
+        raise ValueError("Ninja motion sounds exceed profile budget")
+    files.update(clips)
+    files["gameplay.txt"]=rules
+    receipt["motion_sounds"]=dict(scripts=list(scripts),pose_cues=[9,10,15,103],area_bound=12,
+                                   scope="two primary pose clocks, unit scale, native X recovery and dry PCM")

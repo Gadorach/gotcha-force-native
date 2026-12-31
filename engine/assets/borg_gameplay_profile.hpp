@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/assets/actor_sound_events.hpp"
 #include "engine/assets/battle_ko_force.hpp"
 #include "engine/assets/borg_trailing_chain.hpp"
 #include "engine/assets/borg_ground_pose.hpp"
@@ -198,14 +199,6 @@ inline u16 borg_area_visual_ticks(const std::vector<BorgAreaVisualLayer>& layers
     for(const auto& layer:layers)if(!layer.keys.empty())ticks=std::max(ticks,u16(1+layer.keys.back().age));
     return ticks;
 }
-struct BorgImpactArea {
-    BorgBlastTrigger trigger=BorgBlastTrigger::Stage;
-    f32 initial_radius=0,gain=0,cap=0;
-    u16 queries=0,damage=0;
-    bool shared_shape=false;
-    std::vector<BorgAreaVisualLayer> layers{};
-    u16 visual_ticks()const{return borg_area_visual_ticks(layers);}
-};
 enum class BorgPlacementAreaTrigger:u8 {Expiry,Command,AreaDestroyed,CommandOrAreaDestroyed,CommandDamageExpiry};
 inline std::optional<BorgPlacementAreaTrigger> borg_placement_area_trigger(std::string_view name){
     using Trigger=BorgPlacementAreaTrigger;
@@ -242,6 +235,15 @@ inline bool borg_placement_area_clock_valid(const BorgPlacementAreaClock& clock)
            bounded(clock.cap,.0001f,8)&&clock.cap>clock.value&&bounded(clock.radius(clock.gain),.01f,100)&&
            bounded(clock.radius(clock.cap),.01f,1200);
 }
+struct BorgImpactArea {
+    BorgBlastTrigger trigger=BorgBlastTrigger::Stage;
+    BorgPlacementAreaClock clock{};
+    u16 queries=0,damage=0;
+    bool shared_shape=false;
+    std::vector<BorgAreaVisualLayer> layers{};
+    std::string bound_sound;
+    u16 visual_ticks()const{return borg_area_visual_ticks(layers);}
+};
 inline constexpr u16 kBorgPlacementAreaTailMax=120;
 inline constexpr u16 kBorgPlacementHpMax=1000;
 inline constexpr unsigned kBorgAreaReceivers=12;
@@ -651,6 +653,9 @@ struct BorgBattleMove {
     std::optional<BorgWalkAimPose> walk_aim;
     std::optional<BorgThrowAim> throw_aim;
     u16 both_blend=0;
+    u32 held_pose_frame(u32 visits,u32 duration)const{
+        return pose_start+visits-std::min(visits,duration);
+    }
     bool pose_authored_loop_window=false;
     std::optional<BorgBattlePoseFollowup> pose_followup{};
     std::optional<u16> aim_lock;
@@ -828,6 +833,42 @@ struct BorgBattleAirDashRecovery {
             retention>=0&&retention<=1&&gravity>=.01f&&gravity<=8&&steer>=0&&steer<=16;
     }
 };
+inline constexpr unsigned kBorgMotionSamples=8;
+// A small model-bound GFSE bank shared by the two neutral swings and
+// one non-looping, two-lane move. Only frame thresholds at unit scale.
+struct BorgNeutralMotionSounds {
+    ActorSoundEventBank bank;
+    std::string move;
+    std::array<u8,2> scripts{};
+    u16 end_frame=0;
+    struct Sample {u16 cue;std::string path;};
+    std::vector<Sample> samples;
+    unsigned index(u16 cue)const{
+        for(unsigned i=0;i<samples.size();++i)if(samples[i].cue==cue)return i;
+        return unsigned(samples.size());
+    }
+    bool valid(const BorgNeutralChain& chain,const std::vector<BorgBattleMove>& moves)const{
+        if(!bank.ready()||bank.model_hash()!=chain.motion.model_hash||samples.empty()||
+           samples.size()>kBorgMotionSamples||!end_frame||end_frame>8192)return false;
+        const auto m=std::find_if(moves.begin(),moves.end(),[&](const auto& x){return x.id==move;});
+        if(m==moves.end()||!m->both_blend||m->pose_start||!m->action_sound.empty()||m->hold_cycles||
+           m->held_fire||m->release_gate||m->charge||m->held_pose_frame(m->duration-1,m->both_blend)>end_frame)return false;
+        unsigned used=0;
+        const auto check=[&](u8 id){
+            const auto* script=bank.find(id);
+            if(!script||script->rows.size()>2)return false;
+            for(const auto& row:script->rows){
+                const auto i=index(load_be16(row.data()+4));
+                if(!load_be16(row.data())||row[2]!=1||row[3]>1||i>=samples.size()||
+                   !borg_package_asset_path_valid(samples[i].path))return false;
+                used|=1u<<i;
+            }
+            return true;
+        };
+        for(const auto& d:chain.motion.descriptors)if(!check(d.bytes[8])||!check(d.bytes[16]))return false;
+        return check(scripts[0])&&check(scripts[1])&&used==(1u<<samples.size())-1;
+    }
+};
 struct BorgGameplayProfile {
     std::string variant,rig_prefix,pose_profile;
     u16 damage_model=0; // optional damage-row id; does not change the motion model
@@ -855,6 +896,7 @@ struct BorgGameplayProfile {
     std::string neutral_response;
     std::optional<BorgNeutralImpact> neutral_impact;
     std::optional<BorgContactSound> neutral_sound;
+    std::optional<BorgNeutralMotionSounds> neutral_motion_sounds;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1278,6 +1320,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         }
         if(buttons!=3)return false;
     }
+    if(p.neutral_motion_sounds&&(!p.neutral_chain||!p.neutral_motion_sounds->valid(*p.neutral_chain,p.moves)))return false;
     if(p.neutral_contacts&&(!p.neutral_chain||!p.neutral_contacts->valid(*p.neutral_chain)))return false;
     if(!p.neutral_response.empty()&&(!p.neutral_contacts||!p.ko_force_cost||
        !borg_package_asset_path_valid(p.neutral_response)))return false;
@@ -1573,8 +1616,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
              (a.impact_area&&(a.sustained||a.blast||a.impact_hazard||a.rewind_hit||a.plant_on_stage!=255||
                a.impact_area->trigger==BorgBlastTrigger::Expiry||a.impact_area->trigger==BorgBlastTrigger::Remote||
                !borg_blast_trigger_reachable(a,a.impact_area->trigger)||
-               !finite(a.impact_area->initial_radius,0,1200)||!finite(a.impact_area->gain,.01f,100)||
-               !finite(a.impact_area->cap,.01f,1200)||a.impact_area->cap<=a.impact_area->initial_radius||
+               !borg_placement_area_clock_valid(a.impact_area->clock)||
+               (!a.impact_area->bound_sound.empty()&&(!a.impact_area->shared_shape||a.impact_sound||
+                 !borg_package_asset_path_valid(a.impact_area->bound_sound)))||
                !a.impact_area->queries||a.impact_area->queries>60||!a.impact_area->damage||a.impact_area->damage>10000))||
             (a.impact_world_space&&!a.impact_trail&&!a.impact_hazard)||
            (a.smoke&&(!a.blast||a.smoke->radius<8||a.smoke->radius>600||!a.smoke->ticks||a.smoke->ticks>600))||
@@ -2210,6 +2254,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<ImpactTrailRef> impact_trails;
     std::vector<ImpactHazardRef> impact_hazards;
     std::vector<ImpactAreaRef> impact_areas;
+    std::vector<LaunchSoundRef> impact_area_sounds;
     std::vector<std::pair<unsigned,std::string>> impact_area_shapes;
     struct AreaKeyRef {unsigned line;std::string projectile;u16 record;bool material_zero;BorgAreaVisualKey key;};
     std::vector<AreaKeyRef> area_keys;
@@ -2632,6 +2677,23 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="neutral-motion-sounds"){
+            std::array<std::string_view,5> a;u16 upper,lower,end;
+            std::array<u8,4096> bytes{};
+            if(!next.neutral_chain||next.neutral_motion_sounds||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],0,127,&upper)||!number(a[2],0,127,&lower)||!number(a[3],1,8192,&end)||
+               !borg_neutral_bytes(a[4],bytes))return fail("invalid neutral motion sounds");
+            auto& s=next.neutral_motion_sounds.emplace();
+            s.move=a[0];s.scripts={u8(upper),u8(lower)};s.end_frame=end;
+            if(!s.bank.load({bytes.data(),a[4].size()/2},next.neutral_chain->motion.model_hash,nullptr))
+                return fail("invalid model-bound motion sound bank");
+        }else if(key=="neutral-motion-sample"){
+            std::array<std::string_view,2> a;u16 cue;
+            if(!next.neutral_motion_sounds||!split_fields(value,&a)||!number(a[0],0,383,&cue)||
+               !borg_package_asset_path_valid(a[1]))return fail("invalid neutral motion sample");
+            auto& s=*next.neutral_motion_sounds;
+            if(s.samples.size()>=kBorgMotionSamples||s.index(cue)!=s.samples.size())return fail("duplicate or excess motion sample");
+            s.samples.push_back({cue,std::string(a[1])});
         }else if(key=="neutral-sound"){
             std::array<std::string_view,3> a;
             if(next.neutral_sound||!split_fields(value,&a)||a[0]!="0"||
@@ -3104,13 +3166,24 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[10],1,60,&spec.ticks)||!number(a[11],1,10000,&spec.damage))
                 return fail("invalid impact-hazard binding");
             impact_hazards.push_back({line,std::string(a[0]),spec});
-        }else if(key=="impact-area"){
-            std::array<std::string_view,7> a;BorgImpactArea spec;
-            if(impact_areas.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+        }else if(key=="impact-area"||key=="impact-area-scaled"){
+            std::array<std::string_view,8> a;BorgImpactArea spec;
+            const bool scaled=key=="impact-area-scaled";
+            auto& clock=spec.clock;
+            if(scaled){
+                if(!split_fields(value,&a)||!scalar(a[2],1,1200,&clock.base_radius)||
+                   !scalar(a[3],0,8,&clock.value)||!scalar(a[4],.0001f,8,&clock.gain)||
+                   !scalar(a[5],.0001f,8,&clock.cap))return fail("invalid impact-area-scaled binding");
+            }else{
+                std::array<std::string_view,7> linear;
+                if(!split_fields(value,&linear)||!scalar(linear[2],0,1200,&clock.value)||
+                   !scalar(linear[3],.01f,100,&clock.gain)||!scalar(linear[4],.01f,1200,&clock.cap))
+                    return fail("invalid impact-area binding");
+                a[0]=linear[0];a[1]=linear[1];a[6]=linear[5];a[7]=linear[6];
+            }
+            if(impact_areas.size()>=kBorgBattleAttacks||!id(a[0])||
                (a[1]!="actor"&&a[1]!="floor"&&a[1]!="stage"&&a[1]!="impact")||
-               !scalar(a[2],0,1200,&spec.initial_radius)||!scalar(a[3],.01f,100,&spec.gain)||
-               !scalar(a[4],.01f,1200,&spec.cap)||spec.cap<=spec.initial_radius||
-               !number(a[5],1,60,&spec.queries)||!number(a[6],1,10000,&spec.damage))
+               !borg_placement_area_clock_valid(clock)||!number(a[6],1,60,&spec.queries)||!number(a[7],1,10000,&spec.damage))
                 return fail("invalid impact-area binding");
             spec.trigger=a[1]=="actor"?BorgBlastTrigger::Actor:a[1]=="floor"?BorgBlastTrigger::Floor:
                          a[1]=="stage"?BorgBlastTrigger::Stage:BorgBlastTrigger::Impact;
@@ -3123,6 +3196,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             for(unsigned axis=0;axis<3;++axis)
                 if(!scalar(a[4+axis],.001f,4,&sample.scale[axis]))return fail("invalid area visual scale");
             area_keys.push_back({line,std::string(a[0]),record,a[2]=="material-zero",sample});
+        }else if(key=="impact-area-sound"){
+            std::array<std::string_view,2> a;
+            if(impact_area_sounds.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !borg_package_asset_path_valid(a[1]))return fail("invalid area sound");
+            impact_area_sounds.push_back({line,std::string(a[0]),std::string(a[1])});
         }else if(key=="impact-area-shapes"){
             std::array<std::string_view,2> a;
             if(impact_area_shapes.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||a[1]!="shared")
@@ -4076,6 +4154,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(pi==next.projectiles.size()||!next.projectiles[pi].impact_area||next.projectiles[pi].impact_area->shared_shape)
             return fail("impact-area-shapes needs one binding to a declared impact area");
         next.projectiles[pi].impact_area->shared_shape=true;
+    }
+    for(const auto& [at,carrier,path]:impact_area_sounds){
+        line=at;const auto pi=index(next.projectiles,carrier);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].impact_area||
+           !next.projectiles[pi].impact_area->bound_sound.empty())return fail("missing or duplicate impact area for sound");
+        next.projectiles[pi].impact_area->bound_sound=path;
     }
     for(const auto& r:impact_timings){
         line=r.line;const auto pi=index(next.projectiles,r.projectile);

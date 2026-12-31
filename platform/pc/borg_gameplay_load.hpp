@@ -15,11 +15,12 @@ struct BorgBattlePackageFiles {
     BorgMovementSoundBank movement_sounds;
     BorgLaunchSoundBank launch_sounds;
     BorgActionSoundBank action_sounds;
+    BorgMotionSoundBank motion_sounds;
     BorgContactSoundBank contact_sounds;
     BorgImpactSoundBank impact_sounds;
     BorgReleaseSoundBank release_sounds;
     BorgAudioSlot audio()const{
-        return {&movement_sounds,&launch_sounds,&release_sounds,&impact_sounds,&action_sounds,&contact_sounds};
+        return {&movement_sounds,&launch_sounds,&release_sounds,&impact_sounds,&action_sounds,&contact_sounds,&motion_sounds};
     }
     BorgBattleVisualAssets visuals()const{
         BorgBattleVisualAssets result;
@@ -114,14 +115,22 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
         return true;
     };
     if(definition.neutral_sound&&!load_pair(*definition.neutral_sound,kBorgNeutralSoundOffset))return false;
+    if(const auto& sounds=definition.neutral_motion_sounds;sounds){
+        for(unsigned i=0;i<sounds->samples.size();++i){
+            std::string bytes;
+            if(!read_local(folder,sounds->samples[i].path,kBorgMovementSoundBytes,&bytes)||
+               !borg_movement_sound_decode(bytes,&next.motion_sounds[i]))
+                return fail("missing or unqualified motion sound: expected bounded stereo 48 kHz s16le PCM");
+        }
+    }
     for(unsigned i=0;i<definition.moves.size();++i)for(unsigned band=0;band<kBorgContactSoundBands;++band)
         if(const auto& cue=definition.moves[i].contact_sounds[band];
            cue&&!load_pair(*cue,i*kBorgContactSoundClips+2*band))return false;
     for(unsigned i=0;i<definition.projectiles.size();++i){
         const auto& shot=definition.projectiles[i];
         const auto& area=shot.placement_terminal_area;
-        if(!shot.impact_sound&&!(area&&area->sounds))continue;
-        const auto& path=shot.impact_sound?shot.impact_sound->path:area->sounds->bound;
+        if(!shot.impact_sound&&!(area&&area->sounds)&&!(shot.impact_area&&!shot.impact_area->bound_sound.empty()))continue;
+        const auto& path=shot.impact_sound?shot.impact_sound->path:area?area->sounds->bound:shot.impact_area->bound_sound;
         std::string bytes;
         if(!read_local(folder,path,kBorgImpactSoundBytes,&bytes)||
            !borg_movement_sound_decode(bytes,&next.impact_sounds[i],kBorgImpactSoundBytes))

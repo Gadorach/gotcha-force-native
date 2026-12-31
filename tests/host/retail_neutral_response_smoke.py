@@ -64,6 +64,11 @@ def sound_events(log, actor="0"):
             for r in rows(log,"api",actor) if r["event"]=="neutral-contact-sound"]
 
 
+def motion_events(log, actor="0"):
+    return [(int(r["tick"]),int(r["frame"]),int(r["value"]))
+            for r in rows(log,"api",actor) if r["event"]=="motion-sound"]
+
+
 def exercise(native, picker, opengl):
     def play(args, cwd, *, frames=200, restart=False, capture=None, frame=60, refuse=False, audio=False):
         cmd = [*args, "--demo-package-battle", "--exercise-neutral-chain", "--trace-package-battle",
@@ -124,6 +129,8 @@ def exercise(native, picker, opengl):
         source=sender.read_bytes()
         effects=b"neutral-sparks=" in source
         sound=b"neutral-sound=" in source
+        motion=b"neutral-motion-sounds=" in source
+        swings=[(26,15,15),(27,16,10),(50,10,10),(63,23,103)]
         assert effects==(b"neutral-sparks=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
         assert sound==(b"neutral-sound=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
         command=[native,"--battle-borg","gg4e08:0000","--borg-variant","normal","--against-borg","gg4e08:000a",
@@ -133,17 +140,27 @@ def exercise(native, picker, opengl):
             script=[picker/"play-response.sh",*args]
             log=play(script,root)
             verify(log,hp,effects)
-            if sound:
+            if sound or motion:
                 audible=play(script,root,audio=True)
                 assert trace(audible)==trace(log)
+            if motion:
+                assert motion_events(log)==motion_events(audible)==swings
+                assert "borg-motion-audio: starts=0" in log and "borg-motion-audio: starts=4" in audible
+            else:
+                assert not motion_events(log)
+            if sound:
                 assert sound_events(log)==sound_events(audible)==[("0",29,1,0,"1"),("0",52,3,1,"1")]
                 assert "borg-contact-audio: starts=0 nonzero=0" in log
                 assert "borg-contact-audio: starts=2 nonzero=1" in audible
             else:
                 assert not sound_events(log)
             if opengl:
-                assert trace(play(script,root,capture=root/f"{hp}.ppm"))==trace(log)
-            swapped=play(script,root,restart=True,frames=232,audio=sound)
+                rendered=play(script,root,capture=root/f"{hp}.ppm")
+                assert trace(rendered)==trace(log) and motion_events(rendered)==motion_events(log)
+            swapped=play(script,root,restart=True,frames=232,audio=sound or motion)
+            if motion:
+                assert motion_events(swapped)==swings[:2] and motion_events(swapped,"1")==swings
+                assert "borg-motion-audio: starts=6" in swapped
             if sound:
                 assert sound_events(swapped)==[("0",29,1,0,"1")]
                 assert sound_events(swapped,"1")==[("1",29,1,0,"0"),("1",52,3,1,"0")]
@@ -156,10 +173,18 @@ def exercise(native, picker, opengl):
             other=rows(swapped,"reaction","0")
             assert other[-1]["tick"]=="178" and other[-1]["idle"]=="1" and other[-1]["protection"]=="60.00"
             assert abs(float(other[-1]["xyz"].split(",")[1])-35.041)<.001
-            control=play([picker/"play-chain.sh",*args],root,frames=88)
+            control=play([picker/"play-chain.sh",*args],root,frames=157 if motion else 88,audio=motion)
             assert "borg-melee-hit:" not in control and len(rows(control,"close-probe"))==4
             assert not any(k in control for k in IMPACTS)
             assert not sound_events(control)
+            if motion:
+                # Close range: the bound child may precede the actor's frame
+                # 22 crossing. Only two X rows are reached before completion.
+                assert motion_events(control)==swings+[(122,22,9),(135,35,103)]
+                api=rows(control,"api")
+                assert [(r["tick"],r["object"],r["source"]) for r in api if r["event"]=="impact-sound"]==[
+                    ("117","2","1")]
+                assert "borg-motion-audio: starts=6" in control and "borg-impact-audio: starts=1" in control
         log=play(command,root)
         verify(log,180,effects)
         if effects:
@@ -171,6 +196,8 @@ def exercise(native, picker, opengl):
             sender.write_bytes(hand)
             direct=play(command,root,frames=85,audio=sound)
             hand_flashes(direct)
+            if motion:
+                assert motion_events(direct)==swings
             if sound:
                 assert sound_events(direct)==[("0",30,2,0,"1"),("0",53,4,1,"1")]
                 assert "borg-contact-audio: starts=2 nonzero=1" in direct
@@ -217,6 +244,14 @@ def exercise(native, picker, opengl):
             assert not sound_events(silent) and trace(silent)==trace(log)
             sender.write_bytes(source)
             print("Neutral contact PCM, alternating variants, mute and missing file refusals passed")
+        if motion:
+            for name in ("motion-10.pcm","explosion.pcm"):
+                path=sender.parent/"audio"/name
+                data=path.read_bytes()
+                path.write_bytes(data[:-1])
+                play(command,root,refuse=True)
+                path.write_bytes(data)
+            print("Both swing scripts, interrupted chain, X pose and successful area sound passed")
         held=play(command,root,restart=True,frames=232)
         assert "actors=2 restarts=1" in held
         assert any(r["round"]=="0" for r in rows(held,"close","1"))

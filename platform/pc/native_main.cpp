@@ -1970,8 +1970,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     const bool has_impact_sounds=has_pcm(&BorgAudioSlot::impact);
     const bool has_release_sounds=has_pcm(&BorgAudioSlot::release);
     const bool has_contact_sounds=has_pcm(&BorgAudioSlot::contact);
+    const bool has_motion_sounds=has_pcm(&BorgAudioSlot::motion);
     const bool has_sounds=has_pcm(&BorgAudioSlot::movement)||has_launch_sounds||has_release_sounds||has_impact_sounds||
-        has_pcm(&BorgAudioSlot::action)||has_contact_sounds;
+        has_pcm(&BorgAudioSlot::action)||has_contact_sounds||has_motion_sounds;
     const bool audible=has_sounds&&!options.no_audio&&!options.headless&&context.audio().open(kBorgMovementSampleRate,2);
     const bool mix_audio=audible||(has_sounds&&options.trace_package_battle&&!options.no_audio);
     struct CloseMovementAudio {IAudioBackend* device;~CloseMovementAudio(){if(device)device->close();}}
@@ -1983,7 +1984,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     unsigned release_audio_starts=0,release_audio_blocks=0;
     bool release_audio_nonzero=false;
     unsigned impact_audio_starts=0;
-    unsigned contact_audio_starts=0;
+    unsigned contact_audio_starts=0,motion_audio_starts=0;
     unsigned audio_mixed_actors=0;
     u64 audio_dropped=0;
     bool contact_audio_nonzero=false;
@@ -2135,7 +2136,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         "placement-area-reaction-handoff","placement-area-recovery-phase","placement-area-recovery-pose",
           "placement-area-recovery-handoff","placement-area-amount-requested","placement-area-amount-refused","size-contact-refused",
           "size-recipient-effect-reserved","size-recipient-effect-refused","size-recipient-effect-anchored","size-recipient-effect-returned",
-          "entry-stock-empty","neutral-contact-sound"};
+          "entry-stock-empty","neutral-contact-sound","motion-sound"};
     struct Origins final:IBorgBattleOrigins {
         explicit Origins(const NativeBattleMvpView& observed):view(observed){}
         const NativeBattleMvpView& view;
@@ -2729,6 +2730,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 release_audio_starts+=movement_audio.release_started();
                 impact_audio_starts+=movement_audio.impact_started();
                 contact_audio_starts+=movement_audio.contact_started();
+                motion_audio_starts+=movement_audio.motion_started();
                 contact_audio_nonzero|=movement_audio.contact_nonzero();
                 audio_mixed_actors|=movement_audio.mixed_actors();
                 audio_dropped+=movement_audio.dropped();
@@ -2973,6 +2975,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         gf::log_info(context,"borg-impact-audio","starts=%u",impact_audio_starts);
     if(options.trace_package_battle&&has_contact_sounds)
         gf::log_info(context,"borg-contact-audio","starts=%u nonzero=%u",contact_audio_starts,unsigned(contact_audio_nonzero));
+    if(options.trace_package_battle&&has_motion_sounds)
+        gf::log_info(context,"borg-motion-audio","starts=%u",motion_audio_starts);
     if(options.trace_package_battle&&config.packages[0]->flight_ticks)
         gf::log_info(context,"package-flight","peak=%u cap=%u",max_flight,unsigned(config.packages[0]->flight_ticks));
     if(options.exercise_battle_mobility)

@@ -387,6 +387,8 @@ public:
             if(!move.static_pose&&(!load_package_clip(move.clip,&package_moves_[i],error,action_mode)||
                package_moves_[i].end_frame<f32(required_end)))
                  return fail("Borg gameplay: unavailable action clip or active frame outside clip for "+move.id);
+            if(const auto& sounds=profile->neutral_motion_sounds;sounds&&sounds->move==move.id&&
+               package_moves_[i].end_frame!=sounds->end_frame)return fail("motion sound clock differs from action clip");
             if(freeze){
                 const auto& rig=scene_.rig();
                 if(rig.lane_mask!=3||rig.cuts[1]==rig.cuts[2]||rig.cuts[2]!=rig.binding.bones.size()||torso_==kHsdNoBone)
@@ -879,7 +881,7 @@ private:
             const auto& aim=move.walk_aim;
             const BorgGroundBlend upper{aim?aim->upper_blend:move.both_blend,actor.package_frame};
             // Modes 1 and 6 hold the target frame until the blend completes.
-            const u32 at=move.pose_start+upper.visits-std::min<u32>(upper.visits,upper.duration);
+            const u32 at=move.held_pose_frame(upper.visits,upper.duration);
             if(aim&&actor.walk_aim){
                 const auto direction=character_motion_direction({0,0,0,0,1,2},*actor.walk_aim);
                 const auto& clips=package_aim_clips_[actor.package_move];

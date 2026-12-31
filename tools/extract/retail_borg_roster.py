@@ -1212,7 +1212,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
                   split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
-                  neutral_chain_preview=False,neutral_response_common=None,remote_audio=None):
+                  neutral_chain_preview=False,neutral_response_common=None,remote_audio=None,ninja_audio=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1840,6 +1840,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             from tools.analyze import retail_neutral_response
             retail_neutral_response.bind(dol, row.model, actor, files, battle_receipt, neutral_response_common,
                                          contact_audio)
+        if ninja_audio is not None:
+            ninja_bomb.bind_action_sounds(row.model,files,battle_receipt,*ninja_audio)
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1991,7 +1993,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
                   remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
-                  neutral_chain_preview=False,neutral_response_test=False,remote_audio_decoder=None):
+                  neutral_chain_preview=False,neutral_response_test=False,remote_audio_decoder=None,ninja_audio_decoder=None):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2045,6 +2047,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--neutral-chain-preview requires --retained-throw-test and --ninja-bomb-test")
     if neutral_response_test and not neutral_chain_preview:
         raise ValueError("--neutral-response-test requires --neutral-chain-preview")
+    if ninja_audio_decoder is not None and not neutral_chain_preview:
+        raise ValueError("--ninja-action-audio requires --neutral-chain-preview")
     if basic_melee and not (source_pace and action_clips):
         raise ValueError("--basic-melee-test requires --source-pace and --action-clips")
     if ko_force_cost_test and not basic_melee:
@@ -2237,6 +2241,12 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         launches = origin_tables(dol)
         projectile_sound = projectile_sound_index(dol,launches,shared_files,shared_index["audio_bank_members"])
         tone_banks = normal_tone_banks(dol,shared_files,shared_index["audio_bank_members"])
+        ninja_audio=None
+        if ninja_audio_decoder is not None:
+            scripts,keys=ninja_bomb.action_sounds(dol,tone_banks)
+            clips=decode_shot_audio(ninja_audio_decoder,keys.values(),shared_files,shared_index["audio_bank_members"],
+                                    max_seconds=4)
+            ninja_audio=scripts,{cue:clips[key] for cue,key in keys.items()}
         remote_audio=None
         if remote_audio_decoder is not None:
             from tools.analyze.retail_bomber_placement import remote_sound_pair
@@ -2405,6 +2415,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           neutral_chain_preview=neutral_chain_preview,
                                           neutral_response_common=shared_files["shared-common.motions"] if neutral_response_test else None,
                                           remote_audio=remote_audio,
+                                          ninja_audio=ninja_audio,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2653,6 +2664,8 @@ def main():
                           help="use the witnessed downward limits on six exact normal short-ledge walkers; requires --basic-shot-test")
     parser.add_argument("--ninja-bomb-test", action="store_true",
                          help="append an authored grounded X bomb for normal Normal Ninja and Sasuke; requires --basic-shot-test")
+    parser.add_argument("--ninja-action-audio", type=Path, metavar="WAV_DECODER",
+                        help="bind both neutral swings, X motion scripts and bound explosion; requires --neutral-chain-preview")
     parser.add_argument("--ground-pulse-test", action="store_true",
                         help="bind ordinary ground bursts, landing dust and gated trails; requires normal-only --basic-shot-test and --source-pace")
     parser.add_argument("--target-anchor-test", action="store_true",
@@ -2726,6 +2739,7 @@ def main():
                                              retained_throw_test=args.retained_throw_test,
                                              neutral_chain_preview=args.neutral_chain_preview,
                                              neutral_response_test=args.neutral_response_test,
+                                             ninja_audio_decoder=args.ninja_action_audio,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

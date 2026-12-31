@@ -89,7 +89,7 @@ ground-pulse-key=trail|69|20|1.25|2.5|1.25|0
     assert changed == expected, changed
 
 
-def play(native, package, model, wall, opengl, *, split=False, single_bank=False):
+def play(native, package, model, wall, opengl, *, split=False, single_bank=False, audio=False):
     with TemporaryDirectory(prefix="gf-ninja-bomb-smoke-") as temp:
         root = Path(temp)/"content"
         prepare(root)
@@ -114,22 +114,48 @@ def play(native, package, model, wall, opengl, *, split=False, single_bank=False
                           "fighter=1|example:flight-stick|normal|receiver\n"
                           "fighter=0|example:flight-stick|normal|standby\n", encoding="ascii")
         argv = [native, "--battle-roster", roster, "--demo-package-battle", "--trace-package-battle",
-                "--no-audio", "--frames", "83"]
+                "--frames", "83"]
+        if not audio:
+            argv.append("--no-audio")
         if not opengl:
             argv.append("--headless")
-        else:
+        elif not audio:
             argv.append("--benchmark-battle")
         if split:
             argv.append("--split-battle")
         result = run(argv, cwd=root, capture_output=True, text=True, timeout=50)
         log = result.stderr+result.stdout
         assert result.returncode == 0, log[-5000:]
+        if audio:
+            assert "borg-motion-audio: starts=2" in log and "borg-impact-audio: starts=1" in log
+            assert "event=impact-sound frame=0 object=3 recipient=255 value=1 source=2" in log
         events = re.findall(r"round=0 tick=(\d+) actor=0 move=(basic-shot|ninja-bomb) event=([\w-]+)"
                             r" frame=(\d+) object=(\d+) recipient=(\d+) value=(\d+)", log)
         return [
             (move, kind, int(tick), int(frame), int(obj), int(target), int(value))
             for tick, move, kind, frame, obj, target, value in events
         ]
+
+
+def compare_audio(native, baseline, opt_in, opengl):
+    """Compare a full previous picker with the action-sound conversion."""
+    for model in (0,2,3,8,10,11,12):
+        name=f"gg4e08-{model:04x}"
+        for wall in (False,True):
+            for split in ((False,True) if opengl else (False,)):
+                old=play(native,baseline/name,model,wall,opengl,split=split)
+                new=play(native,opt_in/name,model,wall,opengl,split=split)
+                if model not in PILOTS:
+                    assert old==new and old
+                    continue
+                assert old==[e for e in new if e[1] not in ("motion-sound","impact-sound")]
+                assert new==play(native,opt_in/name,model,wall,opengl,split=split,audio=True)
+                assert [(r[2],r[3],r[6]) for r in new if r[1]=="motion-sound"]==[(70,22,9),(83,35,103)]
+                bound,=[r for r in new if r[1]=="impact-hazard-placed"]
+                blast,=[r for r in new if r[1]=="impact-sound"]
+                assert bound[2]==blast[2] and bound[4]==blast[4]==3
+                assert any(r[0]=="ninja-bomb" and r[1]==("stage-impact" if wall else "hit") and r[4]==2 for r in new)
+    print("Seven shuriken routes unchanged; both X sounds and bound child cues passed")
 
 
 def smoke(native, baseline, opt_in, opengl=False):
@@ -184,5 +210,9 @@ if __name__ == "__main__":
     for arg in ("native", "baseline", "opt_in"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--opengl", action="store_true")
+    parser.add_argument("--compare-action-audio",action="store_true",help="compare two bomb-enabled picker rosters")
     args = parser.parse_args()
-    smoke(args.native, args.baseline, args.opt_in, args.opengl)
+    if args.compare_action_audio:
+        compare_audio(args.native.resolve(strict=True),args.baseline,args.opt_in,args.opengl)
+    else:
+        smoke(args.native, args.baseline, args.opt_in, args.opengl)

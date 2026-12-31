@@ -22,6 +22,7 @@
 #include "engine/gameplay/borg_melee_ground.hpp"
 #include "engine/gameplay/battle_neutral_contacts.hpp"
 #include "engine/gameplay/battle_neutral_impact.hpp"
+#include "engine/gameplay/actor_sound_events.hpp"
 #include "engine/gameplay/battle_neutral_duel.hpp"
 #include "engine/gameplay/borg_projected_slash.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
@@ -3203,6 +3204,18 @@ private:
                 },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
+            if(const auto& sounds=config_.packages[i]->neutral_motion_sounds;
+               sounds&&action.move<moves.size()&&moves[action.move].id==sounds->move&&action.frame){
+                const auto& m=moves[action.move];
+                // Native mode-1 stand-in: sample the same held frames as the
+                // two visible lanes. This sound belongs to the pose, even
+                // when the earlier paid release failed.
+                ActorSoundClock clock;
+                clock.frame=f32(m.held_pose_frame(action.frame,m.both_blend));
+                clock.previous_frame=f32(m.held_pose_frame(action.frame-1,m.both_blend));
+                clock.end_frame=s16(sounds->end_frame);
+                for(auto script:sounds->scripts)motion_sounds(i,*sounds,script,clock,action.move);
+            }
             actor.package_volley_blending=action.volley.blend_left!=0;
             actor.package_throw=action.move<moves.size()&&moves[action.move].throw_aim.has_value();
             if(actor.package_throw){
@@ -3983,7 +3996,9 @@ private:
     };
     struct ImpactHazard {
         BattleMvpVec centre;u32 id=0,born=0;u8 owner=0,move=0,contacted=0;
-        u16 remaining=0,height=0,damage=0,warmup=0;f32 radius=0,gain=0,cap=0;bool shared_shape=false;
+        u16 remaining=0,height=0,damage=0,warmup=0;f32 radius=0;
+        BorgPlacementAreaClock clock{};
+        bool shared_shape=false;
     };
     struct ImpactShapeSlot {
         u32 object=0,recycle_tick=0;bool queued=false;
@@ -4984,6 +4999,13 @@ private:
         actors_[i].neutral_chain.reset();refresh_volley_target(i,255);
         neutral_hands_[i]={};
     }
+    void motion_sounds(unsigned seat,const BorgNeutralMotionSounds& sounds,u8 script,const ActorSoundClock& clock,u8 move){
+        if(clock.frame==clock.previous_frame)return;
+        std::vector<StartupSoundPendingCall> calls;
+        if(!actor_sound_events(sounds.bank,script,clock,actor_generation(seat),&calls,nullptr))return;
+        for(const auto& call:calls)if(call.kind==StartupSoundCallKind::StartDirect)
+            record_package(BorgBattleEventKind::MotionSound,seat,move,u16(clock.frame),0,u16(call.cue));
+    }
     bool step_neutral_chain(unsigned i,BattleMvpNeutralChain next,bool entering,BorgBattleInputs buttons,
                             const IBattleMvpTerrain* terrain){
         auto& actor=actors_[i];
@@ -5019,6 +5041,19 @@ private:
         actor.action=BattleMvpAction::Attack;
         if(actor.dash_cooldown)--actor.dash_cooldown;
         if(entering||!next.action.target())refresh_volley_target(i,next.action.target()?next.action.target()->seat:255);
+        if(const auto& sounds=config_.packages[i]->neutral_motion_sounds;sounds){
+            // 80055670 observes the final accepted lanes, after any same-visit
+            // chain replacement. A held snapshot has no new frame crossing.
+            const auto& chain=next.action.chain();
+            for(unsigned lane=0;lane<2;++lane){
+                const auto* snap=chain.motion_sample(lane);
+                if(!snap||(!entering&&snap==actor.neutral_chain->action.chain().motion_sample(lane)))continue;
+                const auto& state=chain.animation().lanes[lane];
+                const auto& m=state.motion;
+                motion_sounds(i,*sounds,state.metadata[4],
+                              {m.elapsed,snap->previous_elapsed(),m.frame,snap->previous_frame(),m.end_frame,1},255);
+            }
+        }
         actor.neutral_chain=std::make_shared<const BattleMvpNeutralChain>(std::move(next));
         return true;
     }
@@ -6002,16 +6037,16 @@ private:
             }
         }
     }
-    bool place_package_impact_hazard(ImpactHazard patch,u32 parent){
+    u32 place_package_impact_hazard(ImpactHazard patch,u32 parent){
         const auto slot=std::find_if(impact_hazards_.begin(),impact_hazards_.end(),[](const auto& p){return !p.id;});
         if(slot==impact_hazards_.end()||next_id_==std::numeric_limits<u32>::max()||
            (patch.shared_shape&&!reserve_package_impact_shape(next_id_+1))){
             record_package(BorgBattleEventKind::ImpactHazardRefused,patch.owner,patch.move,0,parent,0);
-            return false;
+            return 0;
         }
         patch.id=++next_id_;patch.born=tick_;*slot=patch;
         record_package(BorgBattleEventKind::ImpactHazardPlaced,patch.owner,patch.move,0,patch.id,patch.remaining);
-        return true;
+        return patch.id;
     }
     bool accept_package_area_contact(const BattleMvpVec& centre,u8 owner,u8 move,u32 id,u16 damage,u8 target,DamageRoleScope scope,
                                       const BorgPlacementAreaReaction* reaction=nullptr,const OrderedAreaAmount* ordered=nullptr){
@@ -6068,8 +6103,8 @@ private:
     void step_package_impact_hazards(){
         for(auto& patch:impact_hazards_)if(patch.id&&patch.born!=tick_){
             if(patch.warmup){--patch.warmup;continue;}
-            if(patch.gain){
-                patch.radius=std::min(patch.cap,patch.radius+patch.gain);
+            if(patch.clock.gain){
+                patch.radius=patch.clock.advance();
                 step_package_expanding_area(patch.centre,patch.owner,patch.move,patch.id,patch.damage,
                                             patch.radius,patch.height,patch.contacted);
             }else if(patch.owner<2&&resolve_package_area_contact(patch.centre,patch.owner,patch.move,patch.id,patch.damage,
@@ -6141,12 +6176,17 @@ private:
             start_package_impact_pattern(shot,*hazard,definition.impact_world_space,hazard_patterns_,BorgBattleEventKind::ImpactHazardStarted,
                                         BorgBattleEventKind::ImpactHazardRefused);
         if(const auto& area=definition.impact_area;area&&matches_impact_trigger(reason,area->trigger)){
-            const bool placed=place_package_impact_hazard({.centre=shot.position,.owner=shot.owner,.move=shot.package_move,
-                .remaining=area->queries,.damage=area->damage,.radius=area->initial_radius,
-                .gain=area->gain,.cap=area->cap,.shared_shape=area->shared_shape},shot.id);
+            const auto child=place_package_impact_hazard({.centre=shot.position,.owner=shot.owner,.move=shot.package_move,
+                .remaining=area->queries,.damage=area->damage,.radius=area->clock.radius(area->clock.value),
+                .clock=area->clock,.shared_shape=area->shared_shape},shot.id);
             // One cosmetic lifetime for all layers. The shape can retire
             // while the last layer is still visible.
-            if(placed)start_area_visual(shot,area->layers);
+            if(child){
+                start_area_visual(shot,area->layers);
+                if(!area->bound_sound.empty())
+                    record_package(BorgBattleEventKind::ImpactSound,shot.owner,shot.package_move,0,child,
+                                   shot.package_projectile,255,shot.id);
+            }
         }
         // Allocation above never borrows the parent's pending slot. Terrain
         // keeps occupancy for an extra visit, without keeping the shot damaging.

@@ -1493,7 +1493,10 @@ close B on tick 1. The native KO regression visits are 530, 693 and
 Add `--neutral-response-test` to the preview conversion to include the
 two reaction banks and the contact effects. Add `--contact-audio
 build/retail_borg_sound` to include the ordinary hit sounds and the
-neutral pair. Build the decoder from `tools/extract/retail_borg_sound.cpp`
+neutral pair. With `--neutral-chain-preview`, `--ninja-action-audio
+build/retail_borg_sound` also enables the [two-lane motion scripts](borg-attack-pipeline-recovery.md#ninja-motion-audio)
+and the grounded X explosion on both normal Ninja packages.
+Build the decoder from `tools/extract/retail_borg_sound.cpp`
 using `c++ -std=c++20 -O2 -I. tools/extract/retail_borg_sound.cpp -o build/retail_borg_sound`.
 The converter checks the
 effect callbacks, both local common archives and all five static records.
@@ -1842,11 +1845,19 @@ uses its own joint-11 socket `(55,0,0)` and record 14 at 200%.
 active visit. The fuse remains upright and the silhouette barely changes.
 Both use native collision, damage and
 pool budgets. A stage with projectile geometry, such as Workshop, is
-required. The trial plays no original bomb launch audio.
+required. The optional Ninja audio uses the arm's motion script for the
+throw. The release leaf and carrier factory have no direct sound call.
 
 `8007E5FC` requests `80085E00` with type-5 row zero. On successful
 placement the common effect uses ring 18 (ages 0–10), fireball 22
 (0–16) and smoke 23 (17–47). The display outlives the damage shape.
+`8008623C` plays cue 12 on the bound area. A full pool or refused
+shape produces no explosion sound. `800862C0` adds the scale increment
+before the cap and `80086338` publishes the scale. New packages use
+`impact-area-scaled` with base 310 and scale 0.01 → 1.25 in steps of
+0.1. Seven intermediate radii differ by one binary32 step from the
+earlier world-radius addition. The first and last damage visits remain
+1 and 16.
 New conversions use the split effect bank in both split viewports.
 Older profiles without `area-visual-split-bank` share the solo bank. Smoke
 shows distinct polygon bands; material playback and hardware appearance
@@ -1887,6 +1898,15 @@ exercise both impact paths in a generated Workshop:
 ```sh
 PYTHONPATH=. python3 -B tests/host/retail_ninja_bomb_smoke.py \
   /path/to/gf_native /path/to/baseline /path/to/ninja-bomb
+```
+
+For two bomb-enabled conversions, compare the previous picker with
+one that adds the scaled clock and Ninja action audio:
+
+```sh
+PYTHONPATH=. python3 -B tests/host/retail_ninja_bomb_smoke.py \
+  build/battle-accuracy-cmake/gf_native local/walk-picker-source-v30/borgs \
+  local/walk-picker-source-v31/borgs --compare-action-audio --opengl
 ```
 
 The fixture checks that only two gameplay profiles change, that the

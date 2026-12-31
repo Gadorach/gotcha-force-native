@@ -2,6 +2,7 @@
 from hashlib import sha256
 from io import BytesIO
 import os
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -41,7 +42,7 @@ class RetailNinjaBombTest(unittest.TestCase):
                 args = self.fixture(model)
                 bound = bomb.bind(**args)
                 self.assertEqual(bound, GAMEPLAY + ("\n".join(bomb.gameplay_rows(model))+"\n").encode("ascii"))
-                self.assertIn(b"impact-area=ninja-bomb|impact|", bound)
+                self.assertIn(b"impact-area-scaled=ninja-bomb|impact|310|0.01|0.1|1.25|16|20\n", bound)
                 self.assertIn(b"impact-area-shapes=ninja-bomb|shared\n", bound)
                 self.assertIn(b"release=ninja-bomb|22|bomb-stock|1|ninja-bomb\n", bound)
                 self.assertIn(b"stock=bomb-stock|5|300\n", bound)
@@ -88,9 +89,44 @@ class RetailNinjaBombTest(unittest.TestCase):
                 convert(None, None, None, out, neutral_chain_preview=True)
             with self.assertRaisesRegex(ValueError, "--neutral-response-test requires"):
                 convert(None, None, None, out, neutral_response_test=True)
+            with self.assertRaisesRegex(ValueError, "--ninja-action-audio requires"):
+                convert(None,None,None,out,ninja_audio_decoder=root/"decoder")
             self.assertFalse(out.exists())
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, ninja_bomb_test=True)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_motion_script_clocks_and_child_sound(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.source_image import DolImage
+        from tools.extract.native_bundle import fnv32
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        image = DolImage((root/"sys/main.dol").read_bytes(), bomb.SOURCE_SHA256)
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            shared,index = roster.RetailArchive(stream).shared_assets()
+        banks = roster.normal_tone_banks(image,shared,index["audio_bank_members"])
+        scripts,tones = bomb.action_sounds(image,banks)
+        self.assertEqual(tones,{i:("snd_com01",i) for i in (9,10,12,15,103)})
+        self.assertEqual({k:list(struct.iter_unpack(">HBBHBx",v)) for k,v in scripts.items()},{
+            11:[(16,1,0,10,255)],12:[(15,1,0,15,255)],
+            13:[(10,1,0,10,255)],14:[(23,1,0,103,255)],
+            22:[(22,1,0,9,255)],23:[(35,1,1,103,0),(46,1,1,103,255)]})
+        with self.assertRaisesRegex(ValueError,"tone mismatch"):
+            bomb.action_sounds(image,[banks[0] | {"tone_bytes":bytes(2048)}])
+        files={"gameplay.txt":b"pose-both=ninja-bomb|6\n","visual/body.hsd":b"fixture"}
+        receipt={"neutral_chain_preview":{},"ninja_bomb_test":{}}
+        pcm={i:bytes([i])*4 for i in tones}
+        with self.assertRaisesRegex(ValueError,"invalid Ninja sound PCM"):
+            bomb.bind_action_sounds(0,files,receipt,scripts,pcm | {12:b"x"})
+        self.assertEqual(len(files),2)
+        bomb.bind_action_sounds(0,files,receipt,scripts,pcm)
+        lines=files["gameplay.txt"].splitlines()
+        data=bytes.fromhex(lines[1].split(b"|")[-1].decode("ascii"))
+        self.assertEqual(struct.unpack_from(">4sHHIIH",data),(b"GFSE",1,6,len(data),fnv32(b"fixture"),0))
+        self.assertEqual(lines[-1],b"impact-area-sound=ninja-bomb|audio/explosion.pcm")
+        self.assertEqual(files["audio/explosion.pcm"],pcm[12])
+        with self.assertRaisesRegex(ValueError,"unbound chain"):
+            bomb.bind_action_sounds(0,files,receipt,scripts,pcm)
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_source_pulse_curves_and_both_banks(self):
