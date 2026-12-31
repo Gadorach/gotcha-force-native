@@ -569,6 +569,11 @@ private:
                 auto bank=std::make_shared<BattleNeutralBank>();
                 if(!battle_neutral_bank_load(a.neutral_response,a.model,borgs_[i].scene_.rig(),borgs_[i].bank_,
                                              *definitions[i]->neutral_chain,bank.get(),error))return false;
+                if(const auto& sounds=definitions[i]->neutral_motion_sounds;
+                   sounds&&sounds->landing&&*sounds->landing!=bank->sound){
+                    if(error)*error="neutral landing sound differs from the response bank";
+                    return false;
+                }
                 borgs_[i].neutral_response_=std::move(bank);
             }
             const auto base=package_body_texture_base(i);

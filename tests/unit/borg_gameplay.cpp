@@ -1178,6 +1178,9 @@ void roster_audio_cases(){
               "a duel-sized binding cannot omit the later live slots");
         check(audio.visit(world,bindings,&pcm)&&audio.mixed_actors()==all&&audio.dropped()==0&&
               !pcm.empty()&&pcm[0]==7350,"all six actor-specific action samples reach the common bus");
+        check(audio.action().starts==6&&audio.action().blocks==1&&audio.action().nonzero&&
+              !audio.launch().blocks&&!audio.launch().nonzero&&!audio.release().blocks&&!audio.release().nonzero,
+              "active action samples do not masquerade as launch or debit samples");
         step(0);
         auto foreign=bindings;foreign.back().action=&actions[0];
         check(!audio.visit(world,foreign,&pcm)&&audio.visit(world,bindings,&pcm),
@@ -1186,6 +1189,7 @@ void roster_audio_cases(){
         check(audio.visit(world,bindings,&pcm)&&audio.mixed_actors()==all&&world.shots_spawned()==kBattleMvpMaxActors,
               "the paid releases and shared mixing cannot alter combat or lose active voices");
         check(audio.launch_started()==(reserved?1:6)&&audio.release_started()==(reserved?1:6)&&
+              audio.launch().blocks==1&&audio.launch().nonzero&&audio.release().blocks==1&&audio.release().nonzero&&
               audio.dropped()==(reserved?10:0)&&pcm[0]==(reserved?8400:13650)&&pcm[8]==7350,
               "reserve movement lanes, admit valid new cues in event order, and do not steal any active tails");
     }
@@ -1197,6 +1201,28 @@ void roster_audio_cases(){
     check(world.start(config),"restart for last-slot movement cue");step(0,tail);
     check(audio.visit(world,bindings,&pcm)&&audio.mixed_actors()==tail&&pcm[0]==2000,
           "the last actor's two movement lanes mix without old action audio");
+
+    // A single fast shooter can overlap more than eight long launch clips
+    // without using the other actors' sample bindings.
+    const auto rapid=parse(std::string(player)+
+        "move=rotary|b|40|grounded|10|0:1\nheld-fire=rotary|none|0|shot|8|8|2|0\n"
+        "launch-sound=shot|audio/launch.pcm\n");
+    config={};config.packages={rapid,parse(target)};
+    config.spawn={BattlePoint{0,0},BattlePoint{0,600}};
+    check(world.start(config),"rapid audio fixture");
+    launches[0][0].assign(kBorgMovementAudioFrames*2*48,1000);
+    const std::array rapid_slots{BorgAudioSlot{.launch=&launches[0]},BorgAudioSlot{}};
+    unsigned started=0;
+    for(unsigned i=0;i<36;++i){
+        check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
+                         {BorgBattleInputs{u8(!i?BorgBattleInputs::b:0),BorgBattleInputs::b,0},{}})&&
+              audio.visit(world,rapid_slots,&pcm),"rapid audio visit");
+        started+=audio.launch_started();
+        check(!audio.dropped()&&started==world.shots_spawned()&&
+              (!started||(!pcm.empty()&&pcm[0]==s16(started*350)&&audio.mixed_actors()==1)),
+              "all overlapping launches keep their source sample");
+    }
+    check(started>8,"exercise shared cue capacity beyond eight voices");
 }
 void contact_impact_cases(){
     const std::string ordinary=std::string(player)+

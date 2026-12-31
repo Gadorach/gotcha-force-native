@@ -34,14 +34,28 @@ struct BorgAudioSlot {
 // Samples accepted cues exactly once at runtime. The common mixer owns
 // summing/clipping; this owns only the per-actor cue and looping cursors.
 class BorgMovementAudio {
+    enum class ShotCue:u8 {Launch,Release,Impact,Action,Contact,Motion,Count};
 public:
+    struct CueStats {
+        unsigned starts=0,blocks=0;
+        bool nonzero=false;
+        void add(const CueStats& visit){
+            starts+=visit.starts;blocks+=visit.blocks;nonzero|=visit.nonzero;
+        }
+    };
+    const CueStats& launch()const{return stats_[unsigned(ShotCue::Launch)];}
+    const CueStats& release()const{return stats_[unsigned(ShotCue::Release)];}
+    const CueStats& impact()const{return stats_[unsigned(ShotCue::Impact)];}
+    const CueStats& action()const{return stats_[unsigned(ShotCue::Action)];}
+    const CueStats& contact()const{return stats_[unsigned(ShotCue::Contact)];}
+    const CueStats& motion()const{return stats_[unsigned(ShotCue::Motion)];}
     void reset(){voices_={};shot_voices_={};bindings_={};scope_.reset();tick_=movement_slots_=0;clear_visit();}
-    unsigned launch_started()const{return launch_started_;}
-    unsigned release_started()const{return release_started_;}
-    unsigned impact_started()const{return impact_started_;}
-    unsigned contact_started()const{return contact_started_;}
-    unsigned motion_started()const{return motion_started_;}
-    bool contact_nonzero()const{return contact_nonzero_;}
+    unsigned launch_started()const{return launch().starts;}
+    unsigned release_started()const{return release().starts;}
+    unsigned impact_started()const{return impact().starts;}
+    unsigned contact_started()const{return contact().starts;}
+    unsigned motion_started()const{return motion().starts;}
+    bool contact_nonzero()const{return contact().nonzero;}
     unsigned mixed_actors()const{return mixed_actors_;}
     unsigned dropped()const{return dropped_;}
     bool visit(const NativeBattleMvp& world,std::span<const BorgAudioSlot> slots,std::vector<s16>* out){
@@ -85,9 +99,11 @@ public:
         }
         // Reserve space for every bound movement lane, even when silent.
         // Continuing cues never have to be stolen to make a later footstep.
-        const unsigned cue_limit=PcmMixer::kMaxSources-movement_slots_;
-        unsigned active_cues=0;
-        for(const auto& voices:shot_voices_)for(const auto& voice:voices)active_cues+=voice.active;
+        // Native dry playback uses the remaining shared mixer capacity.
+        // The source event priority and group replacement policy are not
+        // simulated here. Never steal an active voice from another owner.
+        auto available=std::span(shot_voices_).first(PcmMixer::kMaxSources-movement_slots_);
+        auto free=available.begin();
         for(const auto& event:world.package_events()){
             if(event.actor>=slots.size())continue;
             const auto& banks=slots[event.actor];
@@ -129,19 +145,15 @@ public:
             }
             const auto* sample=cue_sample(banks,kind,clip);
             if(!sample||sample->empty())continue;
-            auto& voices=shot_voices_[event.actor];
-            auto slot=std::find_if(voices.begin(),voices.end(),[](const auto& v){return !v.active;});
-            if(slot==voices.end()||active_cues>=cue_limit){++dropped_;continue;}
-            *slot={true,kind,u8(clip),0};
-            ++active_cues;
-            if(kind==ShotCue::Release)++release_started_;
-            else if(kind==ShotCue::Impact)++impact_started_;
-            else if(kind==ShotCue::Contact)++contact_started_;
-            else if(kind==ShotCue::Motion)++motion_started_;
-            else if(kind==ShotCue::Launch)++launch_started_;
+            free=std::find_if(free,available.end(),[](const auto& v){return !v.active;});
+            if(free==available.end()){++dropped_;continue;}
+            *free++={true,kind,u8(clip),event.actor,0};
+            ++stats_[unsigned(kind)].starts;
         }
-        for(unsigned slot=0;slot<slots.size();++slot)for(auto& voice:shot_voices_[slot]){
+        for(auto& voice:available){
             if(!voice.active)continue;
+            const unsigned slot=voice.owner;
+            if(slot>=slots.size())return false;
             const auto* sample=cue_sample(slots[slot],voice.cue,voice.clip);
             if(!sample){voice={};continue;}
             const auto& clip=*sample;
@@ -149,8 +161,12 @@ public:
             std::array<s16,kBorgMovementAudioFrames*2> block{};
             const auto take=std::min(block.size(),clip.size()-voice.cursor);
             std::copy_n(clip.data()+voice.cursor,take,block.data());
-            if(voice.cue==ShotCue::Contact&&!contact_nonzero_)
-                contact_nonzero_=std::any_of(block.begin(),block.begin()+take,[](s16 n){return n!=0;});
+            // Count one tick per contributing kind. The final common mix
+            // also contains unrelated voices, including movement loops.
+            auto& stats=stats_[unsigned(voice.cue)];
+            stats.blocks=1;
+            if(!stats.nonzero)
+                stats.nonzero=std::any_of(block.begin(),block.begin()+take,[](s16 n){return n!=0;});
             voice.cursor+=take;
             if(voice.cursor==clip.size())voice={};
             if(!mixer_.add(AudioBus::Sfx,block,.35f))return false;
@@ -162,9 +178,8 @@ public:
 private:
     struct Voice {bool active=false;std::size_t cursor=0;};
     std::array<std::array<Voice,4>,kBattleMvpMaxActors> voices_{};
-    enum class ShotCue:u8 {Launch,Release,Impact,Action,Contact,Motion};
-    struct ShotVoice {bool active=false;ShotCue cue=ShotCue::Launch;u8 clip=0;std::size_t cursor=0;};
-    std::array<std::array<ShotVoice,8>,kBattleMvpMaxActors> shot_voices_{};
+    struct ShotVoice {bool active=false;ShotCue cue=ShotCue::Launch;u8 clip=0,owner=0;std::size_t cursor=0;};
+    std::array<ShotVoice,PcmMixer::kMaxSources> shot_voices_{};
     std::array<BorgAudioSlot,kBattleMvpMaxActors> bindings_{};
     static const std::vector<s16>* cue_sample(const BorgAudioSlot& banks,ShotCue kind,unsigned clip){
         const auto lookup=[&](const auto* bank)->const std::vector<s16>*{
@@ -176,17 +191,16 @@ private:
         case ShotCue::Action:return lookup(banks.action);
         case ShotCue::Contact:return lookup(banks.contact);
         case ShotCue::Motion:return lookup(banks.motion);
+        case ShotCue::Count:return nullptr;
         case ShotCue::Release:return banks.release&&clip<banks.release->size()?&(*banks.release)[clip].pcm:nullptr;
         }
         return nullptr;
     }
     void clear_visit(){
-        launch_started_=release_started_=impact_started_=contact_started_=motion_started_=mixed_actors_=dropped_=0;
-        contact_nonzero_=false;
+        stats_={};mixed_actors_=dropped_=0;
     }
-    unsigned launch_started_=0,release_started_=0,impact_started_=0,contact_started_=0,motion_started_=0;
+    std::array<CueStats,unsigned(ShotCue::Count)> stats_{};
     unsigned mixed_actors_=0,dropped_=0,movement_slots_=0;
-    bool contact_nonzero_=false;
     std::weak_ptr<const NativeBorgMotionScope> scope_;
     u32 tick_=0;
     PcmMixer mixer_;

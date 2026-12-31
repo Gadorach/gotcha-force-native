@@ -46,6 +46,9 @@ def verify_profiles(baseline, opt_in):
         original = b.read_bytes()
         at = original.index(b"\npart-record=hand-a|7|1\n")+1
         current = a.read_bytes()
+        if b"impact-area=ninja-bomb|impact|3.1|31|387.5|16|20\n" in current:
+            addition=addition.replace(b"impact-area-scaled=ninja-bomb|impact|310|0.01|0.1|1.25|16|20\n",
+                                      b"impact-area=ninja-bomb|impact|3.1|31|387.5|16|20\n")
         data = json.loads((new/"source-index.json").read_bytes())
         if "ground_pulses" in data["basic_shot_battle_test"]:
             pulses = b"""ground-pulse=167.759995|1
@@ -127,8 +130,11 @@ def play(native, package, model, wall, opengl, *, split=False, single_bank=False
         log = result.stderr+result.stdout
         assert result.returncode == 0, log[-5000:]
         if audio:
-            assert "borg-motion-audio: starts=2" in log and "borg-impact-audio: starts=1" in log
+            assert re.search(r"borg-motion-audio: starts=2 blocks=[1-9]\d* nonzero=1",log)
+            assert re.search(r"borg-impact-audio: starts=1 blocks=[1-9]\d* nonzero=1",log)
             assert "event=impact-sound frame=0 object=3 recipient=255 value=1 source=2" in log
+            if b"launch-sound=shot|" in (package/"gameplay.txt").read_bytes():
+                assert re.search(r"borg-launch-audio: starts=1 blocks=[1-9]\d* nonzero=1",log)
         events = re.findall(r"round=0 tick=(\d+) actor=0 move=(basic-shot|ninja-bomb) event=([\w-]+)"
                             r" frame=(\d+) object=(\d+) recipient=(\d+) value=(\d+)", log)
         return [
@@ -141,14 +147,22 @@ def compare_audio(native, baseline, opt_in, opengl):
     """Compare a full previous picker with the action-sound conversion."""
     for model in (0,2,3,8,10,11,12):
         name=f"gg4e08-{model:04x}"
+        launch_audio=b"launch-sound=shot|" in (opt_in/name/"gameplay.txt").read_bytes()
         for wall in (False,True):
             for split in ((False,True) if opengl else (False,)):
                 old=play(native,baseline/name,model,wall,opengl,split=split)
                 new=play(native,opt_in/name,model,wall,opengl,split=split)
+                if launch_audio:
+                    launch,=[r for r in new if r[1]=="launch-sound"]
+                    socket,=[r for r in new if r[:2]==("basic-shot","socket-launch")]
+                    assert launch[0]=="basic-shot" and launch[2:5]==socket[2:5]
+                    assert launch[2]==(16 if model in PILOTS else 13)
+                added={"motion-sound","impact-sound"} if model in PILOTS else set()
+                if launch_audio and not any(r[1]=="launch-sound" for r in old):
+                    added.add("launch-sound")
+                assert old and old==[r for r in new if r[1] not in added]
                 if model not in PILOTS:
-                    assert old==new and old
                     continue
-                assert old==[e for e in new if e[1] not in ("motion-sound","impact-sound")]
                 assert new==play(native,opt_in/name,model,wall,opengl,split=split,audio=True)
                 assert [(r[2],r[3],r[6]) for r in new if r[1]=="motion-sound"]==[(70,22,9),(83,35,103)]
                 bound,=[r for r in new if r[1]=="impact-hazard-placed"]

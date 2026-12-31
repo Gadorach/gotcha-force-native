@@ -780,7 +780,16 @@ the pre-travel position. The effect samples the moved root during the
 later group-24 visit, then stays there as the receiver slides. The
 transparent terminal sample falls on +26, hide on +27 and release on
 +28. This uses the same [effect lifetime](../engine/gameplay/battle_ground_pulse.hpp)
-as ordinary landings. Playback of the sound is still pending.
+as ordinary landings.
+
+`8005D390` calls `800F0854`. It reads the signed high byte of the model
+at `+3E8`, indexes the word table `8031B834` and calls `800F036C`.
+Both normal Ninja models select entry 0, sound 16. The optional
+`neutral-landing-sound` row binds the receiver's dry sample. Only an
+accepted recovery step publishes the request. It plays on tick 114
+in the installed forward exercise and 113 in the reverse exercise on
+the higher floor. The native mixer does not spatialize the request.
+Voice request 7 at get-up is separate and remains unbound.
 
 These are native measurements with a supplied common bank, flat static
 grids, zero incoming spring velocity, an unmodified status rate and no
@@ -791,7 +800,7 @@ art; it does not supply the same `cmn_data.pzz` motion payload here.
 Its timings cannot substitute for the loaded clips. A scheduled
 original comparison with the same assets remains open. So do slopes,
 moving platforms, directional rolls, linked actors, early repeated
-air hits, sound playback, the following idle visit and zero HP
+air hits, full voice playback, the following idle visit and zero HP
 `1145/8005BBC0`. Trigonometry and root length use bounded host math.
 
 ### Grounded admission and travel

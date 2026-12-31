@@ -29,6 +29,16 @@ class ContactSoundTest(unittest.TestCase):
         self.assertEqual(pairs(0), [(0, 48)] * 4)
         self.assertEqual(pairs(0xC0), [])
 
+    def test_conflicting_dragon_audio_refuses_before_extraction(self):
+        from tools.extract.retail_borg_roster import convert
+        with tempfile.TemporaryDirectory() as name:
+            output=Path(name)/"out"
+            decoder=Path(name)/"decoder"
+            with self.assertRaisesRegex(ValueError,"--dragon-impact-audio conflicts with --contact-audio"):
+                convert(None,None,None,output,role_clips=True,source_pace=True,action_clips=True,
+                        basic_shot=True,dragon_impact_audio=True,shot_audio_decoder=decoder,contact_audio_decoder=decoder)
+            self.assertFalse(output.exists())
+
     def test_banded_size_requires_exact_record_and_closed_unanimous_configurations(self):
         class Image:
             def read(self, address, length, kind):

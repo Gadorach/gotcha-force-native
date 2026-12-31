@@ -1971,23 +1971,18 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     const bool has_release_sounds=has_pcm(&BorgAudioSlot::release);
     const bool has_contact_sounds=has_pcm(&BorgAudioSlot::contact);
     const bool has_motion_sounds=has_pcm(&BorgAudioSlot::motion);
+    const bool has_action_sounds=has_pcm(&BorgAudioSlot::action);
     const bool has_sounds=has_pcm(&BorgAudioSlot::movement)||has_launch_sounds||has_release_sounds||has_impact_sounds||
-        has_pcm(&BorgAudioSlot::action)||has_contact_sounds||has_motion_sounds;
+        has_action_sounds||has_contact_sounds||has_motion_sounds;
     const bool audible=has_sounds&&!options.no_audio&&!options.headless&&context.audio().open(kBorgMovementSampleRate,2);
     const bool mix_audio=audible||(has_sounds&&options.trace_package_battle&&!options.no_audio);
     struct CloseMovementAudio {IAudioBackend* device;~CloseMovementAudio(){if(device)device->close();}}
         close_movement_audio{audible?&context.audio():nullptr};
     std::vector<s16> movement_pcm;
     u64 movement_audio_frames=0;
-    unsigned launch_audio_starts=0,launch_audio_blocks=0;
-    bool launch_audio_nonzero=false;
-    unsigned release_audio_starts=0,release_audio_blocks=0;
-    bool release_audio_nonzero=false;
-    unsigned impact_audio_starts=0;
-    unsigned contact_audio_starts=0,motion_audio_starts=0;
+    BorgMovementAudio::CueStats launch_audio,release_audio,impact_audio,contact_audio,motion_audio,action_audio;
     unsigned audio_mixed_actors=0;
     u64 audio_dropped=0;
-    bool contact_audio_nonzero=false;
     bool wait_for_jump_release=false;
     PortableRosterAi roster_ai;
     const bool second_human=local_roster&&config.roster_local_players==2;
@@ -2726,22 +2721,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 if(!movement_audio.visit(world,battle_audio,&movement_pcm)){
                     error="actor slots or round audio bindings changed";return fail("package audio refused");
                 }
-                launch_audio_starts+=movement_audio.launch_started();
-                release_audio_starts+=movement_audio.release_started();
-                impact_audio_starts+=movement_audio.impact_started();
-                contact_audio_starts+=movement_audio.contact_started();
-                motion_audio_starts+=movement_audio.motion_started();
-                contact_audio_nonzero|=movement_audio.contact_nonzero();
+                launch_audio.add(movement_audio.launch());
+                release_audio.add(movement_audio.release());
+                impact_audio.add(movement_audio.impact());
+                contact_audio.add(movement_audio.contact());
+                motion_audio.add(movement_audio.motion());
+                action_audio.add(movement_audio.action());
                 audio_mixed_actors|=movement_audio.mixed_actors();
                 audio_dropped+=movement_audio.dropped();
-                if(has_launch_sounds&&!movement_pcm.empty()){
-                    ++launch_audio_blocks;
-                    launch_audio_nonzero|=std::any_of(movement_pcm.begin(),movement_pcm.end(),[](s16 sample){return sample!=0;});
-                }
-                if(has_release_sounds&&!movement_pcm.empty()){
-                    ++release_audio_blocks;
-                    release_audio_nonzero|=std::any_of(movement_pcm.begin(),movement_pcm.end(),[](s16 sample){return sample!=0;});
-                }
                 if(audible&&!movement_pcm.empty()&&context.audio().frames_available()<kBorgMovementAudioFrames*3&&
                    context.audio().try_submit(movement_pcm.data(),movement_pcm.size()/2))
                     movement_audio_frames+=movement_pcm.size()/2;
@@ -2965,18 +2952,19 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     if(options.trace_package_battle&&has_sounds&&world.actor_count()>2)
         gf::log_info(context,"borg-roster-audio","mixed-actors=0x%x dropped=%llu",audio_mixed_actors,
             static_cast<unsigned long long>(audio_dropped));
-    if(options.trace_package_battle&&has_launch_sounds)
-        gf::log_info(context,"borg-launch-audio","starts=%u blocks=%u nonzero=%u",
-                     launch_audio_starts,launch_audio_blocks,unsigned(launch_audio_nonzero));
-    if(options.trace_package_battle&&has_release_sounds)
-        gf::log_info(context,"borg-release-audio","starts=%u blocks=%u nonzero=%u",
-                     release_audio_starts,release_audio_blocks,unsigned(release_audio_nonzero));
-    if(options.trace_package_battle&&has_impact_sounds)
-        gf::log_info(context,"borg-impact-audio","starts=%u",impact_audio_starts);
-    if(options.trace_package_battle&&has_contact_sounds)
-        gf::log_info(context,"borg-contact-audio","starts=%u nonzero=%u",contact_audio_starts,unsigned(contact_audio_nonzero));
-    if(options.trace_package_battle&&has_motion_sounds)
-        gf::log_info(context,"borg-motion-audio","starts=%u",motion_audio_starts);
+    if(options.trace_package_battle){
+        const auto report=[&](const char* name,const BorgMovementAudio::CueStats& s){
+            gf::log_info(context,name,"starts=%u blocks=%u nonzero=%u",s.starts,s.blocks,unsigned(s.nonzero));
+        };
+        if(has_launch_sounds)report("borg-launch-audio",launch_audio);
+        if(has_release_sounds)report("borg-release-audio",release_audio);
+        if(has_impact_sounds)report("borg-impact-audio",impact_audio);
+        if(has_action_sounds)report("borg-action-audio",action_audio);
+        if(has_motion_sounds)report("borg-motion-audio",motion_audio);
+        if(has_contact_sounds)
+            gf::log_info(context,"borg-contact-audio","starts=%u nonzero=%u blocks=%u",
+                         contact_audio.starts,unsigned(contact_audio.nonzero),contact_audio.blocks);
+    }
     if(options.trace_package_battle&&config.packages[0]->flight_ticks)
         gf::log_info(context,"package-flight","peak=%u cap=%u",max_flight,unsigned(config.packages[0]->flight_ticks));
     if(options.exercise_battle_mobility)

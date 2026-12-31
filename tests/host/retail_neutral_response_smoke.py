@@ -130,6 +130,7 @@ def exercise(native, picker, opengl):
         effects=b"neutral-sparks=" in source
         sound=b"neutral-sound=" in source
         motion=b"neutral-motion-sounds=" in source
+        landing=b"neutral-landing-sound=" in source
         swings=[(26,15,15),(27,16,10),(50,10,10),(63,23,103)]
         assert effects==(b"neutral-sparks=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
         assert sound==(b"neutral-sound=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
@@ -145,7 +146,12 @@ def exercise(native, picker, opengl):
                 assert trace(audible)==trace(log)
             if motion:
                 assert motion_events(log)==motion_events(audible)==swings
-                assert "borg-motion-audio: starts=0" in log and "borg-motion-audio: starts=4" in audible
+                assert motion_events(log,"1")==motion_events(audible,"1")==([(114,0,16)] if landing else [])
+                assert "borg-motion-audio: starts=0" in log and f"borg-motion-audio: starts={4+landing}" in audible
+                if b"launch-sound=shot|" in source:
+                    assert "borg-launch-audio: starts=0 blocks=0 nonzero=0" in audible
+                assert "borg-impact-audio: starts=0 blocks=0 nonzero=0" in audible
+                assert "nonzero=1" in next(r for r in audible.splitlines() if "borg-motion-audio:" in r)
             else:
                 assert not motion_events(log)
             if sound:
@@ -157,10 +163,12 @@ def exercise(native, picker, opengl):
             if opengl:
                 rendered=play(script,root,capture=root/f"{hp}.ppm")
                 assert trace(rendered)==trace(log) and motion_events(rendered)==motion_events(log)
+                assert motion_events(rendered,"1")==motion_events(log,"1")
             swapped=play(script,root,restart=True,frames=232,audio=sound or motion)
             if motion:
-                assert motion_events(swapped)==swings[:2] and motion_events(swapped,"1")==swings
-                assert "borg-motion-audio: starts=6" in swapped
+                assert motion_events(swapped)==swings[:2]+([(113,0,16)] if landing else [])
+                assert motion_events(swapped,"1")==swings
+                assert f"borg-motion-audio: starts={6+landing}" in swapped
             if sound:
                 assert sound_events(swapped)==[("0",29,1,0,"1")]
                 assert sound_events(swapped,"1")==[("1",29,1,0,"0"),("1",52,3,1,"0")]
@@ -245,13 +253,18 @@ def exercise(native, picker, opengl):
             sender.write_bytes(source)
             print("Neutral contact PCM, alternating variants, mute and missing file refusals passed")
         if motion:
-            for name in ("motion-10.pcm","explosion.pcm"):
+            for name in ["motion-10.pcm","explosion.pcm"]+(["landing-impact.pcm"] if landing else []):
                 path=sender.parent/"audio"/name
                 data=path.read_bytes()
                 path.write_bytes(data[:-1])
                 play(command,root,refuse=True)
                 path.write_bytes(data)
             print("Both swing scripts, interrupted chain, X pose and successful area sound passed")
+        if landing:
+            sender.write_bytes(source.replace(b"neutral-landing-sound=16|",b"neutral-landing-sound=17|"))
+            play(command,root,refuse=True)
+            sender.write_bytes(source)
+            assert motion_events(log,"1")==[(114,0,16)]
         held=play(command,root,restart=True,frames=232)
         assert "actors=2 restarts=1" in held
         assert any(r["round"]=="0" for r in rows(held,"close","1"))
@@ -263,6 +276,7 @@ def exercise(native, picker, opengl):
         long=play(command[:-1]+["long"],root,frames=130)
         assert len(rows(long,"melee-hit"))==2
         assert rows(long,"reaction","1")[-1]["idle"]=="1"
+        assert not motion_events(long,"1")
         # An authored low-HP receiver exercises the complete lethal boundary.
         rules=root/"borgs/gg4e08-000a/gameplay.txt"
         original=rules.read_bytes()

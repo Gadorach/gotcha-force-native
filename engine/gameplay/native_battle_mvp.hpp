@@ -5111,6 +5111,12 @@ private:
             if(!next.recover({true,u8(seat>=config_.human_seats()),bank.sound},bank.movement,ground,
                              accept,&cues,nullptr))return false;
             *dust=cues.effect_kind.has_value();
+            // 8005D390: this is the receiver's one landing-entry request.
+            // The dry mixer ignores spatial position; do not resample the
+            // moved root or reuse the later dust callback as the trigger.
+            const auto& sounds=config_.packages[seat]->neutral_motion_sounds;
+            if(cues.sound&&sounds&&sounds->landing==*cues.sound)
+                record_package(BorgBattleEventKind::MotionSound,seat,255,0,0,u16(*cues.sound));
         }else{
             BattleReactionFlight flight;
             if(s.air){

@@ -856,6 +856,10 @@ profiles also play the exact dry `snd_com01:12` sample on accepted actor
 contact. It uses the authored contact event, not the retail area-child
 collision bind. The impact sample is not shortened to the launch limit.
 Retail scaling, trail curves and breath moves remain unimplemented.
+`--dragon-impact-audio` conflicts with `--contact-audio` on four ordinary
+Dragon attacks (`0500`, `050a`, `050c`, `0516`). Extraction refuses this
+combination before writing output. The walking picker keeps the ordinary
+contact pairs and leaves the separate Dragon impact experiment disabled.
 For a roster extracted with that cue opt-in, add `--impact-audio`
 to the Battle Test smoke alongside `--launch-audio`.
 
@@ -1495,7 +1499,9 @@ two reaction banks and the contact effects. Add `--contact-audio
 build/retail_borg_sound` to include the ordinary hit sounds and the
 neutral pair. With `--neutral-chain-preview`, `--ninja-action-audio
 build/retail_borg_sound` also enables the [two-lane motion scripts](borg-attack-pipeline-recovery.md#ninja-motion-audio)
-and the grounded X explosion on both normal Ninja packages.
+and the grounded X explosion on both normal Ninja packages. With
+`--neutral-response-test` it also binds the receiver's knockdown
+landing cue. All audio switches accept a local decoder path.
 Build the decoder from `tools/extract/retail_borg_sound.cpp`
 using `c++ -std=c++20 -O2 -I. tools/extract/retail_borg_sound.cpp -o build/retail_borg_sound`.
 The converter checks the
@@ -1506,12 +1512,12 @@ Install into a fresh normal picker with
 enables damage and common hit animations for this duel only:
 
 ```sh
-local/walk-picker-v29/play-response.sh
-local/walk-picker-v29/play-response.sh sasuke
-local/walk-picker-v29/play-response.sh --demo-package-battle --exercise-neutral-chain \
+local/walk-picker-v33/play-response.sh
+local/walk-picker-v33/play-response.sh sasuke
+local/walk-picker-v33/play-response.sh --demo-package-battle --exercise-neutral-chain \
   --continuous-battle-demo --trace-package-battle --frames 200
 PYTHONPATH=. python3 -B tests/host/retail_neutral_response_smoke.py \
-  build/battle-accuracy-cmake/gf_native local/walk-picker-v29 --opengl
+  build/battle-accuracy-cmake/gf_native local/walk-picker-v33 --opengl
 ```
 
 In this mode the continuous exercise leaves the receiver free to land
@@ -1551,7 +1557,11 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
   local/picker-input/borgs --role-clips --source-pace --action-clips \
   --basic-shot-test --basic-melee-test --sasuke-air-points-test \
-  --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test
+  --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test \
+  --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
+  --retained-throw-test --neutral-chain-preview --neutral-response-test \
+  --basic-shot-audio build/retail_borg_sound --contact-audio build/retail_borg_sound \
+  --remote-bomber-audio build/retail_borg_sound --ninja-action-audio build/retail_borg_sound
 python3 -B -m tools.extract.interactive_battle_demo local/picker-input \
   build/battle-accuracy-cmake/gf_native local/content/native-battle-mvp-v1 \
   local/picker --source-ground-assets local/content/source-gred-ground-v9
@@ -1560,10 +1570,41 @@ python3 -B -m tools.extract.interactive_battle_demo local/picker-input \
   local/practice --practice local/content/source-gred-ground-v9
 GF_DEMO_BORG=gg4e08:000a local/picker/play.sh
 python3 -B tests/host/interactive_ninja_smoke.py local/picker local/practice --opengl --sweep-stops
+PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
+  build/battle-accuracy-cmake/gf_native local/picker-input/borgs \
+  --cpu-pursuit --sweep-audio --opengl --target-hud local/picker/battle-hud
 ```
 
-The ordinary picker has 198 extracted fighters and two test sticks. Both
-Ninjas have the grounded X test. The practice picker has 214 entries,
+The ordinary picker has 198 extracted fighters and two test sticks.
+The combined audio conversion declares sounds on 168 of the 198.
+It includes launch samples on 75 profiles, contact pairs on 159 and
+action sounds on nine, with overlap. The audio sweep repeats the
+150-tick CPU exercise with and without mixing, compares the input,
+event and result traces and checks voice starts against requests and
+reported drops. The two audio passes give the temporary stationary
+target receiver band 0 so ordinary hits also exercise the contact mixer.
+Each `borg-*-audio` summary counts voice starts, simulation ticks with
+at least one contributing block and whether that kind supplied any
+nonzero samples before mixing. For example, a duel with only motion
+and contact cues reports `borg-launch-audio: starts=0 blocks=0 nonzero=0`
+even when the packages include shuriken sounds.
+
+The other 30 converted profiles have no PCM in this extraction. These
+are the current native move IDs and normal model IDs (hex). A shared
+move name alone supplies no sound identity or timing.
+
+| Native move | Models still without a sound binding |
+| --- | --- |
+| `charge-hit` | `0004 0308 0806 0809 080a 080f` |
+| `spawn-shot` | `010a 0f04` |
+| `stage-hit` | `0205` |
+| `breath-test` and sweep or dive | `0502 0503 0504 0506 050e 050f 0510 0512` |
+| `z-hit` | `0705 070b 070c 070d` |
+| `icbm` | `0d06 0d07` |
+| `wing-hit` | `0e00 0e01 0e02 0e03 0e04 0e05` |
+| `f03-hit` | `0f03` |
+
+Both Ninjas have the grounded X test. The practice picker has 214 entries,
 including authored examples. Practice Sasuke uses its shuriken and close B,
 airborne rules, effects and pose profile. The installer transfers verified
 ground rows and, for a matching pose profile and exact throw rows,

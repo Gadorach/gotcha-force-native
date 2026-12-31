@@ -107,6 +107,7 @@ class RetailNinjaBombTest(unittest.TestCase):
         banks = roster.normal_tone_banks(image,shared,index["audio_bank_members"])
         scripts,tones = bomb.action_sounds(image,banks)
         self.assertEqual(tones,{i:("snd_com01",i) for i in (9,10,12,15,103)})
+        self.assertEqual(bomb.action_sounds(image,banks,landing=True),(scripts,tones | {16:("snd_com01",16)}))
         self.assertEqual({k:list(struct.iter_unpack(">HBBHBx",v)) for k,v in scripts.items()},{
             11:[(16,1,0,10,255)],12:[(15,1,0,15,255)],
             13:[(10,1,0,10,255)],14:[(23,1,0,103,255)],
@@ -116,6 +117,12 @@ class RetailNinjaBombTest(unittest.TestCase):
         files={"gameplay.txt":b"pose-both=ninja-bomb|6\n","visual/body.hsd":b"fixture"}
         receipt={"neutral_chain_preview":{},"ninja_bomb_test":{}}
         pcm={i:bytes([i])*4 for i in tones}
+        response=files | {"visual/response.gfnr":bytes(24)+b"\0\x10"}
+        response_receipt=receipt | {"neutral_response":{}}
+        with self.assertRaisesRegex(ValueError,"matching response cue"):
+            bomb.bind_action_sounds(0,response,response_receipt,scripts,pcm)
+        bomb.bind_action_sounds(0,response,response_receipt,scripts,pcm | {16:bytes(4)})
+        self.assertIn(b"neutral-landing-sound=16|audio/landing-impact.pcm\n",response["gameplay.txt"])
         with self.assertRaisesRegex(ValueError,"invalid Ninja sound PCM"):
             bomb.bind_action_sounds(0,files,receipt,scripts,pcm | {12:b"x"})
         self.assertEqual(len(files),2)

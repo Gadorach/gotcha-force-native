@@ -448,6 +448,33 @@ def check_model(image, archive, model, native, roster, effects, recovery):
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
                        struct.pack(">H", model) + reactions + b"".join(children), damage, *effects, *recovery))
         gameplay = read_bounded(folder.parent / "gameplay.txt", 16 << 10)
+        if b"neutral-motion-sounds=" in gameplay:
+            line, = [r for r in gameplay.splitlines() if r.startswith(b"neutral-motion-sounds=")]
+            assert line.startswith(b"neutral-motion-sounds=ninja-bomb|22|23|45|")
+            bank=bytes.fromhex(line.split(b"|")[-1].decode("ascii"))
+            assert struct.unpack_from(">4sHHI",bank)==(b"GFSE",1,6,len(bank))
+            assert int.from_bytes(bank[16:18],"big")==model
+            table=int.from_bytes(image.read(0x802D3AD4+52,4),"big")
+            at=36
+            for script in (11,12,13,14,22,23):
+                n=2 if script==23 else 1
+                assert bank[at:at+4]==bytes((script,n,0,0))
+                assert bank[at+4:at+4+8*n]==image.read(table+8*script,8*n)
+                at+=4+8*n
+            assert at==len(bank)
+            expected={
+                "motion-9":"5fdfca7a594515af37a31d5073c8d89e864a51e521ef3a04ecc1ed5da20e97ad",
+                "motion-10":"d006e8ce2556c04875241dce8bca28359a13c772a6827c4b5ddb6a0cfa713bee",
+                "motion-15":"4c612718f46e256fda7fbc0360a8ada8553c415d71228e28145de87245411cdb",
+                "motion-103":"937db38c89534a25b012c6a1fee22749f0c3d77a9037ab136d510560c66410cf",
+                "explosion":"960775662460101d690d16cbb5e44ded7c1dbc36534151e12c20f0405fe3df7c",
+            }
+            if b"neutral-landing-sound=" in gameplay:
+                assert b"neutral-landing-sound=16|audio/landing-impact.pcm\n" in gameplay
+                expected["landing-impact"]="10c6d9fd8f2c2ca0cd2ce5d3334b643badddac5081ab15d7d6334cf368bfb9ff"
+            for name,digest in expected.items():
+                sample=read_bounded(folder.parent/f"audio/{name}.pcm",48000*4*(4 if name=="explosion" else 3))
+                assert sha256(sample).hexdigest()==digest
         if b"neutral-contacts-preview=" in gameplay:
             packed, = [bytes.fromhex(line.split(b"=", 1)[1].decode("ascii")) for line in gameplay.splitlines()
                        if line.startswith(b"neutral-contacts-preview=")]

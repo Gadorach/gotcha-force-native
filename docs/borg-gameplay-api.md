@@ -809,6 +809,11 @@ release=arc-twin|6|arc-stock|1|arc
   cue once, up to eight cues in 0–383. Missing samples and unused bindings
   refuse the profile. Motion events do not require a contact or a damaging
   duel.
+- `neutral-landing-sound=cue|path` binds one additional sample from
+  the same budget to a committed landing in a response duel. The cue
+  must match GFNR1 and have its own sample slot. It produces a
+  `motion-sound` event on the receiver at landing entry, frame zero.
+  A refusal or interrupted flight cannot start this sound.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767

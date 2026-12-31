@@ -129,13 +129,15 @@ def ground_pulse_pixels(native, root):
     print("Sasuke: dash, tail and landing visible in solo and both split views")
 
 
-def cpu_battle(native, root, model, opengl, frames, restart_capture=None):
+def cpu_battle(native, root, model, opengl, frames, restart_capture=None, *, audio=False):
     args = [native, "--battle-borg", "example:flight-stick", "--borg-variant", "normal",
             "--against-borg", "example:flight-stick", "--against-variant", "normal",
             "--roster-borg", "0", f"gg4e08:{model}", "--battle-stage", "example:workshop",
             "--stage-spawns", "standby", "target", "dash", "--demo-package-battle",
             "--trace-package-battle", "--split-battle",
-            "--size", "640", "449", "--frames", str(frames), "--no-audio"]
+            "--size", "640", "449", "--frames", str(frames)]
+    if not audio:
+        args.append("--no-audio")
     if restart_capture is None:
         args.append("--continuous-battle-demo")
     else:
@@ -310,8 +312,42 @@ def cpu_trace(native, root, model, opengl, finish=False):
             ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
 
 
-def sweep(native, root, roster):
+def compare_mixer(model, muted, mixed, counts):
+    def simulation(log):
+        return [line for line in log.splitlines() if any(tag in line for tag in
+                ("borg-cpu:", "borg-api:", "borg-roster-state:", "borg-roster-ko:", "borg-roster-round:"))]
+    assert simulation(muted)==simulation(mixed), model
+    cues = Counter(re.findall(r"borg-api: .* actor=2 move=\S+ event=([\w-]+)-sound ",mixed))
+    meter = re.search(r"borg-roster-audio: mixed-actors=0x([0-9a-f]+) dropped=(\d+)",mixed)
+    if not meter:
+        assert not cues, (model,cues)
+        return
+    counts["bound"]+=1
+    mask,dropped = int(meter[1],16),int(meter[2])
+    assert "borg-roster-audio: mixed-actors=0x0 dropped=0" in muted
+    assert not cues or mask&4, (model,mask,cues)
+    assert not re.search(r"borg-[a-z]+-audio: starts=[1-9]",muted)
+    counts["mixed"]+=bool(mask&4)
+    counts["dropped"]+=dropped
+    if dropped:
+        print(f"{model}: {dropped} dropped voices; requests {dict(cues)}")
+    # Every request must correspond to a start or a dropped voice.
+    missing=0
+    for kind in ("launch","release","contact","motion","impact","action"):
+        summary=re.search(rf"borg-{kind}-audio: (.*)",mixed)
+        stats={k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",summary[1])} if summary else {}
+        n=stats.get("starts",0)
+        assert n<=cues[kind], (model,kind,n,cues)
+        if stats:
+            assert bool(n)==bool(stats["blocks"]) and (n or not stats["nonzero"]), (model,kind,stats)
+        counts[kind]+=n
+        missing+=cues[kind]-n
+    assert missing==dropped, (model,missing,dropped,cues)
+
+
+def sweep(native, root, roster, *, audio=False):
     totals = Counter()
+    mix = Counter()
     for profile in sorted(roster.glob("gg4e08-*/gameplay.txt")):
         model = profile.parent.name.removeprefix("gg4e08-")
         assert re.fullmatch("[0-9a-f]{4}", model), model
@@ -321,6 +357,8 @@ def sweep(native, root, roster):
             if model != "000a":
                 copytree(profile.parent, current, dirs_exist_ok=True)
             log = cpu_battle(native, root, model, False, 150)
+            if audio:
+                compare_mixer(model,log,cpu_battle(native,root,model,False,150,audio=True),mix)
         ticks = re.findall(r"borg-cpu: round=0 tick=(\d+) actor=2 ", log)
         assert list(map(int, ticks)) == list(range(1, 151)), model
         events = Counter(re.findall(r"borg-api: round=0 tick=\d+ actor=2 move=\S+ event=(\w+) ", log))
@@ -331,9 +369,13 @@ def sweep(native, root, roster):
         totals["repeat"] += events["start"] > 1
     assert totals["profiles"] == 198, totals
     print("Workshop CPU sweep:", dict(totals))
+    if audio:
+        assert mix["launch"] and mix["mixed"] and mix["impact"] and mix["contact"], mix
+        print("Workshop audio sweep:",dict(mix))
+        assert not mix["dropped"], mix
 
 
-def team_match(native, root, opengl):
+def team_match(native, root, opengl, *, audio=False):
     # The three CPUs have ordinary movement, ammo and action constraints.
     # Leave the result on screen for six frames to catch post-KO updates.
     remote = has_remote_placement(root)
@@ -359,14 +401,19 @@ def team_match(native, root, opengl):
     else:
         end, kos, hp = 1027, [("615", "2"), ("1027", "0")], "150"
         counts = {"1": 23, "2": 10, "3": 28}
-    args = [native, "--battle-roster", "workshop-solo.roster", "--no-audio",
+    args = [native, "--battle-roster", "workshop-solo.roster",
             "--frames", str(end+6), "--demo-package-battle", "--continuous-battle-demo",
             "--trace-package-battle", "--size", "640", "448"]
+    if not audio:
+        args.append("--no-audio")
     if not opengl:
         args.append("--headless")
     result = run(args, cwd=root, capture_output=True, text=True, timeout=150)
     log = result.stderr + result.stdout
     assert not result.returncode and f"frames={end+6} actors=4 restarts=0" in log, log[-3000:]
+    if audio:
+        assert "borg-roster-audio: mixed-actors=0xf dropped=0" in log, log[-1600:]
+        print("Four-fighter mix:", [line for line in log.splitlines() if "-audio: starts=" in line])
     if retained:
         shots = re.findall(r"borg-throw: round=0 tick=(\d+) actor=(\d+) selected=(\d+) retained=(\d+) shape=(\d+) ", log)
         if preview:
@@ -482,7 +529,10 @@ def main():
     parser.add_argument("--cpu-pursuit", action="store_true",
                         help="also check a roster extracted with the scan, pursuit and basic melee options")
     parser.add_argument("--sweep", action="store_true", help="run 150 headless ticks per scan-enabled profile")
+    parser.add_argument("--sweep-audio",action="store_true",help="repeat the CPU sweep with the mixer enabled")
     args = parser.parse_args()
+    if args.sweep_audio:
+        args.sweep=True
     if args.target_hud and not (args.opengl and args.cpu_pursuit):
         parser.error("--target-hud requires --opengl and --cpu-pursuit")
     native = args.native.resolve(strict=True)
@@ -505,7 +555,15 @@ def main():
             ground_pulse_pixels(native, root)
         print("Sasuke: 150 continuous visits, air dash, recovery, fall and landing passed")
         if args.sweep:
-            sweep(native, root, args.air_points_roster)
+            # Use a declared band only for the disposable receiver during
+            # the two mixer passes, then restore the ordinary CPU fixture.
+            target=root/"borgs/flight-stick/gameplay.txt"
+            ordinary=target.read_bytes()
+            if args.sweep_audio:
+                target.write_bytes(ordinary+b"contact-sound-band=0\n")
+            sweep(native, root, args.air_points_roster, audio=args.sweep_audio)
+            if args.sweep_audio:
+                target.write_bytes(ordinary)
         if args.cpu_pursuit:
             for model in ("0001", "0000", "000a", "0107"):
                 if model != "000a":
@@ -536,6 +594,8 @@ def main():
                 "fighter=0|gg4e08:0208|normal|dash\nfighter=1|gg4e08:0107|normal|east-rear\n",
                 encoding="ascii")
             match = team_match(native, root, False)
+            if args.sweep_audio:
+                assert team_match(native, root, False, audio=True)==match
             remote_audio(native, root)
             if args.opengl:
                 assert team_match(native, root, True) == match

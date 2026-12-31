@@ -133,7 +133,7 @@ def bind(model, member, digest, gameplay, receipt, evidence, *, motion, clips, t
     return gameplay+("\n".join(gameplay_rows(model))+"\n").encode("ascii")
 
 
-def action_sounds(image, banks):
+def action_sounds(image, banks, *, landing=False):
     """Installer +0x4e8, the two primary descriptor lanes and type-5 key zero."""
     from tools.analyze.retail_projectile_sfx import tone_candidate
     if image.sha256 != SOURCE_SHA256:
@@ -189,6 +189,20 @@ def action_sounds(image, banks):
         if tone.get("bank")!="snd_com01" or tone.get("tone_record_sha256")!=digest:
             raise ValueError("Ninja sound tone mismatch")
         tones[cue]=(tone["bank"],tone["tone"])
+    if landing:
+        # 8005D390 calls 800F0854 with the receiver. Both model high
+        # bytes are zero, selecting the first word in 8031B834.
+        for at,size,digest in (
+                (0x8005D258,0x1FC,"5e446d945cb074c23a95e4a54c41af5354f3eef93d828c31c9e91432d6546718"),
+                (0x800F0854,0x38,"2a0c94a258c1f6d9f9934d21589373d47550a75486ed6df7236917a98aa8e3f0")):
+            if sha256(image.read(at,size)).hexdigest()!=digest:
+                raise ValueError("unexpected landing sound callback")
+        cue,=struct.unpack(">i",image.read(0x8031B834,4))
+        tone=tone_candidate(cue,banks)
+        if (cue!=16 or any(model>>8 for model in PILOTS) or tone.get("bank")!="snd_com01" or
+                tone.get("tone_record_sha256")!="7dcb500aa956e4d6c05ee48c124d57669f60c2aeaaf82b1ed3196ad91ca57286"):
+            raise ValueError("unexpected landing sound tone")
+        tones[cue]=(tone["bank"],tone["tone"])
     return scripts, tones
 
 
@@ -210,6 +224,14 @@ def bind_action_sounds(model, files, receipt, scripts, pcm):
             raise ValueError("conflicting or invalid Ninja sound PCM")
         clips[path]=data
         lines.append(f"neutral-motion-sample={cue}|{path}" if cue!=12 else f"impact-area-sound=ninja-bomb|{path}")
+    if "neutral_response" in receipt:
+        path="audio/landing-impact.pcm"
+        data=pcm.get(16,b"")
+        if (path in files or b"neutral-landing-sound=" in rules or not 0<len(data)<=48000*4*3 or len(data)%4 or
+                files.get("visual/response.gfnr",b"")[24:26]!=b"\x00\x10"):
+            raise ValueError("landing audio requires the matching response cue")
+        clips[path]=data
+        lines.append(f"neutral-landing-sound=16|{path}")
     rules+=("\n".join(lines)+"\n").encode("ascii")
     if len(rules)>16<<10:
         raise ValueError("Ninja motion sounds exceed profile budget")
@@ -217,3 +239,5 @@ def bind_action_sounds(model, files, receipt, scripts, pcm):
     files["gameplay.txt"]=rules
     receipt["motion_sounds"]=dict(scripts=list(scripts),pose_cues=[9,10,15,103],area_bound=12,
                                    scope="two primary pose clocks, unit scale, native X recovery and dry PCM")
+    if "neutral_response" in receipt:
+        receipt["motion_sounds"]["landing"]=16

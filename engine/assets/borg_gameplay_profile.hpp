@@ -841,6 +841,7 @@ struct BorgNeutralMotionSounds {
     std::string move;
     std::array<u8,2> scripts{};
     u16 end_frame=0;
+    std::optional<u16> landing;
     struct Sample {u16 cue;std::string path;};
     std::vector<Sample> samples;
     unsigned index(u16 cue)const{
@@ -854,6 +855,11 @@ struct BorgNeutralMotionSounds {
         if(m==moves.end()||!m->both_blend||m->pose_start||!m->action_sound.empty()||m->hold_cycles||
            m->held_fire||m->release_gate||m->charge||m->held_pose_frame(m->duration-1,m->both_blend)>end_frame)return false;
         unsigned used=0;
+        if(landing){
+            const auto i=index(*landing);
+            if(*landing>=384||i>=samples.size()||!borg_package_asset_path_valid(samples[i].path))return false;
+            used=1u<<i;
+        }
         const auto check=[&](u8 id){
             const auto* script=bank.find(id);
             if(!script||script->rows.size()>2)return false;
@@ -1320,7 +1326,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         }
         if(buttons!=3)return false;
     }
-    if(p.neutral_motion_sounds&&(!p.neutral_chain||!p.neutral_motion_sounds->valid(*p.neutral_chain,p.moves)))return false;
+    if(p.neutral_motion_sounds&&(!p.neutral_chain||(p.neutral_motion_sounds->landing&&p.neutral_response.empty())||
+       !p.neutral_motion_sounds->valid(*p.neutral_chain,p.moves)))return false;
     if(p.neutral_contacts&&(!p.neutral_chain||!p.neutral_contacts->valid(*p.neutral_chain)))return false;
     if(!p.neutral_response.empty()&&(!p.neutral_contacts||!p.ko_force_cost||
        !borg_package_asset_path_valid(p.neutral_response)))return false;
@@ -2687,12 +2694,16 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             s.move=a[0];s.scripts={u8(upper),u8(lower)};s.end_frame=end;
             if(!s.bank.load({bytes.data(),a[4].size()/2},next.neutral_chain->motion.model_hash,nullptr))
                 return fail("invalid model-bound motion sound bank");
-        }else if(key=="neutral-motion-sample"){
+        }else if(key=="neutral-motion-sample"||key=="neutral-landing-sound"){
             std::array<std::string_view,2> a;u16 cue;
             if(!next.neutral_motion_sounds||!split_fields(value,&a)||!number(a[0],0,383,&cue)||
                !borg_package_asset_path_valid(a[1]))return fail("invalid neutral motion sample");
             auto& s=*next.neutral_motion_sounds;
             if(s.samples.size()>=kBorgMotionSamples||s.index(cue)!=s.samples.size())return fail("duplicate or excess motion sample");
+            if(key=="neutral-landing-sound"){
+                if(s.landing)return fail("duplicate landing sound");
+                s.landing=cue;
+            }
             s.samples.push_back({cue,std::string(a[1])});
         }else if(key=="neutral-sound"){
             std::array<std::string_view,3> a;

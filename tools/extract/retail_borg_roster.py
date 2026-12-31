@@ -2072,6 +2072,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--basic-shot-audio requires --basic-shot-test")
     if dragon_impact_audio and shot_audio_decoder is None:
         raise ValueError("--dragon-impact-audio requires --basic-shot-audio")
+    if dragon_impact_audio and contact_audio_decoder is not None:
+        raise ValueError("--dragon-impact-audio conflicts with --contact-audio on ordinary Dragon hits")
     if contact_scale_test and not (basic_shot or basic_melee):
         raise ValueError("--contact-scale-test requires an authored shot or melee Battle Test")
     if contact_power_test and not (basic_shot or basic_melee):
@@ -2243,7 +2245,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         tone_banks = normal_tone_banks(dol,shared_files,shared_index["audio_bank_members"])
         ninja_audio=None
         if ninja_audio_decoder is not None:
-            scripts,keys=ninja_bomb.action_sounds(dol,tone_banks)
+            scripts,keys=ninja_bomb.action_sounds(dol,tone_banks,landing=neutral_response_test)
             clips=decode_shot_audio(ninja_audio_decoder,keys.values(),shared_files,shared_index["audio_bank_members"],
                                     max_seconds=4)
             ninja_audio=scripts,{cue:clips[key] for cue,key in keys.items()}

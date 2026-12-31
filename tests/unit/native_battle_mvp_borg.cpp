@@ -212,8 +212,14 @@ void ninja_walk_poses(const std::string& root){
             }
             if(profile->neutral_motion_sounds){
                 const auto& s=*profile->neutral_motion_sounds;
-                check(s.samples.size()==4&&s.scripts==std::array<u8,2>{22,23}&&s.end_frame==45&&
+                check(s.samples.size()==(s.landing?5u:4u)&&s.scripts==std::array<u8,2>{22,23}&&s.end_frame==45&&
                       s.bank.find(23)&&s.bank.find(23)->rows.size()==2,"Ninja sound scripts including unreachable last row");
+                if(s.landing){
+                    check(*s.landing==16&&s.samples[s.index(16)].path=="audio/landing-impact.pcm",
+                          "separate reaction landing sound");
+                    check(!borg_read_gameplay_profile(text+"neutral-landing-sound=17|audio/other.pcm\n",&duplicate,&error),
+                          "one reaction landing sound");
+                }
                 for(const auto& [source,change]:std::array<std::pair<std::string,std::string>,5>{{
                     {"|22|23|45|47465345","|22|23|45|47465344"},
                     {"|22|23|45|47465345","|22|21|45|47465345"},

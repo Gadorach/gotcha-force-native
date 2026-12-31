@@ -129,8 +129,11 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
     for(unsigned i=0;i<definition.projectiles.size();++i){
         const auto& shot=definition.projectiles[i];
         const auto& area=shot.placement_terminal_area;
-        if(!shot.impact_sound&&!(area&&area->sounds)&&!(shot.impact_area&&!shot.impact_area->bound_sound.empty()))continue;
-        const auto& path=shot.impact_sound?shot.impact_sound->path:area?area->sounds->bound:shot.impact_area->bound_sound;
+        std::string_view path;
+        if(shot.impact_sound)path=shot.impact_sound->path;
+        else if(area&&area->sounds)path=area->sounds->bound;
+        else if(shot.impact_area)path=shot.impact_area->bound_sound;
+        if(path.empty())continue;
         std::string bytes;
         if(!read_local(folder,path,kBorgImpactSoundBytes,&bytes)||
            !borg_movement_sound_decode(bytes,&next.impact_sounds[i],kBorgImpactSoundBytes))

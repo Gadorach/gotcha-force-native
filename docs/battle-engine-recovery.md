@@ -564,7 +564,34 @@ The native package mixer now consumes the later roster actors' cues as
 well as the first two slots. Slot bindings stay fixed through a round;
 mirrored actors borrow the same PCM but advance independent cursors.
 The shared 32-source block limit still applies, with bound movement
-lanes reserved and excess new one-shots dropped in event order.
+lanes reserved and excess new one-shots dropped in event order. The
+native dry mixer stores the originating seat on each one-shot and
+shares the remaining capacity across seats. Previously a single rapid
+shooter could exhaust eight local slots while other slots sat idle.
+An accepted voice keeps its original sample and cursor until it ends
+or the round resets. This mixer does not reproduce the original
+64-entry event allocator, priority tests or group voice replacement.
+
+`--trace-package-battle` now counts contributing blocks before bus
+summation for launch, release, impact, contact, action and motion.
+One tick contributes at most one block per kind even when several
+voices overlap. A silent sample can start and contribute blocks while
+its own `nonzero` remains zero. Calls dropped for capacity are counted
+in `borg-roster-audio` and cannot change the battle event history.
+
+The [V33 Workshop sweep](retail-roster-extraction.md#interactive-ninja-comparison)
+ran 198 profiles for 150 ticks apiece against a band-zero test target,
+first muted and then mixed. The previous eight-slot partitions dropped
+81 requests across 13 profiles. The shared pool accepted all 1,148
+requests: 513 launches, six paid releases, 591 ordinary contacts, two
+area impacts and 36 action starts. Of 168 profiles with samples, 157
+played one in that window. The exercise did not reach a motion script.
+The separate four-fighter match did: 15 motion cues, 30 launches, nine
+paid releases, 14 area impacts and 30 ordinary contacts. All four
+physical seats contributed, with no drops. Enabling mixing preserved
+the CPU, action, targeting, melee and KO traces through tick 1315.
+These counts describe the native fixtures; other overlapping effects
+can still exhaust the mixer budget.
 
 ### Optional ordinary contact art
 
