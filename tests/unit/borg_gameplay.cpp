@@ -629,7 +629,7 @@ void roster_walks(const char* root){
         if(p->neutral_chain){
             check(!world.start(c,&floor),"refuse unsupported neutral stage");
             auto movement=std::make_shared<BorgGameplayProfile>(*p);
-            movement->neutral_response.clear();movement->neutral_contacts.reset();movement->neutral_chain.reset();
+            movement->neutral_impact.reset();movement->neutral_response.clear();movement->neutral_contacts.reset();movement->neutral_chain.reset();
             c.packages[0]=movement;
         }
         check(world.start(c,&floor),"converted walk duel");

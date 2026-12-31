@@ -1488,23 +1488,30 @@ close B on tick 1. The native KO regression visits are 530, 693 and
 ### Neutral response duel
 
 Add `--neutral-response-test` to the preview conversion to include the
-two reaction banks. Install into a fresh normal picker with
+two reaction banks and the contact effects. The converter checks the
+effect callbacks, both local common archives and all five static records.
+Earlier response packages without effect rows remain usable.
+Install into a fresh normal picker with
 `--source-ground-assets`. The generated response launcher explicitly
 enables damage and common hit animations for this duel only:
 
 ```sh
-local/walk-picker-v27/play-response.sh
-local/walk-picker-v27/play-response.sh sasuke
-local/walk-picker-v27/play-response.sh --demo-package-battle --exercise-neutral-chain \
+local/walk-picker-v28/play-response.sh
+local/walk-picker-v28/play-response.sh sasuke
+local/walk-picker-v28/play-response.sh --demo-package-battle --exercise-neutral-chain \
   --continuous-battle-demo --trace-package-battle --frames 200 --no-audio
 PYTHONPATH=. python3 -B tests/host/retail_neutral_response_smoke.py \
-  build/battle-accuracy-cmake/gf_native local/walk-picker-v27 --opengl
+  build/battle-accuracy-cmake/gf_native local/walk-picker-v28 --opengl
 ```
 
 In this mode the continuous exercise leaves the receiver free to land
 and get up. The restart exercise interrupts a competing chain, then
 switches the attacking seat. `play-chain.sh` remains the non-damaging
-control. See the [response scope](borg-attack-pipeline-recovery.md#neutral-response-duel).
+control. `borg-sparks` reports wave sizes, active count, shared alpha
+and the first particle position. `borg-flash` reports each active hand
+layer. Both retain the original `borg-close-probe` point. See the
+[response scope](borg-attack-pipeline-recovery.md#neutral-response-duel)
+and [contact effects](borg-attack-pipeline-recovery.md#neutral-contact-effects).
 
 The original protected selector is yellow with a black outline.
 Hit flash and hit stop do not establish protection. The roster still

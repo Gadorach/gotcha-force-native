@@ -365,7 +365,7 @@ type-7 list, the lab ceiling, same-visit children and stationary get-up.
 The KO uses the mode-zero cost and observer proposals with an empty
 round-local reward table and deterministic byte seed. The standalone
 round ends on elimination. No retail respawn or persistent reward is
-applied. Visual and sound requests are recorded only. Ordinary shots
+applied. Qualified visual requests feed the shared model queues. Ordinary shots
 still own native damage and can interrupt common playback. Combined
 projectile/melee ordering, airborne re-hits, linked actors, directional
 recovery and complete scene scheduling remain open.
@@ -499,10 +499,57 @@ and `+2AE` independently take 4. `80019550` gets selector 2 then 4 for
 the hands and 1 for each projected child. The hand selectors choose
 variants 0 and 2 of the same three-layer family (144–146). Selector 1
 uses the parent lane for the particle record (2/3). `8002FC18` selects
-sound lane 0 for either Ninja configuration at size 1. These are requests
-only. The [video frames](borg-video-reference.md#frame-references) show
+sound lane 0 for either Ninja configuration at size 1. The
+[video frames](borg-video-reference.md#frame-references) show
 the arc and flash together; their appearance cannot identify a particular
 receiver or damage award.
+
+### Neutral contact effects
+
+`8002F850..8002F87C` passes the actual sender, pair point and row byte
+`+9` to `80019550`. The call through `8001959C` to `8008893C` inserts
+a class-2 request at the head of group 31. `800294A8` has already run
+the group traversal before `800294F4` starts the pair pass. Consequently
+the [effect owner](../engine/gameplay/battle_neutral_impact.hpp) initializes
+on the next simulation tick. `8001970C/750/78C/7A0` separate initialization,
+update, hiding and release. Rendering consumes no random bytes.
+
+* `80019A14..8001A23C` reserves both waves together, up to 32 groups
+  and 512 particles. One byte gives `8+(byte&3)` and `8+((byte>>4)&3)`.
+  Each particle consumes three angle bytes in Z/Y/X order and four
+  range samples from `802C81B4`. Wave zero starts at the contact;
+  wave one travels on update five. Each particle has 16 visits, gains
+  one eighth of its initial speed per update and loses 0.2 alpha per
+  update after reaching its distance limit. `800484E8` keeps direction
+  as X and uses the current eye minus particle position to orient the
+  stretched record. `80007CAC` follows the child’s `+0C` parent before
+  `800091E4` visits the children. The last writer sets shared alpha,
+  even on retirement. A fresh instance restores the original material.
+* `8001A288..8001A65C` uses parent minus contact, trying the Y axis
+  then X, and one random Z turn per hand layer. Records 144/145/146
+  last 7/10/13 visits. The third layer starts at zero, reaches full
+  scale and alpha at age 3 and fades after age 8. `80007198` clones
+  static spark joints; `80006FB4` binds the static hand hierarchies.
+  Both use mask 68, queue 5, pass 2.
+
+In the two-edge exercise the slash hits at ticks 29 and 52 take the
+four-tick latch. The hands still deal damage at 30 and 53. Only the
+sprays start, at 30 and 53, with 10+8 and 9+9 particles under the
+native cosmetic seed. Moving just the projected children above the
+receiver in temporary Workshop packages produces hand selectors 2 and 4
+and flashes at 31 and 54. Removing the art rows preserves the contact,
+HP and reaction traces. OpenGL frames match again after retirement;
+the tick-46 ground trail shares the cosmetic stream, so its orientation
+can change while it remains visible.
+
+The close native camera shows a blue-white starburst for the hand
+control and elongated pale violet highlights on the sandy floor for
+the spray. The Japanese footage shows a broad arc remaining after a
+blue-white burst. Camera, terrain, contact order and random history
+differ. This comparison cannot establish the same effect selector or
+pixel equivalence. The native 48-slot pool, initial random state and
+CPU transforms are approximations. Coincident axes without a valid
+basis suppress the affected draw. The duel remains single-view.
 
 ### Blocked and lethal contacts
 

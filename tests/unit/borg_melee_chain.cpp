@@ -3,6 +3,7 @@
 #include "engine/gameplay/battle_reaction_selection.hpp"
 #include "engine/gameplay/battle_reaction_playback.hpp"
 #include "engine/gameplay/battle_neutral_duel.hpp"
+#include "engine/gameplay/battle_neutral_impact.hpp"
 #include "engine/gameplay/battle_ground_pulse.hpp"
 #include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/character_program_height_control.hpp"
@@ -416,6 +417,82 @@ void responses(){
     ledger.counters.behaviour5e0=0;
     check(!run()&&out.contact.receiver.flags1da==3,"unmasked hit refuses absent rate banks");
 }
+void impact_effects(){
+    using Phase=BattleNeutralImpact::Phase;
+    using Vec=BattleNeutralImpact::Vec;
+    auto p=std::make_shared<BorgGameplayProfile>();
+    auto& art=p->neutral_impact.emplace();
+    art.records={2,3};art.delay=5;art.lifetime=16;art.gain=.125f;art.fade=.2f;art.extent=10;
+    art.waves[0]={1.5f,2.5f,40,100,1500,3000,4,7};art.waves[1]={1,1.25f,30,50,300,800,3,6};
+    for(unsigned i=0;i<3;++i){
+        auto& e=art.layers[i];e.record=u16(144+i);e.duration=u16(7+3*i);
+        e.scale={{0,{1,1,1}},{e.duration,{0,0,0}}};e.alpha={{0,{1}}};
+    }
+    check(art.valid(),"impact curves");
+    const std::array profiles{p,p};
+    struct Body {Vec position{};};
+    std::array<Body,2> actors{};
+    std::array<u32,2> generations{1,1};
+    BattleNeutralImpacts pool;
+    SourceByteRngState rng{195,1};
+    const Vec point{10,20,30};
+    auto visit=[&]{pool.visit(profiles,actors,generations,rng);};
+    check(!pool.request(0,0,1,1,point)&&!pool.request(0,1,1,3,point)&&pool.request(0,1,1,1,point)&&
+          pool.slots[0].phase==Phase::Pending&&rng==SourceByteRngState{195,1},"impact request defers all draws");
+    visit();
+    const auto& fx=pool.slots[0];
+    check(fx.first==8&&fx.second==8&&fx.active_sparks()==8&&rng==SourceByteRngState{45,177},
+          "one count and seven byte draws per initialized spark");
+    const auto birth=fx.sparks[0];
+    check(birth.position==point&&birth.left==16&&std::abs(birth.direction[0]-.64306925f)<1e-5f&&
+          std::abs(birth.direction[1]-.638165f)<1e-5f&&std::abs(birth.direction[2]+.4233289f)<1e-5f&&
+          std::abs(birth.speed-49.88235f)<1e-4f&&std::abs(birth.scale-2.04902f)<1e-4f,
+          "Z Y X rotation and independent parameter draws");
+    Mat4 a,b;
+    check(birth.frame({500,10,-200},art,&a)&&birth.frame({-500,0,300},art,&b)&&a!=b&&
+          source_basis_detail::column(a,3)==point&&source_basis_detail::column(b,3)==point&&
+          std::abs(source_basis_detail::length(source_basis_detail::column(a,0))-birth.scale*birth.stretch)<1e-4f&&
+          !birth.frame(point,art,&a),"camera-facing stretch around the shared travel axis");
+    visit();
+    const auto& moved=fx.sparks[0];
+    check(moved.left==15&&moved.speed==birth.speed+birth.delta&&moved.distance==birth.speed&&
+          moved.position[2]==point[2]+birth.direction[2]*birth.speed,"advance before gain");
+    for(unsigned i=2;i<5;++i)visit();
+    check(fx.sparks.size()==8&&rng==SourceByteRngState{45,177},"no early second wave");
+    visit();
+    check(fx.sparks.size()==16&&fx.sparks[8].left==15&&fx.sparks[8].distance>0&&
+          rng==SourceByteRngState{70,41},"second wave travels on its birth visit");
+    for(unsigned i=6;i<=20;++i){
+        const auto before=fx.sparks;
+        visit();
+        if(fx.phase!=Phase::Active)break;
+        for(unsigned k=before.size();k-->0;)if(before[k].left){
+            check(fx.shared_alpha==fx.sparks[k].alpha,"last active child writes the parent alpha");
+            break;
+        }
+    }
+    check(!fx.active_sparks()&&fx.phase==Phase::Retire,"retirement after final particle");
+    visit();check(fx.phase==Phase::Release,"hidden visit");visit();check(pool.slots.empty(),"slot released");
+    check(pool.request(1,1,0,4,point),"second hand flash");
+    actors[1].position={10,50,30};visit();
+    const auto& flash=pool.slots[0];
+    check(flash.phase==Phase::Active&&flash.layers[0].active&&flash.layers[2].active&&
+          source_basis_detail::column(flash.layers[1].basis,2)==Vec{0,1,0},"vertical parent uses alternate basis");
+    for(unsigned age=1;age<=13;++age){
+        visit();
+        for(unsigned i=0;i<3;++i)check(flash.layers[i].active==(age<7+3*i),"independent hand layer retirement");
+    }
+    check(flash.phase==Phase::Retire&&pool.request(1,1,0,2,point),"first hand flash");
+    const auto before=rng;++generations[1];visit();
+    check(pool.slots.front().phase==Phase::Retire&&rng==before,"a recycled hand cannot supply its position");
+    pool={};
+    for(unsigned i=0;i<pool.capacity;++i)check(pool.request(0,1,0,1,point),"fill effect pool");
+    check(!pool.request(0,1,0,1,point)&&rng==before,"slot exhaustion before random draws");
+    visit();
+    unsigned reserved=0;
+    for(const auto& e:pool.slots)reserved+=e.first+e.second;
+    check(reserved==512,"both waves count toward the shared particle budget");
+}
 void duel_responses(){
     BattleNeutralDuel duel;
     for(unsigned i=0;i<2;++i){
@@ -467,6 +544,7 @@ void duel_responses(){
           "missing direction refuses before any ledger change");
 }
 void synthetic(){
+    impact_effects();
     duel_responses();
     responses();
     direct_pairs();

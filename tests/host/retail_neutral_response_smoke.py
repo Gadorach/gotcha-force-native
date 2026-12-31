@@ -10,19 +10,63 @@ from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
 
-def trace(log):
-    return [line for line in log.splitlines() if any(k in line for k in
-            ("borg-close:", "borg-slash:", "borg-close-probe:", "borg-melee-hit:", "borg-reaction:", "borg-ko-force:"))]
+IMPACTS = ("borg-sparks:", "borg-flash:")
+
+
+def trace(log, *, effects=True):
+    kinds = ("borg-close:", "borg-slash:", "borg-close-probe:", "borg-melee-hit:", "borg-reaction:", "borg-ko-force:")
+    if effects:
+        kinds += IMPACTS
+    return [line for line in log.splitlines() if any(k in line for k in kinds)]
+
+
+def sparks(log, actor="0"):
+    # The scripted restart interrupts the first spray and swaps the attacker.
+    assert "borg-flash:" not in log
+    contacts = [r for r in rows(log, "close-probe", actor) if r["projected"]=="1"]
+    active = rows(log, "sparks", actor)
+    assert len(contacts)==2 and len(active)==40
+    for index, contact in enumerate(contacts):
+        group = active[20*index:20*(index+1)]
+        birth = int(contact["tick"])+1
+        assert birth==(30,53)[index]
+        assert [(int(r["tick"]),int(r["age"])) for r in group]==[(birth+i,i) for i in range(20)]
+        assert all(r["point"]==contact["point"] and r["round"]==contact["round"]==actor
+                   and r["record"]==str(2+int(actor)) and r["waves"]==("10,8","9,9")[index] for r in group)
+        assert group[0]["first"]==contact["point"]!=group[1]["first"]
+        assert [int(r["live"]) for r in group[:6]]==[10-index]*5+[18]
+        assert [float(r["alpha"]) for r in group[12:17]]==[1,.8,.6,.4,.2]
+        assert int(group[16]["live"])==8+index
+
+
+def hand_flashes(log):
+    assert "borg-sparks:" not in log
+    assert [(r["tick"],r["visual"],r["sound"]) for r in rows(log,"melee-hit")]==[
+        ("30","2","0"),("53","4","0")]
+    contacts = rows(log,"close-probe")
+    flashes = rows(log,"flash")
+    assert len(contacts)==2 and len(flashes)==60
+    for selector, contact in zip(("2","4"),contacts,strict=True):
+        assert contact["projected"]=="0"
+        for record, duration in (("144",7),("145",10),("146",13)):
+            layer = [r for r in flashes if r["selector"]==selector and r["record"]==record]
+            assert len(layer)==duration
+            for i, r in enumerate(layer):
+                assert r["point"]==contact["point"] and int(r["age"])==i
+                assert int(r["tick"])==int(contact["tick"])+1+i
+            if record=="146":
+                assert [float(r["alpha"]) for r in layer]==[0]*3+[1]*6+[.8,.6,.4,.2]
+                assert [float(layer[i]["scale"]) for i in (0,2,3,12)]==[0,0,1,1.45]
 
 
 def exercise(native, picker, opengl):
-    def play(args, cwd, *, frames=200, restart=False, capture=None, refuse=False):
+    def play(args, cwd, *, frames=200, restart=False, capture=None, frame=60, refuse=False):
         cmd = [*args, "--demo-package-battle", "--exercise-neutral-chain", "--trace-package-battle",
                "--no-audio", "--size", "960", "720", "--frames", str(frames)]
         if not restart:
             cmd.append("--continuous-battle-demo")
         if capture:
-            cmd += ["--benchmark-battle", "--capture-frame", "60", "--screenshot", str(capture)]
+            cmd += ["--benchmark-battle", "--capture-frame", str(frame), "--screenshot", str(capture)]
         else:
             cmd.append("--headless")
         result = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=70)
@@ -35,7 +79,7 @@ def exercise(native, picker, opengl):
             assert "backend=opengl" in log and capture.read_bytes().startswith(b"P6\n960 720\n255\n")
         return log
 
-    def verify(log, initial):
+    def verify(log, initial, effects):
         hits=rows(log, "melee-hit")
         assert "shots=0 hits=4 reactions=4" in log
         # At 58/150 HP the fourth projected HP lookup reaches the .98
@@ -45,6 +89,10 @@ def exercise(native, picker, opengl):
             (29,1,40,1),(30,2,32,2),(52,3,20,3),(53,4,final,4)], hits
         assert [int(r["hp"]) for r in hits]==[initial-d for d in (40,72,92,92+final)]
         assert [(r["visual"],r["sound"]) for r in hits]==[("1","0"),("255","255")]*2
+        if effects:
+            sparks(log)
+        else:
+            assert not any(k in log for k in IMPACTS)
         assert all(r["refused"]=="0" for r in rows(log, "close-probe"))
         reactions = {int(r["tick"]):r for r in rows(log, "reaction", "1")}
         assert reactions[29]["program"]=="128:0" and reactions[30]["program"]=="128:5"
@@ -65,16 +113,23 @@ def exercise(native, picker, opengl):
             out.write("spawn=attacker|-80|0|400\nspawn=receiver|80|0|400\nspawn=long|520|0|400\n")
         for name in ("gg4e08-0000","gg4e08-000a"):
             copytree(picker/"borgs"/name,root/"borgs"/name)
+        sender=root/"borgs/gg4e08-0000/gameplay.txt"
+        source=sender.read_bytes()
+        effects=b"neutral-sparks=" in source
+        assert effects==(b"neutral-sparks=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
         command=[native,"--battle-borg","gg4e08:0000","--borg-variant","normal","--against-borg","gg4e08:000a",
                  "--against-variant","normal","--neutral-response-duel","--battle-stage","example:workshop",
                  "--stage-spawns","attacker","receiver"]
         for args,hp in (([],180),(["sasuke"],150)):
             script=[picker/"play-response.sh",*args]
             log=play(script,root)
-            verify(log,hp)
+            verify(log,hp,effects)
             if opengl:
                 assert trace(play(script,root,capture=root/f"{hp}.ppm"))==trace(log)
             swapped=play(script,root,restart=True,frames=232)
+            if effects:
+                sparks(swapped,"1")
+                assert all(r["round"]=="0" for r in rows(swapped,"sparks"))
             # Reverse flight passes above a slope and lands on a higher
             # horizontal surface one tick earlier than the outbound case.
             other=rows(swapped,"reaction","0")
@@ -82,8 +137,41 @@ def exercise(native, picker, opengl):
             assert abs(float(other[-1]["xyz"].split(",")[1])-35.041)<.001
             control=play([picker/"play-chain.sh",*args],root,frames=88)
             assert "borg-melee-hit:" not in control and len(rows(control,"close-probe"))==4
+            assert not any(k in control for k in IMPACTS)
         log=play(command,root)
-        verify(log,180)
+        verify(log,180,effects)
+        if effects:
+            # Move only the two projected children above the receiver on a
+            # disposable copy. Leave the hand, attack rows and latches intact.
+            offset=b"0000000042c800004248000041f00000"
+            assert source.count(offset)==2
+            hand=source.replace(offset,b"0000000044fa00004248000041f00000")
+            sender.write_bytes(hand)
+            hand_flashes(play(command,root,frames=85))
+            # The tick-46 ground trail also draws from the cosmetic stream.
+            # Compare after both the trail and the second spray have expired.
+            for rules, samples in ((source,((28,False),(29,True),(34,True),(72,False))),
+                                   (hand,((30,True),(33,True),(42,True),(43,False)))):
+                stripped=b"".join(line for line in rules.splitlines(keepends=True)
+                                  if not line.startswith((b"neutral-sparks=",b"neutral-wave=",b"neutral-flash-key=")))
+                sender.write_bytes(stripped)
+                control=play(command,root,frames=85)
+                assert not any(k in control for k in IMPACTS)
+                sender.write_bytes(rules)
+                assert trace(play(command,root,frames=85),effects=False)==trace(control)
+                if opengl:
+                    for frame, changed in samples:
+                        captures=[]
+                        for i, data in enumerate((stripped,rules)):
+                            sender.write_bytes(data)
+                            path=root/f"effect-{frame}-{i}.ppm"
+                            result=play(command,root,frames=frame+1,capture=path,frame=frame)
+                            captures.append((trace(result,effects=False),path.read_bytes()))
+                        before, after=captures
+                        assert before[0]==after[0]
+                        assert (before[1]!=after[1])==changed, frame
+            sender.write_bytes(source)
+            print("Delayed waves, hand-only layers, suppression, restart and retirement passed")
         held=play(command,root,restart=True,frames=232)
         assert "actors=2 restarts=1" in held
         assert any(r["round"]=="0" for r in rows(held,"close","1"))

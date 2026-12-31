@@ -472,6 +472,10 @@ def check_model(image, archive, model, native, roster, effects, recovery):
             assert data[1364:2992] == recovery[0] and data[2996:] == recovery[1]
             assert data[52:316]+data[844:1108] == damage[:528]
             assert data[1108:1364] == damage[532:788]
+            if b"neutral-sparks=" in gameplay:
+                keys = ("visual/impact.hsd","visual/impact-split.hsd")
+                impact, _ = contact_impact_visuals.neutral_rows(image,dict(zip(keys,effects,strict=True)))
+                assert gameplay.count(impact)==1
             inputs.append(data)
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)

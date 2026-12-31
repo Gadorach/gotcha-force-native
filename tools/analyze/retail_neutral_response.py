@@ -2,7 +2,7 @@
 from hashlib import sha256
 import struct
 
-from tools.analyze import retail_remote_area_damage as amounts
+from tools.analyze import contact_impact_visuals, retail_remote_area_damage as amounts
 from tools.analyze.retail_action_links import ActionLinker
 from tools.analyze.retail_ninja_bomb_test import POSE_BANKS
 from tools.analyze.retail_ninja_presentation import CONFIGS, BODY
@@ -86,11 +86,14 @@ def bind(image, model, actor, files, receipt, common):
     payload = data+struct.pack(">I", fnv32(data))+common
     if b"\nko-force-cost=" not in rules:
         rules += b"ko-force-cost=150\n"
-    rules += b"neutral-response=visual/response.gfnr\n"
+    effects, records = contact_impact_visuals.neutral_rows(image, files)
+    if any(key in rules for key in (b"\nneutral-sparks=", b"\nneutral-wave=", b"\nneutral-flash-key=")):
+        raise ValueError("duplicate neutral impact declaration")
+    rules += b"neutral-response=visual/response.gfnr\n"+effects
     if len(rules)>16 << 10 or b"\nko-force-cost=150\n" not in rules:
         raise ValueError("reaction profile budget or KO cost")
     files["visual/response.gfnr"] = payload
     files["gameplay.txt"] = rules
-    receipt["neutral_response"] = dict(sha256=sha256(payload).hexdigest(), setting=7, rank=0,
+    receipt["neutral_response"] = dict(sha256=sha256(payload).hexdigest(), setting=7, rank=0, impact_records=records,
         banks=[0, 1], scope="unlinked opposing duel only; standalone KO; native body acceptance",
         retail_behavior_verified=False)

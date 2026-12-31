@@ -21,6 +21,7 @@
 #include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/borg_melee_ground.hpp"
 #include "engine/gameplay/battle_neutral_contacts.hpp"
+#include "engine/gameplay/battle_neutral_impact.hpp"
 #include "engine/gameplay/battle_neutral_duel.hpp"
 #include "engine/gameplay/borg_projected_slash.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
@@ -3237,6 +3238,9 @@ private:
         }
         if(package)for(unsigned i=0;i<actor_count();++i)visit_package_anchor_markers(i);
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_guard(i);
+        // 294A8 visits group 24 and then 31 before 294F4's pair pass.
+        if(!neutral_impacts_.slots.empty())
+            neutral_impacts_.visit(config_.packages,actors_,actor_generations_,cosmetic_stream_);
         if(package&&!step_projected_slashes(terrain,area_amount_mirrors)){ready_=false;return false;}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_melee(i,terrain);
         if(package)step_package_fences(before);
@@ -3519,6 +3523,7 @@ public:
     const auto& ground_pulses()const{return ground_pulses_.slots;}
     const auto& projected_slashes()const{return projected_slashes_;}
     const auto& neutral_observations()const{return neutral_observations_;}
+    const auto& neutral_impacts()const{return neutral_impacts_.slots;}
     const auto& neutral_hands()const{return neutral_hands_;}
     const auto& walk_pulses()const{return walk_pulses_;}
     const auto& smoke_clouds()const{return smoke_clouds_;}
@@ -5120,6 +5125,8 @@ private:
             trace.amount=hit.response.amount.requested_hp;trace.hp=u16(hit.response.ledger.current1c6);
             trace.tier=hit.response.ledger.counters.tier6ca;
             trace.visual=hit.cues.visual_request.value_or(255);trace.sound=hit.cues.sound_lane.value_or(255);
+            if(hit.cues.visual_request&&config_.packages[i]->neutral_impact)
+                neutral_impacts_.request(u8(i),actor_generation(i),actors_[i].team,trace.visual,trace.point);
             actor.package_damage_serial=++hits_;actor.package_last_hit_tick=tick_;
             ++actor.hits_taken;actor.damage_taken+=trace.amount;
             ++actors_[i].hits_dealt;actors_[i].damage_credited+=trace.amount;
@@ -7011,6 +7018,7 @@ private:
     struct NeutralHistory {u32 generation=0;std::array<u16,48> tokens{};u8 cursor=0;};
     std::array<NeutralHistory,kBattleMvpMaxActors> neutral_history_{};
     std::optional<BattleNeutralDuel> neutral_duel_;
+    BattleNeutralImpacts neutral_impacts_;
     std::vector<BattleNeutralObservation> neutral_observations_;
     u16 neutral_serial_=0;
     SourceByteRngState cosmetic_stream_{};

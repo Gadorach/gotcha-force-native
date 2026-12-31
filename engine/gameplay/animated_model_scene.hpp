@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 // Published-record animation owner feeding the SAME MenuScene/RenderEngine path.
 // No source scene policy, actor world inference, audio or alternate renderer.
 #include "engine/gameplay/hsd_record_animation.hpp"
@@ -61,8 +62,17 @@ public:
     //80007CAC replacement on a static record only. Do not permanently override
     // live AObj material callbacks or change the record's PE/pass semantics.
     bool replace_static_alpha(f32 alpha,std::string* error){
-        if(!loaded_||failed_||!ready_||!binding_.objects()||!binding_.objects()->empty()||!std::isfinite(alpha)||alpha<0||alpha>1)return failure(error,"static requested instance/normalized alpha required");
-        alpha_=alpha;alpha_override_=true;if(!publish(player_,error))return failure(error,"static alpha pose failed");if(error)error->clear();return true;
+        return static_alpha_for_visit(alpha,error);
+    }
+    // An unmodified birth sample must restore the original material values
+    // even when the same binding drew an older, fading instance just before it.
+    bool static_alpha_for_visit(std::optional<f32> alpha,std::string* error){
+        if(!loaded_||failed_||!ready_||!binding_.objects()||!binding_.objects()->empty()||
+           (alpha&&!(*alpha>=0&&*alpha<=1)))return failure(error,"static requested instance/normalized alpha required");
+        alpha_=alpha.value_or(1);alpha_override_=alpha.has_value();
+        if(!publish(player_,error))return failure(error,"static alpha pose failed");
+        if(error)error->clear();
+        return true;
     }
     // Authored fade layered over evaluated material alpha; does not change PE state.
     bool multiply_static_alpha(f32 alpha,std::string* error){

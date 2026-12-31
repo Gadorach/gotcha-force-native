@@ -600,6 +600,14 @@ private:
                     if(!views[split].load(split?split_area_bank:impact_bank,chain->slashes[0],render,
                                          next_projectile_texture,120048,error,&next_projectile_texture))return false;
             }
+            if(const auto& art=definitions[i]->neutral_impact;art){
+                for(unsigned k=0;k<5;++k){
+                    const auto record=k<2?art->records[k]:art->layers[k-2].record;
+                    // 07198 clones a static joint; 06FB4 binds only the
+                    // record's joint tree, even when a material table exists.
+                    if(!bind_layer(impact_record_scenes_[i][neutral_binding+k],record,true,false))return false;
+                }
+            }
             const auto bind_impact=[&](u16 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
                 auto& entry=impact_record_scenes_[i][slot];
@@ -1362,9 +1370,10 @@ public:
         // Each viewport collects fresh wrapper identities. Register stage
         // first, then each live body and its visible slots. The queue walks
         // newest first; the renderer sorts deferred draws within each queue.
-        enum class Kind {Stage,Obstacle,Body,Part,Pulse,Slash};
+        enum class Kind {Stage,Obstacle,Body,Part,Pulse,Slash,Contact};
         struct Instance {Kind kind;unsigned owner,slot;};
-        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(3+kBorgBattlePartSlots)+BattleGroundPulses::capacity> instances;
+        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(3+kBorgBattlePartSlots)+
+                            BattleGroundPulses::capacity+3*BattleNeutralImpacts::capacity> instances;
         std::array<AnimatedModelScene*,BattleGroundPulses::capacity> pulses{};
         unsigned count=0;
         ModelPassQueue queue;
@@ -1374,6 +1383,7 @@ public:
             instances[count++]={kind,owner,slot};
             if(kind==Kind::Pulse)return queue.register_model(count,BattleGroundPulses::queue_mask,true);
             if(kind==Kind::Slash)return queue.register_model(count,BorgProjectedSlashView::queue_mask,true);
+            if(kind==Kind::Contact)return queue.register_model(count,BattleNeutralImpacts::queue_mask,true);
             const bool actor=kind==Kind::Body||kind==Kind::Part;
             const bool mounted=kind==Kind::Part&&borgs_[model_slot(world,owner)].package_profile_->part_slots[slot].placement;
             return queue.register_model(count,mounted?1:actor?0x47:0x0f,true);
@@ -1404,6 +1414,16 @@ public:
             pulses[j]=split_view&&entry.split?&*entry.split:&entry.scene;
             if(!enqueue(Kind::Pulse,pulse.owner,j))return 0;
         }
+        for(unsigned j=0;j<world.neutral_impacts().size();++j){
+            const auto& e=world.neutral_impacts()[j];
+            if(e.phase!=BattleNeutralImpact::Phase::Active)continue;
+            // 19E54 registers one wrapper for all cloned sparks. 1A514
+            // registers one wrapper for each live hand layer.
+            if(e.spray()){
+                if(!enqueue(Kind::Contact,e.owner,3*j))return 0;
+            }else for(unsigned k=0;k<3;++k)
+                if(e.layers[k].active&&!enqueue(Kind::Contact,e.owner,3*j+k))return 0;
+        }
         std::vector<ModelPassVisit> visits;
         if(!queue.plan(&visits))return 0;
         unsigned actor_draws=0;
@@ -1424,6 +1444,34 @@ public:
                     auto* scene=views?(*views)[split_view].prepare(child,world.actors()[viewer].team,error):nullptr;
                     if(!scene){render.end_model_pass();return 0;}
                     draws+=scene->draw(render,camera);
+                }else if(instance.kind==Kind::Contact){
+                    const auto& effect=world.neutral_impacts()[instance.slot/3];
+                    const unsigned layer=instance.slot%3;
+                    const auto record=neutral_binding+(effect.spray()?effect.team:2+layer);
+                    auto& records=impact_record_scenes_[i];
+                    const auto found=records.find(record);
+                    if(found==records.end()){render.end_model_pass();return 0;}
+                    auto& binding=found->second;
+                    auto& scene=split_view&&binding.split?*binding.split:binding.scene;
+                    const auto alpha=effect.spray()?effect.shared_alpha:effect.layers[layer].alpha[0];
+                    if(!scene.static_alpha_for_visit(effect.age?std::optional{alpha}:std::nullopt,error)){
+                        render.end_model_pass();return 0;
+                    }
+                    const auto submit=[&](const Mat4& matrix){
+                        if(!scene.set_root_world(matrix,error))return false;
+                        const auto issued=scene.draw(render,camera);
+                        impact_record_draws_+=issued;draws+=issued;return true;
+                    };
+                    if(effect.spray()){
+                        const auto& art=*world.config().packages[i]->neutral_impact;
+                        for(const auto& spark:effect.sparks)if(spark.left){
+                            Mat4 matrix;
+                            if(!spark.frame(std::to_array(camera.eye),art,&matrix))continue;
+                            if(!submit(matrix)){render.end_model_pass();return 0;}
+                        }
+                    }else if(effect.layers[layer].scale[0]>0&&!submit(effect.layers[layer].frame())){
+                        render.end_model_pass();return 0;
+                    }
                 }else if(instance.kind==Kind::Pulse){
                     auto& scene=*pulses[instance.slot];
                     const auto& pulse=world.ground_pulses()[instance.slot].state;
@@ -2553,6 +2601,7 @@ private:
                                  BorgProjectileRecordLook look;u16 trail_scale=100,period=0;u8 trail_capacity=0;};
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
     static constexpr u16 pulse_binding=0x8100; // above area layer range 0x8000..0x802f
+    static constexpr u16 neutral_binding=0x8200;
     struct ImpactRecordDraw {
         AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;
         std::optional<AnimatedModelScene> split;

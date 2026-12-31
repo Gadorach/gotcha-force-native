@@ -90,6 +90,66 @@ def layers(report, selector, team):
     return [(row["record"], row["halfword_02"]) for row in rows]
 
 
+def neutral_rows(image, files):
+    """Group 31, selectors 1, 2 and 4. No representative-particle timing."""
+    report = recover(image)
+    for address, size, digest in (
+        (0x800196D0, 0x190, "6187927b2aab009518af703b4c397f376bf08320fca811052bcba14049f33b83"),
+        (0x80019A14, 0xD08, "ec7e7d62f2401adcedc6b5496f0fbb53e9602389e5df11695e56349356ef6db5"),
+        (0x800484E8, 0xA0, "d0dc3054add6e95f6f86f1851b20436207686b5fcdc1b05a69f220418889f774"),
+        (0x8000C7CC, 0x64, "89ab5398607e0038292ea3a721d3f02d537b8ada958dc6fb46e0525f9d19a48b"),
+        (0x80045EF4, 0xD4, "9078a77f10df335efefbc86ef7a833d76170b0f604c29d3b7bbc4c5616c565be"),
+        (0x80046090, 0xC8, "93033c83cc0d0187cd71d1b7c133e2b9adfa6d7fcc9acce82c24041c085f2002"),
+        (0x80046220, 0xC4, "1dfec48023f191c4f1d31ad59f5a591721cc513c63c6e227056e7b4c5f0abbc5"),
+        (0x80007CAC, 0x24, "2af8e7082b2a07fd4fc57c68efcc63dac08aad89b83702dad57bf3f59efd7d80"),
+        (0x800091E4, 0xD8, "054da283adbbb47d7e6be9383f2211105c4979bef1f79710b4667c0348cd40e3"),
+        (0x8024FF64, 0x2A8, "b9d2339240f4017a717f75f0a45144352a040eb79f86ba3d49296de785259d37"),
+        (0x8008893C, 0x164, "ca5d566a4630c0e0846ee4c3fed9ab52590fc334db7c2d539a4eb2d5a473f276"),
+        (0x80089898, 0xE4, "126a25b8262b9ec16da7e6121fd72318cce3c39faab481f718d2a559307c1299"),
+        (0x80018F88, 0x1F0, "50c318de3dc9c6ea614b89cdde1861af5abffcc2976df50d963b99bf1fb1d550"),
+        (0x80019338, 0x118, "521866c1f8a07e0f3e07532d8eb60d3bc9afce1322d66d8f6030dba7b194f311"),
+        (0x80006FB4, 0x7C, "e307fd696e8a8bd309200cf2acd71ced60a4bee61433b45373034f58fc96096e"),
+        (0x802C7ED0, 0x324, "776dcf474e67ae5ea261c9c6a6b97d20590e1144a6aad894305f7a3e76ace28f"),
+        (0x80436D68, 0x44, "8f58c93df3fef2274e59dc2b8022f39240c8426218f230d5f60a4ee765838cf1"),
+    ):
+        if sha256(image.read(address, size)).hexdigest() != digest:
+            raise ValueError(f"neutral impact callback or operands changed at {address:08X}")
+    if (image.read(0x802B0CA8, 24) != struct.pack(">6f", 1, 0, 0, 0, 1, 0) or
+            image.read(0x80437078, 4) != bytes.fromhex("38c90fdb") or
+            image.read(0x80437080, 4) != bytes.fromhex("2edbe6fe") or
+            image.read(0x802D0D48, 4) != bytes.fromhex("80046090") or
+            image.read(0x802D0D50, 4) != bytes.fromhex("80046220")):
+        raise ValueError("neutral impact basis mismatch")
+    sparks, flash = (report["templates"][key] for key in ("1", "2"))
+    records = [row["record"] for row in sparks+flash]
+    for slot, path in enumerate(("visual/impact.hsd", "visual/impact-split.hsd"), 1):
+        archive = files[path]
+        if sha256(archive).hexdigest() != retail_dragon_art.EFFECT_BLOCKS[slot][1]:
+            raise ValueError("unqualified impact archive")
+        for record in retail_dragon_art.record_receipts(archive, records)["records"].values():
+            if record["empty_static"] or record["shape_table_offset"] or record["joint_table_offset"]:
+                raise ValueError("impact needs a static joint hierarchy")
+    delay, gain, fade, extent = (struct.unpack(">f", image.read(at, 4))[0]
+                                 for at in (0x80436D78, 0x80436D98, 0x80436DA8, 0x80436D80))
+    lifetime = int.from_bytes(image.read(0x80019EDA, 2), "big")
+    lines = [f"neutral-sparks={records[0]}|{records[1]}|{delay:g}|{lifetime}|{gain:.9g}|{fade:.9g}|{extent:g}"]
+    for i in range(2):
+        ranges = struct.unpack(">8f", image.read(0x802C81B4+32*i, 32))
+        lines.append(f"neutral-wave={i}|"+"|".join(f"{v:.9g}" for v in ranges))
+    for i, row in enumerate(flash):
+        for kind, pointer, width in zip(("scale", "alpha"), row["curves"], (3, 1), strict=True):
+            for j in range(9):
+                time, *values = struct.unpack(">i"+"f"*width, image.read(int(pointer, 16)+4*(1+width)*j, 4*(1+width)))
+                if time == -1:
+                    break
+                if len(set(values)) != 1 or not 0 <= time <= row["halfword_02"]:
+                    raise ValueError("unsupported hand flash key")
+                lines.append(f"neutral-flash-key={i}|{row['record']}|{row['halfword_02']}|{kind}|{time}|{values[0]:.9g}")
+            else:
+                raise ValueError("missing hand flash sentinel")
+    return ("\n".join(lines)+"\n").encode("ascii"), records
+
+
 def profile_rows(report, image, bindings, binding, actor_size, *, actor_retirement_art=False):
     receiver = actor_size == ACTOR_BYTES and binding and (
         binding["status"] == "one-static-slot-0-record" and binding["selected_record"] == 0)

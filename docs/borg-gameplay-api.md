@@ -767,6 +767,23 @@ release=arc-twin|6|arc-stock|1|arc
   with descriptors. The prefix hash at 2992 covers all preceding bytes.
   A complete common motion bank starts at 2996. Hashes check binding;
   the program, motion, rig and numeric validators still apply.
+- `neutral-sparks=team0|team1|delay|lifetime|gain|fade|extent` optionally
+  enables contact art for `neutral-response`. The two record numbers
+  select static art by sender team. Delay is in ticks, strictly between
+  zero and the lifetime (at most 60). Gain multiplies initial speed to
+  give the increment per tick. Fade is the alpha decrement beyond the
+  sampled distance. Extent multiplies that distance for the stretch curve.
+  Include both `neutral-wave` rows and all three flash layers. The contact
+  rows must select 1 for each projected child and 2 or 4 for each hand.
+- `neutral-wave=index|scaleMin|scaleMax|speedMin|speedMax|distanceMin|distanceMax|stretchMin|stretchMax`
+  describes wave 0 or 1. Ranges are positive and ordered, with maxima
+  16, 200, 10000 and 32 respectively. Wave 1 moves on its first tick.
+- `neutral-flash-key=layer|record|duration|channel|time|value` describes
+  layers 0–2 with independent `scale` and `alpha` curves. Each channel
+  starts at tick zero and takes up to eight strictly increasing keys,
+  through the layer duration (1–120). Scale is uniform, 0–4; alpha is
+  0–1. The duration is exclusive for drawing. These declarations reuse
+  the existing solo and split effect archives and leave GFNR1 unchanged.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767

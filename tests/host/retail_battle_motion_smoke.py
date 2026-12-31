@@ -101,7 +101,7 @@ def ground_pulse_pixels(native, root):
             # The idle close-chain preview requires the movement artwork.
             # This dash-only control has no registered close target.
             gameplay.write_bytes(b"".join(r for r in rules.splitlines(True) if not r.startswith(
-                (b"ground-pulse", b"neutral-chain-preview=", b"neutral-contacts-preview=", b"neutral-response="))))
+                (b"ground-pulse", b"neutral-"))))
             assert capture(frame, False) != solo, frame
             gameplay.write_bytes(rules)
         if b"ground-pulse-trail=" in rules:

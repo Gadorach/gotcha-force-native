@@ -1,4 +1,4 @@
-"""Pin the descriptor-to-common record join without inferring particle behavior."""
+"""Pin the common record join and the scoped neutral impact callbacks."""
 import json
 import os
 from pathlib import Path
@@ -80,6 +80,25 @@ class ContactImpactVisualsTest(unittest.TestCase):
         self.assertEqual(set(art["records"]), {2, 3, 53, 54, 144, 145, 146})
         with self.assertRaisesRegex(ValueError, "archive identity"):
             impact.qualify_archive(self.report, data[:-1])
+
+    @unittest.skipUnless(AFS.is_file() and DOL.is_file(), "local impact source required")
+    def test_neutral_wave_parameters_and_independent_curves(self):
+        from tests.host.retail_ninja_chain import check_banks, RetailArchive
+        image = impact.DolImage(DOL.read_bytes(), impact.SOURCE_SHA256)
+        with AFS.open("rb") as stream:
+            solo, split = check_banks(RetailArchive(stream))
+        files = {"visual/impact.hsd":solo,"visual/impact-split.hsd":split}
+        rows, records = impact.neutral_rows(image, files)
+        self.assertEqual(records, [2, 3, 144, 145, 146])
+        self.assertEqual(rows.splitlines()[:3], [
+            b"neutral-sparks=2|3|5|16|0.125|0.200000003|10",
+            b"neutral-wave=0|1.5|2.5|40|100|1500|3000|4|7",
+            b"neutral-wave=1|1|1.25|30|50|300|800|3|6"])
+        self.assertIn(b"neutral-flash-key=0|144|7|scale|6|0.25\n",rows)
+        self.assertIn(b"neutral-flash-key=2|146|13|alpha|8|1\n",rows)
+        for path in files:
+            with self.assertRaisesRegex(ValueError,"unqualified impact"):
+                impact.neutral_rows(image,files | {path:files[path][:-1]})
 
 if __name__ == "__main__":
     unittest.main()

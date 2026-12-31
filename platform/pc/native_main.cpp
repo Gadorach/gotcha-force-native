@@ -2807,6 +2807,24 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     unsigned(hit.row),unsigned(hit.descriptor),unsigned(hit.refused),
                     double(hit.point[0]),double(hit.point[1]),double(hit.point[2]));
             }
+            if(options.trace_package_battle)for(const auto& fx:world.neutral_impacts()){
+                if(fx.phase!=BattleNeutralImpact::Phase::Active)continue;
+                const auto& art=*world.config().packages[fx.owner]->neutral_impact;
+                if(fx.spray()){
+                    const auto& first=fx.sparks.front();
+                    gf::log_info(context,"borg-sparks","round=%u tick=%u actor=%u age=%u record=%u waves=%u,%u "
+                        "live=%u alpha=%.4f point=%.4f,%.4f,%.4f first=%.4f,%.4f,%.4f",
+                        restarts,world.tick(),unsigned(fx.owner),fx.age,unsigned(art.records[fx.team]),fx.first,fx.second,
+                        fx.active_sparks(),double(fx.shared_alpha),double(fx.point[0]),double(fx.point[1]),double(fx.point[2]),
+                        double(first.position[0]),double(first.position[1]),double(first.position[2]));
+                }else for(unsigned k=0;k<fx.layers.size();++k){
+                    const auto& layer=fx.layers[k];
+                    if(layer.active)gf::log_info(context,"borg-flash","round=%u tick=%u actor=%u age=%u selector=%u "
+                        "record=%u scale=%.4f alpha=%.4f point=%.4f,%.4f,%.4f",
+                        restarts,world.tick(),unsigned(fx.owner),fx.age,unsigned(fx.selector),unsigned(art.layers[k].record),
+                        double(layer.scale[0]),double(layer.alpha[0]),double(fx.point[0]),double(fx.point[1]),double(fx.point[2]));
+                }
+            }
             if(options.trace_package_battle)for(const auto& slot:world.projected_slashes()){
                 const auto& s=slot.effect;
                 if(s.visible()||slot.stage_impact)

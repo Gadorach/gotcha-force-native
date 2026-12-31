@@ -75,7 +75,7 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
     auto movement=std::make_shared<BorgGameplayProfile>(*profile);
     if(profile->neutral_chain){
         check(!world.start(config,&floor),"a height stub cannot authorize a close-chain stage");
-        movement->neutral_response.clear();movement->neutral_contacts.reset();movement->neutral_chain.reset();
+        movement->neutral_impact.reset();movement->neutral_response.clear();movement->neutral_contacts.reset();movement->neutral_chain.reset();
         config.packages[0]=config.packages[1]=movement;
     }
     check(world.start(config,&floor),"pulse world starts");
@@ -209,11 +209,26 @@ void ninja_walk_poses(const std::string& root){
                 invalid.replace(text.find(path),path.size(),"../bad.gfnr");
                 check(!borg_read_gameplay_profile(invalid,&duplicate,&error),"response asset cannot escape package");
             }
+            if(profile->neutral_impact){
+                const auto& art=*profile->neutral_impact;
+                check(art.valid()&&art.records==std::array<u16,2>{2,3}&&art.delay==5&&art.lifetime==16&&
+                      art.layers[2].scale.size()==4&&art.layers[2].alpha.size()==5,"two waves and independent keys");
+                for(const auto& [source,change]:std::array<std::pair<std::string,std::string>,6>{{
+                    {"neutral-sparks=2|3|5|16","neutral-sparks=2|3|16|16"},
+                    {"neutral-wave=0|1.5","neutral-wave=0|3.5"},
+                    {"neutral-wave=1","neutral-wave=0"},
+                    {"2|146|13|scale|3|1","2|146|13|scale|2|1"},
+                    {"1|145|10|alpha|10|1","1|145|10|alpha|10|2"},
+                    {"0|144|7|alpha|0|1","0|145|7|alpha|0|1"}}}){
+                    auto edited=text;edited.replace(text.find(source),source.size(),change);
+                    check(!borg_read_gameplay_profile(edited,&duplicate,&error),"invalid impact clock, wave or layer");
+                }
+            }
             auto copy=std::make_shared<BorgNeutralChain>(candidate);
             ++copy->motion.model_hash;copy->movement.model_hash=copy->motion.model_hash;bad->neutral_chain=copy;
             if(profile->neutral_contacts){
                 check(!borg_gameplay_profile_valid(*bad),"contacts and motion must match");
-                bad->neutral_response.clear();bad->neutral_contacts.reset();
+                bad->neutral_impact.reset();bad->neutral_response.clear();bad->neutral_contacts.reset();
                 const std::string key="neutral-contacts-preview=";
                 const auto offset=text.find(key)+key.size();
                 const auto payload=text.substr(offset,text.find('\n',offset)-offset);
@@ -233,6 +248,7 @@ void ninja_walk_poses(const std::string& root){
             check(borg_gameplay_profile_valid(*bad)&&!load(throwing,bad),"chain must match model");
             bad->neutral_chain=profile->neutral_chain;
             bad->neutral_response=profile->neutral_response;
+            bad->neutral_impact=profile->neutral_impact;
             bad->neutral_contacts=profile->neutral_contacts;
         }
         bad->moves[0].walk_aim->clips[1]={0,1};

@@ -107,6 +107,39 @@ struct BorgGroundPulse {
         return true;
     }
 };
+struct BorgNeutralImpact {
+    std::array<u16,2> records{};
+    u16 delay=0,lifetime=0;
+    f32 gain=0,fade=0,extent=0;
+    // Min/max pairs for base scale, speed, fade distance and X stretch.
+    std::array<std::array<f32,8>,2> waves{};
+    std::array<StartupLandingEntry,3> layers{};
+    bool valid()const{
+        for(auto id:records)if(!id||id>255)return false;
+        if(!delay||delay>=lifetime||lifetime>60||!(gain>=0&&gain<=1&&fade>0&&fade<=1&&extent>=1&&extent<=100))
+            return false;
+        for(const auto& wave:waves){
+            constexpr f32 maximum[]{16,200,10000,32};
+            for(unsigned i=0;i<4;++i)
+                if(!(wave[2*i]>0&&wave[2*i]<=wave[2*i+1]&&wave[2*i+1]<=maximum[i]))return false;
+        }
+        for(const auto& layer:layers){
+            if(!layer.record||layer.record>255||!layer.duration||layer.duration>120)return false;
+            auto valid_curve=[&](const auto& keys,f32 maximum){
+                if(keys.empty()||keys.front().time||keys.size()>8||keys.back().time>layer.duration)return false;
+                s32 prior=-1;
+                for(const auto& key:keys){
+                    if(key.time<=prior||!(key.value[0]>=0&&key.value[0]<=maximum))return false;
+                    for(auto v:key.value)if(v!=key.value[0])return false;
+                    prior=key.time;
+                }
+                return true;
+            };
+            if(!valid_curve(layer.scale,4)||!valid_curve(layer.alpha,1))return false;
+        }
+        return true;
+    }
+};
 struct BorgWalkPulse {u16 stride=0,start=0,end=0,height=0,ticks=0,damage=0;};
 enum class BorgProjectileFloor:u8 {Ignore,Retire,Land,StageRetire,StageClip};
 inline bool borg_projectile_uses_stage(BorgProjectileFloor floor){
@@ -818,6 +851,7 @@ struct BorgGameplayProfile {
     std::shared_ptr<const BorgNeutralChain> neutral_chain;
     std::shared_ptr<const BorgNeutralContacts> neutral_contacts;
     std::string neutral_response;
+    std::optional<BorgNeutralImpact> neutral_impact;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1244,6 +1278,17 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.neutral_contacts&&(!p.neutral_chain||!p.neutral_contacts->valid(*p.neutral_chain)))return false;
     if(!p.neutral_response.empty()&&(!p.neutral_contacts||!p.ko_force_cost||
        !borg_package_asset_path_valid(p.neutral_response)))return false;
+    if(p.neutral_impact){
+        if(p.neutral_response.empty()||!p.neutral_impact->valid())return false;
+        for(unsigned i=0;i<2;++i){
+            CharacterCollisionDescriptor d;
+            if(!p.neutral_contacts->attack(p.neutral_chain->sequence.steps[i].contact_group,&d))return false;
+            const auto selector=p.neutral_contacts->rows[d.parameter4].visual9;
+            if(selector!=2&&selector!=4)return false;
+            if(!p.neutral_contacts->attack(p.neutral_chain->slashes[i].contact_group,&d)||
+               p.neutral_contacts->rows[d.parameter4].visual9!=1)return false;
+        }
+    }
     if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.dash_disabled))return false;
     if(const auto& w=p.ground_walk;w&&(!w->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
@@ -2572,6 +2617,30 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="neutral-sparks"){
+            std::array<std::string_view,7> a;
+            if(next.neutral_impact||!split_fields(value,&a))return fail("invalid neutral spark declaration");
+            auto& s=next.neutral_impact.emplace();
+            if(!number(a[0],1,255,&s.records[0])||!number(a[1],1,255,&s.records[1])||
+               !number(a[2],1,59,&s.delay)||!number(a[3],2,60,&s.lifetime)||!scalar(a[4],0,1,&s.gain)||
+               !scalar(a[5],.001f,1,&s.fade)||!scalar(a[6],1,100,&s.extent))return fail("invalid neutral spark operands");
+        }else if(key=="neutral-wave"){
+            std::array<std::string_view,9> a;u16 index;
+            if(!next.neutral_impact||!split_fields(value,&a)||!number(a[0],0,1,&index)||
+               next.neutral_impact->waves[index][0])return fail("invalid or duplicate spark wave");
+            auto& wave=next.neutral_impact->waves[index];
+            for(unsigned i=0;i<8;++i)if(!scalar(a[i+1],.001f,10000,&wave[i]))return fail("invalid spark range");
+        }else if(key=="neutral-flash-key"){
+            std::array<std::string_view,6> a;u16 index,record,duration,time;f32 x;
+            if(!next.neutral_impact||!split_fields(value,&a)||!number(a[0],0,2,&index)||!number(a[1],1,255,&record)||
+               !number(a[2],1,120,&duration)||(a[3]!="scale"&&a[3]!="alpha")||!number(a[4],0,duration,&time)||
+               !scalar(a[5],0,a[3]=="scale"?4:1,&x))return fail("invalid neutral flash key");
+            auto& layer=next.neutral_impact->layers[index];
+            if((layer.record&&(layer.record!=record||layer.duration!=duration))||
+               (a[3]=="scale"?layer.scale.size():layer.alpha.size())>=8)return fail("inconsistent neutral flash layer");
+            layer.record=record;layer.duration=duration;
+            if(a[3]=="scale")layer.scale.push_back({time,{x,x,x}});
+            else layer.alpha.push_back({time,{x}});
         }else if(key=="neutral-response"){
             if(!next.neutral_response.empty()||!borg_package_asset_path_valid(value))return fail("invalid neutral response path");
             next.neutral_response=value;
