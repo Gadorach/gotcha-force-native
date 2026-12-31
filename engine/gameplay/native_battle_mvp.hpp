@@ -164,12 +164,14 @@ struct BattleMvpActor {
     std::optional<f32> package_air_dash_speed;
     std::optional<BattleMvpAirDashWindup> package_air_dash_windup;
     std::optional<BattleMvpAirDashRecovery> package_air_dash_recovery;
+    std::optional<BorgGroundBlend> package_air_blend;
     f32 package_floor_offset=0;
     bool package_landing_pending=false;
     void clear_package_air_dash(){
         package_air_dash_speed.reset();
         package_air_dash_windup.reset();
         package_air_dash_recovery.reset();
+        package_air_blend.reset();
         package_floor_offset=0;
         package_landing_pending=false;
     }
@@ -2592,6 +2594,11 @@ private:
             const auto* ground_jump=definition&&definition->ground_jump?&*definition->ground_jump:nullptr;
             const auto* air_dash=definition&&definition->air_dash_drive?&*definition->air_dash_drive:nullptr;
             const auto* recovery=definition&&definition->air_dash_recovery?&*definition->air_dash_recovery:nullptr;
+            const auto blends=definition&&definition->air_dash_blend?*definition->air_dash_blend:BorgAirDashBlend{};
+            const auto air_entry=[&](u16 duration){
+                if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
+                else actor.package_air_blend.reset();
+            };
             const bool was_walking=std::exchange(actor.package_ground_walk,false);
             if(actor.landing_ticks)--actor.landing_ticks;
             if(actor.takeoff_ticks)--actor.takeoff_ticks;
@@ -2602,15 +2609,25 @@ private:
             if(lab_air&&actor.dash_airborne&&actor.dash_ticks==1)
                 actor.lab_air_recovery_ticks=BattleMvpActor::lab_air_recovery;
             if(actor.dash_ticks)--actor.dash_ticks;
+            if(actor.package_air_blend)++actor.package_air_blend->visits;
             // Program 12 tests the previous motion's completion before
-            // advancing. Its final wait visit still integrates movement.
-            if(auto& phase=actor.package_air_dash_recovery;phase&&!phase->falling&&++phase->frame>unsigned(recovery->end_frame)+1)
-                phase->falling=true;
+            // advancing. 8004A00C holds the target during mode 1. Its
+            // terminal wait visit still integrates recovery movement.
+            if(auto& phase=actor.package_air_dash_recovery;phase&&!phase->falling){
+                ++phase->frame;
+                const auto frame=actor.package_air_blend?actor.package_air_blend->held_samples():phase->frame;
+                if(frame>unsigned(recovery->end_frame)+1){
+                    phase->falling=true;
+                    air_entry(blends.fall);
+                }
+            }
             if(!actor.dash_ticks){
                 actor.package_dash_frame.reset();
                 actor.package_untimed_dash=false;
-                if(recovery&&actor.package_air_dash_speed)
+                if(recovery&&actor.package_air_dash_speed){
                     actor.package_air_dash_recovery=BattleMvpAirDashRecovery{*actor.package_air_dash_speed,0};
+                    air_entry(blends.recovery);
+                }else if(!actor.package_air_dash_recovery)actor.package_air_blend.reset();
                 actor.package_air_dash_speed.reset();
             }
             fly_visit(package_interrupted[i]);
@@ -2660,6 +2677,7 @@ private:
             };
             const auto begin_air_dash_drive=[&]{
                 actor.package_air_dash_windup.reset();
+                air_entry(blends.drive);
                 actor.dash_ticks=actor.dash_duration=air_dash->visits;
                 actor.package_air_dash_speed=air_dash->speed;
                 actor.vertical_speed=0;
@@ -2704,11 +2722,13 @@ private:
                             if(!character_movement_turn_begin(turn,updates,&turn))return false;
                             actor.package_air_dash_windup=BattleMvpAirDashWindup{
                                 {actor.velocity.x*windup->carry,actor.velocity.z*windup->carry},turn};
+                            air_entry(blends.windup);
                             actor.vertical_speed*=windup->carry;
                             actor.dash_ticks=actor.dash_duration=updates+1;
                         }else if(air_dash){
                             begin_air_dash_drive();
                         }else{
+                            air_entry(blends.drive);
                             actor.vertical_speed=0;
                             actor.facing=dash;
                         }
@@ -2966,6 +2986,9 @@ private:
                 actor.dash_ticks=0;
                 actor.package_dash_frame.reset();
                 if(!actor.package_landing_pending)actor.clear_package_air_dash();
+                // A simultaneous wall stop and floor request keeps the
+                // pending plane for landing, but has no active clip left.
+                else actor.package_air_blend.reset();
                 if(lab_air&&actor.dash_airborne&&!actor.grounded)actor.lab_air_recovery_ticks=BattleMvpActor::lab_air_recovery;
             }
             if(lab_air&&!actor.dash_ticks)actor.dash_airborne=false;
@@ -3943,6 +3966,7 @@ private:
         if(!own.started){
             own.started=true;
             body.takeoff_ticks=body.landing_ticks=body.dash_ticks=0;body.dash_airborne=false;
+            body.clear_package_air_dash();
             record_package(BorgBattleEventKind::PlacementAreaReactionStarted,own.owner,own.move,0,own.area,0,u8(seat));
         }
         own.flight=proposed;own.heading=heading;
@@ -5216,6 +5240,7 @@ private:
         actor.walk.reset();actor.walk_brake.reset();actor.walk_idle.reset();actor.walk_aim.reset();actor.walk_return.reset();
         actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.package_throw=actor.package_ground_walk=false;
         actor.hit_flash=actor.reaction_ticks=actor.landing_ticks=actor.dash_ticks=actor.takeoff_ticks=0;
+        actor.clear_package_air_dash();
         actor.reaction_yaw=actor.reaction_pitch=0;actor.package_dash_frame.reset();actor.package_untimed_dash=false;
         if(proposal.lethal)neutral_hands_[j]={};
         else publish_neutral_reaction(j,std::move(next));

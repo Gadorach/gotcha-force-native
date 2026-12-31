@@ -810,6 +810,9 @@ struct BorgBattleGroundJump {
             fall_gravity>=.01f&&fall_gravity<=8&&fall_steer>=0&&fall_steer<=16;
     }
 };
+struct BorgAirDashBlend {
+    u16 windup=0,drive=0,recovery=0,fall=0;
+};
 struct BorgBattleAirDashDrive {
     u16 visits=0,loop_start=0;
     f32 speed=0,planar_loss=0,gravity=0;
@@ -921,6 +924,7 @@ struct BorgGameplayProfile {
     std::optional<BorgBattleAirDashDrive> air_dash_drive;
     std::optional<BorgBattleAirDashWindup> air_dash_windup;
     std::optional<BorgBattleAirDashRecovery> air_dash_recovery;
+    std::optional<BorgAirDashBlend> air_dash_blend;
     std::optional<f32> air_dash_floor_offset;
     bool record_zero_body=false;
     bool body_immutable_highlight=false;
@@ -1381,6 +1385,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.ground_jump_clips&&(!p.ground_jump||p.takeoff_clip||p.static_body()||
        !clip((*p.ground_jump_clips)[0])||!clip((*p.ground_jump_clips)[1])))return false;
     if(p.air_dash_recovery&&(!p.air_dash_drive||!p.air_dash_recovery->valid()))return false;
+    if(const auto& b=p.air_dash_blend;b){
+        if(p.variant!="normal"||!p.air_dash_clip||p.fly_toggle||p.flight_ticks||
+           !(b->windup||b->drive||b->recovery||b->fall)||
+           b->windup>60||b->drive>60||b->recovery>60||b->fall>60||
+           (b->windup&&!p.air_dash_windup)||((b->recovery||b->fall)&&!p.air_dash_recovery))return false;
+    }
     if(p.air_dash_floor_offset&&(!p.air_dash_recovery||!(*p.air_dash_floor_offset>=0&&*p.air_dash_floor_offset<=100)))return false;
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
     if(p.area_receivers.size()>kBorgAreaReceivers||(!p.area_receivers.empty()&&
@@ -2908,6 +2918,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(next.ground_jump_clips||!split_fields(value,&a)||!clip(a[0],&clips[0])||!clip(a[1],&clips[1]))
                 return fail("invalid or duplicate ground jump clips");
             next.ground_jump_clips=clips;
+        }else if(key=="air-dash-blend"){
+            std::array<std::string_view,4> a;
+            BorgAirDashBlend b;
+            if(next.air_dash_blend||!split_fields(value,&a)||!number(a[0],0,60,&b.windup)||
+               !number(a[1],0,60,&b.drive)||!number(a[2],0,60,&b.recovery)||!number(a[3],0,60,&b.fall))
+                return fail("invalid or duplicate air dash blend");
+            next.air_dash_blend=b;
         }else if(key=="air-dash-drive"){
             std::array<std::string_view,5> a;
             BorgBattleAirDashDrive dash;

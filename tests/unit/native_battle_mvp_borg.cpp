@@ -152,6 +152,101 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
         check(live()==2&&u16(world.ground_pulses()[1].state.yaw)==0xc800,"restart resets cosmetic stream");
     }
 }
+void ninja_air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::ByteView model,
+                      gf::ByteView prefix,gf::ByteView pose,gf::ByteView motions){
+    using namespace gf;
+    if(!profile->air_dash_blend)return;
+    const auto& spec=*profile->air_dash_blend;
+    check(spec.windup==2&&spec.drive==4&&spec.recovery==4&&spec.fall==10,"Ninja air blend operands");
+    std::string error;
+    HsdModelBones bones;
+    CharacterPoseRig rig;
+    CharacterMotionBank bank;
+    CharacterLocalPose rest;
+    check(hsd_bones_load(prefix,model,&bones,&error)&&character_pose_rig_load(pose,bones,&rig,&error)&&
+          character_motion_bank_load(motions,&bank,&error)&&character_pose_initial_local(rig,&rest,&error),
+          "independent air pose rig");
+    // Motion-only VM controls. Use the real packed tracks and terminal
+    // recovery wait. The looping drive is interrupted by the phase owner.
+    CharacterProgramAsset asset;
+    asset.loaded=asset.control_flow=true;asset.model_hash=character_program_model_hash(model);asset.lane_mask=3;
+    std::vector<CharacterMotionClipBinding> clips;
+    for(const auto& [index,duration]:std::array<std::pair<u8,u8>,5>{{{8,0},{14,2},{23,4},{25,4},{24,10}}}){
+        CharacterMotionSelection selection;
+        auto& clip=clips.emplace_back();clip.index=index;
+        check(character_motion_select(bank,0,index,&selection,&error)&&!selection.fallback&&
+              hsd_bone_motion_load(selection.archive,bones,&clip.clip,&error),"exact air pose bank");
+        auto& d=asset.descriptors.emplace_back();d.choice=index;
+        d.bytes[0]=d.bytes[9]=d.bytes[10]=255;
+        for(unsigned at:{4u,12u}){
+            d.bytes[at+1]=index;d.bytes[at+2]=index==23?5:1;d.bytes[at+3]=index==23?5:0;
+        }
+        asset.programs.push_back({0,index,{1,0,index,u8(duration!=0),duration,0,0,0,0,1,
+                                           u8(index==23?0:255),u8(index==23?100:255)}});
+    }
+    CharacterMotionDriver driver;
+    CharacterProgramVm vm;
+    std::vector<CharacterProgramOperation> ops;
+    check(driver.load_frozen_target_transitions(model,rig,asset,clips,rest,&error)&&
+          vm.load_fresh_actor_control_flow(asset,&error),"independent frozen-target driver");
+    NativeBattleMvpBorg live;
+    auto held=std::make_shared<BorgGameplayProfile>(*profile);
+    held->contact_pose_hold_receive=true; // test-only overlay across the wind-up/drive boundary
+    check(live.load_package(held,model,prefix,pose,motions,&error),"blended air package");
+    BattleMvpActor actor;
+    actor.health=profile->health;actor.grounded=false;actor.position={0,0,0};actor.facing=actor.aim_facing={0,1};
+    actor.package_ground_jump=true;
+    unsigned tick=0;
+    const auto phase=[&](u8 index,unsigned visits,u32 duration){
+        if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
+        for(unsigned age=0;age<visits;++age,++tick){
+            if(actor.package_air_blend)actor.package_air_blend->visits=age;
+            if(actor.dash_airborne)actor.dash_ticks=visits-age;
+            if(actor.package_air_dash_recovery)actor.package_air_dash_recovery->frame=age;
+            actor.contact_pose_hold_ticks=(index==14&&age+1==visits)||(index==23&&!age);
+            check(age?vm.update(3,1,driver,&ops,&error):vm.request(0,index,3,0,1,driver,&ops,&error),
+                  "VM air pose request or advance");
+            const auto& lanes=vm.state().lanes;
+            if(index==25)check(lanes[1].done==(age==10),"recovery VM finishes on visit eleven");
+            CharacterLocalPose local;
+            CharacterPoseFrame frame;
+            CharacterWorldPose world;
+            check(driver.compose_local_pose({lanes[0].motion,lanes[1].motion},&local,&error)&&
+                  character_pose_initial_frame(rig,mat4_identity(),&frame,&error)&&
+                  character_pose_direct_world(rig,local,frame,&world,&error),"VM world comparison");
+            BattleMvpVec socket{};
+            const BorgBattleSocket spec{7,{2,3,4},false};
+            if(tick)check(live.package_socket(actor,tick,actor.package_move,0,spec,nullptr,&socket),
+                          "pre-publication air socket");
+            for(int draw=0;draw<2;++draw){
+                check(live.update(actor,tick,&error)&&live.package_pose_held()==bool(actor.contact_pose_hold_ticks),
+                      "air pose, presentation hold and same-tick redraw");
+                for(unsigned i=0;i<world.matrices.size();++i){
+                    BattleMvpVec actual{},expected{};
+                    mat4_transform_point(world.matrices[i],spec.local.data(),expected.data());
+                    check(live.bone_point(i,spec.local,&actual)&&(!tick||i!=7||actual==socket),
+                          "socket and published live bone agree");
+                    for(unsigned k=0;k<3;++k)check(std::abs(actual[k]-expected[k])<.001f,
+                                                  "air blend matches packed VM at every joint");
+                }
+            }
+        }
+    };
+    phase(8,1,0);
+    actor.package_ground_jump=false;actor.dash_airborne=true;
+    actor.package_air_dash_windup.emplace();actor.dash_duration=7;phase(14,7,spec.windup);
+    actor.package_air_dash_windup.reset();actor.package_air_dash_speed=30;actor.dash_duration=31;
+    phase(23,31,spec.drive);
+    actor.package_air_dash_speed.reset();actor.dash_airborne=false;actor.dash_ticks=0;
+    actor.package_air_dash_recovery.emplace();phase(25,11,spec.recovery);
+    actor.package_air_dash_recovery->falling=true;phase(24,13,spec.fall);
+    actor.package_air_blend=BorgGroundBlend{4,13};
+    check(!live.update(actor,tick,&error),"a completed drive clock cannot own the carried fall");
+    live.reset_control_test_pose();
+    actor.package_air_blend=BorgGroundBlend{10,1};
+    check(!live.update(actor,tick,&error),"reset cannot borrow a frozen air pose from an earlier round");
+    std::puts("Ninja air: 63 two-lane VM poses, loop, terminal wait, sockets and redraws passed");
+}
 void ninja_walk_poses(const std::string& root){
     using namespace gf;
     for(const std::string id:{"0000","000a"}){
@@ -179,6 +274,7 @@ void ninja_walk_poses(const std::string& root){
         auto model=read(base+"hsd"),prefix=read(base+"prefix"),pose=read(base+"pose"),motions=read(base+"motions");
         NativeBattleMvpBorg throwing,walking;
         auto view=[](const auto& bytes){return ByteView{bytes.data(),bytes.size()};};
+        ninja_air_blends(profile,view(model),view(prefix),view(pose),view(motions));
         auto load=[&](auto& body,const auto& p){
             return body.load_package(p,view(model),view(prefix),view(pose),view(motions),&error);
         };

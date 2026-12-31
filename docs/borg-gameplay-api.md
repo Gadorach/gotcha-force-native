@@ -485,6 +485,23 @@ The previous-sample completion check holds the terminal pose one more
 visit. Fall switches to `air` and continues the same motion until landing
 or cancellation. A blocked path stops the carried horizontal speed.
 
+`air-dash-blend=windup|drive|recovery|fall` selects unit-rate mode 1
+for the named phases. Each field is a duration from 0 to 60. Zero keeps
+the existing sampler; at least one duration must be positive. This
+requires a normal animated `air-dash` body with one whole-body lane or
+two primary lanes. Wind-up requires `air-dash-windup`; recovery and its
+carried fall require `air-dash-recovery`. A drive-only declaration can
+use the native burst. Flight toggles and powered flight are excluded.
+
+On entry, the source is the preceding composed local pose. At age `a`
+the source weight is `max(0, 1 - (a+1)/(duration+1))`. The target
+holds its start sample through completion, then advances by
+`max(0, a-duration)` frames. The same clock controls the recovery
+completion check, extending the collider offset by the declared
+recovery duration on uninterrupted travel. The other phase timers stay
+independent. Socket queries and redraws use the same transition; a
+presentation hold leaves the live pose available for the next entry.
+
 `air-dash-floor-offset=height` requires recovery. The engine scales this
 0–100 unit height with the actor during wind-up, drive and recovery.
 The collider and follow-camera anchor use the shift; local bones retain

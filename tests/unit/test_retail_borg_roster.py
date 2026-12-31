@@ -177,6 +177,8 @@ class RosterFormatTests(unittest.TestCase):
                 for switch in ("normal_ninja_air_test","air_dash_clips"):
                     with self.assertRaisesRegex(ValueError, "require normal-only"):
                         convert(None, None, None, dest, **options, **{switch:True})
+            with self.assertRaisesRegex(ValueError, "--air-dash-blends requires --air-dash-clips"):
+                convert(None, None, None, dest, air_dash_blends=True)
             self.assertFalse(dest.exists())
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
@@ -273,6 +275,71 @@ class RosterFormatTests(unittest.TestCase):
         self.assertEqual(row["start"],4)
         self.assertEqual(files["gameplay.txt"],rules+b"air-dash=0:23|4\n")
         self.assertIsNone(air.bind_clip(dol,0x102,[gun],binding,clips,[meta],files))
+
+    def test_air_blend_active_duration_and_budget(self):
+        from tools.analyze import retail_air_motion as air
+        rules = b"variant=normal\nair-dash=0:23|0\n"
+        files = {"gameplay.txt":rules}
+        def bind(mode, duration):
+            return air.bind_blends(None,1,[],{},dict(source_blend=[mode,duration]),files)
+        self.assertIsNone(bind(0,0))
+        for operands in ((0,2),(1,0),(1,61),(2,4)):
+            with self.assertRaisesRegex(ValueError,"unsupported active"):
+                bind(*operands)
+        self.assertEqual(files["gameplay.txt"],rules)
+        self.assertEqual(bind(1,4)["durations"],[0,4,0,0])
+        with self.assertRaisesRegex(ValueError,"duplicate"):
+            bind(1,4)
+        self.assertEqual(files["gameplay.txt"],rules+b"air-dash-blend=0|4|0|0\n")
+        files["gameplay.txt"] = rules.ljust(16 << 10)
+        with self.assertRaisesRegex(ValueError,"byte budget"):
+            bind(1,4)
+        self.assertEqual(len(files["gameplay.txt"]),16 << 10)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_ninja_air_blends_require_matching_lanes_operands_and_wait(self):
+        from tools.analyze import retail_air_motion as air
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        dol = DolImage((Path(os.environ["GF_RETAIL_ROOT"])/"sys/main.dol").read_bytes(),SOURCE_SHA256)
+        air.verify_blends(dol)
+        roles = []
+        for i,choice,first,second in ((15,10,"80061318","80061454"),(16,11,"80061534","80061644"),
+                                      (17,12,"800617C4","80061880"),(6,13,"8005FE5C","8005FF6C")):
+            roles.append(dict(selector=i, states=[i+1]*2, handler_addresses=[
+                dol.read(base+4*(i+1),4).hex().upper() for base in HANDLERS], program_candidates=[
+                    dict(site=site,lanes=mask,program_group=0,program_choice=choice)
+                    for site,mask in ((first,13),(second,2))]))
+        ninja = dict(config="802D3DC8",selector_table="802D3FF8",configured_lanes=3,movement_type=0,
+                     roles=roles,program_and_descriptor_roots=["802BDE80","802BC080","802BD780","802BAE60"])
+        pair = [ninja,ninja | {"config":"802D3EE0"}]
+        binding = dict(status="one-static-slot-0-record",installer="8006F4F8",selected_record=0)
+        rules = (b"variant=normal\nmovement=grounded-v1|5|13|15\ndash=0:2\nair=0:24\n"
+                 b"air-dash=0:23|0\nair-dash-drive=31|30|0.18|0.2|5\nair-dash-windup=0:14|0.5|5|6|7|8|9\n"
+                 b"air-dash-recovery=0:25|5|0.99|1|5\n")
+        for model in (0,10):
+            files = {"gameplay.txt":rules}
+            proof = air.bind_blends(dol,model,pair,binding,None,files)
+            self.assertEqual(proof["durations"],[2,4,4,10])
+            self.assertEqual(files["gameplay.txt"],rules+b"air-dash-blend=2|4|4|10\n")
+        with self.assertRaisesRegex(ValueError,"lane disagreement"):
+            air.ninja_blends(dol,[ninja,ninja | {"roles":roles[:-1]}])
+        original = dol.read
+        def changed(address):
+            def read(at,size):
+                data = bytearray(original(at,size))
+                if at <= address < at+size:
+                    data[address-at] ^= 1
+                return bytes(data)
+            return read
+        with patch.object(dol,"read",side_effect=changed(0x8004A00C)):
+            with self.assertRaisesRegex(ValueError,"handler changed at 8004A00C"):
+                air.verify_blends(dol)
+        descriptor = air.local_choices(dol.read,0x802BD780)[13]
+        for address,message in ((0x802BE086+4,"mode or duration"),(descriptor+13,"clip disagreement"),
+                                (0x802BE086+23,"terminal wait")):
+            with patch.object(dol,"read",side_effect=changed(address)), self.assertRaisesRegex(ValueError,message):
+                air.ninja_blends(dol,pair)
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_ground_entry_audio_handlers_and_independent_guards(self):

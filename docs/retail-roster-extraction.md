@@ -1379,8 +1379,8 @@ unmirrored lanes, no loop, root selector −1, ordinary controls and no
 model or sound changes. It verifies the selected slot's timing.
 The 70 bindings resolve independently to `0:23`; 69 begin at frame
 zero and `0102` begins at frame four. Source blend operands are recorded
-for comparison. The native burst still supplies the transition, duration
-and movement. Unsupported profiles keep their previous presentation.
+for comparison. The native burst still supplies duration and movement.
+Unsupported profiles keep their previous presentation.
 Type-2 glide and type-5 alternate movement remain outside the ordinary
 mapping; this option does not change their native input policies.
 
@@ -1388,6 +1388,21 @@ mapping; this option does not change their native input policies.
 checks all 70 changed pose traces, the two Ninja trajectories and four
 rendered comparisons. Each pose-only change preserved root movement
 and action events in the 150-tick exercise.
+
+`--air-dash-blends` requires `--air-dash-clips`. It checks the mode-1
+handlers and binds the active duration on 46 of those 70 profiles:
+one uses 1, 23 use 2, four use 4, eight use 5 and ten use 8. The other
+24 select mode zero. When the respective Ninja movement tests are
+enabled, the converter also checks both lanes for all four phases,
+including the recovery wait, and emits `air-dash-blend=2|4|4|10`.
+See [Ninja timing](sasuke-air-points-checkpoint.md#air-dash-transitions).
+
+`python3 -B tests/host/retail_air_motion.py V37_PICKER V38_PICKER --blends --opengl`
+compares the 48 changed declarations and 150-tick traces, including
+four rendered comparisons. The 46 drive-only changes preserved movement
+and action events. Both Ninjas retained the recovery offset for four more
+updates, with unchanged root trajectories and landing ticks in this test.
+Other floor heights can change the contact tick.
 
 #### Opponent reticle and target status
 
@@ -1583,7 +1598,7 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs" \
   local/picker-input/borgs --role-clips --source-pace --action-clips \
   --basic-shot-test --basic-melee-test --sasuke-air-points-test \
-  --normal-ninja-air-test --air-dash-clips \
+  --normal-ninja-air-test --air-dash-clips --air-dash-blends \
   --cpu-scan-test --cpu-pursuit-test --rifle-action-test --ninja-bomb-test \
   --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
@@ -1604,7 +1619,7 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V37 audio conversion declares sounds on 186 of the 198.
+The combined V38 conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
 action sounds on nine, ordinary ground sounds on 179 and air dash
 sounds on 145, with overlap.
@@ -1665,7 +1680,7 @@ the conditional point seed, requests lower program `0:10`, then calls
 `800F036C` with 37 at `80061460`. No call repeats when the countdown
 hands off to active travel. The sound is independent of the `+041`
 ground cue gate. The converter binds only enabled animated type-0
-and type-1 packages. The V37 picker has both Ninja wind-ups and 143
+and type-1 packages. The V38 picker has both Ninja wind-ups and 143
 native burst starts. Admission still uses the package controller's
 button, resource and cooldown rules. These are dry one-shots.
 

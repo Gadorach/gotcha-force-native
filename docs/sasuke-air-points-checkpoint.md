@@ -195,7 +195,7 @@ expected clip frames within 0.0001 units of joint translation. The
 split-screen Workshop test enters the dash at the three-jump limit with
 the separate-count opt-in enabled and keeps the used count at three.
 
-## Continuous Workshop run
+## Continuous Workshop run without transitions
 
 Program 12 selects descriptor 13 and clip `0:25`. In the split Workshop
 fixture the drive ends at tick 115 with 24.6 planar speed. Recovery runs
@@ -210,13 +210,42 @@ The headless and OpenGL traces agree for 150 updates at 640×449 with
 no restart. The [pose test](../tests/unit/native_battle_mvp_borg.cpp)
 compares 20 transformed bone points per visit against independent clip
 playback for 43 samples, including all seven recovery visits. These
-comparisons use native sampling on both sides. The original flick buffer,
-lane blending, non-flat landing and full controller timing remain open.
+comparisons use native sampling on both sides.
 
 ```sh
 PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
   build/battle-accuracy-cmake/gf_native local/sasuke-air-points --opengl
 ```
+
+## Air-dash transitions
+
+With `--air-dash-blends`, the four ordinary requests use these local
+bindings on Normal Ninja and Sasuke:
+
+| Phase | Selector | Program | Descriptor | Clip | Mode-1 duration |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Wind-up | 15 | 10 | 10 | `0:14` | 2 |
+| Drive | 16 | 11 | 11 | `0:23` | 4 |
+| Recovery | 17 | 12 | 13 | `0:25` | 4 |
+| Carried fall | 6 | 13 | 14 | `0:24` | 10 |
+
+`800487EC` adds one to the duration operand and seeds the clock with
+delta. `8004A00C` holds the incoming frame and requests it again at
+completion. `8004CD24` tests the old motion before advancing it.
+At unit rate recovery therefore shows frame zero at ages 0–4 and
+finishes on age 10. `800617E4` checks lower completion after motion
+and contact, then sets `+590` to 1 for the selector-6 fall request
+at `8005FE04` / `8005FECC`.
+
+In the 150-tick exercise wind-up still starts at 78 and drive at 85.
+Recovery now spans 116–126. Fall starts at 127, removing the 55-unit
+offset. Landing stays at 128 on the installed stage and 130 on flat
+Workshop. The new [pose test](../tests/unit/native_battle_mvp_borg.cpp)
+compares 63 samples per Ninja with a motion-only two-lane VM using
+the packed tracks. It checks each transformed joint, the drive loop,
+the recovery wait, release sockets and same-tick redraws. This is a
+native comparison. The original flick buffer, variable playback rates,
+non-flat landing and full controller timing remain open.
 
 ## Normal Ninja airborne binding
 

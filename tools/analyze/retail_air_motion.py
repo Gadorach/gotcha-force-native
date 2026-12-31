@@ -69,6 +69,79 @@ def bind_clip(image, model, profiles, binding, clips, timing, files):
                 retail_behavior_verified=False)
 
 
+def verify_blends(image):
+    # Program request, operand overrides, held frame, completion re-request
+    # and the old-motion wait test. The final two handlers select fall 0:13.
+    for at, size, pin in (
+            (0x8004BEB8, 0x168, "af8c9bb8f3fa6387ee864411f266f0757d936550f2ac0cfa50bfc3b2e35390a2"),
+            (0x8004C298, 0x18c, "42c560d248bf6cdff40bb3e0f93a73b6ce65af55eaef0fd4874a521daa6a2188"),
+            (0x800487EC, 0x140, "89ff3f5e42d9fb00cbb2b9cd09864c30a2de70f0539ca93245827a290548571d"),
+            (0x80049E58, 0xb8, "373e73e020a9bdcb8900885a993e6efdf782aa8f79cb9b3a3a3bb02406f25b76"),
+            (0x8004A00C, 0xd4, "943a91557593db9ea74d25db6555ccde8ada24fa808aa1dbb944ec4522be2f3f"),
+            (0x8004CD24, 0x2d0, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
+            (0x8005FE04, 0xc8, "f2d6aeefb15a3af9a436d899ffa87def37c2d970a70e1f2cd565aa4b0483ec3d"),
+            (0x8005FECC, 0x304, "32a4f703f32fac7eae3625b95009e0d9cabddbc9241e68c7d8eee1eb174220ff")):
+        if sha256(image.read(at, size)).hexdigest() != pin:
+            raise ValueError(f"air dash blend handler changed at {at:08X}")
+
+
+def ninja_blends(image, profiles):
+    # Only after ninja_dash_rows has checked the exact motion bank, loops,
+    # offset and recovery end. Fall here means +590 == 1 after recovery.
+    phases = ((15, 10, 10, 14, 2, "80061318", "80061454"),
+              (16, 11, 11, 23, 4, "80061534", "80061644"),
+              (17, 12, 13, 25, 4, "800617C4", "80061880"),
+              (6, 13, 14, 24, 10, "8005FE5C", "8005FF6C"))
+    for profile in profiles:
+        programs, _, descriptors, _ = (int(v, 16) for v in profile["program_and_descriptor_roots"])
+        program = local_choices(image.read, programs)
+        table = local_choices(image.read, descriptors)
+        for selector, choice, index, clip, duration, upper, lower in phases:
+            if (len(program) <= choice or len(table) <= index or
+                    not requests(profile, selector, choice, ((upper,13),(lower,2)))):
+                raise ValueError("Ninja air transition lane disagreement")
+            select = bytes((1, 0, index, 1, duration, 0, 0, 0))
+            if image.read(program[choice], 8) != select:
+                raise ValueError("Ninja air transition mode or duration")
+            descriptor = descriptor_lanes(image.read, table[index], 3)
+            expected = (0, clip, 5, 5) if choice == 11 else (0, clip, 1, 0)
+            if descriptor["root_selector"] != -1 or any(
+                    (r["group"], r["index"], r["flags"], r["loop_start"]) != expected for r in descriptor["lanes"]):
+                raise ValueError("Ninja air transition clip disagreement")
+        recovery = decode_program(image.read, program[12])
+        if [row["raw"] for row in recovery["commands"]] != [
+                "01000d0104000000", "02ff000000000000", "03000000000000c0", "0800000c", "0001ffff"]:
+            raise ValueError("Ninja air recovery terminal wait")
+    return [row[4] for row in phases]
+
+
+def bind_blends(image, model, profiles, binding, active, files):
+    rules = files["gameplay.txt"]
+    if active:
+        mode, duration = active["source_blend"]
+        if (mode, duration) == (0, 0):
+            return None
+        if mode != 1 or not 1 <= duration <= 60:
+            raise ValueError("unsupported active air dash blend")
+        durations = [0, duration, 0, 0]
+    elif model in PILOTS and b"\nair-dash-drive=" in rules:
+        if (retail_air_dash.ordinary_route(image, profiles, binding, rules) != 0 or
+                b"\nair-dash-recovery=0:25|5|" not in rules or b"\nair=0:24\n" not in rules):
+            raise ValueError("unqualified Ninja air transition")
+        durations = ninja_blends(image, profiles)
+    else:
+        return None
+    if b"air-dash-blend=" in rules:
+        raise ValueError("duplicate air dash blend")
+    rules += ("air-dash-blend="+"|".join(map(str, durations))+"\n").encode("ascii")
+    if len(rules) > 16 << 10:
+        raise ValueError("air dash blend gameplay byte budget")
+    files["gameplay.txt"] = rules
+    if active:
+        active["scope"] = "active clip and mode-1 blend, native burst duration"
+    return dict(mode=1, durations=durations, unit_rate=True, retail_behavior_verified=False)
+
+
 def normal_ninja_points(image, member, digest, actor, motion, profiles, binding, rules, receipt):
     """Check the model-zero arm independently of the Sasuke count replay."""
     if ((member, digest) != PILOTS[0][:2] or binding["installer"] != "8006F4F8" or

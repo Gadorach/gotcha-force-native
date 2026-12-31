@@ -198,6 +198,8 @@ public:
                 body=bank.load(hsd,error,true,material)&&scene_.load_assembled_record_zero(bank,prefix,pose,profile->body_mounts,error);
             }
             if(!body)return false;
+            if(profile->air_dash_blend&&scene_.rig().lane_mask!=1&&scene_.rig().lane_mask!=3)
+                return fail("Borg gameplay: air dash blends require a whole body or two primary lanes");
             if(!profile->zero_reflections.empty()&&!scene_.bind_zero_reflections(profile->zero_reflections,error))return false;
             if(profile->trailing_chain&&!borg_trailing_chain_binds(*profile->trailing_chain,scene_.rig().binding))
                 return fail("Borg gameplay: trailing-chain must bind one exact terminal rig branch");
@@ -603,6 +605,7 @@ public:
         presentation_ready_=false;source_pose_active_=false;package_pose_held_=false;source_frame_scope_.reset();
         active_parts_={};mount_turns_={};trailing_chain_={};
         retained_area_={};retained_local_={};walk_from_={};stop_from_={};action_from_={};
+        air_from_={};air_from_tick_.reset();held_live_={};
         prepared_look_={};published_look_={};
         ground_inlet_=ground_velocity_=0;
         last_tick_=std::numeric_limits<u32>::max();
@@ -753,7 +756,7 @@ private:
         candidate.upper_body_yaw=actor.walk_aim||actor.package_throw?0:native_borg_aim_delta(actor.facing,actor.aim_facing);
         CharacterLocalPose local;
         if(accepted_movement)local=*accepted_movement;
-        else if(!sample_package_local(candidate,package_clock(candidate,tick),&local,nullptr))return false;
+        else if(!sample_package_local(candidate,tick,package_clock(candidate,tick),&local,nullptr))return false;
         return compose_package_world(candidate,tick,local,out,terrain,nullptr,false,area_flight);
     }
     bool package_placement_launch(const BattleMvpActor& actor,u32 tick,u8 move,u16 frame,
@@ -948,7 +951,10 @@ private:
         return hsd_bone_motion_sample(clip,frame,out,error)&&
             character_pose_scale_translations(*out,package_profile_->animated_translation_percent);
     }
-    bool sample_package_local(const BattleMvpActor& actor,u32 clock,CharacterLocalPose* out,std::string* error)const{
+    const CharacterLocalPose& prior_live_local()const{
+        return held_live_.bones.empty()?displayed_:held_live_;
+    }
+    bool sample_package_local(const BattleMvpActor& actor,u32 tick,u32 clock,CharacterLocalPose* out,std::string* error)const{
         const unsigned role=package_locomotion_role(actor);
         if(package_profile_->static_body()){
             const auto& rig=scene_.rig();
@@ -960,6 +966,16 @@ private:
         const auto& clip=package_locomotion_[role];const u32 length=role==0?package_idle_period():u32(clip.end_frame)+1;
         HsdBoneMotionSample sample;
         const unsigned start=role==7?package_profile_->air_dash_start:0;
+        const auto& air=actor.package_air_blend;
+        if(air){
+            const auto& spec=package_profile_->air_dash_blend;
+            const unsigned duration=!spec?0:role==7?spec->drive:role==10?spec->windup:
+                role==11?spec->recovery:role==2&&actor.package_air_dash_recovery?spec->fall:0;
+            if(!duration||duration!=air->duration||air->visits>tick){
+                if(error)*error="Borg gameplay: air dash blend outside its phase";
+                return false;
+            }
+        }
         auto frame=actor.package_dash_frame?u32(*actor.package_dash_frame):
             role<2?clock%length:std::min(clock+start,length-1);
         const auto* walk=role==1&&actor.walk&&package_profile_->walk_cycle?&*actor.walk:nullptr;
@@ -968,13 +984,14 @@ private:
         if(brake)frame=brake->sample(*package_profile_->walk_brake,*package_profile_->walk_cycle);
         const auto* idle=role==0&&actor.walk_idle&&package_profile_->walk_stop?&*actor.walk_idle:nullptr;
         if(idle)frame=idle->frame({0,package_profile_->walk_stop->end});
+        if(air)frame=std::min(start+air->held_samples(),length-1);
         if(role==7&&actor.package_air_dash_speed){
             const u32 loop=package_profile_->air_dash_drive->loop_start,end=length-1;
-            frame=start+actor.dash_duration-actor.dash_ticks;
+            frame=start+(air?air->held_samples():actor.dash_duration-actor.dash_ticks);
             if(frame>=end)frame=loop+(frame-end)%(end-loop);
         }
-        if(role==10)frame=std::min<u32>(actor.dash_duration-actor.dash_ticks,length-1);
-        if(role==11)frame=std::min<u32>(actor.package_air_dash_recovery->frame,length-1);
+        if(!air&&role==10)frame=std::min<u32>(actor.dash_duration-actor.dash_ticks,length-1);
+        if(!air&&role==11)frame=std::min<u32>(actor.package_air_dash_recovery->frame,length-1);
         const auto& target=brake&&package_profile_->walk_brake->separate?
             (brake->idle_wait?package_locomotion_[0]:package_brake_):clip;
         if(!sample_package_clip(target,frame,&sample,error))return false;
@@ -986,6 +1003,21 @@ private:
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
         const auto& rig=scene_.rig();
         if(!character_pose_sample(rig,lanes,out,error))return false;
+        if(air&&air->previous_weight()>0){
+            // A pre-publication socket query borrows the preceding live pose.
+            // A redraw of the entry tick already owns the same frozen copy.
+            const bool first=!air->visits&&last_tick_!=tick;
+            if(first?(!tick||last_tick_!=tick-1||source_pose_active_):
+                     (air_from_tick_!=tick-air->visits||base_!=role)){
+                if(error)*error="Borg gameplay: missing air dash entry pose";
+                return false;
+            }
+            const auto& from=first?prior_live_local():air_from_;
+            if(from.bones.size()!=out->bones.size())return false;
+            for(unsigned lane=0;lane<2;++lane)
+                if((rig.lane_mask&(1u<<lane))&&!character_pose_detail::blend_lane(
+                   rig,lane,air->previous_weight(),from.bones,out->bones))return false;
+        }
         const BorgGroundBlend* blend=walk?walk:idle;
         if(brake)blend=brake;
         if(blend&&blend->previous_weight()>0){
@@ -1011,7 +1043,7 @@ private:
             return package_profile_->neutral_chain&&!retention&&actor.neutral_chain->action.chain().pose(out,error);
         if(const auto sample=actor.package_recovery_sample;sample)
             return !retention&&sample_recovery_local(*sample,out,error);
-        if(!retention||retention->born==tick)return sample_package_local(actor,clock,out,error);
+        if(!retention||retention->born==tick)return sample_package_local(actor,tick,clock,out,error);
         if(retained_area_!=retention||retained_local_.bones.empty()){
             if(error)*error="Borg gameplay: retained-local pose needs the exact hit-visit sample";
             return false;
@@ -1281,6 +1313,18 @@ private:
            (!actor.package_frame&&actor.package_move<package_profile_->moves.size()&&
             (package_profile_->moves[actor.package_move].walk_aim||package_profile_->moves[actor.package_move].both_blend))))
             action_from_=displayed_;
+        if(package_profile_->air_dash_blend){
+            const auto& air=actor.package_air_blend;
+            if(!air||!air->previous_weight()){
+                air_from_tick_.reset();air_from_.bones.clear();
+            }else if(!air->visits&&last_tick_!=tick){
+                air_from_=prior_live_local();air_from_tick_=tick;
+            }
+            // Hit holds borrow only the draw pose. Later movement and
+            // sockets still use the live composition from that visit.
+            if(hold)held_live_=std::move(local);
+            else held_live_.bones.clear();
+        }
         if(!hold)displayed_=std::move(local);
         package_pose_held_=hold;
         last_move_=actor.package_move;last_frame_=actor.package_frame;last_action_born_=actor.package_action_born;
@@ -1326,6 +1370,8 @@ private:
     u32 last_action_born_=0;
     std::optional<BattleAreaPoseLease> retained_area_;
     CharacterLocalPose retained_local_,walk_from_,stop_from_,action_from_;
+    CharacterLocalPose air_from_,held_live_;
+    std::optional<u32> air_from_tick_;
     std::optional<BorgPoseLookPublication> prepared_look_,published_look_;
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;

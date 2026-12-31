@@ -35,16 +35,20 @@ def play(native, root, opengl, *, audio=False, malformed=False, model="000a"):
     samples = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in log.splitlines() if "borg-motion:" in line]
     assert [int(s["tick"]) for s in samples] == list(range(1, 151))
     assert all(s["generation"] == "1" and s["round"] == "0" for s in samples)
-    for first, count, phase in ((78, 7, "windup"), (85, 31, "drive"), (116, 7, "recovery")):
+    package = "sasuke" if model=="000a" else model
+    rules = (root/"borgs"/package/"gameplay.txt").read_bytes()
+    recovery = 11 if b"air-dash-blend=2|4|4|10\n" in rules else 7
+    for first, count, phase in ((78, 7, "windup"), (85, 31, "drive"), (116, recovery, "recovery")):
         for visit in range(count):
             s = samples[first - 1 + visit]
             assert s["phase"] == phase and int(s["visit"]) == visit and float(s["offset"]) == 55, s
     assert abs(float(samples[114]["y"]) - float(samples[84]["y"]) + 93) < .001
     speed = 24.6
-    for s in samples[115:123]:
+    fall = 115+recovery
+    for s in samples[115:fall+1]:
         speed *= .99
         assert abs(float(s["speed"]) - speed) < .001, s
-    assert samples[122]["phase"] == "fall" and float(samples[122]["offset"]) == 0
+    assert samples[fall]["phase"] == "fall" and float(samples[fall]["offset"]) == 0
     pending, = [i for i, s in enumerate(samples) if s["pending"] == "1"]
     assert pending == 128 and samples[pending]["phase"] == "fall" and samples[pending + 1]["phase"] == "landing"
     if "borg-ground-audio:" in log:

@@ -824,8 +824,7 @@ public:
             publish_combat_cameras(world);
             return true;
         }
-        const bool new_bound_round=(world.has_ground_pose()||world.has_area_pose_retention()||world.has_pose_look())&&
-            !world.tick()&&!world.owns_motion_scope(rendered_scope_);
+        const bool new_bound_round=!world.tick()&&!world.owns_motion_scope(rendered_scope_);
         source_practice_frame_.reset();rendered_scope_.reset();
         if(!ready_||!world.ready()||world.config().provisional_walk!=provisional_walk_view_||
            world.config().provisional_jump!=provisional_jump_view_||world.config().provisional_ground_dash!=provisional_dash_view_||
@@ -837,7 +836,7 @@ public:
             const bool staged=world.pending_reserve()&&world.pending_reserve()->seat==i;
             auto& borg=borgs_[model_slot(world,i)];
             if(new_bound_round&&(world.has_pose_look()||world.has_area_pose_retention()||
-               (borg.package_profile_&&borg.package_profile_->ground_pose)))
+               (borg.package_profile_&&(borg.package_profile_->ground_pose||borg.package_profile_->air_dash_blend))))
                 borg.reset_control_test_pose();
             if((!reserve_body_hidden(i)||staged)&&
                !borg.update_bound_pose(world.actors()[i],world.tick(),error,this,world.area_retained_pose(i),

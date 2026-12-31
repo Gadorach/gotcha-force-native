@@ -19,8 +19,8 @@ inline std::optional<s16> borg_walk_heading(const GamePadState& pad,u8 radius,s1
     return source_heading_wrap(s32(forward)+(s32(index)-2)*0x2000);
 }
 
-// Unit-step mode 2. The target advances during the blend, repeats the
-// preceding sample at completion, then continues with the same loop.
+// Unit-rate transition weights. Mode 1 holds the incoming frame through
+// completion. Mode 2 advances it and repeats the last sample at completion.
 struct BorgGroundBlend {
     u32 duration=0;
     u32 visits=0;
@@ -28,6 +28,7 @@ struct BorgGroundBlend {
         return visits<duration?1.f-f32(visits+1)/f32(duration+1):0.f;
     }
     u32 elapsed_samples()const{return visits-u32(duration&&visits>=duration);}
+    u32 held_samples()const{return visits-std::min(visits,duration);}
     u32 frame(const BorgBattleWalkCycle& cycle)const{
         const u32 at=elapsed_samples();
         // A frame wait tests the preceding sample. Its continuation
