@@ -1,0 +1,129 @@
+"""Check neutral Ninja B programs, their hand contacts and projected children offline."""
+from argparse import ArgumentParser
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import struct
+
+from tools.analyze import reaction_emit, reaction_installer_tables, reaction_melee, retail_dragon_art as art
+from tools.analyze.gred_animation_controller import decode_program
+from tools.analyze.retail_action_input import archive_stamp, request_tables, verify_archive
+from tools.analyze.retail_action_links import ActionLinker
+from tools.analyze.retail_action_tables import action_candidates
+from tools.analyze.retail_code_atlas import CLOSE_SUBTABLES, read_bounded
+from tools.analyze.retail_ninja_bomb_test import MOTION_SHA256, PILOTS, POSE_BANKS
+from tools.analyze.retail_ninja_presentation import CONFIGS
+from tools.extract.battle_initial_target import SOURCE_SHA256
+from tools.extract.pzz import PzzArchive
+from tools.extract.retail_borg_placeholders import open_regular
+from tools.extract.retail_borg_roster import BLOCK_LIMIT, MEMBER_LIMIT, RangeFile, RetailArchive, bank_clips, clip_timing
+from tools.extract.source_image import DolImage
+
+
+def check_banks(archive):
+    assert archive.names[art.EFFECT_MEMBER] == art.EFFECT_NAME
+    data = archive.payload(art.EFFECT_MEMBER, MEMBER_LIMIT)
+    assert sha256(data).hexdigest() == art.EFFECT_SHA
+    effects = PzzArchive(RangeFile(BytesIO(data), 0, len(data)))
+    for slot in (1, 2):
+        size, digest, _ = art.EFFECT_BLOCKS[slot]
+        receipt = art.record_receipts(effects.read(slot, size)[0], (15, 16))
+        assert receipt["archive_sha256"] == digest
+        for record in receipt["records"].values():
+            assert record["material_table_offset"] is not None
+            assert record["joint_table_offset"] is None and record["shape_table_offset"] is None
+
+
+def check_model(image, archive, model):
+    member, digest, *_ = PILOTS[model]
+    bank, actual = archive.member(member, model)
+    assert actual == digest
+    motion = bank.read(3, BLOCK_LIMIT)[0]
+    assert sha256(motion).hexdigest() == MOTION_SHA256
+    clips = [row for row in bank_clips(motion) if row[:2] in ((1, 1), (1, 2))]
+    assert clips == [(1, 1, 84480), (1, 2, 95744)]
+    times = clip_timing(motion, clips)
+    assert [row["authored_end_frames"] for row in times] == [[59], [46]]
+    assert all(row["animated_joint_count"] == row["public_joint_count"] == 20 and
+               row["aobj_flags"] == [0] and not row.get("strict_metadata_refusals") for row in times)
+    hit = reaction_emit.qualified_hit_block(archive, model)
+    installer, table = reaction_installer_tables.model_table(image, model)
+    assert (installer, table) == (0x8006F4F8, 0x802D4160)
+    linker = ActionLinker(image, {}, ())
+    assert linker.read_word(CLOSE_SUBTABLES[model == 10]) == 0x80070670
+    assert linker.read_word(0x802D3BFC) == 1
+    profiles = action_candidates(image, installer, model)["profiles"]
+    configs = [p["config"] for p in profiles]
+    assert sorted(configs) == [f"{addr:08X}" for addr in CONFIGS]
+    for profile in profiles:
+        assert profile["program_and_descriptor_roots"] == [f"{addr:08X}" for addr in POSE_BANKS]
+        neutral, = [r for g in profile["groups"] if g["group"] == "B-close"
+                    for r in g["rows"] if (0, 0) in map(tuple, r["contexts"])]
+        assert (neutral["state"], neutral["substate"], neutral["selector"]) == (1, 0, 44)
+    for i, (site, waits, first, last, point, pitch) in enumerate((
+        (0x800FEEA4, [3, 6, 13, 17, 27], 19, 21, (30, -20, -10), 24),
+        (0x800FF10C, [3, 9, 11, 20], 13, 16, (40, -10, -30), 40),
+    )):
+        choice = i + 1
+        address = linker.table_choice(POSE_BANKS[0], 3, choice)
+        program = decode_program(linker.data, address, max_commands=32, max_span=128)
+        commands = program["commands"]
+        assert program["status"] == "terminal_wait"
+        assert linker.descriptors(POSE_BANKS, 3, 3, choice)[0] == (
+            (1, i, 0, 0, ((0, 1, choice), (1, 1, choice))),)
+        assert bytes.fromhex(commands[1]["raw"])[3:5] == bytes((choice, 4))
+        thresholds, events = [], []
+        for command in commands:
+            if command["kind"] == "wait" and command["raw"].startswith("0002"):
+                thresholds.append(int(command["raw"][4:], 16))
+            if command["kind"] == "class_event":
+                events.append((thresholds[-1], command["raw"]))
+        assert thresholds == waits and events == [
+            (3, "11000200"), (waits[-2], f"110001{i:02x}"), (waits[-1], "11000300")]
+        assert bytes.fromhex(commands[-3]["raw"])[:4] == bytes((2, 255, 255, 255 if i == 0 else 0))
+        source = {"pose": {"request_site": f"{site:08X}", "request_mask": 15},
+                  "program_addresses": [f"{address:08X}"]}
+        binding, reason = reaction_melee.recover(image, hit, table, source, configs)
+        assert binding and set(binding["config_masks"].values()) == {3}, reason
+        contact, = binding["contacts"]
+        group = 2+i
+        assert contact["queue_group"] == group and contact.get("unmapped_secondary_state", 0) == 127*i
+        step, = contact["steps"]
+        assert (step["step"], step["index"], step["mode"], step["pitch"]) == (group, group, 4, pitch)
+        offset = reaction_emit.STEPS + step["step"]*reaction_emit.STEP_SIZE
+        assert struct.unpack_from(">BBHhhh2x4f", hit, offset) == (0, 7, 1, group, first, last, *point, 60)
+
+        # 8006F99C indexes the two event rows by model-specific column.
+        key = image.read(0x80437700 + 3*i + (2 if model else 0), 1)[0]
+        assert key == (41 if model else 8) + i
+        row = image.read(0x802F3DD8 + 60*key, 60)
+        assert struct.unpack_from(">BBhhh8fhH", row) == (
+            15, 16, 0, 4, 15, 0, 100, 50, 30, -2, .25, .25, .25, -8192*i, 1)
+        child, = reaction_emit.resolve_group(image, hit, table, 4)
+        assert (child["step"], child["index"], child["mode"]) == (6, 4, 0)
+        assert struct.unpack_from(">BBHhhh", hit, reaction_emit.STEPS + child["step"]*reaction_emit.STEP_SIZE) == (
+            3, 0, 1, 4, 0, -1)
+        print(f"{model:04x} 3:{choice}: both lanes 1:{choice}, hand {first}..{last}, "
+              f"projected key {key} after wait {waits[-2]}, separate group 4")
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("dol", type=Path)
+    parser.add_argument("afs", type=Path)
+    args = parser.parse_args()
+    image = DolImage(read_bounded(args.dol, 8 << 20), SOURCE_SHA256)
+    press = request_tables(image)[0][1]
+    assert (press["pad_mask"], press["actor_request_mask"], press["request_pulses"]) == (0x200, 0x40, 1)
+    with open_regular(args.afs) as stream:
+        before = archive_stamp(stream)
+        verify_archive(stream)
+        archive = RetailArchive(stream)
+        check_banks(archive)
+        for model in PILOTS:
+            check_model(image, archive, model)
+        assert archive_stamp(stream) == before
+
+
+if __name__ == "__main__":
+    main()

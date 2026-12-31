@@ -102,7 +102,13 @@ class ReactionMeleeTest(unittest.TestCase):
         self.assertEqual(reaction_melee.request_lane(good, site, 15), {
             "request_site": "8006D000", "mask_site": "8006CFF4", "request_mask": 15, "lane": 0,
         })
+        # Non-updating double load and single subtraction in the duration
+        # conversion may write FPR4. An update to GPR4 must still refuse.
+        conversion = [0x3880000F, 0x6C808000, 0xC8810008, 0xEC801028, branch]
+        self.assertEqual(reaction_melee.request_lane(Image(conversion), site, 15)["lane"], 0)
         for tail in ([0x3880000F, 0x38800002, branch],
+                     [0x3880000F, 0x6C048000, branch],  # xoris r4,r0,...
+                     [0x3880000F, 0xCC040008, branch],  # lfdu f0,8(r4)
                      [0x3880000F, 0x48000004, branch],
                      [0x3880000F, branch + 4]):
             self.assertIsNone(reaction_melee.request_lane(Image(tail), site, 15))

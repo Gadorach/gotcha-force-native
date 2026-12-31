@@ -23,12 +23,15 @@ def request_lane(image, site, expected_mask):
     for i in range(len(words) - 2, -1, -1):
         word = words[i]
         op = word >> 26
-        if op in (38, 44, 48, 52) or (op == 31 and (word >> 1) & 1023 == 535) or (
-                op == 59 and (word >> 1) & 31 == 25):
-            # Non-updating stores, lfs/lfsx and fmuls do not write an argument GPR.
+        if op in (38, 44, 48, 50, 52) or (op == 31 and (word >> 1) & 1023 == 535) or (
+                op == 59 and (word >> 1) & 31 in (20, 25)):
+            # Non-updating stores, lfs/lfd/lfsx and fsubs/fmuls leave GPRs intact.
             continue
         try:
-            if written_register(word) != 4:
+            # The 800FF10C continuation converts the duration between the
+            # mask and request. xoris writes RA, even when RS is different.
+            destination = (word >> 16) & 31 if op == 27 else written_register(word)
+            if destination != 4:
                 continue
         except ValueError:
             return None

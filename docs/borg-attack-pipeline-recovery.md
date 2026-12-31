@@ -136,7 +136,7 @@ projectile selectors. The normal 7,840-byte source block is present in
 `pl####.pzz` slot 2; it is not the 432-byte actor spec or a shape inside the
 render model.
 
-## The melee window is authored because the source has none
+## Contact allocation and the animated hit window
 
 Decoding the exported close-B programs shows the contact command is the **first**
 command in the stream, before any descriptor select or wait:
@@ -148,8 +148,26 @@ command in the stream, before any descriptor select or wait:
 0x8030dc78 wait             00020004
 ```
 
-The example queues contact at program entry; it does not identify the frame
-of animated overlap. The native pilots' `melee=...|9|14|...` window,
+The example queues contact at program entry. `8008AC80` copies the step's
+signed first and last frames to `+48/+4A` and, for an ordinary actor,
+packs the current program identity into `+4C`. `8008A65C` retires a
+disabled or inactive owner's shape. Unless the end is `-1`, a different
+signed `(group * 4096) + choice` at `+1CEC/+1CED` also retires an ordinary
+actor's shape before it can register. These bytes identify the program,
+independently of the native actor generation.
+
+The initial phase transforms the local point through the selected matrix
+and waits for a positive first frame. The update phase retires **after**
+the last nonnegative frame. Both compare `+1CDC` truncated toward zero
+and narrowed to signed 16 bits. This is the upper program clock (clip
+frame plus offset), so a held blend or a stalled approach can change
+the battle tick of contact. The two comparisons run in different phases;
+do not combine them into a single interval test when the clock skips.
+Children use decrementing counters. See the [plane lifecycle](../engine/gameplay/collider_plane_lifecycle.hpp)
+for the shared clock semantics; its geometry and side-effect restrictions
+still apply.
+
+The native pilots' `melee=...|9|14|...` window,
 12 damage, and body proxy stay authored. For direct opening contacts the
 packager joins the audited neutral programs and their lane-zero masks to the
 positive `AA` queues. It emits only when all decoded routes and steps agree
@@ -163,6 +181,54 @@ from the lead-in to the exact local swing clip at authored tick 6. Only
 the clip and its start frame are recovered; a collision trace is still
 needed to establish actual hit timing, geometry, and which of those steps
 overlap.
+
+### Normal Ninja and Sasuke: neutral B
+
+`80070604` selects one of two tables. Both neutral entries lead to
+`80070670`, descriptor `802D3BFC`, and seed 1. `800FEDBC` clears the
+input latch and requests `3:1` at `800FEEA4`. Phase 1 turns; phase 2
+checks approach time and proximity. Phase 3 (`800FF058`) latches the
+fresh B request (`+5D4 & 0x40`) **before** advancing the programs. A
+negative signed `+1CF0` then consumes the latch, returns to phase 2
+and requests `3:2` at `800FF10C`. The first program sets this byte to
+`-1` after the frame-27 wait. The second writes zero after the frame-20
+wait. Holding B alone doesn't generate a new press on every visit.
+
+| Program | Both lanes | Blend mode / operand | Joint 7 contact | Projected event after wait | Normal / Sasuke child keys |
+| --- | --- | --- | --- | --- | --- |
+| `3:1` | `1:1` | 1 / 4 | group 2, frames 19–21 | 17 | 8 / 41 |
+| `3:2` | `1:2` | 2 / 4 | group 3, frames 13–16 | 11 | 9 / 42 |
+
+The projected slash has its own collision. `8006F99C → 80099E70 →
+80099E94` creates a type-10 child from joint 0 at local `(0,100,50)`.
+`8009A12C` requires a successful group-4 allocation (step 6, shape 3,
+amount index 4) before selecting common effect record 15 and calling
+the active handler immediately. The direct hand steps use shape 0 and
+reaction mode 4; the child uses mode 0. A cosmetic trail on the hand
+would miss this distinction.
+
+On the unobstructed path `8009A2AC` decrements the 15-count timer and
+reduces speed from 30 by 2 before each positive-speed movement. At
+expiry it requests collision retirement, selects record 16 and sets a
+ten-count fade. The fade advances position by the retained velocity,
+grows scale and reduces alpha. Owner validity (`80084000`), bounds and
+stage contact (`80084170`) can cut this short. `80047F60` composes
+translation, Y/X/Z rotations and scale; the second swing has a `-8192`
+Z angle. `8009A634` adds the child Z and Y rotations and submits queue
+36. `8000726C` takes the team material selector, with a scene override.
+
+Run the read-only cross-check on the supplied files:
+
+```sh
+PYTHONPATH=. python3 -B tests/host/retail_ninja_chain.py \
+  "$GF_RETAIL_ROOT/sys/main.dol" "$GF_RETAIL_ROOT/files/afs_data.afs"
+```
+
+This checks the program operands, two motion banks, hand and child
+collision queues and both effect banks. It does not enable native melee.
+Live scheduling, the second opcode-10 secondary state, actual shape
+overlap, damage, interruptions and child draw timing still need a joined
+test before replacing the existing moves.
 
 ## The trace harness exists
 
