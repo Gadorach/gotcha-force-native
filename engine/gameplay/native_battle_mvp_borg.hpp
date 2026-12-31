@@ -266,8 +266,10 @@ public:
             for(unsigned i=0;i<profile->directional_dash.size();++i)
                 if(const auto& clip=profile->directional_dash[i];clip&&!load_package_clip(*clip,&package_locomotion_[4+i],error))return false;
             for(unsigned i=0;i<profile->ground_dash.size();++i)
-                if(const auto& timing=profile->ground_dash[i];timing&&timing->end_frame()>package_locomotion_[3+i].end_frame)
-                    return fail("Borg gameplay: ground dash timing exceeds the exact clip");
+                if(const auto& timing=profile->ground_dash[i];timing&&
+                   (timing->end_frame()>package_locomotion_[3+i].end_frame||
+                    (profile->step_dash&&timing->end_frame()!=package_locomotion_[3+i].end_frame)))
+                    return fail("Borg gameplay: ground dash timing incompatible with clip end");
             if(profile->air_dash_clip&&(!load_package_clip(*profile->air_dash_clip,&package_locomotion_[7],error)||
                package_locomotion_[7].end_frame<f32(profile->air_dash_start)))return fail("Borg gameplay: air dash clip or start refused");
             if(const auto& drive=profile->air_dash_drive;drive){
@@ -422,6 +424,8 @@ public:
             package_segments_[i].clear();
             if(move.landing_strike&&package_moves_[i].end_frame!=move.duration-1)
                 return fail("Borg gameplay: landing strike differs from its clip end for "+move.id);
+            if(move.step_strike&&package_moves_[i].end_frame!=move.duration-2)
+                return fail("Borg gameplay: step strike differs from its clip end for "+move.id);
             for(const auto& segment:move.pose_segments){
                 HsdBoneMotionClip clip;
                 if(!load_package_clip(segment.clip,&clip,error,action_mode)||

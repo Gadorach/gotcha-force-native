@@ -42,6 +42,7 @@ inline void map_keyboard_pad(const KeyboardPad& keys,RawInputState* pad){
     if(keys.axis_down)pad->axis[1]=20000;
     if(keys.axis_left)pad->axis[0]=-20000;
     if(keys.axis_right)pad->axis[0]=20000;
+    if(keys.axis_up||keys.axis_down||keys.axis_left||keys.axis_right)pad->digital_stick=true;
 }
 // Called on a fresh keyboard snapshot. Keep the pair together so an
 // attached controller cannot erase WASD or add drift on the other axis.

@@ -4,6 +4,7 @@
 #include <vector>
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/gameplay/borg_shot_aim.hpp"
+#include "engine/gameplay/borg_step_dash.hpp"
 
 namespace {
 using namespace gf;
@@ -162,6 +163,29 @@ slash-arc=nitoryu-land|7|19|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|add
 swing-volume=nitoryu-land|12|14|capsule|7|0|0|5|0|0|185|20
 swing-volume=nitoryu-land|12|13|sphere|0|0|60|60|0|0|0|80
 swing-volume=nitoryu-land|12|13|sphere|0|0|60|170|0|0|0|80
+ground-drive=6|11|20
+dash-back=0:3
+dash-left=0:4
+dash-right=0:5
+ground-dash-timing=forward|15|10|0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+ground-dash-timing=back|15|10|0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+ground-dash-timing=left|15|10|0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+ground-dash-timing=right|15|10|0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+step-dash=31|400|2000|30|20|0.2
+move=nitoryu-step|b|22|grounded|74|1:18
+range=nitoryu-step|1000
+full-body-action=nitoryu-step
+pose-segment=nitoryu-step|0|1:18|0|advance|4
+pose-segment=nitoryu-step|21|1:18|20
+step-strike=nitoryu-step|2560|60|20|20|500|40|0.98|20|0.15|10|11|26
+melee=nitoryu-step|11|20|220|30|0|90|8
+reaction-mode=nitoryu-step|4
+reaction-offset=nitoryu-step|0|24
+swing-volume=nitoryu-step|11|20|capsule|7|10|0|0|10|0|220|30|6
+swing-volume=nitoryu-step|11|20|capsule|11|10|0|0|10|0|220|30|6
+swing-volume=nitoryu-step|11|20|sphere|1|0|0|0|0|0|0|90|6
+slash-arc=nitoryu-step|10|20|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+slash-arc=nitoryu-step|10|20|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 )";
 }
 int main(){
@@ -170,7 +194,7 @@ int main(){
         std::fprintf(stderr,"Sonic Samurai moves: profile parse: %s\n",error.c_str());
         std::abort();
     }
-    check(p.moves.size()==9,"nine declared moves");
+    check(p.moves.size()==10,"ten declared moves");
     const auto move_index=[&](std::string_view name){
         for(unsigned i=0;i<p.moves.size();++i)if(p.moves[i].id==name)return i;
         return unsigned(p.moves.size());
@@ -180,7 +204,8 @@ int main(){
     const auto x=move_index("x-musou"),x_air=move_index("x-musou-air");
     const auto air=move_index("nitoryu-air");
     const auto landing=move_index("nitoryu-land");
-    check(shot<9&&shot_air<9&&opening<9&&n2<9&&n3<9&&x<9&&x_air<9&&air<9&&landing<9,
+    const auto step=move_index("nitoryu-step");
+    check(shot<10&&shot_air<10&&opening<10&&n2<10&&n3<10&&x<10&&x_air<10&&air<10&&landing<10&&step<10,
           "all move identities");
     check(p.moves[opening].combo_next&&p.moves[opening].combo_next->next==u8(n2)&&p.moves[opening].combo_next->open==19&&
           !p.moves[opening].combo_next->requires_hit&&
@@ -262,10 +287,20 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
-    const auto tenth=std::string(profile_text)+"move=extra|x|50|any|8|1:2\nmelee=extra|1|2|40|5|20|10|5\n";
-    check(borg_read_gameplay_profile(tenth,&refused,&error)&&refused.moves.size()==10,"ten move slots");
-    check(!borg_read_gameplay_profile(tenth+"move=overflow|x|60|any|8|1:2\nmelee=overflow|1|2|40|5|20|10|5\n",
+    check(!borg_read_gameplay_profile(std::string(profile_text)+"move=overflow|x|60|any|8|1:2\nmelee=overflow|1|2|40|5|20|10|5\n",
                                       &refused,nullptr),"move capacity remains bounded");
+    for(const auto* row:{"step-dash=", "ground-dash-timing=left", "dash-right=", "full-body-action=nitoryu-step",
+                         "range=nitoryu-step", "pose-segment=nitoryu-step|21"}){
+        auto invalid=std::string(profile_text);
+        const auto at=invalid.find(row);
+        invalid.erase(at,invalid.find('\n',at)+1-at);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"incomplete step plan refuses");
+    }
+    for(const auto* replacement:{"4|11|26","10|10|26","10|12|26","10|11|21","10|11|74"}){
+        auto invalid=std::string(profile_text);
+        invalid.replace(invalid.find("10|11|26"),8,replacement);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid mark, repeat or brake refuses");
+    }
     for(const auto* row:{"landing-sequence=24","landing-strike=opening-slash|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125",
                          "landing-strike=nitoryu-land|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125"}){
         check(!borg_read_gameplay_profile(std::string(profile_text)+row+"\n",&refused,nullptr),"duplicate or mixed stance");
@@ -347,6 +382,53 @@ int main(){
               "buffered B advances through the three-stage Nitoryu chain");
     }
     check(state.move==n3,"chain reaches the third Nitoryu strike");
+    {
+        using Stage=BorgStepStrikeState::Stage;
+        const auto& move=p.moves[step];
+        check(p.step_dash&&move.step_strike&&move.melee->volumes.size()==3&&move.melee->repeats()&&
+              move.slash_arcs.size()==2&&move.melee->damage==8,"two swords and body repeat together");
+        BorgVolleyVisit visit;
+        visit.stepping=true;visit.strike_aim={0,0,450,460};
+        for(const auto gap:{-1.f,1001.f,450.f}){
+            visit.strike_gap=gap;
+            state.reset(p);state.visit(p,press,true,false,emit,trace,near,0,nullptr,{},&visit);
+            check(state.move==(gap==450?step:shot),"stepping near role requires prepared 3D range");
+        }
+        events.clear();
+        float last=0;
+        for(unsigned tick=1;tick<=84;++tick){
+            state.visit(p,tick==21?press:none,true,false,emit,trace,near,0,nullptr,{},&visit);
+            const auto& spin=state.step_strike;
+            if(tick==84)break;
+            check(state.move==step&&state.frame==(tick<21?tick:tick-10),"one loop then continuous exit");
+            check(spin.stage==(tick<2?Stage::Aim:tick==2?Stage::Approach:tick<31?Stage::Spin:
+                              tick<36?Stage::Exit:Stage::Brake),"stage changes on previous-sample waits");
+            if(tick==2)check(spin.travel==50,"approach covers at least range / way_ticks");
+            if(tick==3)check(spin.travel==40*.98f,"first spin visit damps");
+            if(tick>=4)check(std::abs(spin.travel-last*(tick==37?.15f:1.f)*.98f)<.0001f,
+                             "drive defers the one-off brake share until the next visit");
+            last=spin.travel;
+        }
+        check(state.move==255&&!state.step_strike.stage_ticks&&!has(BorgBattleEventKind::Started,step)&&
+              has(BorgBattleEventKind::Completed,step),"restarting the clip cannot restart the move");
+        BorgStepStrikeState course;
+        u16 frame=0;
+        for(unsigned tick=0;tick<=80;++tick){
+            const auto heading=source_heading_wrap(int(course.facing)+16384);
+            frame=course.tick(*move.step_strike,{0,heading,700,tick==59?1200.f:800.f},1000,frame,21);
+            check(frame==std::min(10u,tick),"positive mark holds through aim and approach");
+            if(tick==59)check(course.stage==Stage::Aim,"moving target uses complete turn budget");
+            if(tick>=60&&tick<80)check(course.stage==Stage::Approach&&course.travel==60,"last gap and full travel budget");
+        }
+        check(course.stage==Stage::Spin&&course.tick(*move.step_strike,{},1000,frame,21)==11,"timeout releases held pose");
+        state.reset(p);
+        for(unsigned i=0;i<3;++i)state.visit(p,i?none:press,true,false,emit,trace,near,0,nullptr,{},&visit);
+        visit.strike_aim={};
+        state.visit(p,none,true,false,emit,trace,near,0,nullptr,{},&visit);
+        check(state.step_strike.stage==Stage::Spin,"lost target ends travel");
+        state.visit(p,none,true,true,emit,trace);
+        check(state.move==255&&!state.step_strike.stage_ticks,"interruption clears the step plan");
+    }
     const auto& land_move=p.moves[landing];
     check(p.landing_end==24&&land_move.landing_strike&&land_move.reaction_pitch_offset==32&&
           land_move.melee->volumes.size()==3&&land_move.melee->volumes[2].last==13,"landing sequence and group 5");

@@ -19,6 +19,7 @@ struct RawInputState {
     u32 buttons = 0;      // device-defined bitfield
     s16 axis[6] = {};     // stick x/y, c-stick x/y, trigger l/r
     bool quit = false;
+    bool digital_stick = false; // keyboard-style axes cannot report tilt speed
 };
 
 // Mouse, trackpad and pointer devices. Screen coordinates, origin top-left.

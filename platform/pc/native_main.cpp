@@ -107,6 +107,7 @@ struct Options {
     bool benchmark_battle=false;
     bool demo_package_battle=false,continuous_battle_demo=false,demo_roster_battle=false,trace_package_battle=false,battle_picker=false,exercise_battle_mobility=false,
          exercise_gred_touchdown=false,exercise_walk_stop=false,exercise_neutral_chain=false,exercise_landing_strike=false,
+         exercise_step_strike=false,
          neutral_response_duel=false;
     std::string demo_battle_pick;
     std::string battle_borg,against_borg,against_variant,walk_borg;
@@ -452,6 +453,7 @@ bool parse(int argc, char** argv, Options* options) {
         else if(arg=="--exercise-walk-stop")options->exercise_walk_stop=true;
         else if(arg=="--exercise-neutral-chain")options->exercise_neutral_chain=true;
         else if(arg=="--exercise-landing-strike")options->exercise_landing_strike=true;
+        else if(arg=="--exercise-step-strike")options->exercise_step_strike=true;
         else if(arg=="--neutral-response-duel")options->neutral_response_duel=true;
         else if(arg=="--exercise-gred-touchdown")options->exercise_gred_touchdown=true;
         else if(arg=="--demo-battle-pick"&&i+1<argc)options->demo_battle_pick=argv[++i];
@@ -920,7 +922,7 @@ bool parse(int argc, char** argv, Options* options) {
                           "       gf_native --preview-borg NAMESPACE:ID [--borg-variant ID] [--preview-clip ID] [--preview-origin ID] [--headless] [--frames N]\n"
                           "       gf_native --battle-borg NAMESPACE:ID --against-borg NAMESPACE:ID [--demo-package-battle] [--demo-roster-battle] [--trace-package-battle]\n"
                           "       Offline throughput only: --demo-package-battle --benchmark-battle --frames N --no-audio\n"
-                          "                 [--continuous-battle-demo] [--exercise-battle-mobility | --exercise-walk-stop | --exercise-neutral-chain | --exercise-landing-strike] (demo only)\n"
+                          "                 [--continuous-battle-demo] [--exercise-battle-mobility | --exercise-walk-stop | --exercise-neutral-chain | --exercise-landing-strike | --exercise-step-strike] (demo only)\n"
                           "                 [--neutral-response-duel] (two response banks, standalone elimination only)\n"
                            "       [--roster-borg TEAM NAMESPACE:ID ...] (up to two CPU fighters per team)\n"
                            "       gf_native --battle-roster FILE [--split-battle] [--trace-package-battle] [--headless]\n"
@@ -1017,11 +1019,13 @@ bool parse(int argc, char** argv, Options* options) {
     if((options->continuous_battle_demo||options->exercise_battle_mobility)&&!options->demo_package_battle)return false;
     if(options->benchmark_battle&&(!options->demo_package_battle||!options->frames||options->seconds||
        !options->no_audio||options->headless))return false;
-    if(unsigned(options->exercise_walk_stop)+unsigned(options->exercise_neutral_chain)+unsigned(options->exercise_landing_strike)>1)return false;
+    const auto exercises=unsigned(options->exercise_walk_stop)+unsigned(options->exercise_neutral_chain)+
+        unsigned(options->exercise_landing_strike)+unsigned(options->exercise_step_strike);
+    if(exercises>1)return false;
     if(options->neutral_response_duel&&(options->battle_borg.empty()||options->battle_picker||
        options->package_force_result||options->package_damage_indices||options->demo_roster_battle||
        !options->size_duel.empty()||!options->reserve_plan.empty()))return false;
-    if((options->exercise_walk_stop||options->exercise_neutral_chain||options->exercise_landing_strike)&&(!options->demo_package_battle||options->exercise_battle_mobility||
+    if(exercises&&(!options->demo_package_battle||options->exercise_battle_mobility||
        options->exercise_gred_touchdown||options->demo_roster_battle||!options->size_duel.empty()||
        !options->frames||options->frames>240))return false;
     if(options->exercise_gred_touchdown&&(!options->demo_package_battle||!options->frames||options->frames>240))return false;
@@ -1890,6 +1894,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         for(auto& spawn:config.spawn){spawn.x*=scale;spawn.z*=scale;}
     }
     const bool source_movement=config.packages[0]->movement==BorgBattleMovement::NormalGRed;
+    if(options.exercise_step_strike&&(authored_reserve||explicit_roster||hosted||
+       std::none_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),[](const auto& m){
+           return m.button==BorgBattleButton::B&&m.step_strike;})))return fail("step demo requires a stepping B duel");
     if(options.exercise_landing_strike&&(authored_reserve||explicit_roster||hosted||
        std::none_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),[](const auto& m){
            return m.button==BorgBattleButton::B&&m.landing_strike;})))return fail("landing demo requires a landing B duel");
@@ -2191,7 +2198,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};
     u8 pending_aim_cycles=0;
-    bool landing_pressed=false;
+    bool landing_pressed=false,step_pressed=false;
     const auto action_bits=[](const GamePadState& pad){return u8((pad.a?BorgBattleInputs::b:0)|(pad.x?BorgBattleInputs::x:0));};
     const bool demo_guard_x=std::any_of(config.packages[1]->moves.begin(),config.packages[1]->moves.end(),
         [](const auto& move){return move.button==BorgBattleButton::X&&move.guard.has_value();});
@@ -2355,7 +2362,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         }
         if(hosted)pads[1]={}; // Campaign slot 1 gets only the engine AI commands.
         RawInputState walk_sample=snapshot.pad(0);
-        if(options.exercise_landing_strike){
+        if(options.exercise_step_strike){
+            // Capsule AttackStart::Stepping (MIT, third_party/capsule/LICENSE).
+            pads={};
+            if(!step_pressed){
+                if(world.actors()[0].stepping(*config.packages[0]))pads[0].a=step_pressed=true;
+                else if(world.tick()<3||world.tick()>5)pads[0].stick_y=-128;
+            }
+        }else if(options.exercise_landing_strike){
             // Capsule AttackStart::Landing (MIT, third_party/capsule/LICENSE).
             // Press on the first landing stance, never on a guessed frame.
             pads={};pads[0].b=frame<8;
@@ -3046,9 +3060,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         gf::log_info(context,"battle-mobility","strafed=%u ground-dashes=%u air-dashes=%u jump-points-used=%u boost-frames=%u peak-walk=%.2f",
             unsigned(strafed),ground_dashes,air_dashes,peak_jumps,boost_frames,double(peak_walk));
     const bool smoke=options.demo_package_battle&&options.size_duel.empty()&&!authored_reserve&&!options.exercise_gred_touchdown&&!options.exercise_walk_stop&&
-                     !options.continuous_battle_demo&&!options.exercise_neutral_chain&&!options.exercise_landing_strike&&
+                     !options.continuous_battle_demo&&!options.exercise_neutral_chain&&!options.exercise_landing_strike&&!options.exercise_step_strike&&
                      !series.tick_limit()&&frame>=150;
     if(options.exercise_landing_strike&&frame>=200&&!landing_pressed)return fail("landing demo never reached landing stance");
+    if(options.exercise_step_strike&&frame>=200&&!step_pressed)return fail("step demo never reached stepping stance");
     if(options.exercise_gred_touchdown){
         gf::log_info(context,"gred-touchdown","attempt=%u entry=%u fresh-jump=%llu",
                      unsigned(touchdown_attempt),unsigned(touchdown_entry),static_cast<unsigned long long>(source.landing_jumps()));

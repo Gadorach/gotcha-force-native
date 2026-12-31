@@ -86,6 +86,7 @@ struct GamePadState {
 
     // Platform quit request (window closed, Escape...) passed straight through.
     bool quit_requested = false;
+    bool digital_stick = false;
 
     friend bool operator==(const GamePadState&, const GamePadState&) = default;
 };
@@ -227,6 +228,7 @@ inline bool trigger_pressed(s16 raw, f32 threshold) {
     pad.trigger_r_pressed = input_detail::trigger_pressed(device_trigger_r, threshold);
 
     pad.quit_requested = raw.quit;
+    pad.digital_stick = raw.digital_stick;
     return pad;
 }
 

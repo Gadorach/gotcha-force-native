@@ -50,6 +50,7 @@
 #include "engine/gameplay/borg_swing.hpp"
 #include "engine/gameplay/borg_shot_aim.hpp"
 #include "engine/gameplay/borg_ground_walk.hpp"
+#include "engine/gameplay/borg_step_dash.hpp"
 #include "engine/core/source_surface_push.hpp"
 namespace gf {
 using BattleMvpVec=std::array<f32,3>;
@@ -164,6 +165,12 @@ struct BattleMvpActor {
     std::optional<BorgGroundBrakeState> walk_brake;
     bool package_ground_jump=false;
     std::optional<u16> package_dash_frame;
+    BorgStickPush step_push{};
+    BorgStepState step_dash{};
+    bool stepping(const BorgGameplayProfile& profile)const{
+        return profile.step_dash&&grounded&&dash_ticks&&!dash_airborne&&package_dash_frame&&
+            *package_dash_frame<profile.step_dash->rest;
+    }
     BattleGroundTrail package_ground_trail{};
     struct Flash {
         BorgRushFlash spec;
@@ -2505,11 +2512,25 @@ private:
         std::array<bool,kBattleMvpMaxActors> rush_entry{},rush_travel{};
         std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> strike_entries{};
         std::array<BorgLand::Stance,kBattleMvpMaxActors> land_stance{};
+        std::array<bool,kBattleMvpMaxActors> stepping{},step_jump{};
         std::array<std::optional<BattleMvpVec>,kBattleMvpMaxActors> settle_probe{};
         std::array<f32,kBattleMvpMaxActors> walk_distance{};
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
         for(unsigned i=0;i<actor_count();++i){
             previously_grounded[i]=actors_[i].grounded;
+            if(config_.packages[i]&&config_.packages[i]->step_dash){
+                auto& body=actors_[i];
+                stepping[i]=body.stepping(*config_.packages[i]);
+                // Local analogue motion uses Capsule's push detector. Keep
+                // digital walking and the explicit dash key independent.
+                if(i==0||(i==1&&peer_frame)){
+                    const auto& pad=pads[i];
+                    if(pad.digital_stick||pad.dpad_up||pad.dpad_down||pad.dpad_right||pad.dpad_left)
+                        body.step_push={};
+                    else body.step_push.advance(axis(pad.stick_x),-axis(pad.stick_y));
+                }
+                if(body.hit_flash||!body.health)body.step_push.spend();
+            }
             if(config_.packages[i]&&previously_grounded[i]&&!actors_[i].hit_flash)
                 land_stance[i]=BorgLand::stance(config_.packages[i]->landing_end,actors_[i].landing_ticks);
             if(const auto& p=config_.packages[i];p&&p->air_meter&&actors_[i].health){
@@ -2544,7 +2565,8 @@ private:
             auto prior_walk=std::exchange(actor.walk,std::nullopt);
             auto prior_idle=std::exchange(actor.walk_idle,std::nullopt);
             auto prior_brake=std::exchange(actor.walk_brake,std::nullopt);
-            if(actor.package_dash_frame&&(!actor.health||!actor.grounded||pulled[i]||source_ready[i])){
+            if(actor.package_dash_frame&&(!actor.health||!actor.grounded||pulled[i]||source_ready[i]||
+               (package_interrupted[i]&&config_.packages[i]&&config_.packages[i]->step_dash))){
                 actor.package_dash_frame.reset();
                 actor.dash_ticks=0;
             }
@@ -2670,7 +2692,7 @@ private:
             const auto& active=package_actions_[i];
             const auto* attack=definition&&!package_interrupted[i]&&active.move<definition->moves.size()?
                 &definition->moves[active.move]:nullptr;
-            if(attack&&attack->landing_strike){
+            if(attack&&(attack->landing_strike||attack->step_strike)){
                 if(actor.grounded)continue; // the plan advances after the sequence visit
                 package_interrupted[i]=true; // planned_strike.transitions.drop
                 actor.velocity={};actor.vertical_speed=0;
@@ -2689,26 +2711,43 @@ private:
             // pass publish the entry and advance stock exactly once.
             const bool landing=land_stance[i]==BorgLand::Stance::Landing;
             const bool in_air=!actor.grounded||land_stance[i]==BorgLand::Stance::Airborne;
-            if(definition&&(in_air||landing)&&!package_interrupted[i]&&active.move==BorgBattleActionState::none&&
-               !(landing&&pads[i].b&&!previous_[i].b)&&
-               package_input[i].pressed&&std::any_of(definition->moves.begin(),definition->moves.end(),
-                   [&](const auto& m){return (m.air_strike||m.landing_strike)&&
-                       (package_input[i].pressed&BorgBattleInputs::button(m.button));})){
+            const auto* step=definition&&definition->step_dash?&*definition->step_dash:nullptr;
+            // Idle/land jump precedes near, shot and dash. A non-engine
+            // dash (including its standing rest) has no jump transition.
+            step_jump[i]=step&&actor.grounded&&!actor.package_dash_frame&&pads[i].b&&!previous_[i].b&&
+                active.move==BorgBattleActionState::none;
+            const bool step_request=step&&actor.grounded&&
+                (actor.package_dash_frame||actor.step_push.way||pads[i].l||pads[i].trigger_l_pressed);
+            bool attack_preempts_step=false;
+            if(definition&&(in_air||landing||step_request)&&!package_interrupted[i]&&
+               active.move==BorgBattleActionState::none&&!step_jump[i]&&
+               !(landing&&pads[i].b&&!previous_[i].b)&&package_input[i].pressed&&
+               (step_request||std::any_of(definition->moves.begin(),definition->moves.end(),[&](const auto& m){
+                   return (m.air_strike||m.landing_strike)&&(package_input[i].pressed&BorgBattleInputs::button(m.button));
+               }))){
                 const auto target=package_aim_target(i);
-                if(const auto selected=strike_target(i,target,&before)){
-                    auto probe=active;
-                    BorgVolleyVisit visit;
-                    visit.landing=landing;
+                const auto selected=strike_target(i,target,&before);
+                auto probe=active;
+                BorgVolleyVisit visit;
+                visit.landing=landing;
+                visit.stepping=stepping[i];
+                if(selected){
                     visit.strike_gap=selected->distance();visit.strike_scale=selected->scale;
                     visit.distance=borg_melee_distance(before[i],before[target]);
-                    const auto distance=std::hypot(before[i][0]-before[target][0],before[i][2]-before[target][2]);
-                    probe.visit(*definition,package_input[i],!in_air,false,[](const auto&,u8,u8){return 0u;},
-                                [](auto...){},distance,0,nullptr,{},&visit);
-                    if(probe.move<definition->moves.size()&&
-                       (definition->moves[probe.move].air_strike||definition->moves[probe.move].landing_strike)){
+                }
+                std::optional<f32> distance;
+                if(aim_eligible(i,target))distance=std::hypot(before[i][0]-before[target][0],before[i][2]-before[target][2]);
+                probe.visit(*definition,package_input[i],!in_air,false,[](const auto&,u8,u8){return 0u;},
+                            [](auto...){},distance,0,nullptr,{},&visit);
+                if(probe.move<definition->moves.size()){
+                    const auto& chosen=definition->moves[probe.move];
+                    if(chosen.air_strike||chosen.landing_strike||chosen.step_strike){
                         strike_entries[i]=selected;
                         continue;
                     }
+                    // These whole-body actions also preempt the step.
+                    if(step_request&&(chosen.strike_slide||chosen.shot_phases||chosen.rush))continue;
+                    attack_preempts_step=step_request;
                 }
             }
             const auto* slide=attack&&attack->strike_slide?&*attack->strike_slide:nullptr;
@@ -2749,6 +2788,14 @@ private:
             f32 x=axis(pads[i].stick_x),z=axis(pads[i].stick_y);
             x+=f32(pads[i].dpad_right)-f32(pads[i].dpad_left);z+=f32(pads[i].dpad_down)-f32(pads[i].dpad_up);unit(x,z,false);
             auto direction=native_borg_move_direction(x,z,input_frame?*input_frame:NativeBorgMovementFrame{});
+            // Roster CPU commands already point along a world-space path.
+            // Use that path as forward, bypassing local camera circling.
+            const bool cpu_step=step&&i!=0&&!input_frame;
+            const auto step_forward=cpu_step?(direction==BattlePoint{}?actor.dash_direction:direction):
+                input_frame?input_frame->forward:BattlePoint{0,-1};
+            const s16 step_view=step?area_heading_word(step_forward).value_or(0):0;
+            const auto step_way=step&&std::hypot(x,z)>.4166667f?
+                (cpu_step?BorgStepWay{0,1}:BorgStickPush::direction(x,-z)):BorgStepWay{};
             bool has_input=direction.x!=0||direction.z!=0;
             // Local pads use the existing camera-relative octants. CPUs
             // already supply world-space axes. Keep neutral input distinct.
@@ -2839,7 +2886,8 @@ private:
             if(actor.package_fly.phase==CharacterFlyPhase::Recovery)
                 actor.vertical_speed=std::max(actor.vertical_speed,-BattleMvpActor::lab_glide_sink);
             bool ground_jump_entry=false;
-            const bool jump_press=!rush&&!slide&&!shot_phases&&pads[i].b&&!previous_[i].b;
+            const bool jump_press=!rush&&!slide&&!shot_phases&&!(step&&actor.package_dash_frame)&&
+                pads[i].b&&!previous_[i].b;
             if(meter){
                 const auto& clips=*definition->metered_lift_clips;
                 if(lift_entry||(jump_press&&relaunch_ready)){
@@ -2895,7 +2943,10 @@ private:
                 if(rush||slide||shot_phases)return false;
                 if(meter&&(actor.takeoff_ticks||released||active_before||package_interrupted[i]||
                    (!actor.grounded&&(!fuel.value736||!air_heading))))return false;
-                if(fly_owns_input[i]||!dash_held||previous_dash||actor.dash_ticks||actor.lab_air_windup_ticks||
+                const bool push=step&&actor.grounded&&actor.step_push.way;
+                if(step&&(package_interrupted[i]||attack||attack_preempts_step||ground_jump_entry||
+                          (!previously_grounded[i]&&actor.grounded)))return false;
+                if(fly_owns_input[i]||(!push&&(!dash_held||previous_dash))||actor.dash_ticks||actor.lab_air_windup_ticks||
                    actor.lab_air_recovery_ticks||(actor.dash_cooldown&&(!lab_air||actor.grounded))||
                    (air_dash&&(ground_jump_entry||airborne_jump[i])))return false;
                 if(config_.provisional_walk)
@@ -2934,12 +2985,22 @@ private:
                 }else{
                     actor.dash_ticks=actor.dash_duration=config_.dash_duration;actor.dash_cooldown=config_.dash_cooldown;actor.dash_airborne=!actor.grounded;
                     if(definition&&!actor.dash_airborne){
+                        if(step){
+                            const auto push=actor.step_push.way?actor.step_push.way:step_way?step_way:BorgStepWay{0,1};
+                            actor.step_push.spend();
+                            actor.step_dash.begin(push,step_view,area_heading_word(actor.facing).value_or(0));
+                            const auto lead=actor.step_dash.lead;
+                            actor.dash_motion=lead==0?BattleMvpDashDirection::Forward:
+                                lead==-32768?BattleMvpDashDirection::Backward:
+                                lead>0?BattleMvpDashDirection::Left:BattleMvpDashDirection::Right;
+                            actor.dash_cooldown=0;
+                        }
                         ground_dash_entry[i]=true;
                         ground_sound(BorgGroundEntry::Dash);
                         actor.package_ground_trail.reset_timer();
                         actor.package_untimed_dash=!definition->ground_dash[unsigned(actor.dash_motion)];
                         if(const auto& timing=definition->ground_dash[unsigned(actor.dash_motion)];timing){
-                            actor.dash_ticks=actor.dash_duration=timing->duration();
+                            actor.dash_ticks=actor.dash_duration=timing->duration()+unsigned(step!=nullptr);
                             actor.package_dash_frame=0;
                         }
                     }
@@ -3235,19 +3296,34 @@ private:
                 }
                 else if(actor.package_dash_frame){
                     const auto& timing=*definition->ground_dash[unsigned(actor.dash_motion)];
+                    const unsigned tail=unsigned(timing.settle.size())+unsigned(step!=nullptr);
                     // The final ticks are the authored settle. Release can
                     // shorten the drive but still moves on the release visit.
-                    if(actor.dash_ticks<=timing.settle.size()){
-                        const auto sample=timing.settle.size()-actor.dash_ticks;
-                        actor.package_dash_frame=u16(timing.cue+sample+1);
-                        dash_speed=timing.settle[sample]*slo;
+                    if(actor.dash_ticks<=tail){
+                        const auto sample=tail-actor.dash_ticks;
+                        actor.package_dash_frame=u16(std::min(timing.end_frame(),unsigned(timing.cue)+sample+1));
+                        dash_speed=sample<timing.settle.size()?timing.settle[sample]*slo:0;
                         // 80061084 tests positive +44 and calls before 800670DC.
                         if(dash_speed>0)settle_probe[i]=actor.position;
                     }else{
                         dash_drive[i]=!ground_dash_entry[i];
                         actor.package_dash_frame=u16(std::min<unsigned>(actor.dash_duration-actor.dash_ticks,timing.cue));
-                        if(*actor.package_dash_frame==timing.cue&&!dash_held)
-                            actor.dash_ticks=unsigned(timing.settle.size())+1;
+                        const bool held=step?actor.step_dash.is_held(step_way):dash_held;
+                        if(*actor.package_dash_frame==timing.cue&&!held)actor.dash_ticks=tail+1;
+                    }
+                    if(step){
+                        std::optional<f32> distance;
+                        const auto rival=package_aim_target(i);
+                        if(aim_eligible(i,rival)){
+                            const auto ref=selected_target(i);
+                            const auto& point=ref?ref->target.center64:before[rival];
+                            distance=std::hypot(point[0]-before[i][0],point[2]-before[i][2])/
+                                recipient_size(i).value_or(BattleMvpSizeSample{}).applied;
+                        }
+                        actor.step_dash.steer(*step,step_view,distance,ground_dash_entry[i],
+                                              ground_dash_entry[i]||actor.movement_speed>0);
+                        actor.dash_direction=opening_heading(u16(actor.step_dash.heading));
+                        actor.facing=opening_heading(u16(actor.step_dash.facing));
                     }
                 }else{
                     // Untimed native dashes have no separate recovery visit.
@@ -3366,7 +3442,10 @@ private:
             actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);actor.travel_distance+=actor.movement_speed;
             const bool dash_blocked=(actor.package_dash_frame||actor.package_air_dash_speed||actor.package_air_dash_windup)?
                 contact.bounds_hit:actor.movement_speed<dash_speed*.99f;
-            if(actor.dash_ticks&&(contact.terrain_blocked||contact.body_hit||dash_blocked||(!actor.grounded&&!actor.dash_airborne))){
+            // A non-sliding step still follows its marks against a solid.
+            // The shared contact solver owns the accepted displacement.
+            const bool stop_dash=!(step&&actor.package_dash_frame)&&(contact.terrain_blocked||contact.body_hit||dash_blocked);
+            if(actor.dash_ticks&&(stop_dash||(!actor.grounded&&!actor.dash_airborne))){
                 actor.dash_ticks=0;actor.package_drive_active=false;actor.package_drive_speed=0;
                 actor.package_dash_frame.reset();
                 if(!actor.package_landing_pending)actor.clear_package_air_dash();
@@ -3504,12 +3583,13 @@ private:
             BorgVolleyVisit volley;
             const auto& moves=config_.packages[i]->moves;
             volley.landing=land_stance[i]==BorgLand::Stance::Landing&&actor.grounded&&!actor.dash_ticks;
+            volley.stepping=stepping[i]&&actor.grounded;
             if(const auto& selected=strike_entries[i]){
                 volley.strike_gap=selected->distance();
                 volley.strike_scale=selected->scale;
             }
-            const bool driving=action.move<moves.size()&&moves[action.move].landing_strike;
-            if((driving||(volley.landing&&strike_entries[i]))&&!package_interrupted[i]){
+            const bool driving=action.move<moves.size()&&(moves[action.move].landing_strike||moves[action.move].step_strike);
+            if((driving||((volley.landing||volley.stepping)&&strike_entries[i]))&&!package_interrupted[i]){
                 std::optional<BattleMvpVec> point;
                 if(driving){
                     point=socket_target_point(i,before);
@@ -3522,6 +3602,7 @@ private:
                     const auto delta=source_intersection_detail::sub(*point,actor.position);
                     aim.heading=area_heading_word({delta[0],delta[2]});
                     aim.distance=std::hypot(delta[0],delta[2])/volley.strike_scale;
+                    aim.gap=borg_melee_distance(actor.position,*point)/volley.strike_scale;
                 }
             }
             const BorgGroundBlend* lower=actor.walk?&*actor.walk:actor.walk_idle?&*actor.walk_idle:nullptr;
@@ -3593,7 +3674,7 @@ private:
             const bool selecting_land=action.move==BorgBattleActionState::none&&config_.packages[i]->landing_end;
             const bool grounded_request=actor.grounded&&(!selecting_land||
                 (previously_grounded[i]&&land_stance[i]!=BorgLand::Stance::Airborne));
-            action.visit(*config_.packages[i],fly_owns_input[i]||actor.neutral_chain?BorgBattleInputs{}:package_input[i],
+            action.visit(*config_.packages[i],fly_owns_input[i]||actor.neutral_chain||step_jump[i]?BorgBattleInputs{}:package_input[i],
                 grounded_request,package_interrupted[i],
                 [&](const auto& shot,u8 move,u8 return_stock){
                     apply_turn();return emit_package(i,move,shot,return_stock,origins);
@@ -3713,14 +3794,15 @@ private:
                 const auto& current=moves[action.move];
                 const bool entering=!action.frame&&(!current.landing_strike||actor.package_action_born==tick_);
                 if(entering&&config_.packages[i]->landing_end&&current.full_body_action)actor.landing_ticks=0;
-                if(entering&&(current.strike_slide||current.rush||current.shot_phases||current.air_strike||current.landing_strike)){
+                if(entering&&(current.strike_slide||current.rush||current.shot_phases||current.air_strike||
+                   current.landing_strike||current.step_strike)){
                     actor.dash_ticks=actor.dash_duration=0;actor.dash_airborne=false;
                     actor.package_dash_frame.reset();actor.package_untimed_dash=false;
                     actor.clear_package_air_dash();
                     actor.package_ground_jump=false;actor.takeoff_ticks=0;
                     actor.strike_speed=0;
                 }
-                if(entering&&(current.air_strike||current.landing_strike)){
+                if(entering&&(current.air_strike||current.landing_strike||current.step_strike)){
                     if(!strike_entries[i]){ready_=false;return false;}
                     const auto& selected=*strike_entries[i];
                     actor.socket_target=selected.target.id;
@@ -3730,19 +3812,25 @@ private:
                         if(!step_air_strike(i,current,true,terrain,before)){ready_=false;return false;}
                     }
                 }
-                if(current.landing_strike&&!pulled[i]){
+                if((current.landing_strike||current.step_strike)&&!pulled[i]){
                     const auto& plan=action.planned_strike;
-                    actor.facing=opening_heading(u16(plan.facing));
+                    const auto& spin=action.step_strike;
+                    const auto facing=current.step_strike?spin.facing:plan.facing;
+                    const auto travel=current.step_strike?spin.travel:plan.travel;
+                    actor.facing=opening_heading(u16(facing));
                     actor.action=BattleMvpAction::Attack;
                     actor.velocity={};actor.movement_speed=actor.move_forward=actor.move_right=0;
-                    if(plan.stage==BorgPlannedStrikeState::Stage::Driven&&plan.stage_ticks==1&&
-                       volley.strike_aim.distance>current.landing_strike->near_reach){
+                    const bool dust=current.step_strike?
+                        spin.stage==BorgStepStrikeState::Stage::Approach&&spin.stage_ticks==1:
+                        plan.stage==BorgPlannedStrikeState::Stage::Driven&&plan.stage_ticks==1&&
+                        volley.strike_aim.distance>current.landing_strike->near_reach;
+                    if(dust){
                         if(const auto& pulse=config_.packages[i]->ground_pulse)
-                            ground_pulses_.request(u8(i),*pulse,actor.position,ground[i],volley.strike_scale,plan.facing);
+                            ground_pulses_.request(u8(i),*pulse,actor.position,ground[i],volley.strike_scale,facing);
                     }
-                    if(plan.travel>0){
+                    if(travel>0){
                         const auto peer=actor_target(i);
-                        const BattlePoint delta{actor.facing.x*plan.travel,actor.facing.z*plan.travel};
+                        const BattlePoint delta{actor.facing.x*travel,actor.facing.z*travel};
                         NativeBorgContactResult contact;
                         if(!resolve_native_body_motion(i,peer==255?(i?0:1):peer,delta,true,terrain,&contact,
                             {},{},config_.packages[i]->ground_drop_limit)){ready_=false;return false;}
@@ -3822,7 +3910,7 @@ private:
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
             if(actor.walk_aim||actor.package_throw||actor.joint_aim)actor.upper_body_yaw=0;
             if(action.move<moves.size()&&(moves[action.move].rush||moves[action.move].strike_slide||
-               moves[action.move].air_strike||moves[action.move].landing_strike))
+               moves[action.move].air_strike||moves[action.move].landing_strike||moves[action.move].step_strike))
                 actor.upper_body_yaw=0;
             actor.previous_root=before[i];
         }
@@ -4100,6 +4188,7 @@ public:
             volley.distance=std::hypot(distance,other.position[1]-actor.position[1]);
             const auto stance=BorgLand::stance(profile.landing_end,actor.landing_ticks);
             volley.landing=stance==BorgLand::Stance::Landing;
+            volley.stepping=actor.stepping(profile);
             if(const auto selected=strike_target(owner,target)){
                 volley.strike_gap=selected->distance();volley.strike_scale=selected->scale;
             }
@@ -4109,7 +4198,7 @@ public:
         if(probe.move>=profile.moves.size())return false;
         const auto& move=profile.moves[probe.move];
         return move.button==BorgBattleButton::B&&move.melee&&
-            (move.air_strike||move.landing_strike||!move.entry_range||distance<=move.entry_range);
+            (move.air_strike||move.landing_strike||move.step_strike||!move.entry_range||distance<=move.entry_range);
     }
     // 80025944 ranks eligible seats by XYZ distance, replacing on ties.
     // Participation and team checks remain native. Physical contact and
@@ -6123,7 +6212,7 @@ private:
             const std::array<BattleMvpVec,kBattleMvpMaxActors>* before=nullptr)const{
         const auto& actor=actors_[seat];
         // Dash selectors have separate stance predicates.
-        if(actor.dash_ticks||actor.package_air_dash_speed||actor.package_air_dash_windup||
+        if((actor.dash_ticks&&!actor.stepping(*config_.packages[seat]))||actor.package_air_dash_speed||actor.package_air_dash_windup||
            actor.package_air_dash_recovery||actor.package_landing_pending||!aim_eligible(seat,target)||
            package_smoke_blocks_aim(seat,target))return {};
         if(auto prepared=selected_target(seat);prepared&&prepared->target.id.seat==target)return prepared;

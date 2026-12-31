@@ -45,6 +45,103 @@ std::shared_ptr<const BorgGameplayProfile> parse(std::string_view text){
     if(!borg_read_gameplay_profile(text,&p,&error)){std::fputs(error.c_str(),stderr);std::abort();}
     return std::make_shared<const BorgGameplayProfile>(std::move(p));
 }
+void step_dash(){
+    // Capsule stick_push.rs tests, adapted to signed local pad axes.
+    BorgStickPush push;
+    push.advance(0,.2777778f);push.advance(0,.7222222f);
+    check(push.way==BorgStepWay{0,1},"thresholds are inclusive");
+    push.spend();push.advance(0,1);
+    check(!push.way,"one push per deflection");
+    push.advance(0,.4166667f);push.advance(0,1);
+    check(push.way==BorgStepWay{0,1},"release at the dead zone rearms");
+    for(unsigned i=0;i<18;++i)push.advance(0,1);
+    check(bool(push.way),"unspent push remains available");
+    push.advance(0,1);check(!push.way,"unspent push expires");
+    push={};push.advance(0,.5f);push.advance(0,.6f);push.advance(0,1);
+    check(!push.way,"slow forward tilt walks");
+    push={};push.advance(-.5f,0);push.advance(-.6f,0);push.advance(-1,0);
+    check(push.way==BorgStepWay{1,0},"side push has an extra tick");
+    push={};push.advance(0,.5f);push.advance(.8f,.8f);
+    check(push.way==BorgStepWay{0,1},"only matching components survive");
+    const std::string rows=std::string(player)+R"(ground-drive=6|11|20
+dash-back=0:6
+dash-left=0:7
+dash-right=0:8
+ground-dash-timing=forward|2|3|0,0,0
+ground-dash-timing=back|2|3|0,0,0
+ground-dash-timing=left|2|3|0,0,0
+ground-dash-timing=right|2|3|0,0,0
+step-dash=4|400|2000|30|20|0.2
+move=spin|b|25|grounded|20|2:1
+range=spin|600
+pose-segment=spin|0|2:1|0|advance|2
+pose-segment=spin|8|2:1|7
+full-body-action=spin
+step-strike=spin|1000|8|10|10|300|20|0.9|8|0.2|4|5|10
+melee=spin|5|7|100|20|0|40|8
+swing-volume=spin|5|7|sphere|1|0|0|0|0|0|0|90|4
+)";
+    BattleMvpConfig config;
+    config.packages={parse(rows),parse(target)};
+    config.spawn={BattlePoint{0,0},BattlePoint{0,-450}};
+    const auto& spec=*config.packages[0]->step_dash;
+    BorgStepState steering;
+    steering.begin({1,1},0,0);
+    steering.steer(spec,0,400,true,true);
+    check(steering.lead==16384&&steering.heading==10922&&steering.facing<0&&
+          steering.is_held({1,-1}),"side takes priority; mid-distance bend and lead");
+    steering.steer(spec,0,399,false,true);
+    check(steering.heading==11832,"close circling angle");
+    steering.steer(spec,0,2000,false,true);
+    check(steering.heading==12743,"far circling angle");
+    steering.begin({0,1},0,0);
+    steering.steer(spec,200,450,true,true);
+    steering.steer(spec,500,399,false,true);steering.steer(spec,900,450,false,true);
+    check(steering.heading==200,"crossing near threshold retains the last forward heading");
+    const BorgBattleInputs press{1,1,0};
+    for(unsigned held:{1u,3u,12u}){
+        NativeBattleMvp world;
+        check(world.start(config),"step dash profile");
+        const unsigned drive=std::clamp(held+1,3u,5u);
+        for(unsigned i=0;i<=drive+4;++i){
+            GamePadState pad;
+            if(i<held)pad.stick_y=-128;
+            check(world.step({pad,{}},false),"step visit");
+            const auto& a=world.actors()[0];
+            if(i<drive)check(a.package_dash_frame==std::min(i,2u)&&a.movement_speed==20,
+                             "direction hold and release both drive on their last tick");
+            else if(i<drive+4)check(a.package_dash_frame==std::min(i-drive+3,5u)&&a.movement_speed==0,
+                                    "root settle, then terminal wait");
+            else check(!a.package_dash_frame&&!a.dash_ticks,"step ends while direction stays held");
+            check(a.stepping(*config.packages[0])==(i<drive+1),"rest mark closes step before the clip ends");
+        }
+    }
+    for(unsigned at:{0u,1u,3u,4u,5u}){
+        NativeBattleMvp world;
+        check(world.start(config),"step edge duel");
+        for(unsigned i=0;i<=at;++i){
+            GamePadState pad;
+            if(!i){pad.dpad_up=true;pad.l=true;}
+            check(world.step({pad,{}},false,nullptr,nullptr,nullptr,nullptr,
+                             {i==at?press:BorgBattleInputs{},{}}),"step edge visit");
+        }
+        const auto& actor=world.actors()[0];
+        // At visit four the previous stance still wins over the transition
+        // into rest. The following press sees standing.
+        check(actor.package_move==(at>=1&&at<=4?2:0),"entry stance selects normal, stepping or rest B");
+        if(at==1)check(!actor.dash_ticks&&actor.position[2]==-20,"attack owns entry displacement");
+    }
+    for(bool jump:{false,true}){
+        NativeBattleMvp world;
+        check(world.start(config),"digital walk duel");
+        GamePadState pad;pad.digital_stick=true;pad.stick_x=80;pad.stick_y=-80;
+        check(world.step({pad,{}},false)&&!world.actors()[0].dash_ticks,"keyboard diagonal stays a walk");
+        pad={};pad.dpad_up=true;pad.l=true;pad.b=jump;
+        check(world.step({pad,{}},false,nullptr,nullptr,nullptr,nullptr,{press,{}})&&
+              !world.actors()[0].dash_ticks&&world.actors()[0].grounded!=jump&&
+              world.actors()[0].package_move==(jump?255:0),"jump then attack then step priority");
+    }
+}
 void ground_walk(){
     const std::string row="ground-walk=10|9.5|9|8.5|8|12|0.0399999991|11|19|clear\n";
     const auto base=std::string(player)+row;
@@ -4227,6 +4324,7 @@ release=toss|1|ball|1|ball
 }
 }
 int main(){
+    step_dash();
     ground_walk();
     throw_cases();
     if(const auto* root=std::getenv("GF_WALK_ROSTER"))roster_walks(root);

@@ -451,6 +451,20 @@ per following clip frame.
 The dash cannot exceed 60 updates or run past its clip. Solid contact
 and ledges still use native collision and can end the dash early.
 
+`step-dash=rest|near distance|far distance|angle|far angle|turn share`
+opts into constant-speed, non-sliding steps. All four timed clips must
+end exactly at the last settle sample. `rest` is the first standing
+sample, after the hold cue. One terminal wait follows the last sample.
+Solid contact limits displacement while the sequence continues. Leaving
+the floor or taking a hit cancels the step. Jump cannot interrupt this
+dash. The stick direction holds the cue, including after an explicit
+dash command. An analogue push can start a step on its own; keyboard
+movement stays independent. Side steps bend toward the camera's forward
+direction by `far angle` degrees beyond the far threshold, `angle` between
+thresholds and `angle − 5` below the near threshold. A forward step keeps
+its heading once inside the near distance. `turn share` controls how much
+of the remaining body turn is taken each tick.
+
 `ground-jump=launch|rise-visits|rise-gravity|fall-gravity|fall-steer`
 supplies an ordinary grounded jump's entry speed, light-gravity duration,
 two positive gravity magnitudes, and camera-relative fall steering speed.
@@ -1320,6 +1334,22 @@ release=arc-twin|6|arc-stock|1|arc
   to the incoming speed times the negative `acceleration share`. Each tick
   moves before adding acceleration. Duration must equal the clip end plus
   one. Held ticks are outside this duration.
+- `step-strike=move|turn|aim ticks|way ticks|travel ticks|reach|speed|damping|spin ticks|share|mark|restart|brake`
+  requires `step-dash`, a grounded full-body press, a prepared target in
+  scaled 3D range and two segments of the same clip. The first advances
+  through a blend and repeats one sample. The second starts unblended at
+  its logical start minus one. Duration equals clip end plus two.
+  `mark` pauses the first segment during aim and approach. The turn limit
+  uses 65536 units per revolution. After alignment or timeout, speed is
+  the greater of range and the previous 3D gap divided by `way ticks`.
+  Horizontal `reach`, target loss or the travel budget starts the spin at
+  `speed` with per-tick damping. The first segment loops from `restart`
+  until a restart coincides with at least `spin ticks` elapsed. One direct
+  melee window spans `restart` through the sample before the second
+  segment. All its posed volumes share this lifetime, retaining repeat
+  waits across loops. Optional arcs span `mark` through the same end.
+  Damping continues in the exit segment. The tick after `brake` multiplies
+  speed by `share` once.
 - `air-strike=move|joint|turn|aim ticks|travel ticks|cap|gap|share|damping|glide|hold|renew|fall|gravity|fall limit|height|recovery`
   binds a full-body, direct airborne melee on press. It needs a positive
   `range`, two held pose segments and posed volumes for every hit. A

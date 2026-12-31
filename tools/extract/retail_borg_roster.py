@@ -405,7 +405,7 @@ def source_parts(dol, model, spec, joints):
 
 def ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, *, airborne):
     from tools.analyze.gred_animation_controller import decode_program, signed_table
-    from tools.analyze.hsd_anim import FObj, Reader, fobjdesc_chain, load_container
+    from tools.analyze.retail_dash import root_speeds
     from tools.analyze.lane_descriptors import descriptor_lanes
 
     profiles = (role_mapping or {}).get("profiles", ())
@@ -435,29 +435,8 @@ def ninja_dash_rows(dol, record, motion, clips, role_mapping, gameplay, *, airbo
         lanes = descriptor_lanes(dol.read, descriptors[desc], 3)
         if lanes["root_selector"] != -1 or [(r["group"], r["index"], r["flags"]) for r in lanes["lanes"]] != [(0, clip, 1)] * 2:
             raise ValueError("Sasuke dash clip binding changed")
-        at = offsets[0, clip]
-        container = load_container(motion[at:at + word(motion, at)], f"Sasuke dash {direction}")
-        reader = Reader(container)
-        root = container["tables"]["publics"][0]["offset"]
-        obj = reader.fields[root + 8]
-        end = reader.f32(obj + 4)
-        tracks = fobjdesc_chain(reader, reader.fields[obj + 8], cap=4)
-        if (end != 30 or reader.u32(obj) != 0 or not tracks
-                or [track["type"] for track in tracks] != [5, 6, 7]
-                or any(track["startframe"] or track["offs"] + 0x10 not in reader.fields for track in tracks)):
-            raise ValueError("Sasuke dash root tracks changed")
-        samplers = [FObj(reader, track) for track in tracks]
-        for sampler in samplers:
-            sampler.float_time = True
         cue = wait + 1  # the wait tests the old frame, then advances at the cue
-        previous, settle = None, []
-        for frame in range(int(end) + 1):
-            for sampler in samplers:
-                sampler.step(int(frame != 0))
-            position = tuple(struct.unpack(">f", struct.pack(">f", sampler.value))[0] for sampler in samplers)
-            if frame > cue:
-                settle.append(format(math.dist(previous, position), ".9g"))
-            previous = position
+        settle = [format(v, ".9g") for v in root_speeds(motion, offsets[0, clip], 30)[cue:]]
         key = "dash" if direction == "forward" else f"dash-{direction}"
         expected_clip = f"0:{clip}"
         if key.encode() in declared:
@@ -1531,7 +1510,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "scope":"clips/rows recovered; native tick windows, movement scaling and repeated-hit limits authored",
             }
         elif row.model==0x0703:
-            gameplay=sonic_moves.bind(dol,member,gameplay,clips,timing,body=model,pace=pace)
+            gameplay=sonic_moves.bind(dol,member,gameplay,clips,timing,body=model,pace=pace,motion=motion)
             gameplay=retail_trails.bind(dol,trail_atlas,gameplay,files)
             if launch_pcm is not None:
                 gameplay=sonic_moves.bind_audio(gameplay,files,tone_banks,launch_pcm)
@@ -1539,8 +1518,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "sound_ids":[sonic_moves.SWING_SOUND,sonic_moves.WAVE_SOUND] if launch_pcm is not None else [],
                 "retail_behavior_verified":False,
-                "scope":"posed sword contacts, airborne two-strike approach, landing sequence and driven strike, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with grounded and airborne recovery, two capsules and team material; native contact and movement adapters; step close-B unbound",
-                "strike_plan":"Capsule bd0c600 shared/samurai_strikes.toml (MIT, Umihara Data Architects)",
+                "scope":"posed sword contacts, airborne two-strike approach, landing sequence and driven strike, four directional steps and looping step close-B, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with grounded and airborne recovery, two capsules and team material; native contact and movement adapters",
+                "strike_plan":"Capsule bd0c600 shared/samurai_strikes.toml and borgs/pl0703.toml (MIT, Umihara Data Architects)",
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"

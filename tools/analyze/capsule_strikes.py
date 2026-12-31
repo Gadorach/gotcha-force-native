@@ -10,17 +10,22 @@ import struct
 
 PLAN = Path(__file__).resolve().parents[2] / "third_party/capsule/samurai_strikes.toml"
 PLAN_SHA256 = "5b44714b09fe0b132c407954fd73e3a3c935ccbb01ad20e3a5c55cdf2e2fd10d"
+SONIC_SHA256 = "725a7ce3f34220704c3d003542b56cda4f2b8e74e195ce49b2816f4f944d002e"
 DRIVE_UNIT = 1 / 16  # capsule_content/src/import/clip_writer.rs
 
 
-def samurai_plans():
+def _reviewed(path, digest):
     # Local import: only conversion of a plan needs Python 3.11+.
     import tomllib
-    with PLAN.open("rb") as stream:
+    with path.open("rb") as stream:
         raw = stream.read(8193).replace(b"\r\n", b"\n")
-    if sha256(raw).hexdigest() != PLAN_SHA256:
+    if sha256(raw).hexdigest() != digest:
         raise ValueError("unreviewed Capsule samurai strike plan")
-    return tomllib.loads(raw.decode("utf-8"))["plans"]
+    return tomllib.loads(raw.decode("utf-8"))
+
+
+def samurai_plans():
+    return _reviewed(PLAN, PLAN_SHA256)["plans"]
 
 
 def _stages(plan):
@@ -83,6 +88,24 @@ class SamuraiStrikes:
         _, *self.chain = _stages(plans["near"])
         self.landing = tuple(_stages(plans["near_landing"]))
         self.air = tuple(_stages(plans["near_in_air"]))
+
+    @classmethod
+    def sonic(cls, *, turn):
+        borg = _reviewed(PLAN.with_name("pl0703.toml"), SONIC_SHA256)
+        strikes = cls(turn=turn, strike_speed=borg["extra"]["strike_speed"])
+        strikes.step = tuple(_stages(borg["plans"]["near_in_step"]))
+        return strikes
+
+    def step_strike(self, name, *, mark, restart, brake):
+        aim, approach, spin, exit_clip, slow = self.step
+        if (aim["sequence"] != "near_6" or exit_clip["sequence"] != "near_7" or
+                approach["start"]["way"] != "farthest_gap" or not spin["exits"][0]["repeated"] or
+                not spin["damping"] == exit_clip["damping"] == slow["damping"]):
+            raise ValueError("unsupported step strike course")
+        return _row("step-strike", name, self.turn, aim["exits"][1]["ticks"],
+                    approach["start"]["way_ticks"], approach["exits"][0]["ticks"],
+                    approach["exits"][1]["reach"], spin["start"]["speed"], spin["damping"],
+                    spin["exits"][0]["ticks"], slow["start"]["speed_share"], mark, restart, brake)
 
     def slide(self, name, index, drive, renew=0):
         stage = self.chain[index]

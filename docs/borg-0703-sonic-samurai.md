@@ -15,7 +15,8 @@ tables and source trail rows before emitting portable profile declarations.
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
 | Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Aligned segments at 0/17/37; marker, debit and joint-1 launch at 23. Unfinished yaw can delay the release. Speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Initial velocity, floor, lock admission, aim radius and receiving bodies use native adapters. |
-| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Step variant remains unbound. |
+| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. |
+| Stepping close B `nitoryu-step` | `3:6` → `3:7`, clip `1:18`, group 6 | Range 1000; advancing blend, aimed approach, looping swing and braking exit. Power 8, repeat 6, reaction 4 / pitch 24. | Constant-speed non-sliding step. Native input, solid contact, floor and receiving bodies. |
 | Landing close B `nitoryu-land` | `3:4`, clip `1:14`, collision group 5 | Capsule `near_landing`, range 1000; one 30-power strike on frames 12–14, reaction 4 / pitch 32. | Ordinary non-sliding landing; native floor, input and receiving bodies. |
 | Airborne close B `nitoryu-air` | `3:3`, clips `1:6` and `0:24`, collision group 4 | Glides into a pitched approach, then two 30-power strikes, reaction 4 / pitch 24. The pose can stall while travel continues. | Ordinary ascent and flight only. Native movement history, solids and floor. |
 | Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in root axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Stage, body contacts, child capacity and root axes use native adapters. |
@@ -247,8 +248,10 @@ lower control `+1D0F` to 1 and 3 after waits at 14 and 30. `80060F78`
 can hold the program on the first mark. `80061160` clears `+7CC` at
 the second mark when `+545` is zero; `80060EC4` and `80061084` also
 update it on the airborne floor path. Native dash duration alone cannot
-supply the bit. These programs are verified during conversion. The step
-selector still needs the dash and recovery handoffs.
+supply the bit. Conversion checks the commands and both descriptor lanes.
+The native selector uses the published step stance from the previous
+visit. A B press on the same visit as the initial push uses the prior
+grounded stance.
 
 Capsule dispatches `near_in_step` from the `stepping` stance at priority
 38, ahead of ordinary `near` at 36. `dash.toml`, `dash_hold.toml` and
@@ -260,6 +263,16 @@ of `dash_end` needs the speed of the actual root track after the first
 tick. `input/stick_push.rs` uses two tilt thresholds and an unspent push
 window. Capsule's test tap pattern is one way to produce a push; it
 does not imply a universal double-tap requirement.
+
+The four local clips have end frame 40 and zero translation on every
+root sample. The native clock drives through sample 15, holds that pose
+for up to ten visits including the cue, and uses the sampled root speeds
+from 16 through 40. Sample 31 publishes standing. One terminal wait
+follows sample 40. Jump is unavailable during these sequences (body
+`+11` is zero). A solid can stop travel while the marks continue; wall
+and floor response still use the native contact solver. The desktop
+adapter accepts an analogue push or Alt+Arrow. WASD and ordinary arrows
+remain walking inputs.
 
 Program `3:6` starts group 6 and clip `1:18`. At frame 19 it restarts
 that clip from 10 and jumps to the frame-19 wait. The event at frame 8
@@ -279,8 +292,15 @@ joint-1 sphere. They start at clip frame 10 and leave with the sequence
 the group on active visits 0, 1, 6, 7, 12, 13, etc. The second and third
 volumes first renew together one visit after the first. Restarting the
 clip at 10 retains these waits; switching to `3:7` ends the volumes.
-This timing is tested with the ported clock. The live step remains
-unbound pending the dash, hold, recovery and looping sequence handoffs.
+The advancing four-tick blend repeats one sample. Logical frame 10
+publishes the mark and both sword trails. Aim and approach may hold it.
+Frames 11–20 are the repeating contact window, with one live object and
+one set of hit waits. When a restart meets the elapsed spin budget,
+logical frame 21 enters `3:7` at clip frame 20. The previous-frame wait
+at 24 publishes the drive on logical frame 26. Capsule's movement course
+applies the speed share on the following visit. Logical frame 73 samples
+clip end 72. The relative order of movement and contact here is verified
+in the native simulation only.
 
 ### Ordinary airborne close B
 
@@ -335,13 +355,23 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Verification performed
 
-- `tests/unit/sonic_samurai_moves.cpp` covers nine declared moves,
+- `tests/unit/sonic_samurai_moves.cpp` covers ten declared moves,
   the three-stage buffered close-B chain, strike slide, projectile
   stock/debit/ramp, extended source trail fields and X recovery clocks.
 - `tools/analyze/retail_sonic_moves.py` revision tests pass with
   `GF_RETAIL_ROOT` set. Tests perturb individual landing, dash and strike
   commands in memory and verify refusal. A separate native package with
   recovery starting one visit early failed clip binding.
+- `--demo-package-battle --exercise-step-strike --frames 150` follows
+  Capsule's `AttackStart::Stepping`. Against Sonic, G-Red and `test:target`
+  at 450 the first push started the dash, B started on tick 2, and a single
+  swing hit for 8 on ticks 13, 14, 19, 20, 25, 26, 31 and 32. Both textured
+  trails drew on ticks 13–32. The swing retired on 33; recovery ended on
+  86. At 1200 all three trials launched the wave on 25 and hit on 37 for
+  30. The six landing and eight continuous B/X event streams matched the
+  preceding checkpoint. Shortening either the dash or the step attack by
+  one frame refused asset binding. The step demo uses the native duel
+  camera and ground effects. No retail frame comparison is available.
 - `--demo-package-battle --exercise-landing-strike --frames 150` follows
   Capsule's `AttackStart::Landing`: jump for eight ticks and press B on
   reaching the landing stance. Against Sonic, G-Red and `test:target` at
@@ -393,9 +423,8 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Connect Capsule's step stages to the repeating swing clock and verify the
-  special airborne conditions, solid-contact latch, approach effect and
-  movement handoffs. One of the ten move slots remains available.
+- Verify the grounded chain clock, step wall response, special airborne
+  conditions, solid-contact latch, approach effect and movement handoffs.
 - Verify the shot's incoming movement, speed-gated ground effects,
   stage contacts and flight cleanup.
 - Verify source timing and presentation against an original execution.

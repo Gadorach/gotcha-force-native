@@ -9,13 +9,14 @@ identify the copied definition and the adapted code.
 The portable engine formats below are independent of retail IDs: authored Borgs
 and actions can fill the same structures directly.
 
-## Samurai strike plans and landing
+## Samurai strike plans, landing and stepping
 
-`tools/analyze/capsule_strikes.py` reads the [unchanged shared plan](../third_party/capsule/samurai_strikes.toml)
-with Python 3.11's `tomllib`. It bounds the read and checks the reviewed
-file digest before interpreting any fields. The importer resolves `like`
+`tools/analyze/capsule_strikes.py` reads the [shared plan](../third_party/capsule/samurai_strikes.toml)
+and [Sonic's plan](../third_party/capsule/pl0703.toml) with Python 3.11's
+`tomllib`. It bounds each read and checks the reviewed file digest before
+interpreting any fields. The importer resolves `like`
 references for the grounded chain, binds `strike_speed` from the importing
-Borg, and lowers the air and landing stages into portable move properties.
+Borg, and lowers the air, landing and step stages into portable move properties.
 The signed drive conversion comes from Capsule's `clip_writer.rs` and
 the frame-wait order from `sequence_state.rs`. No Rhai interpreter or
 external checkout is needed to load or play the generated package.
@@ -30,6 +31,14 @@ heading, body contact, floor, effects and presentation stay with their
 existing owners. GG4E08 sets the braking change **before** this tick's
 damping at `801490BC`; Capsule assigns acceleration after updating speed.
 The US handler also tests the planar distance before requesting dash dust.
+
+`BorgStickPush` and `BorgStepState` adapt the stick thresholds, view-relative
+heading, direction hold and circling logic. `dash`, `dash_hold`, `dash_end`
+and `dash_rest` use the existing timed dash and sampled root tracks.
+`BorgStepStrikeState` ports the five `near_in_step` stages. It tracks
+elapsed movement separately from the held and restarted clip. The drive
+transition changes the stage immediately and the speed share one visit
+later, following `memory.is_waiting` and `memory.begins`.
 
 The port covers these stages and the ordinary landing transition. It does
 not import the full scripting language, all possible stage fields, or
@@ -97,9 +106,9 @@ are inclusive. A tick-based end is a duration. A hit that has ended stays
 over on a clip rewind. Ordered repeat waits run once per battle visit
 before contact search. Renewing clears hit and guard coverage while
 preserving the swing and the previous pose. The native contact pass still
-selects at most one recipient per group per tick. The portable profile
-currently admits finite direct repeat intervals; the sequence-relative
-reader and clock are also tested separately against Sonic's step group.
+selects at most one recipient per group per tick. Sonic's sequence-relative
+step group uses the same window on every pass through the loop. Advancing
+to the exit segment retires the object.
 
 ## Battle camera shots
 

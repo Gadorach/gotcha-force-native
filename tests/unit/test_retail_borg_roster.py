@@ -1366,6 +1366,8 @@ class RosterFormatTests(unittest.TestCase):
             plans.landing_strike("custom", controls)
         with patch.object(capsule, "PLAN_SHA256", "0" * 64), self.assertRaisesRegex(ValueError, "unreviewed"):
             capsule.samurai_plans()
+        with patch.object(capsule, "SONIC_SHA256", "0" * 64), self.assertRaisesRegex(ValueError, "unreviewed"):
+            capsule.SamuraiStrikes.sonic(turn=2560)
 
     def test_sonic_samurai_verified_move_rows_keep_source_operands(self):
         lines = sonic_moves.source_lines(native_walk=4.58, source_walk=11.0)
@@ -1394,6 +1396,9 @@ class RosterFormatTests(unittest.TestCase):
             "landing-clip=0:9",
             "landing-sequence=24",
             "move=nitoryu-land|b|21|grounded|49|1:14",
+            "step-strike=nitoryu-step|2560|60|20|20|500|40|0.98|20|0.15|10|11|26",
+            "pose-segment=nitoryu-step|0|1:18|0|advance|4",
+            "pose-segment=nitoryu-step|21|1:18|20",
             "landing-strike=nitoryu-land|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125",
             "reaction-offset=nitoryu-land|0|32",
             "slash-arc=nitoryu-land|7|19|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
@@ -1603,21 +1608,34 @@ class RosterFormatTests(unittest.TestCase):
                 return data
 
         for group, choice, offset, why in ((0, 8, 22, "lower movement"), (0, 27, 27, "lower movement"),
-                                           (3, 3, 8, "air strike blend"), (3, 4, 21, "landing strike")):
+                                           (3, 3, 8, "air strike blend"), (3, 4, 21, "landing strike"),
+                                           (3, 6, 55, "step loop"), (3, 7, 7, "step loop")):
             with self.assertRaisesRegex(ValueError, why):
                 sonic_moves.verify_programs(Changed(programs[group][choice]+offset), clips)
-        timing = [{"archive_offset": i, "authored_end_frames": [end], "strict_metadata_refusals": []}
-                  for i, end in enumerate(sonic_moves.EXPECTED_CLIPS.values())]
-        base = (b"move=opening-slash|b|10|grounded|24|1:1\n"
+        base = (b"dash=0:2\nmove=opening-slash|b|10|grounded|24|1:1\n"
                 b"melee=opening-slash|9|14|88|38|52|44|12\n")
         with (root / "files/afs_data.afs").open("rb") as stream:
             archive = roster.RetailArchive(stream)
             member, _ = archive.member(609, 0x0703)
             _, body = roster.wrapper_model(member.read(4, roster.BLOCK_LIMIT)[0])
+            motion, _ = member.read(3, roster.BLOCK_LIMIT)
+            clips = roster.bank_clips(motion)
+            timing = roster.clip_timing(motion, clips)
             bound = sonic_moves.bind(dol, member, base, clips, timing, body=body)
             hits = sonic_moves.step_swing(dol, sonic_moves.verify_collision(dol, member))
             self.assertEqual([h["geometry"] for h in hits], ["10|0|0|10|0|220|30"]*2+["0|0|0|0|0|0|90"])
-            self.assertNotIn(b"move=nitoryu-step|", bound)
+            self.assertIn(b"move=nitoryu-step|b|22|grounded|74|1:18\n", bound)
+            self.assertIn(b"step-dash=31|400|2000|30|20|0.2\n", bound)
+            self.assertEqual(bound.count(b"dash=0:2\n"), 1)
+            for direction in (b"forward", b"back", b"left", b"right"):
+                self.assertIn(b"ground-dash-timing="+direction+b"|15|10|"+b"0,"*24+b"0\n", bound)
+            for hit in hits:
+                self.assertIn(f"swing-volume=nitoryu-step|11|20|{hit['kind']}|{hit['joint']}|"
+                              f"{hit['geometry']}|6\n".encode(), bound)
+            with self.assertRaisesRegex(ValueError, "motion archive"):
+                sonic_moves.bind(dol, member, base, clips, timing, body=body, motion=motion[:-1])
+            with self.assertRaisesRegex(ValueError, "dash clip"):
+                sonic_moves.bind(dol, member, base+b"dash-left=0:3\n", clips, timing, body=body)
             with self.assertRaisesRegex(ValueError, "body archive"):
                 sonic_moves.bind(dol, member, base, clips, timing, body=body[:-1])
             effect = archive.payload(roster.dragon_art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
@@ -1633,8 +1651,8 @@ class RosterFormatTests(unittest.TestCase):
             roster.retail_trails.bind(dol, atlas, bound, files)
         with self.assertRaises(ValueError):
             roster.retail_trails.bind(dol, atlas[:-1], bound, {})
-        self.assertEqual(bound.count(b"move="), 9)
-        self.assertEqual(bound.count(b"swing-volume="), 21)
+        self.assertEqual(bound.count(b"move="), 10)
+        self.assertEqual(bound.count(b"swing-volume="), 24)
         self.assertIn(b"swing-volume=nitoryu-land|12|14|capsule|7|0|0|5|0|0|185|20\n", bound)
         self.assertIn(b"swing-volume=nitoryu-land|12|13|sphere|0|0|60|60|0|0|0|80\n", bound)
         self.assertIn(b"swing-volume=nitoryu-land|12|13|sphere|0|0|60|170|0|0|0|80\n", bound)

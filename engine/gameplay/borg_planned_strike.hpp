@@ -27,6 +27,57 @@ struct BorgStrikeAim {
     s16 body=0;
     std::optional<s16> heading;
     f32 distance=0;
+    f32 gap=0;
+};
+
+// Capsule pl0703.toml near_in_step. The public frame is the position in
+// the pose segments, including the repeated sample of the opening blend.
+// Movement and per-volume strike waits continue while the clip is held.
+struct BorgStepStrikeState {
+    enum class Stage:u8 {Aim,Approach,Spin,Exit,Brake};
+    Stage stage=Stage::Aim;
+    u16 stage_ticks=0;
+    bool aimed=false;
+    s16 facing=0;
+    f32 travel=0,last_gap=0;
+
+    u16 tick(const BorgStepStrike& plan,const BorgStrikeAim& target,f32 range,u16 frame,u16 exit){
+        const bool entry=!stage_ticks;
+        if(entry)facing=target.body;
+        const bool follows=target.heading.has_value();
+        const auto wanted=target.heading.value_or(facing);
+        const bool was_aimed=aimed;
+        aimed=std::abs(int(source_heading_wrap(int(wanted)-facing)))<=plan.turn;
+        const bool paused=(stage==Stage::Aim||stage==Stage::Approach)&&frame>=plan.mark;
+        if(stage==Stage::Aim&&((was_aimed&&stage_ticks>1)||stage_ticks>=plan.aim_ticks)){
+            stage=Stage::Approach;stage_ticks=0;
+            // memory.way = farthest_gap, from the last alignment visit.
+            travel=(follows?std::max(range,last_gap):range)/plan.way_ticks;
+        }else if(stage==Stage::Approach&&
+                 (!follows||target.distance<=plan.reach||stage_ticks>=plan.travel)){
+            stage=Stage::Spin;stage_ticks=0;travel=plan.speed;
+        }
+        last_gap=target.gap;
+        if(stage==Stage::Aim||stage==Stage::Approach){
+            if(follows)facing=BorgJointAimState::approach(facing,wanted,plan.turn);
+        }else{
+            // SequenceState::has_repeated is a one-visit signal. Reaching
+            // the timer alone never releases the loop.
+            if(stage==Stage::Spin&&frame+1==exit&&stage_ticks>=plan.spin_ticks){
+                stage=Stage::Exit;stage_ticks=0;
+            }else if(stage==Stage::Exit&&frame+1==plan.brake){
+                stage=Stage::Brake;stage_ticks=0;
+            }
+            // A drive exit changes the stage now but the movement course
+            // on the following visit (memory.is_waiting / memory.begins).
+            if(stage==Stage::Brake&&stage_ticks==1)travel*=plan.share;
+            travel*=plan.damping;
+        }
+        ++stage_ticks;
+        if(entry||paused)return frame;
+        if(stage==Stage::Spin&&frame+1==exit)return plan.restart;
+        return frame+1;
+    }
 };
 
 struct BorgPlannedStrikeState {

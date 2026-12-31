@@ -1,0 +1,108 @@
+based_on = ["samurai_shot", "samurai_strikes"]
+
+[actions]
+near_in_step = "planned_strike"
+special = "planned_special"
+special_in_air = "planned_special"
+
+# What it shoots: the table of the disc, and the records that leave together for each shot in turn.
+[projectiles]
+shot = { table = "blade_wave", volleys = [[2]] }
+special = { table = "placed_swing", volleys = [[0]], is_free = true }
+
+[extra]
+strike_speed = 50
+
+# It charges at its target with its sword ahead.
+[plans.near_in_step]
+range = "near"
+
+[[plans.near_in_step.stages]]
+sequence = "near_6"
+turns = "always"
+pace = { marked = 0.0 }
+exits = [{ aimed = true }, { ticks = 60 }]
+
+[[plans.near_in_step.stages]]
+turns = "always"
+start = { way_ticks = 20, way = "farthest_gap" }
+pace = { marked = 0.0 }
+exits = [{ ticks = 20 }, { reach = 500 }, { blind = true }]
+
+[[plans.near_in_step.stages]]
+start = { speed = 40 }
+damping = 0.98
+exits = [{ repeated = true, ticks = 20 }]
+
+[[plans.near_in_step.stages]]
+sequence = "near_7"
+damping = 0.98
+exits = [{ drive = "any" }, { finished = true, over = "end" }]
+
+[[plans.near_in_step.stages]]
+start = { speed_share = 0.15 }
+damping = 0.98
+exits = [{ finished = true }]
+
+# It aims for a moment, then goes through its target at once.
+[plans.special]
+range = "special"
+
+[[plans.special.stages]]
+sequence = "special_0"
+sequences = { airborne = "special_3", boosting = "special_3" }
+start = { blend_ticks = 6, waits = true }
+turns = "always"
+pitches = "always"
+tilts = true
+glide = 0.95
+exits = [{ ticks = 21 }]
+
+[[plans.special.stages]]
+sequence = "special_1"
+sequences = { airborne = "special_4", boosting = "special_4" }
+tilts = true
+glide = 0.95
+exits = [{ signal = 6 }]
+
+[[plans.special.stages]]
+start = { fires = "special" }
+tilts = true
+glide = 0.95
+exits = [{ mark = "any" }]
+
+[[plans.special.stages]]
+tilts = true
+start = { thrust = 100, glow = "fade" }
+exits = [{ touched = true, to = ["through"] }, { ticks = 20 }]
+
+[[plans.special.stages]]
+tilts = true
+pitch_damping = 0.9
+start = { speed_share = 0.5 }
+damping = 0.9
+exits = [{ ticks = 30, to = ["rest"] }]
+
+[[plans.special.stages]]
+name = "through"
+tilts = true
+pitch_damping = 0.9
+start = { speed_share = 0.25, lifts = [{ share = 0.225, adds = 2.7 }], camera = "duel_from_below" }
+damping = 0.9
+exits = [{ ticks = 60 }]
+
+[[plans.special.stages]]
+name = "rest"
+sequence = "special_2"
+sequences = { airborne = "special_5", boosting = "special_5" }
+tilts = true
+pitch_damping = 0.5
+start = { speed = 0, acceleration = 0, vertical_speed = 0, falls = true }
+exits = [
+    { landed = true, mark = "negative", over = "land", recovery = 4 },
+    { finished = true, over = "fall", recovery = 4 },
+]
+
+[plans.special_in_air]
+range = "special"
+like = "special"

@@ -66,7 +66,8 @@ int main() {
         const gf::GamePadState first = router.route(devices, 0);
         const gf::GamePadState other = router.route(devices, 1);
         check(!first.a && first.stick_y == 0, "P2 keyboard pad does not leak to port 0");
-        check(other.a && other.stick_y > 0, "P2 keyboard pad reaches port 1");
+        check(other.a && other.stick_y > 0 && other.digital_stick && !first.digital_stick,
+              "P2 keyboard axes stay distinguishable from controller pushes");
         ++cases;
     }
 

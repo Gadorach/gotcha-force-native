@@ -171,7 +171,8 @@ public:
         const auto fits_context=[&](const auto& move){
             const auto stance=BorgLand::stance(profile->landing_end,self.landing_ticks);
             if(move.landing_strike)return self.grounded&&stance==BorgLand::Stance::Landing;
-            if(move.strike_slide&&stance==BorgLand::Stance::Landing)return false;
+            if(move.step_strike)return self.stepping(*profile);
+            if(move.strike_slide&&(stance==BorgLand::Stance::Landing||self.stepping(*profile)))return false;
             const bool grounded=self.grounded&&stance!=BorgLand::Stance::Airborne;
             return move.context==BorgBattleContext::Any||(move.context==BorgBattleContext::Grounded)==grounded;
         };
@@ -573,7 +574,8 @@ public:
             }
             return state.output;
         }
-        if(tick<state.next_start||self.hit_flash||self.dash_ticks||action.move!=BorgBattleActionState::none)
+        if(tick<state.next_start||self.hit_flash||(self.dash_ticks&&!(candidate&&candidate->step_strike))||
+           action.move!=BorgBattleActionState::none)
             return state.output;
         // CPU stand-in for the unqualified command decision. Use the
         // existing attack cadence and send an ordinary fresh X edge. Only
