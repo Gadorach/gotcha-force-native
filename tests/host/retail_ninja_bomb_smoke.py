@@ -11,6 +11,8 @@ from tools.analyze.retail_ninja_bomb_test import EVIDENCE, PILOTS, gameplay_rows
 from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
+SPLIT_BANK = b"area-visual-split-bank=visual/impact-split.hsd\n"
+
 
 def verify_profiles(baseline, opt_in):
     before = {p.parent.name for p in baseline.glob("gg4e08-*/source-index.json")}
@@ -42,7 +44,12 @@ def verify_profiles(baseline, opt_in):
         # Both installations share the qualified throw and hand bindings.
         original = b.read_bytes()
         at = original.index(b"\npart-record=hand-a|7|1\n")+1
-        assert a.read_bytes() == original[:at]+addition+original[at:], name
+        current = a.read_bytes()
+        if SPLIT_BANK in current:
+            assert current.count(SPLIT_BANK) == 1
+            assert (new/"visual/impact-split.hsd").read_bytes() == (opt_in/"effects/common-split.hsd").read_bytes()
+            current = current.replace(SPLIT_BANK, b"")
+        assert current == original[:at]+addition+original[at:], name
         data = json.loads((new/"source-index.json").read_bytes())
         proof = data["basic_shot_battle_test"]["ninja_bomb_test"]
         assert data["selectable_variants"] == ["normal"] and not proof["retail_behavior_verified"], name
@@ -53,12 +60,15 @@ def verify_profiles(baseline, opt_in):
         old_assets = json.loads((old/"source-index.json").read_bytes())["asset_sha256"]
         assert (new/"visual/impact.hsd").read_bytes() == (opt_in/"effects/common-single.hsd").read_bytes()
         ignored = {"gameplay.txt", "catalog.txt", "visual/impact.hsd"}
+        if "split_archive" in proof["area_visual"]:
+            assert proof["area_visual"]["split_archive"] == "common-split" and SPLIT_BANK in a.read_bytes()
+            ignored.add("visual/impact-split.hsd")
         assert {k: v for k, v in old_assets.items() if k not in ignored} == {
             k: v for k, v in data["asset_sha256"].items() if k not in ignored}, name
     assert changed == expected, changed
 
 
-def play(native, package, model, wall, opengl):
+def play(native, package, model, wall, opengl, *, split=False, single_bank=False):
     with TemporaryDirectory(prefix="gf-ninja-bomb-smoke-") as temp:
         root = Path(temp)/"content"
         prepare(root)
@@ -69,6 +79,10 @@ def play(native, package, model, wall, opengl):
                          f"spawn=receiver|0|0|{700 if wall else -380}\n"
                          "spawn=standby|1000|0|-1200\n")
         copytree(package, root/"borgs/ninja")
+        if single_bank:
+            profile = root/"borgs/ninja/gameplay.txt"
+            profile.write_bytes(profile.read_bytes().replace(SPLIT_BANK, b""))
+            (root/"borgs/ninja/visual/impact-split.hsd").unlink()
         (root/"borgs/flight-stick/gameplay.txt").write_text(
             "GFBORG-GAMEPLAY 1\nvariant=normal\nhealth=500\n"
             "rig-prefix=body.prefix\npose-profile=body.pose\nidle=0:0\nmovement=stationary-v1\n",
@@ -82,6 +96,10 @@ def play(native, package, model, wall, opengl):
                 "--no-audio", "--frames", "83"]
         if not opengl:
             argv.append("--headless")
+        else:
+            argv.append("--benchmark-battle")
+        if split:
+            argv.append("--split-battle")
         result = run(argv, cwd=root, capture_output=True, text=True, timeout=50)
         log = result.stderr+result.stdout
         assert result.returncode == 0, log[-5000:]
@@ -111,6 +129,13 @@ def smoke(native, baseline, opt_in, opengl=False):
             if model not in PILOTS:
                 continue
             events = play(native, opt_in/name, model, wall, opengl)
+            if opengl and SPLIT_BANK in (opt_in/name/"gameplay.txt").read_bytes():
+                # Camera-relative movement changes the launch position between
+                # layouts. Vary only the bank declaration within each layout.
+                assert play(native, opt_in/name, model, wall, True, single_bank=True) == events, (model, wall)
+                split = play(native, opt_in/name, model, wall, True, split=True)
+                assert any(e[:2] == ("ninja-bomb", "impact-hazard-placed") for e in split), split
+                assert play(native, opt_in/name, model, wall, True, split=True, single_bank=True) == split, (model, wall)
             assert old == [e for e in events if e[0] == "basic-shot"], events
             bomb = [e[1:] for e in events if e[0] == "ninja-bomb"]
             one = lambda kind: [e for e in bomb if e[0] == kind]

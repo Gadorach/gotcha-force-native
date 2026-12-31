@@ -10,7 +10,7 @@ struct BorgBattlePackageFiles {
     std::shared_ptr<const BorgGameplayProfile> definition;
     BorgPracticeFiles gred;
     std::array<std::string,4> body;
-    std::string impact_archive;
+    std::string impact_archive,split_area_archive;
     std::array<std::string,kBorgBattleMoves> field_textures;
     BorgMovementSoundBank movement_sounds;
     BorgLaunchSoundBank launch_sounds;
@@ -30,6 +30,7 @@ struct BorgBattlePackageFiles {
         }else result={view(body[0]),view(body[1]),view(body[2]),view(body[3])};
         for(unsigned i=0;i<field_textures.size();++i)result.field_texture[i]=view(field_textures[i]);
         result.impact_record_bank=view(impact_archive);
+        result.area_visual_split_bank=view(split_area_archive);
         return result;
     }
 };
@@ -81,6 +82,9 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
     const auto& impact_folder=layer&&layer->seat.local_impact_bank?layer->directory:folder;
     if(!definition.impact_record_bank.empty()&&!read_local(impact_folder,definition.impact_record_bank,4u<<20,&next.impact_archive))
         return fail("required impact record archive missing, linked or oversized");
+    if(!definition.area_visual_split_bank.empty()&&
+       !read_local(folder,definition.area_visual_split_bank,4u<<20,&next.split_area_archive))
+        return fail("required split area archive missing, linked or oversized");
     for(unsigned i=0;i<definition.movement_sound.size();++i)if(!definition.movement_sound[i].empty()){
         std::string bytes;
         if(!read_local(folder,definition.movement_sound[i],kBorgMovementSoundBytes,&bytes)||

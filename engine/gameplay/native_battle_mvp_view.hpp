@@ -27,7 +27,7 @@ enum class BattleBodyTextures {Shared,OwnedTwoSeat};
 struct BorgBattleVisualAssets {
     ByteView model,prefix,pose,motions;
     std::array<ByteView,kBorgBattleMoves> field_texture{};
-    ByteView impact_record_bank{};
+    ByteView impact_record_bank{},area_visual_split_bank{};
 };
 // Stand-in colours for procedural shots only. Authored looks keep their RGB.
 inline Tint battle_projectile_colour(const BattleMvpProjectile& shot,bool friendly){
@@ -490,7 +490,7 @@ private:
             return p&&NativeBattleMvpBorg::reserve_body_profile(*p)&&p->part_slots.empty()&&p->body_mounts.empty()&&
                    p->movement_fx.empty()&&!p->walk_pulse&&!p->trailing_chain;
         })&&std::all_of(assets.begin(),assets.end(),[](const auto& a){
-            return !a.impact_record_bank.size&&std::none_of(a.field_texture.begin(),a.field_texture.end(),
+            return !a.impact_record_bank.size&&!a.area_visual_split_bank.size&&std::none_of(a.field_texture.begin(),a.field_texture.end(),
                                                           [](ByteView bytes){return bytes.size!=0;});
         });
     }
@@ -562,7 +562,9 @@ private:
                 receipts.reserve(textures);
                 for(unsigned t=0;t<textures;++t)receipts.push_back(render.shared_texture_receipt(base+t));
             }
-            HsdRecordAnimationBank projectile_bank,impact_bank;
+            HsdRecordAnimationBank projectile_bank,impact_bank,split_area_bank;
+            const bool split_layers=!definitions[i]->area_visual_split_bank.empty();
+            if(split_layers&&!split_area_bank.load(a.area_visual_split_bank,error,true))return false;
             const auto bind_impact=[&](u16 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
                 auto& entry=impact_record_scenes_[i][slot];
@@ -579,6 +581,8 @@ private:
                         const auto& layer=entry.layer;
                         const bool fade=std::any_of(layer.keys.begin(),layer.keys.end(),[](const auto& key){return key.alpha!=1;});
                         if(!bind_record(entry.scene,impact_bank,layer.record,fade,layer.material_zero))return false;
+                        if(split_layers&&!bind_record(entry.split.emplace(),split_area_bank,layer.record,fade,layer.material_zero))
+                            return false;
                     }
                 }
                 if(const auto& effect=definitions[i]->projectiles[j].impact_record;effect){
@@ -1498,11 +1502,12 @@ public:
                     const auto key=borg_area_visual_sample(entry.layer,age);
                     if(!key)continue;
                     const auto root=mat4_multiply(mat4_translation(effect.position.data()),mat4_scale(key->scale.data()));
-                    if(!entry.scene.set_root_world(root,error)||
-                       (!entry.layer.material_zero&&!entry.scene.replace_static_alpha(key->alpha,error))){
+                    auto& scene=split_view&&entry.split?*entry.split:entry.scene;
+                    if(!scene.set_root_world(root,error)||
+                       (!entry.layer.material_zero&&!scene.replace_static_alpha(key->alpha,error))){
                         render.state()=state;return 0;
                     }
-                    const auto submitted=entry.scene.draw(render,camera);
+                    const auto submitted=scene.draw(render,camera);
                     impact_record_draws_+=submitted;draws+=submitted;
                 }
                 continue;
@@ -2423,6 +2428,7 @@ private:
     std::array<std::map<u8,ProjectileRecordDraw>,kBattleMvpMaxActors> projectile_records_;
     struct ImpactRecordDraw {
         AnimatedModelScene scene;u16 scale_percent=100,end_scale=0,ticks=0;
+        std::optional<AnimatedModelScene> split;
         BorgAreaVisualLayer layer{};u8 layer_count=0;
     };
     std::array<std::map<u16,ImpactRecordDraw>,kBattleMvpMaxActors> impact_record_scenes_;

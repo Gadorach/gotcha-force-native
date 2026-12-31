@@ -766,7 +766,7 @@ struct BorgGameplayProfile {
     std::optional<BorgAreaReactionHeading> area_reaction_heading;
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
     std::optional<BorgAreaReactionRecovery> area_reaction_recovery;
-    std::string impact_record_bank;
+    std::string impact_record_bank,area_visual_split_bank;
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     std::optional<BorgBattleCameraFollow> camera_follow;
     std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
@@ -1316,6 +1316,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return !m.contact_impacts[0].empty()||!m.contact_impacts[1].empty();});
     if(needs_impact_bank?!borg_package_asset_path_valid(p.impact_record_bank):!p.impact_record_bank.empty())
         return false;
+    if(!p.area_visual_split_bank.empty()&&
+       (p.variant!="normal"||p.area_visual_split_bank==p.impact_record_bank||
+        !borg_package_asset_path_valid(p.area_visual_split_bank)||
+        std::none_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& a){
+            return a.area_layers()&&!a.area_layers()->empty();
+        })))return false;
     for(const auto& c:p.locomotion)if(!clip(c))return false;
     for(const auto& s:p.stocks)if(!s.capacity||s.capacity>kBorgStockCapacity||s.refill_ticks>3600||(s.add_on_debit&&!s.refill_ticks))return false;
     const bool can_start_area_hits=std::any_of(p.projectiles.begin(),p.projectiles.end(),[](const auto& projectile){
@@ -3333,6 +3339,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="impact-record-bank"){
             if(!next.impact_record_bank.empty()||!borg_package_asset_path_valid(value))return fail("invalid or duplicate impact record archive");
             next.impact_record_bank=value;
+        }else if(key=="area-visual-split-bank"){
+            if(!next.area_visual_split_bank.empty()||!borg_package_asset_path_valid(value))
+                return fail("invalid or duplicate split area archive");
+            next.area_visual_split_bank=value;
         }else if(key=="contact-impact-receive"){
             if(next.contact_impact_receive||value!="normal")return fail("invalid or duplicate contact impact receiver");
             next.contact_impact_receive=true;

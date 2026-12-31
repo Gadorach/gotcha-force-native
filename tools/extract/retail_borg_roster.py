@@ -1155,7 +1155,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    sasuke_air_source=None,p125_air_source=None,blue_striker_boost_source=None,cruise_boost_cohort_source=None,
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
-                  bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False):
+                  bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
+                  split_impact_art=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1723,6 +1724,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         if remote_battle:
             bomber_placement.bind_remote_battle(dol,files,battle_receipt,dragon_impact_art)
+            retail_ninja_presentation.bind_split_explosion_bank(files, split_impact_art)
+            battle_receipt["native_policy"]["split_area_archive"] = "common-split"
         manifest+="gameplay=gameplay.txt\n"
     if "gameplay.txt" in files:
         movement_rows = battle_camera_and_drive(
@@ -1736,6 +1739,9 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if shot_pilot and row.model in ninja_bomb.PILOTS:
         retail_ninja_presentation.bind(dol, row.model, member_index, member_digest, files, battle_receipt,
                                        role_mapping["profiles"], parts, clips, timing, joints, dragon_impact_art)
+        if ninja_bomb_pilot:
+            retail_ninja_presentation.bind_split_explosion_bank(files, split_impact_art)
+            battle_receipt["ninja_bomb_test"]["area_visual"]["split_archive"] = "common-split"
     if shot_pilot and row.model in retail_ninja_presentation.THROW_KEYS:
         files["gameplay.txt"] = retail_ninja_presentation.bind_star(
             dol, row.model, actor, operands["class_installer_binding"], files["gameplay.txt"], battle_receipt,
@@ -2284,7 +2290,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                        source_pace=source_pace,basic_shot=basic_shot,stock_guards=stock_guards,
                                         launch_pcm=launch_pcm,projectile_sounds=projectile_sound["tables"],tone_banks=tone_banks,
                                         dragon_carrier=dragon_carriers["borgs"].get(row.id),
-                                         dragon_impact_art=art_files["effects/common-single.hsd"],dragon_impact_pcm=impact_pcm,
+                                          dragon_impact_art=art_files["effects/common-single.hsd"],dragon_impact_pcm=impact_pcm,
+                                          split_impact_art=art_files["effects/common-split.hsd"],
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,

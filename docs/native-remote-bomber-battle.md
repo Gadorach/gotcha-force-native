@@ -56,6 +56,14 @@ check. The launch and display offsets are separate.
   `800086B8 → 80007C30 → 80007D40` requests, evaluates and detaches
   the primary material at the row's selector zero. The cosmetic lifetime
   is independent of the damage and cell clocks.
+* For Remote and the two opt-in Ninja bombs, member 697 (`efct.pzz`)
+  supplies block 1 to `impact-record-bank` and block 2 to
+  `area-visual-split-bank`. Both contain records 18, 22 and 23.
+  At 960×672, the original banks gave identical Workshop pixels at
+  frames 8, 20, 24, 32 and 44 within each layout. Swapping only the
+  ring and smoke roots in a disposable split archive changed both
+  split views at frame 20 and left solo unchanged. The native effect
+  pass still needs comparison with the original mask-68 draw order.
 
 ## Scope and stand-ins
 

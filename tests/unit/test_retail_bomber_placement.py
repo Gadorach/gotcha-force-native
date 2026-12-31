@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.analyze import retail_bomber_placement as placement
+from tools.analyze.retail_ninja_presentation import bind_split_explosion_bank
 from tools.extract import retail_borg_roster as roster
 from tools.extract.retail_borg_roster import convert
 
@@ -121,7 +122,7 @@ class BomberPlacementTest(unittest.TestCase):
         archive = roster.PzzArchive(roster.RangeFile(BytesIO(member), 0, len(member)))
         bank = archive.read(1, art.EFFECT_BLOCKS[1][0])[0]
         files = {"gameplay.txt": b""}
-        with self.assertRaisesRegex(ValueError, "exact type-5"):
+        with self.assertRaisesRegex(ValueError, "exact common effect bank"):
             placement.bind_remote_battle(image, files, source, bank[:-1])
         self.assertEqual(files, {"gameplay.txt": b""})
         self.assertFalse(source["native_policy"]["x"])
@@ -140,6 +141,15 @@ class BomberPlacementTest(unittest.TestCase):
         self.assertTrue(source["native_policy"]["terminal_area"])
         with self.assertRaisesRegex(ValueError, "unextended"):
             placement.bind_remote_battle(image, files, source, bank)
+        split = archive.read(2, art.EFFECT_BLOCKS[2][0])[0]
+        for wrong in (None, bank, split[:-1]):
+            with self.assertRaisesRegex(ValueError, "exact common effect bank"):
+                bind_split_explosion_bank(files, wrong)
+            self.assertNotIn("visual/impact-split.hsd", files)
+        bind_split_explosion_bank(files, split)
+        self.assertIs(files["visual/impact-split.hsd"], split)
+        with self.assertRaisesRegex(ValueError, "unclaimed archive"):
+            bind_split_explosion_bank(files, split)
 
     @unittest.skipUnless(os.environ.get("GF_RETAIL_ROOT"), "requires a local qualified DOL")
     def test_remote_qualified_recipe_is_b_only_and_keys_both_parities(self):

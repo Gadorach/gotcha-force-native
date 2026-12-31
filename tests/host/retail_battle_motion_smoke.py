@@ -8,6 +8,7 @@ from struct import iter_unpack
 from subprocess import run
 from tempfile import TemporaryDirectory
 
+from tools.analyze.retail_dragon_art import record_receipts
 from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
@@ -90,6 +91,60 @@ def restart_pixels(native, root):
 
 def has_remote_placement(root):
     return "\npart-placement=" in (root / "borgs/0107/gameplay.txt").read_text(encoding="ascii")
+
+
+def remote_split_art(native, root):
+    bank = root / "borgs/0107/visual/impact-split.hsd"
+    if "area-visual-split-bank=" not in (root / "borgs/0107/gameplay.txt").read_text(encoding="ascii"):
+        return  # Older conversions use one bank for both layouts.
+    original = bank.read_bytes()
+    for players in (1, 2):
+        (root / f"remote-{players}.roster").write_text(
+            f"GFROSTER 1\nlocals={players}\nstage=example:workshop\n"
+            "fighter=0|gg4e08:0107|normal|standby\nfighter=1|gg4e08:0000|normal|target\n"
+            "fighter=0|gg4e08:0208|normal|dash\nfighter=1|gg4e08:000a|normal|east-rear\n",
+            encoding="ascii")
+
+    def capture(players, refusal=None):
+        args = [native, "--battle-roster", f"remote-{players}.roster", "--size", "960", "672",
+                "--demo-package-battle", "--benchmark-battle", "--no-audio", "--frames", "21",
+                "--capture-frame", "20", "--screenshot", "remote.ppm"]
+        if players == 2:
+            args.append("--split-battle")
+        path = root / "remote.ppm"
+        path.unlink(missing_ok=True)
+        result = run(args, cwd=root, capture_output=True, text=True, timeout=30)
+        if refusal:
+            assert result.returncode and refusal in result.stderr and not path.exists(), result.stderr[-1500:]
+            return
+        assert not result.returncode, result.stderr[-1500:]
+        header, _, pixels = path.read_bytes().partition(b"\n255\n")
+        assert header == b"P6\n960 672" and len(pixels) == 960 * 672 * 3
+        return pixels
+
+    solo, split = capture(1), capture(2)
+    # These records can look identical across layouts. Exchange just the
+    # static roots in the disposable split copy to make selection observable.
+    records = record_receipts(original, (18, 23))["records"]
+    a, b = (32 + records[i]["descriptor_offset"] for i in (18, 23))
+    probe = bytearray(original)
+    probe[a:a+4], probe[b:b+4] = probe[b:b+4], probe[a:a+4]
+    try:
+        bank.write_bytes(probe)
+        assert capture(1) == solo
+        changed = capture(2)
+        half = len(split)//2
+        assert changed[:half] != split[:half] and changed[half:] != split[half:]
+        bank.write_bytes(b"invalid")
+        capture(1, "hsd record bank:")
+        bank.unlink()
+        capture(1, "required split area archive")
+        bank.symlink_to("impact.hsd")
+        capture(1, "required split area archive")
+    finally:
+        bank.unlink(missing_ok=True)
+        bank.write_bytes(original)
+    print("Remote Bomber: split bank selected in both views, solo unchanged, invalid archives refused")
 
 
 def cpu_trace(native, root, model, opengl, finish=False):
@@ -336,6 +391,7 @@ def main():
                 assert team_match(native, root, True) == match
                 split_hud(native, root)
                 split_star(native, root)
+                remote_split_art(native, root)
             print("Four converted fighters: KO order, damage, final HP and team result passed")
             if args.target_hud:
                 target_combinations(native, root, args.air_points_roster, args.target_hud)

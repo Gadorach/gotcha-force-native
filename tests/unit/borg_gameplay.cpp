@@ -3788,6 +3788,12 @@ release=toss|1|ball|1|ball
         "area-visual-key=ball|18|static|1|2|1|2|1\narea-visual-key=ball|18|static|10|2.5|1|2.5|0\n"
         "area-visual-key=ball|23|static|17|1.25|1.25|1.25|1\narea-visual-key=ball|23|static|47|1.5625|1.5625|1.5625|0\n";
     const auto visual=parse(staged+art);
+    const std::string split_bank="area-visual-split-bank=visual/split.hsd\n";
+    check(parse(staged+split_bank+art)->area_visual_split_bank=="visual/split.hsd","split area bank resolves before layers");
+    for(const auto& bad:{staged+split_bank,staged+art+split_bank+split_bank,
+                         staged+art+"area-visual-split-bank=../other.hsd\n",
+                         staged+art+"area-visual-split-bank=visual/impact.hsd\n"})
+        check(!borg_read_gameplay_profile(bad,&rejected,nullptr),"split archive requires a distinct local bank and area layers");
     const auto& area=*visual->projectiles[0].impact_area;
     const auto halfway=borg_area_visual_sample(area.layers[2],32);
     check(area.visual_ticks()==48&&area.layers.size()==3&&halfway&&halfway->alpha==.5f&&halfway->scale[1]==1.40625f&&

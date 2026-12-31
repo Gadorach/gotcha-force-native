@@ -794,6 +794,14 @@ release=arc-twin|6|arc-stock|1|arc
   lifetime independently of damage queries. A terminal area starts its
   artwork only after shape admission. If the cosmetic pool is full, the
   existing procedural ring remains available and damage is unaffected.
+- `area-visual-split-bank=path` optionally selects a second package-local
+  archive for all `area-visual-key` layers in both split viewports.
+  A normal profile must declare layers and a distinct `impact-record-bank`.
+  Both archives must load (4 MiB each at most) and bind the same declared
+  record numbers and channels, even in solo play. Missing, linked or
+  invalid declared archives refuse the package. Omitting this row keeps
+  the original bank for both layouts. Keys, damage and lifetime are shared.
+  Standalone `impact-record` bindings always use `impact-record-bank`.
 - `projectile-record-trail=projectile|record|count|interval|scale percent`
   optionally draws another exact static record behind a `projectile-record`
   shot. It retains 1–5 previous positions on the projectile, sampled

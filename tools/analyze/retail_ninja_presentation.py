@@ -216,6 +216,28 @@ def qualify(image, model, profiles, parts, clips, timing, bomb):
                 raise ValueError("Ninja bomb heading or matrix callback mismatch")
 
 
+def check_explosion_bank(archive, slot):
+    if slot not in (1, 2) or not archive or sha256(archive).hexdigest() != EFFECT_BLOCKS[slot][1]:
+        raise ValueError("explosion needs the exact common effect bank for the selected layout")
+    records = record_receipts(archive, {18, 22, 23})["records"]
+    if any(r["empty_static"] or r["joint_table_offset"] is not None or r["shape_table_offset"] is not None or
+           (r["material_table_offset"] is not None) != (record == 22) for record, r in records.items()):
+        raise ValueError("explosion record channels mismatch")
+
+
+def bind_split_explosion_bank(files, archive):
+    path = "visual/impact-split.hsd"
+    lines = files["gameplay.txt"].splitlines()
+    if (path in files or any(line.startswith(b"area-visual-split-bank=") for line in lines) or
+            lines.count(b"impact-record-bank=visual/impact.hsd") != 1 or
+            not any(line.startswith(b"area-visual-key=") for line in lines)):
+        raise ValueError("split explosion requires existing layers and an unclaimed archive path")
+    check_explosion_bank(files.get("visual/impact.hsd"), 1)
+    check_explosion_bank(archive, 2)
+    files["gameplay.txt"] += f"area-visual-split-bank={path}\n".encode("ascii")
+    files[path] = archive
+
+
 def explosion_rows(image, archive, *, key=0):
     # 80085E00 allocates type 5. The first successful bind starts both
     # 80086504 draws; 80086350 exchanges the primary model on unlink.
@@ -230,14 +252,10 @@ def explosion_rows(image, archive, *, key=0):
     if not carrier:
         raise ValueError("unsupported type-5 explosion")
     row = image.read(0x802DA0B8+36*key, 36)
-    if (row != struct.pack(">HH", 22, group) + bytes.fromhex(
-            "00040000 3c23d70a 3fa00000 3dcccccd 41100000 3ca3d70a 00000000 0000000c") or
-            not archive or sha256(archive).hexdigest() != EFFECT_BLOCKS[1][1]):
-        raise ValueError("explosion needs the exact type-5 row and common single-view records")
-    records = record_receipts(archive, {18, 22, 23})["records"]
-    if any(r["empty_static"] or r["joint_table_offset"] or r["shape_table_offset"] or
-           (r["material_table_offset"] is not None) != (key == 22) for key, r in records.items()):
-        raise ValueError("Ninja explosion record channels mismatch")
+    if row != struct.pack(">HH", 22, group) + bytes.fromhex(
+            "00040000 3c23d70a 3fa00000 3dcccccd 41100000 3ca3d70a 00000000 0000000c"):
+        raise ValueError("explosion needs the exact type-5 row")
+    check_explosion_bank(archive, 1)
     rows = []
 
     def emit(record, age, xyz, alpha):
