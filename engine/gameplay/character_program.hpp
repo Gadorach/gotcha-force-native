@@ -39,6 +39,7 @@ struct CharacterProgramActor {
     s16 steering1dfc=0;
     std::array<u8,2> primary_models{},alternate_models{}; //source1D74/75 and1D76/77, not displayed1D94/95
     CharacterMotionRootState root; //explicit root-control mode only; old entries do not consume it
+    f32 rate1dcc=1; // nonzero opcode-1 rate operand, common reaction entry only
 };
 struct CharacterProgramLane {
     u16 program=0xffff;u32 wait=0,cursor=0;f32 threshold=0,clock=0,previous_clock=0,offset=0;
@@ -96,6 +97,7 @@ class CharacterProgramVm {
 public:
     bool load(const CharacterProgramAsset& asset,const CharacterProgramActor& actor,
               const std::array<CharacterProgramMotion,2>& initial,std::string* error){
+        common_reaction_=false;
         loaded_=ready_=fresh_actor_=transitions_=control_flow_=height_controls_=directional_controls_=selection_height_controls_=root_controls_=directional_root_controls_=completed_follow_tail_=request_prefix_=false;class_scope_.reset();asset_={};state_={};
         if(!character_program_detail::valid(asset)||!character_program_vm_detail::actor(actor))return fail(error,"asset/initial actor domain");
         for(const auto& m:initial)if(!character_program_vm_detail::motion(m))return fail(error,"initial motion domain");
@@ -110,6 +112,15 @@ public:
         return load_fresh_impl(asset,error,true);
     }
     bool load_fresh_actor_control_flow(const CharacterProgramAsset& asset,std::string* error){return load_fresh_impl(asset,error,true,true);}
+    // 5C080 has cleared the blocked lanes and auxiliary byte. The previous
+    // height mode has an early zero-offset result only on this ground path.
+    bool load_common_reactions(const CharacterProgramAsset& asset,u32 behaviour,std::string* error){
+        *this={};
+        if(!character_program_detail::valid_reaction_prefix(asset)||(behaviour&0x40u))
+            return fail(error,"ordinary common reaction prefix required");
+        asset_=asset;state_.actor.behaviour=behaviour;
+        loaded_=ready_=transitions_=control_flow_=common_reaction_=true;return true;
+    }
     bool load_fresh_actor_height_controls(const CharacterProgramAsset& asset,const CharacterPoseHeightState& initial,std::string* error){
         if(!load_fresh_impl(asset,error,true,true))return false;
         if(!character_program_vm_detail::pose_height(initial)){loaded_=ready_=false;class_scope_.reset();return fail(error,"explicit initial pose-height state required");}
@@ -157,6 +168,7 @@ public:
     }
 private:
     bool load_fresh_impl(const CharacterProgramAsset& asset,std::string* error,bool transitions,bool control_flow=false,bool request_prefix=false){
+        common_reaction_=false;
         loaded_=ready_=fresh_actor_=transitions_=control_flow_=height_controls_=directional_controls_=selection_height_controls_=root_controls_=directional_root_controls_=completed_follow_tail_=request_prefix_=false;class_scope_.reset();asset_={};state_={};
         if(!character_program_detail::valid_impl(asset,transitions,control_flow,request_prefix)||asset.lane_mask!=3)return fail(error,"fresh actor requires reviewed two-lane asset");
         asset_=asset;for(auto& lane:state_.lanes){lane.done=false;lane.metadata[4]=255;}
@@ -194,7 +206,9 @@ private:
         if(directional_controls_&&(!controls||!controls->motion_driver_matches(driver)))return fail(error,"explicit directional motion owner required");
         if(root_controls_&&(!controls||!controls->ordinary_root_controls()))return fail(error,"explicit ordinary-root consumer required");
         if(directional_root_controls_&&(!controls||!controls->directional_root_controls()))return fail(error,"explicit ordered directional-root consumer required");
-        if(!loaded_||!operations||!std::isfinite(start)||start>8192||!std::isfinite(delta)||delta<0||delta>16||choice>=128||group>=128||(requested_mask&~3u))return fail(error,"request domain/common-bank/unsupported lanes");
+        if(!loaded_||!operations||!std::isfinite(start)||start>8192||!std::isfinite(delta)||delta<0||delta>16||choice>=128||
+           (common_reaction_?(group<128||requested_mask!=3||start!=-1||transition||state_.lanes[0].program!=0xffff):
+                              (group>=128||(requested_mask&~3u))))return fail(error,"request domain/common-bank/unsupported lanes");
         const u8 mask=requested_mask&asset_.lane_mask;if(!mask)return fail(error,"empty selected lanes");
         const u8 selected_group=group?group:state_.actor.default_group;u16 index=0xffff;
         for(unsigned i=0;i<asset_.programs.size();++i)if(asset_.programs[i].group==selected_group&&asset_.programs[i].choice==choice)index=u16(i);
@@ -233,7 +247,7 @@ public:
 private:
     bool update_impl(u8 requested_mask,f32 delta,const ICharacterProgramMotion& driver,std::vector<CharacterProgramOperation>* operations,std::string* error,const ICharacterProgramActorControls* controls){
         if(operations)operations->clear();
-        if(request_prefix_)return refuse(error,"request-only prefix has no qualified continuation");
+        if(request_prefix_||(common_reaction_&&requested_mask!=3))return refuse(error,"unsupported prefix update");
         if(directional_controls_&&(!controls||!controls->motion_driver_matches(driver)))return refuse(error,"explicit directional update owner required");
         if(directional_root_controls_&&(!controls||!controls->directional_root_controls()))return refuse(error,"explicit ordered directional-root consumer required");
         if(!ready_||!operations||(requested_mask&~3u)||!std::isfinite(delta)||delta<0||delta>16){ready_=false;return fail(error,"update domain/not ready");}
@@ -254,6 +268,7 @@ private:
             else if(lane.threshold<0)satisfied=lane.motion.finished>0||((flags&1)&&lane.motion.rewound>0);
             else satisfied=lane.motion.elapsed>=lane.threshold;
             if(satisfied){
+                if(common_reaction_)return refuse(error,"common reaction continuation beyond first wait");
                 if(flags&1)lane.done=true;
                 else if(!prefix(next,u8(1u<<i),lane.program,lane.cursor,-1,delta,driver,journal,nullptr,controls))return refuse(error,"continuation/motion driver refused");
             }else if(!timer&&!advance(next,i,delta,driver,journal,transitions_,controls,directional_controls_,root_controls_))return refuse(error,"motion advance refused");
@@ -438,6 +453,10 @@ private:
                     else if(i==1)std::copy_n(d->bytes.data()+17,3,state.actor.lane1_descriptor.begin());
                 }
                 if(mask&2){if(height_controls_)state.actor.pose_height.mode71d=0;if(!publish(journal,CharacterProgramOperationKind::ResetLane1,1,0))return false;}
+                if(common_reaction_){
+                    state.actor.pose_height={0,1,0};
+                    state.actor.rate1dcc=f32(.05f*f32(int(c[5])-1)); // 4C3E4 after both lanes
+                }
             }else if(c[0]==2&&(mask&1)){
                 std::copy_n(c+2,4,state.actor.control0.begin());if(c[1]==0xfe)state.actor.default_group^=1;else if(c[1]!=0xff)state.actor.default_group=c[1];
                 if(!publish(journal,CharacterProgramOperationKind::Control0,0,0,c,size))return false;
@@ -456,7 +475,8 @@ private:
         }
         return false;
     }
-    CharacterProgramAsset asset_;CharacterProgramState state_;bool loaded_=false,ready_=false,fresh_actor_=false,transitions_=false,control_flow_=false,height_controls_=false,directional_controls_=false,selection_height_controls_=false,root_controls_=false,directional_root_controls_=false,completed_follow_tail_=false,request_prefix_=false;
+    CharacterProgramAsset asset_;CharacterProgramState state_;bool common_reaction_=false;
+    bool loaded_=false,ready_=false,fresh_actor_=false,transitions_=false,control_flow_=false,height_controls_=false,directional_controls_=false,selection_height_controls_=false,root_controls_=false,directional_root_controls_=false,completed_follow_tail_=false,request_prefix_=false;
     std::shared_ptr<const CharacterProgramClassScope> class_scope_;
 };
 } // namespace gf

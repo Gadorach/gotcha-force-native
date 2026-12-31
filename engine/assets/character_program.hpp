@@ -64,6 +64,35 @@ inline bool valid_impl(const CharacterProgramAsset& a,bool transitions,bool cont
 inline bool valid(const CharacterProgramAsset& a){return valid_impl(a,false);}
 inline bool valid_transitions(const CharacterProgramAsset& a){return valid_impl(a,true);}
 inline bool valid_control_flow(const CharacterProgramAsset& a){return valid_impl(a,true,true);}
+// Separately supplied common reactions. Preserve the signed bank bits and
+// the rate byte. Only the first instant selection through its actual wait
+// is supported; these records never enter the local GFMP loaders.
+inline bool valid_reaction_prefix(const CharacterProgramAsset& a){
+    if(!a.loaded||!a.control_flow||!a.request_prefix_only||a.lane_mask!=3||a.programs.empty()||
+       a.programs.size()>18||a.descriptors.size()!=a.programs.size()||
+       a.default_models[0]>=128||a.default_models[1]>=128)return false;
+    std::array<std::array<bool,9>,2> seen{},bound{};
+    for(const auto& d:a.descriptors){
+        if((d.group!=128&&d.group!=129)||d.choice>8||bound[d.group-128][d.choice])return false;
+        bound[d.group-128][d.choice]=true;
+        const auto& b=d.bytes;
+        if(b[0]||b[1]||b[2]||b[3]||b[4]!=d.group||b[5]>8||(b[6]!=1&&b[6]!=2)||b[7]||
+           b[8]!=255||b[9]!=255||b[10]!=255||b[11]||b[12]!=b[4]||b[13]!=b[5]||b[14]!=b[6]||
+           b[15]||b[16]!=255||b[17]!=(d.group==128?0:3)||b[18]!=5||b[19]!=(d.group==128))return false;
+    }
+    for(const auto& p:a.programs){
+        if((p.group!=128&&p.group!=129)||p.choice>8||seen[p.group-128][p.choice]||p.bytes.size()!=28)return false;
+        seen[p.group-128][p.choice]=true;
+        const auto* c=p.bytes.data();
+        const bool air=p.group==129;
+        if(c[0]!=1||c[1]!=p.group||c[2]>8||!bound[p.group-128][c[2]]||c[3]||c[4]||
+           c[5]!=(air?41:21)||load_be16(c+6)||c[8]!=2||c[9]!=255||c[10]>1||c[11]||load_be32(c+12)||
+           c[16]!=3||c[17]>1||c[18]||c[19]||load_be32(c+20)!=(air?64u:0u)||
+           load_be32(c+24)!=(air?0x0000ffffu:0x0002ffecu))return false;
+        bound[p.group-128][c[2]]=false;
+    }
+    return true;
+}
 } // namespace character_program_detail
 inline bool character_program_load_impl(ByteView bytes,u32 model_hash,CharacterProgramAsset* out,std::string* error,bool transitions,bool control_flow=false,bool request_prefix=false){
     if(out)*out={};

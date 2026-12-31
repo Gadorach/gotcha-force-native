@@ -430,12 +430,58 @@ this route. The selector request is **46**, secondary then primary
 (`8006A750 → 8006A6FC`); its table pair is `[0,62]`. Scene mask `+D2`
 can defer `8005C694` after selection.
 
-The next live checks are `1161/8005C694`, `1153/8005C15C` and
-`1152/8005C080` for cleanup and class callbacks; `1163/8005C810` and
-`1164/8005C95C` for subtypes 1 and 2; `1166/8005CC00` and
-`1184/8005ED38` for the launch; and `1145/8005BBC0` for zero HP.
-These are integration checkpoints. Selection alone does not cancel a
-live program or decide the pose hold, child retirement or movement.
+### Interrupting a swing and playing the response
+
+The [playback controller](../engine/gameplay/battle_reaction_playback.hpp)
+accepts an immediate ordinary dispatch on a grounded, unlinked fighter.
+`1161/8005C694 → 1153/8005C15C → 1152/8005C080` reaches the class cleanup
+callback. For Normal Ninja and Sasuke, `8006F8D4` returns without taking
+the model-3 path. Both configurations clear the angles of joints 12, 2,
+7 and 11, then joint 1 and `+1D64`. The fixture seeds distinct nonzero
+angles on the other joints to check that they survive.
+
+`BorgGroundMelee::interrupt_into` replaces both attack lanes after the
+new program has bound. A rejected dispatch preserves the target, buffered
+B and old pose. In a fork on visit 23 the old hand remains allocated until
+the next collider visit sees the change of signed program identity. The
+projected child continues on its own clock with the parent still active.
+This fork supplies an incoming hit to the acting fighter; it does not
+infer an opposing attack from the fighter's outgoing strike.
+
+The test reads all **18** entry prefixes from `802BC080` and their
+descriptors from `802BAE60`. The [shared VM](../engine/gameplay/character_program.hpp)
+and [motion driver](../engine/gameplay/character_motion_driver.hpp) have
+an explicit common-bank path. The keys retain bit 7 until lookup inside
+`cmn_data.pzz` block 2. The original descriptor's scale selector 0
+applies the configured `+68 / +58` ratio to joint 1. Air choices 1 and 6
+use mirrored clips. Null entries, local aliases and fabricated end waits
+refuse. The local GFMP admission rules stay unchanged.
+
+| Handler | Entry and motion |
+| --- | --- |
+| `1163/8005C810`, `1164/8005C95C` | Subtypes 1 and 2 request group `80` hex. `1182/8005EC20` reads the signed reaction magnitude from `802DD8A0` and scales by sender `+298` on the receiver divided by receiver `+C4`. At unit scale the first hand starts at 14, the projected child at 21. `1183/8005ECB0` uses the measured root speed to gate ground travel and the switch to clip displacement. |
+| `1166/8005CC00` | Subtypes 5 and 6 request group `81` hex. `1184/8005ED38` splits the selected `802D3664` magnitude by the negative signed pitch. The second hand uses magnitude 40 and pitch −10240. Movement uses the accepted yaw while the body snaps and starts its independent sector turn. |
+
+`8004C298` writes the next program multiplier as `(byte[5] − 1) × .05`
+after selection. Bytes 21 and 41 give 1 and 2. `1136/8005A378` decrements
+`+71C` first. For an unmodified unit-rate receiver at rank 4, the next
+three visits use `.03` for both travel and pose. Travel then resumes at
+1 while the pose uses its multiplier. Eight visits after entry the lower
+clock is **5.09** on the ground or **10.09** in the air. The launch
+control reached Y **156.744** from zero. The common clips in this test
+provide lower turn divisors of 23 or 39; the earlier [Remote trace](remote-body-heading-checkpoint.md)
+observed 120 for Sasuke in its own setup. The two setups need a scheduled
+comparison with the same common-bank binding before inferring live timing.
+
+The first ground wait checks frame `end − 20`. The first air wait
+checks completion. The VM refuses to cross either boundary without the
+successor. Remaining integration checks include mode 3 return
+`895/80048A6C → 909/8004A1CC`, the second airborne descriptor and loop,
+landing `1331/800677B0`, recovery `1170/8005D258`, idle selection
+`1398/8006A474`, and zero HP `1145/8005BBC0`. Class sound `800EA2C8`,
+linked actors, changed status rates and non-flat ground are outside the
+playback test. Host trigonometry and root-length calculations remain
+bounded approximations.
 
 ### Grounded admission and travel
 
@@ -481,8 +527,24 @@ The visit-12 continuation gives the following results on both banks:
 The frozen comparison uses its visit-3 continuation; both request the
 second swing on 32 and finish on 80. The fresh-counter control starts
 each proposal with the Ninja actor values 500 wear and 100 impact. It
-keeps the receiver idle for geometry comparisons. A reacting opponent
-can change the later contacts.
+keeps the receiver idle for geometry comparisons.
+
+A separate two-visit comparison advances the receiver after the first
+slash, recomposes all nine body descriptors, then checks the recorded
+hand trajectory. This keeps the synthetic level floor, fixed amount
+mirrors and attacker's original trajectory. `8002CDA4` decrements the
+two cue latches to 3; `8002BC74` clears the per-pass reaction flags.
+The second contact still reaches descriptor 13, now at Y **84.894**
+against joint 1 at **85.377**. That selects subtype **2** and starts
+`80:5` at zero. At equal comparison height a discarded control keeps
+`80:0` and advances `.03 → .06`. `1190/8005F188` restarts a matching
+program only above clock 2 for ground or 5 for air. Early repeated
+airborne hits still require a separate path.
+
+With these test mirrors HP changes **150 → 110 → 78**, the two attack
+tokens are independent, and the second proposal requests neither a
+new flash nor a new sound. This does not establish a second HP award
+in the reference video or qualify a whole live chain.
 
 Live target publication, body acceptance, allocation and matrix scheduling,
 cross-actor ordering, damage, particle scheduling and audio playback

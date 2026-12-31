@@ -1,6 +1,7 @@
 #pragma once
 // Source nonloop instant-motion driver. Retained per-bone AObj/FObj state,
 // source lane order and frame overwrite rules; no root/event/render effects.
+#include <optional>
 #include <span>
 #include "engine/gameplay/character_pose.hpp"
 #include "engine/gameplay/character_program.hpp"
@@ -14,7 +15,7 @@ struct CharacterMotionTrackTrace {
 };
 struct CharacterMotionBoneTrace {bool has_aobj=false,first_play=false,stopped=false;f32 frame=0;std::vector<CharacterMotionTrackTrace> tracks;};
 namespace character_motion_driver_detail {
-struct Library {CharacterPoseRig rig;CharacterProgramAsset profile;std::vector<CharacterMotionClipBinding> clips;bool transitions=false,frozen_target=false,directional=false,directional_transitions=false;std::array<s8,2> model_bones={-1,-1};CharacterLocalPose initial_pose;};
+struct Library {CharacterPoseRig rig;CharacterProgramAsset profile;std::vector<CharacterMotionClipBinding> clips;bool transitions=false,frozen_target=false,directional=false,directional_transitions=false;std::array<s8,2> model_bones={-1,-1};CharacterLocalPose initial_pose;std::optional<f32> common_scale;};
 struct DirectionSeed {f32 elapsed=0,previous_elapsed=0,previous_frame=0,time=0,duration=0,weight=0;bool blending=false;u8 mode=0;};
 struct Bone {bool has_aobj=false,first_play=false,stopped=false,rewound=false;f32 frame=0;std::vector<hsd_anim_detail::TrackMachine> tracks;};
 inline bool same(const CharacterProgramMotion& a,const CharacterProgramMotion& b){return a.selected==b.selected&&a.elapsed==b.elapsed&&a.frame==b.frame&&a.end_frame==b.end_frame&&a.finished==b.finished&&a.rewound==b.rewound;}
@@ -125,9 +126,11 @@ public:
     }
 private:
     bool load_impl(ByteView model,const CharacterPoseRig& rig,const CharacterProgramAsset& profile,
-                    std::span<const CharacterMotionClipBinding> clips,const CharacterLocalPose* initial_pose,std::string* error,bool frozen_target=false,const std::array<s8,2>* model_bones=nullptr,bool directional_transitions=false,bool request_prefix=false){
+                    std::span<const CharacterMotionClipBinding> clips,const CharacterLocalPose* initial_pose,std::string* error,bool frozen_target=false,const std::array<s8,2>* model_bones=nullptr,bool directional_transitions=false,bool request_prefix=false,std::optional<f32> common_scale={}){
         library_.reset();auto fail=[&](const char* why){if(error)*error=std::string("character motion driver: ")+why;return false;};
-        if(!model.data||model.size>(4u<<20)||!character_pose_detail::rig(rig)||!character_program_detail::valid_impl(profile,initial_pose!=nullptr,frozen_target&&profile.control_flow,request_prefix)||
+        const bool valid=common_scale?character_program_detail::valid_reaction_prefix(profile):
+            character_program_detail::valid_impl(profile,initial_pose!=nullptr,frozen_target&&profile.control_flow,request_prefix);
+        if(!model.data||model.size>(4u<<20)||!character_pose_detail::rig(rig)||!valid||
            profile.lane_mask!=rig.lane_mask||character_program_model_hash(model)!=profile.model_hash||clips.empty()||clips.size()>64)return fail("model/rig/profile/clip binding");
         if(initial_pose&&!character_pose_detail::local(rig,*initial_pose))return fail("explicit initial local pose required");
         if(model_bones)for(auto bone:*model_bones)if(bone< -1||(bone>=0&&unsigned(bone)>=rig.binding.bones.size()))return fail("directional model-selection bone");
@@ -139,7 +142,7 @@ private:
         }
         std::size_t bytes=0;
         for(unsigned c=0;c<clips.size();++c){const auto& entry=clips[c];const auto& clip=entry.clip;
-            if(entry.group>=16||entry.index>=128||!clip.loaded||!clip.public_bone_count||clip.public_bone_count>rig.binding.bones.size()||clip.bones.size()!=rig.binding.bones.size()||
+            if((common_scale?(entry.group!=128&&entry.group!=129):entry.group>=16)||entry.index>=128||!clip.loaded||!clip.public_bone_count||clip.public_bone_count>rig.binding.bones.size()||clip.bones.size()!=rig.binding.bones.size()||
                !std::isfinite(clip.end_frame)||clip.end_frame<0||clip.end_frame>8192||std::floor(clip.end_frame)!=clip.end_frame)return fail("clip metadata/domain");
             for(unsigned i=0;i<c;++i)if(clips[i].group==entry.group&&clips[i].index==entry.index)return fail("duplicate clip key");
             for(unsigned i=0;i<clip.bones.size();++i){const auto& bone=clip.bones[i];u16 channels=0;
@@ -152,9 +155,33 @@ private:
                 }
             }
         }
-        auto next=std::make_shared<character_motion_driver_detail::Library>();next->rig=rig;next->profile=profile;next->clips.assign(clips.begin(),clips.end());next->transitions=initial_pose!=nullptr;next->frozen_target=frozen_target;if(model_bones){next->directional=true;next->model_bones=*model_bones;next->directional_transitions=directional_transitions;}if(initial_pose)next->initial_pose=*initial_pose;library_=std::move(next);return true;
+        auto next=std::make_shared<character_motion_driver_detail::Library>();next->common_scale=common_scale;next->rig=rig;next->profile=profile;next->clips.assign(clips.begin(),clips.end());next->transitions=initial_pose!=nullptr;next->frozen_target=frozen_target;if(model_bones){next->directional=true;next->model_bones=*model_bones;next->directional_transitions=directional_transitions;}if(initial_pose)next->initial_pose=*initial_pose;library_=std::move(next);return true;
     }
 public:
+    // 4A754 uses +1D7C for metadata bit 7. Keep the full key in the
+    // library; mask only for lookup in the explicitly supplied common bank.
+    bool load_common_reactions(ByteView model,const CharacterPoseRig& rig,const CharacterProgramAsset& profile,
+                               const CharacterMotionBank& common,f32 multiplier1dd4,std::string* error){
+        library_.reset();
+        if(!character_program_detail::valid_reaction_prefix(profile)||!character_pose_detail::rig(rig)||
+           rig.binding.bones.size()<2||rig.mirror[1]!=1||!character_pose_joint_translation_scale_valid(multiplier1dd4))
+            return false;
+        std::vector<CharacterMotionClipBinding> clips;
+        for(const auto& d:profile.descriptors){
+            const auto group=d.bytes[4],index=d.bytes[5];
+            if(std::any_of(clips.begin(),clips.end(),[&](const auto& x){return x.group==group&&x.index==index;}))continue;
+            auto& entry=clips.emplace_back();entry.group=group;entry.index=index;
+            CharacterMotionSelection selection;
+            if(!character_motion_select(common,group&127,index,&selection,error)||selection.fallback||
+               !hsd_bone_motion_load(selection.archive,rig.binding,&entry.clip,error)||
+               entry.clip.public_bone_count!=rig.binding.bones.size())return false;
+        }
+        CharacterLocalPose initial;
+        return character_pose_initial_local(rig,&initial,error)&&
+               load_impl(model,rig,profile,clips,&initial,error,false,nullptr,false,false,multiplier1dd4);
+    }
+    bool common_reactions()const{return library_&&library_->common_scale.has_value();}
+    std::optional<f32> common_multiplier()const{return library_?library_->common_scale:std::nullopt;}
     bool load_request_prefix(ByteView model,const CharacterPoseRig& rig,const CharacterProgramAsset& profile,std::span<const CharacterMotionClipBinding> clips,const CharacterLocalPose& initial,const std::array<s8,2>& model_bones,std::string* error){
         return load_impl(model,rig,profile,clips,&initial,error,true,&model_bones,true,true);
     }
@@ -226,8 +253,8 @@ private:
         const auto* declared=character_program_detail::descriptor(library_->profile,d.group,d.choice);
         if(!declared||declared->bytes!=d.bytes)return false;
         const unsigned at=4+lane*8;const auto group=d.bytes[at],index=d.bytes[at+1];
-        // Common bank and loop/rewind descriptors need separate AObj branches.
-        if(group>=16||index>=128||(!library_->transitions&&(d.bytes[at+2]&4)))return false;
+        if((library_->common_scale?(group<128||mode||duration||start!=0):group>=16)||
+           index>=128||(!library_->transitions&&(d.bytes[at+2]&4)))return false;
         const CharacterMotionSnapshot* old=nullptr;
         if(previous.selected){old=snapshot(previous);if(!old||old->lane_!=lane)return false;}
         else if(previous.context||previous.elapsed||previous.frame||previous.end_frame||previous.finished||previous.rewound)return false;
@@ -504,6 +531,12 @@ private:
         if(!character_pose_detail::sample(lib.rig,state.sample_))return false;
         auto pose=lib.initial_pose;
         if(!character_pose_detail::assign_lane(lib.rig,state.lane_,state.sample_,state.mirrored_,pose.bones))return false;
+        // 4AD70 scales the complete joint-1 translation after the B76C
+        // callback. The two admitted banks use scale selector zero.
+        if(lib.common_scale){
+            for(unsigned i=lib.rig.cuts[state.lane_];i<lib.rig.cuts[state.lane_+1];++i)
+                if(lib.rig.order[i]==1)for(auto& x:pose.bones[1].translation)x*=*lib.common_scale;
+        }
         if(state.blending_&&!state.directional_target_&&!character_pose_detail::blend_lane(lib.rig,state.lane_,state.old_weight_,state.frozen_pose_.bones,pose.bones))return false;
         if(!character_pose_detail::local(lib.rig,pose))return false;
         state.local_pose_=std::move(pose);return true;

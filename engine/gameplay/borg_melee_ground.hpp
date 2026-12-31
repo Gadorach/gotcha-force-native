@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/gameplay/battle_reaction_playback.hpp"
 #include "engine/gameplay/borg_melee_chain.hpp"
 #include "engine/gameplay/character_movement_motion.hpp"
 #include "engine/graphics/source_intersection.hpp"
@@ -144,6 +145,22 @@ public:
                                     [&](){return accept(in.root,result.position);}))return false;
         if(chain_.detached()||result.requests.finish)target_.reset();
         *out=result;return true;
+    }
+    // Accepted ordinary strike against this acting fighter. A local close-B
+    // program cannot match the requested common reaction at 5F188. Only
+    // discard the chain after both replacement lanes have bound. Finite
+    // colliders observe the new generation on their next scheduled visit;
+    // the separately allocated children remain with their own pool.
+    bool interrupt_into(const BattleReactionBank& bank,BattleReactionEntry entry,CharacterPoseFrame* frame,
+                        BattleReactionPlayback* playback,std::string* error){
+        const auto& lower=chain_.animation().lanes[1];
+        if(!playback||chain_.phase()==BorgMeleePhase::Entry||chain_.phase()==BorgMeleePhase::Finished||
+           !chain_.spec_||chain_.spec_->group>=128||chain_.driver_.model_hash()!=bank.driver.model_hash()||
+           lower.program>=chain_.spec_->steps.size())return false;
+        entry.body72=chain_.heading();
+        entry.previous=BattleReactionPrevious{chain_.spec_->group,chain_.spec_->steps[lower.program].choice,lower.clock};
+        if(!playback->begin(bank,entry,frame,error))return false;
+        interrupt();return true;
     }
     void interrupt(){*this={};}
     const BorgMeleeChain& chain()const{return chain_;}

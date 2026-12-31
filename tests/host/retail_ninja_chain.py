@@ -196,7 +196,78 @@ def response_bank(image, model, actor, reactions):
     return factors + struct.pack(">f", amounts.model.matchup_cell(image, model, model)) + tiers + expected
 
 
-def check_model(image, archive, model, native, roster, effects):
+def reaction_programs(image, archive):
+    """Class-zero interruption controls, common programs through their first real wait."""
+    for at, size, pin in (
+        (0x8002CDA4, 160, "2dcecd916811217d411f21faca6a1ca97774fa3c65c5f3756bf92d230096a693"),
+        (0x8004CD24, 720, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
+        (0x800670DC, 564, "6c6a07dc509880f833baaa6e15c2115ba88791863783bf67d314910f4a856c22"),
+        (0x800677B0, 544, "09ab80886742547a9862056d729a3b23984007549f8cd636ea2d5cf3e63bf246"),
+        (0x80067310, 328, "cc123f004b6498c9df6beec59bfa70edc543dc2aa6981074c40be0f27f713a54"),
+        (0x80059068, 208, "ea22383e1d48094534b9c882b22400b794423bdea5657be04bcfab050da3716c"),
+        (0x8005C080, 220, "d2799370b60714d4fc372e37753264a0652bc9b0e3320faefa4b9aaa30ecc888"),
+        (0x8005C15C, 308, "7b0a3baa7eba6c596c2d88fe9043c3e62650d71c861d90f78e655a69f9ade00d"),
+        (0x8006F8D4, 124, "4ccbac4e8d12ed5170170d2a22cf769c48ea987bf07f061dadb8034f43804bfa"),
+        (0x8005C810, 332, "965e1209bec88416c3313cc8428ccfd58643d20e56508dd8d4b02bef1a1efcaa"),
+        (0x8005C95C, 292, "da8d6c18103747e0f81cba574a426802ebeff7fee238400ae734e7201f4715b7"),
+        (0x8005EC20, 144, "85318a6f662f076bc842912396cc6ed796a6a31f940648bc41e4bb8c8e6de494"),
+        (0x8005ECB0, 136, "9c9944e37b74a371f4013f9446a8e6f035c5d0b07fc018465309d7b5f77cc8f7"),
+        (0x8005EE0C, 252, "3449676c957c2d10d802180e1c2c469d2d38e31a4be2c65a6d8c920df5cad00b"),
+        (0x8005EF08, 188, "7ba5c91a57742770e4d4d5ddc2d55444156c3b25dbf6ae077ba626bbeeb65d7c"),
+        (0x8005CC00, 532, "2cf6dea5aa479d100ed1212b66c59a900f3c93d71414090f759ed8caa7d906b6"),
+        (0x8005ED38, 212, "ad266c2e36ef530ec801b109743f6c35590f9b296329d11652c0b22ba0c8e2e6"),
+        (0x8005F188, 176, "0fa0f943d79b1f73907e11433758f4a41ca32b78348508dbc7f2372fd2e29fb3"),
+        (0x80046510, 120, "8865986ff37bf5feb3a60b9a6efae47aa77b9118317a2966db083b4b3d3e4e06"),
+        (0x8004BEB8, 360, "af8c9bb8f3fa6387ee864411f266f0757d936550f2ac0cfa50bfc3b2e35390a2"),
+        (0x8004C298, 396, "42c560d248bf6cdff40bb3e0f93a73b6ce65af55eaef0fd4874a521daa6a2188"),
+        (0x8004C424, 100, "be8ac95c75902d94a0afcbb214ac797ca8f501e0676336d015a424da509cc839"),
+        (0x8004C488, 84, "f0408efcd1b500c334e09862a1a4f0209c4aab0205b2184750565a043cbe6eb3"),
+        (0x8004D1F4, 80, "9e0f6e4ba064be40990771590bfc7bd13f3fa71b4299825c03df53932bf73bd2"),
+        (0x8004D244, 772, "f2464189801b361f9fdadecff1325e0f69c9cb2c4b1c2101f64fabc1fc1e5128"),
+        (0x8004871C, 208, "ed37e8d151614f6a73f92005849ef40d58ee6dd328e75914c862c4c6c9db29e4"),
+        (0x8004A754, 220, "6029f652ed9d3b61961394341db00103e356b05aba56ad30d86c31f014e02fec"),
+        (0x8004D548, 244, "f6d1ded4ca75a50c1df6bb8129391153a259d31bf80816e9c43a97306df249a0"),
+        (0x8004AAE0, 508, "aae5c7bf30e44d0ec4f5da1da40c91f33dee3ee9094e47c2b43b0aaa155bdab5"),
+        (0x8005A378, 520, "b6a3dfe9d8bf1b34fb4d470444385f1bbdafe4ba0596786d67699ca9e92ecd2f"),
+        (0x80066EC0, 24, "f18a8b1390efd1596223654e9ccacfc7a8ccdfe04035ada3af8f9491e25f9c15"),
+        (0x80066F1C, 212, "810d9d92c47f065f87635b21d1e83d5e6c9d4189c795bdee46265535999fe38d"),
+    ):
+        assert sha256(image.read(at, size, "text")).hexdigest() == pin
+    assert image.read(0x802D3AD4 + 16, 4) == struct.pack(">I", 0x8006F8D4)
+    assert image.read(0x802D35FC, 10) == struct.pack(">5h", 0, -16384, 0, 16384, 0)
+    for at, value in ((0x804374CC, -.1), (0x80437470, -1.2), (0x8043712C, .05), (0x804373DC, .03),
+                      (0x80437490, 20), (0x804374E4, 2), (0x804374B0, 5), (0x80437464, -1)):
+        assert image.read(at, 4) == struct.pack(">f", value)
+    ground, launch = image.read(0x802DD8A0, 64), image.read(0x802D3664, 64)
+    assert ground == struct.pack(">16f", *range(0, 106, 7))
+    assert launch == struct.pack(">16f", *range(8, 129, 8))
+    config = CONFIGS[0]
+    scales = image.read(config + 0x58, 20)
+    clear = image.read(config + 0xB0, 8)
+    assert clear == bytes([12, 2, 7, 11, 255, 255, 255, 255])
+    for base in CONFIGS:
+        assert image.read(base + 1, 2) == b"\0\3" and image.read(base + 0xBE, 2) == b"\0\1"
+        assert image.read(base + 0x58, 20) == scales and image.read(base + 0xB0, 8) == clear
+    common = archive.shared_assets()[0]["shared-common.motions"]
+    assert sha256(common).hexdigest() == "b2e47e65efdea04e4aa0e1074bb53c4ef70ccc59b0906aeb52ac1b19aea1e71b"
+    clips = {(g, i) for g, i, _ in bank_clips(common)}
+    linker = ActionLinker(image, {}, ())
+    rows = []
+    for group, choices in enumerate(((0, 3, 1, 2, 4, 5, 8, 6, 7), (0, 2, 1, 2, 4, 5, 7, 6, 7))):
+        for i, expected in enumerate(choices):
+            start = linker.table_choice(POSE_BANKS[1], group, i)
+            prefix = image.read(start, 28)
+            assert prefix[0:2] == bytes([1, 128 + group]) and prefix[5] == (41 if group else 21)
+            assert prefix[24:] == bytes.fromhex("0000ffff" if group else "0002ffec")
+            descriptor = image.read(linker.table_choice(POSE_BANKS[3], group, prefix[2]), 20)
+            assert descriptor[4:7] == descriptor[12:15] == bytes([128 + group, expected,
+                                                                  2 if group and i in (1, 6) else 1])
+            assert (group, expected) in clips
+            rows.append(prefix + descriptor)
+    return ground + launch + scales + clear + b"".join(rows), common
+
+
+def check_model(image, archive, model, native, roster, effects, recovery):
     member, digest, *_ = PILOTS[model]
     bank, actual = archive.member(member, model)
     assert actual == digest
@@ -314,7 +385,7 @@ def check_model(image, archive, model, native, roster, effects):
         equipment = b"".join(image.read(linker.table_choice(POSE_BANKS[2], group, 0), 20)
                              for group in (4, 0)) + b"".join(bytes.fromhex(c["raw"]) for c in commands)
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
-                       struct.pack(">H", model) + reactions + b"".join(children), damage, *effects))
+                       struct.pack(">H", model) + reactions + b"".join(children), damage, *effects, *recovery))
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)
 
@@ -338,8 +409,9 @@ def main():
         verify_archive(stream)
         archive = RetailArchive(stream)
         effects = check_banks(archive)
+        recovery = reaction_programs(image, archive)
         for model in PILOTS:
-            check_model(image, archive, model, args.native, args.roster, effects)
+            check_model(image, archive, model, args.native, args.roster, effects, recovery)
         assert archive_stamp(stream) == before
 
 

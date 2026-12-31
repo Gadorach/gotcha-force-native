@@ -1,6 +1,7 @@
 #include "engine/gameplay/borg_melee_ground.hpp"
 #include "engine/gameplay/borg_melee_hand.hpp"
 #include "engine/gameplay/battle_reaction_selection.hpp"
+#include "engine/gameplay/battle_reaction_playback.hpp"
 #include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/character_program_height_control.hpp"
 #include "engine/core/headless_backends.hpp"
@@ -270,6 +271,18 @@ BattleReactionSelectionInput ordinary_selection(){
     return s;
 }
 void selections(){
+    using Request=BattleReactionRequest;
+    check(battle_reaction_request({128,0,2},128,0)==Request::Advance&&
+          battle_reaction_request({128,0,2.01f},128,0)==Request::Start&&
+          battle_reaction_request({129,1,5},129,1)==Request::Advance&&
+          battle_reaction_request({129,1,5.01f},129,1)==Request::Start&&
+          battle_reaction_request({129,1,0},129,0)==Request::Start&&
+          battle_reaction_request({128,0,NAN},128,0)==Request::Refused,"same lower reaction restart boundaries");
+    u8 rank=4;f32 movement=0,pose=0;
+    for(unsigned i=1;i<=5;++i)check(battle_reaction_rates(&rank,2,.75f,&movement,&pose)&&
+        movement==(i<4?.03f:1.f)&&pose==(i<4?.03f:1.5f),"rank decrements before both rate overrides");
+    rank=4;
+    check(!battle_reaction_rates(&rank,2,NAN,&movement,&pose)&&rank==4,"invalid rate leaves rank intact");
     auto s=ordinary_selection();BattleReactionSelection p;
     auto run=[&](){return battle_reaction_select(s,&p);};
     check(run()&&p.interrupt&&p.dispatch_now&&p.reset_impact&&p.counters.impact6c6==100&&
@@ -484,17 +497,7 @@ HsdBoneMotionClip idle_clip(const CharacterPoseRig& rig,const CharacterMotionBan
           hsd_bone_motion_load(selection.archive,rig.binding,&clip,&error)&&clip.end_frame==120,"receiver idle");
     return clip;
 }
-Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
-                  const CharacterCollisionBank& contacts,u32 time,CharacterMotionVector position){
-    HsdBoneMotionSample sample;
-    check(hsd_bone_motion_sample(idle,time,&sample,&error),"sample receiver");
-    CharacterLocalPose local;CharacterPoseFrame frame;CharacterWorldPose world;
-    auto base=mat4_rotation_y(3.14159265f);
-    for(unsigned i=0;i<3;++i)base.at(i,3)=position[i];
-    std::array<CharacterPoseLane,4> lanes{};
-    lanes[0].current=lanes[1].current=&sample;
-    check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
-          character_pose_direct_world(rig,local,frame,&world,&error),"posed receiver");
+Receiver posed_receiver(const CharacterCollisionBank& contacts,const CharacterWorldPose& world){
     ColliderPlaneLifecycleOwnerFields owner;
     owner.lifecycle_declared=owner.registration.declared=owner.registration.present=true;
     owner.registration.active00=1;owner.registration.active76c=0xfffff;
@@ -516,8 +519,183 @@ Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
           "ordered receiving descriptors");
     return result;
 }
+Receiver receiver(const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
+                  const CharacterCollisionBank& contacts,u32 time,CharacterMotionVector position){
+    HsdBoneMotionSample sample;
+    check(hsd_bone_motion_sample(idle,time,&sample,&error),"sample receiver");
+    CharacterLocalPose local;CharacterPoseFrame frame;CharacterWorldPose world;
+    auto base=mat4_rotation_y(3.14159265f);
+    for(unsigned i=0;i<3;++i)base.at(i,3)=position[i];
+    std::array<CharacterPoseLane,4> lanes{};
+    lanes[0].current=lanes[1].current=&sample;
+    check(character_pose_sample(rig,lanes,&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
+          character_pose_direct_world(rig,local,frame,&world,&error),"posed receiver");
+    return posed_receiver(contacts,world);
+}
+
+BattleReactionBank load_reactions(ByteView model,const CharacterPoseRig& rig){
+    const auto data=block(1020),motions=block(512<<10);
+    const auto b=view(data);
+    check(b.size==1020,"reaction data extent");
+    CharacterMotionBank common;
+    check(character_motion_bank_load(view(motions),&common,&error),"common motion owner");
+    BattleReactionBank bank;bank.ordinary_reset=true;
+    for(unsigned i=0;i<16;++i){bank.ground[i]=b.bef32(4*i);bank.air[i]=b.bef32(64+4*i);}
+    std::copy_n(b.data+148,8,bank.clear_joints.begin());
+    const auto scale=f32(b.bef32(144)/b.bef32(128));
+    auto& programs=bank.programs;
+    programs.loaded=programs.control_flow=programs.request_prefix_only=true;
+    programs.model_hash=character_program_model_hash(model);programs.lane_mask=3;programs.default_models={0,1};
+    for(unsigned i=0;i<18;++i){
+        const auto* c=b.data+156+48*i;
+        programs.programs.push_back({u8(128+i/9),u8(i%9),{c,c+28}});
+        auto& d=programs.descriptors.emplace_back();d.group=c[1];d.choice=c[2];
+        std::copy_n(c+28,20,d.bytes.begin());
+    }
+    check(character_program_detail::valid_reaction_prefix(programs)&&
+          !character_program_detail::valid_impl(programs,true,true,true),"common prefixes separate from local GFMP4");
+    auto bad=programs;
+    bad.programs[0].bytes[5]=0;
+    check(!character_program_detail::valid_reaction_prefix(bad),"missing common rate");
+    bad=programs;bad.descriptors[0].bytes[4]=0;
+    check(!character_program_detail::valid_reaction_prefix(bad),"local clip alias refused");
+    bad=programs;bad.programs[0].bytes[25]=1;
+    check(!character_program_detail::valid_reaction_prefix(bad),"invented terminal refused");
+    check(bank.driver.load_common_reactions(model,rig,programs,common,scale,&error),"common lane binding");
+    common.groups[1][0]=kCharacterNoMotion;
+    CharacterMotionDriver missing;
+    check(!missing.load_common_reactions(model,rig,programs,common,scale,&error),"common null cannot become idle");
+    return bank;
+}
+
+void reaction_sectors(const BattleReactionBank& bank){
+    auto& rig=*bank.driver.rig();
+    CharacterPoseFrame frame;
+    check(character_pose_initial_frame(rig,{},&frame,&error),"direction controls frame");
+    for(bool air:{false,true})for(unsigned choice=0;choice<9;++choice){
+        const bool low=choice>=5;
+        const unsigned sector=low?choice-5:choice;
+        auto s=ordinary_selection();
+        s.counters.flags6fd=u8((air?2:1)|(choice==4?0x40:0));
+        s.reference_y=low?10:0;
+        BattleReactionEntry entry;
+        check(battle_reaction_select(s,&entry.selection)&&entry.selection.subtype6fe==(air?5:1)+low,
+              "ground or airborne reaction sector control");
+        entry.body72=200;
+        entry.angles={source_heading_wrap(32768+int(sector)*16384+500),-10240};
+        entry.previous=BattleReactionPrevious{};entry.reaction702=air?4:-2;
+        entry.carrier298=.75f;entry.receiver_c4=entry.scale_b4=entry.pose_delta1dc8=1;
+        BattleReactionPlayback playback;
+        check(playback.begin(bank,entry,&frame,&error)&&playback.state().choice==choice,"common directional entry");
+        const auto& lane=playback.animation().lanes[1];
+        const auto* snap=bank.driver.snapshot(lane.motion);
+        check(snap&&snap->group()==(air?129:128)&&snap->mirrored()==(air&&(choice==1||choice==6))&&
+              lane.motion.end_frame==(air?(choice==4||choice==6||choice==8?23:39):
+                                          (choice==1?61:choice==4?91:choice==6?62:60)),
+              "exact common clip, mirror and lower duration");
+        const auto& state=playback.state();
+        if(air){
+            const int rate=sector==1?-16384/lane.motion.end_frame:sector==3?16384/lane.motion.end_frame:0;
+            check(state.motion.travel5ae==entry.angles.yaw&&state.turn.rate7e==rate&&
+                  state.turn.body72==(sector==4?200:500)+rate,"entry body step independent from movement yaw");
+        }else check(state.turn.body72==(sector==4?200:500)&&state.motion.travel5ae==state.turn.body72&&
+                    state.motion.speed44==10.5f&&state.bias1d9c==-.25f,"relative ground impulse");
+        CharacterLocalPose local;
+        check(playback.pose(&local,&error)&&local.bones.size()==20,"common sector pose composition");
+    }
+    // Exercise both admitted wait types without supplying a guessed tail.
+    for(u8 group:{128,129}){
+        CharacterProgramVm vm;std::vector<CharacterProgramOperation> journal;
+        check(vm.load_common_reactions(bank.programs,0,&error)&&vm.request(group,0,3,-1,1,bank.driver,&journal,&error),
+              "common prefix request");
+        const unsigned steps=group==128?40:39;
+        for(unsigned i=0;i<steps;++i)check(vm.update(3,1,bank.driver,&journal,&error),"common first wait");
+        check(!vm.update(3,1,bank.driver,&journal,&error)&&journal.empty()&&vm.state().lanes[1].clock==steps,
+              "common return or loop refuses at the next prefix");
+    }
+}
+
+void reaction_visits(const BattleReactionBank& bank,const BattleReactionSelection& pick,
+                     const BorgMeleeResponse& hit,bool trace){
+    BattleReactionEntry in;
+    in.selection=pick;in.angles={hit.angles.yaw284,hit.angles.pitch282};
+    in.position={-400,0,-240};in.body72=-32768;
+    in.reaction702=s8(hit.contact.receiver.reaction702);in.rank71c=hit.contact.receiver.rank71c;
+    in.carrier298=hit.receiver298;in.receiver_c4=in.scale_b4=in.pose_delta1dc8=1;
+    CharacterPoseFrame frame;
+    const auto& rig=*bank.driver.rig();
+    check(character_pose_initial_frame(rig,{},&frame,&error),"reaction body frame");
+    frame.bone1_look_angles={1,2,3};
+    for(auto& joint:frame.extra_angles)joint={1,2,3};
+    frame.extra_angles[0]={};
+    BattleReactionPlayback playback;
+    check(!playback.begin(bank,in,&frame,&error)&&!playback.ready()&&frame.bone1_look_angles[0]==1,
+          "unqualified re-hit leaves pose untouched");
+    in.previous=BattleReactionPrevious{};
+    check(playback.begin(bank,in,&frame,&error),"current common reaction request");
+    const bool air=pick.subtype6fe>=5;
+    const auto& s=playback.state();
+    check(s.motion.position==in.position&&s.rank71c==4&&s.timer6b4==29&&s.timer6b6==(air?299:300)&&
+          s.rate1dcc==(air?2:1)&&s.group==(air?129:128)&&s.choice==(pick.subtype6fe%2?0:5)&&
+          !frame.bone1_look_angles[0],"entry timing, sector and angle clear");
+    for(unsigned i=1;i<20;++i)check(frame.extra_angles[i][0]==(i==1||i==2||i==7||i==11||i==12?0:1),
+                                    "only configured angle slots cleared");
+    if(air)check(s.motion.travel5ae==hit.angles.yaw284&&s.motion.vertical48>0&&
+                 std::abs(std::hypot(s.motion.vertical48,s.motion.speed44)-40.f)<.0001f,
+                 "air launch bearing and strength");
+    else check(s.motion.speed44==7*in.reaction702&&!s.motion.vertical48&&
+               s.motion.planar_change4c==-s.motion.speed44/20,"ground strength and deceleration");
+    CharacterMovementProfile profile;profile.loaded=true;profile.model_hash=bank.driver.model_hash();
+    profile.epsilon=.0001f;profile.rank.fill(1);profile.dimensions.fill(1);
+    profile.angle_unit=bits_to_f32(0x38c90fdbu);profile.limits[2]=-100;
+    StihGrid floor,empty;
+    check(floor.load(view(stage_ground_fixture::bytes({stage_ground_fixture::triangle(0)})),&error)&&
+          empty.load(view(stage_ground_fixture::bytes({})),&error),"reaction test grids");
+    CharacterMovementStaticGround ground;ground.grids={&floor,&empty,&empty};
+    ground.parameters=stage_ground_fixture::parameters();ground.actor.fields_declared=true;
+    ground.query_height668=200;ground.step674=60;
+    auto pose=[&](){
+        CharacterLocalPose local;CharacterWorldPose world;
+        frame.actor_base=mat4_rotation_y(playback.state().turn.body72*profile.angle_unit);
+        for(unsigned j=0;j<3;++j)frame.actor_base.at(j,3)=playback.state().motion.position[j];
+        check(playback.pose(&local,&error)&&character_pose_direct_world(rig,local,frame,&world,&error)&&
+              world.matrices.size()==20,"reaction program to current skeleton");
+        return std::to_array(world.matrices[7].m);
+    };
+    const auto first=pose();
+    int moved=0;
+    for(int i=1;i<=8;++i){
+        const auto before=playback.state();
+        const float clock=playback.animation().lanes[1].clock;
+        ground.actor.current24=before.motion.position[1];
+        const CharacterMovementCeiling ceiling{CharacterMovementCeilingMode::DeclaredStatic,2000,200,
+                                                 before.motion.position[1],false};
+        auto visit=[&](bool accept){return playback.visit(profile,ground,ceiling,[&](auto,auto){return accept;},&error);};
+        check(!visit(false)&&playback.state().rank71c==before.rank71c&&
+              playback.state().motion.position==before.motion.position&&playback.animation().lanes[1].clock==clock,
+              "refused reaction visit leaves motion, pose and slowdown intact");
+        check(visit(true),"accepted reaction visit");
+        const auto& now=playback.state();
+        check(now.rate5f4==(i<4?.03f:1.f)&&now.pose_delta1dc8==(i<4?.03f:air?2.f:1.f)&&
+              now.rank71c==std::max(0,4-i)&&now.timer6b4==29-i,"shared rate countdown and first recovery clock");
+        if(now.motion.position!=in.position&&!moved)moved=i;
+        if(air)check(now.motion.position[1]>before.motion.position[1]&&now.motion.travel5ae==in.angles.yaw,
+                     "rising flight preserves movement yaw");
+        else check(now.motion.position[1]==0,"grounded slide");
+    }
+    check(pose()!=first,"animated reaction updates joints");
+    check(moved==1&&std::abs(playback.animation().lanes[1].clock-(air?10.09f:5.09f))<.0001f,
+          "first movement follows dispatch and slowdown precedes program rate");
+    if(air)check(std::abs(s.motion.position[1]-156.744f)<.001f,"second hand eight-visit height");
+    if(trace)std::printf("reaction: row %u subtype %u group %u:%u, move %d, clock %.3f, XYZ %.3f %.3f %.3f\n",
+        unsigned(hit.contact.sender.row.index),unsigned(pick.subtype6fe),unsigned(s.group),unsigned(s.choice),moved,
+        playback.animation().lanes[1].clock,s.motion.position[0],s.motion.position[1],s.motion.position[2]);
+}
 
 struct ContactFixture {
+    BattleReactionBank recovery;
+    BattleReactionEntry last_reaction;
+    BorgMeleeResolution last_result;
     u16 receiver_model=0;
     bool moving=false;
     std::array<BorgMeleeReaction,5> rows{};
@@ -537,8 +715,7 @@ struct ContactFixture {
         for(unsigned i=0;i<64;++i){requests[i]=b.be16(at);before_min[i]=b.be32(at+2);at+=6;}
         check(requests[0]==40&&requests[1]==32&&requests[2]==20&&requests[63]==1,"authored mirror controls");
     }
-    void response(const BorgMeleeContact& first,const BorgMeleeContact& fresh,
-                  const BorgMeleeDirection& direction,f32 reference_y){
+    BorgMeleeResponseInput rates(const BorgMeleeDirection& direction)const{
         auto bank=[&](unsigned i){
             const auto f=std::span<const f32>(factors).subspan(i,66);
             return BattleAreaAmountBank{f[0],f[1],f.subspan(2,32),f.subspan(34,32),150,150,300,300};
@@ -547,6 +724,11 @@ struct ContactFixture {
         in.ordinary=true;in.credit_seat=0;in.receiver_seat=1;in.retained_actor_cc=2;
         in.carrier_c4=in.receiver_b4=1;in.direction=direction;
         in.credit=bank(0);in.defense=bank(66);in.matchup=matchup;in.tiers=tiers;
+        return in;
+    }
+    void response(const BorgMeleeContact& first,const BorgMeleeContact& fresh,
+                  const BorgMeleeDirection& direction,f32 reference_y){
+        const auto in=rates(direction);
         continuations(first,in,receiver_model);
         BorgMeleeLedger initial;
         initial.current1c6=initial.max1c4=150;initial.counters={500,500,100,100};
@@ -563,6 +745,15 @@ struct ContactFixture {
               reaction.subtype6fe==(fresh.sender.row.index==3?5:1)+(input.contact_y<input.reference_y),
               "class-zero reaction uses struck point and current joint height");
         subtypes.push_back(reaction.subtype6fe);
+        last_result=resolved;
+        last_reaction={};
+        last_reaction.selection=reaction;
+        last_reaction.angles={result.angles.yaw284,result.angles.pitch282};
+        last_reaction.reaction702=s8(result.contact.receiver.reaction702);
+        last_reaction.rank71c=result.contact.receiver.rank71c;
+        last_reaction.carrier298=result.receiver298;
+        last_reaction.receiver_c4=last_reaction.scale_b4=last_reaction.pose_delta1dc8=1;
+        reaction_visits(recovery,reaction,result,moving);
         initial.counters={200,200,100,150};
         for(u8 i=0;i<64;++i){
             initial.counters.tier6ca=i;
@@ -606,7 +797,7 @@ struct ContactFixture {
         const auto first=*hit;
         // Independent fresh actor control. The history stress test uses a
         // deliberately pre-set +6FD bit, so do not feed it to this case.
-        auto fresh=state;fresh.flags6fd=0;
+        auto fresh=state;fresh.flags6fd=0;fresh.rank71c=0;
         check(query(fresh)&&hit,"fresh receiver repeats the geometry control");
         response(first,*hit,direction,target.reference_y);
         const auto body=std::find_if(target.bodies.begin(),target.bodies.end(),
@@ -875,6 +1066,82 @@ struct HandFixture {
     }
 };
 
+// Discarded two-visit branch. Keep the attacker's recorded trajectory and
+// the amount-table mirrors fixed, but let the receiver's pose and HP advance.
+void follow_up(const BattleReactionEntry& slash,const BorgMeleeResolution& first,const ContactFixture& pairs,
+               const HandFixture& hand,const CharacterCollisionBank& contacts,const CharacterWorldPose& attacker,
+               CharacterMovementProfile profile,const CharacterMovementStaticGround& ground){
+    const auto& bank=pairs.recovery;
+    profile.model_hash=bank.driver.model_hash();
+    const auto& rig=*bank.driver.rig();
+    CharacterPoseFrame frame;CharacterLocalPose local;CharacterWorldPose world;
+    BattleReactionPlayback playback;
+    auto entry=slash;
+    entry.body72=-32768;entry.position={-400,0,-240};entry.previous=BattleReactionPrevious{};
+    const auto accept=[](auto,auto){return true;};
+    check(character_pose_initial_frame(rig,{},&frame,&error)&&playback.begin(bank,entry,&frame,&error)&&
+          playback.visit(profile,ground,{},accept,&error),"advance the recipient after projected contact");
+    const auto before=playback.state();
+    frame.actor_base=mat4_rotation_y(before.turn.body72*profile.angle_unit);
+    for(unsigned i=0;i<3;++i)frame.actor_base.at(i,3)=before.motion.position[i];
+    check(playback.pose(&local,&error)&&character_pose_direct_world(rig,local,frame,&world,&error),
+          "recompose reacting receiver before hand visit");
+    const auto target=posed_receiver(contacts,world);
+    auto recipient=first.response.contact.receiver;
+    CollisionContactState reset;
+    reset.field1da=recipient.flags1da;reset.retained.timer2ae=first.cues.sound2ae;
+    reset.retained.timer2af=first.cues.visual2af;
+    check(collision_contact_reset(reset,&reset,&error),"pair reset between independent senders");
+    recipient.flags1da=reset.field1da;recipient.flags6fd=0;recipient.rank71c=before.rank71c;
+    recipient.suppressed272=before.suppression272;
+    const auto& sender=pairs.last_result.response.contact.sender;
+    auto source=sender;source.latch1d9=source.credit_latch1d9=1;source.rank71c=source.last703=0;
+    std::optional<BorgMeleeContact> pair;
+    check(hand.hand.sphere()&&source.token26c==hand.counters.token26c&&
+          borg_melee_contact(*hand.hand.sphere(),source,recipient,target.bodies,&pair,&error)&&pair,
+          "independent hand reaches freshly posed receiver");
+    auto ledger=first.response.ledger;
+    ledger.sender_mask2ad=hand.counters.field2ad;ledger.receiver40c=hand.counters.target40c;
+    ledger.counters=slash.selection.counters;ledger.counters.behaviour5e0=before.motion.flags5e0;
+    ledger.counters.flags6fd=0;--ledger.credit4f8;
+    const auto direction=source_basis_detail::column(attacker.matrices[0],2);
+    BorgMeleeResolution second;
+    check(borg_melee_resolve(*pair,pairs.rates({direction,{}}),ledger,
+          {reset.retained.timer2af,reset.retained.timer2ae,1,true},nullptr,&second)&&
+          second.response.ledger.current1c6==78&&second.response.ledger.counters.tier6ca==2&&
+          second.response.ledger.credit418==72&&second.response.ledger.credit408==2&&
+          !second.cues.visual_request&&!second.cues.sound_lane&&second.cues.visual2af==3&&second.cues.sound2ae==3,
+          "tier-one follow-up with independently held impact cues");
+    auto input=ordinary_selection();
+    input.hp1c6=second.response.ledger.current1c6;input.flags1da=second.response.contact.receiver.flags1da;
+    input.counters=second.response.ledger.counters;input.reference_y=target.reference_y;input.contact_y=pair->point[1];
+    input.subtype6fe=slash.selection.subtype6fe;input.prior_flags6ff=slash.selection.prior_flags6ff;
+    entry.angles={second.response.angles.yaw284,second.response.angles.pitch282};
+    entry.rank71c=pair->receiver.rank71c;entry.reaction702=s8(pair->receiver.reaction702);
+    check(battle_reaction_select(input,&entry.selection)&&entry.selection.interrupt,"follow-up selects again");
+    const auto clock=playback.animation().lanes[1].clock;
+    // Isolate 5F188's early same-program branch by moving only the
+    // comparison plane to contact height. Keep the actual pose case below.
+    auto repeat=playback;
+    auto control=input;control.reference_y=control.contact_y;
+    auto same=entry;auto scratch=frame;
+    check(battle_reaction_select(control,&same.selection)&&same.selection.subtype6fe==1&&
+          repeat.hit_again(bank,same,&scratch,profile,ground,accept,&error)&&
+          repeat.animation().lanes[1].clock==.06f&&repeat.state().motion.position!=before.motion.position,
+          "early repeat advances the retained reaction");
+    check(!playback.hit_again(bank,entry,&frame,profile,ground,[](auto,auto){return false;},&error)&&
+          playback.animation().lanes[1].clock==clock&&playback.state().motion.position==before.motion.position,
+          "rejected follow-up cannot advance either lane or move");
+    check(playback.hit_again(bank,entry,&frame,profile,ground,accept,&error),"accepted ground follow-up");
+    const auto& after=playback.state();
+    std::printf("follow-up: body %u, Y %.3f vs %.3f, group %u:%u, clock %.3f -> %.3f, Z %.3f -> %.3f\n",
+                unsigned(pair->descriptor),input.contact_y,input.reference_y,unsigned(after.group),unsigned(after.choice),clock,
+                playback.animation().lanes[1].clock,before.motion.position[2],after.motion.position[2]);
+    check(pair->descriptor==13&&input.contact_y<input.reference_y&&after.group==128&&after.choice==5&&
+          after.rank71c==4&&after.timer6b4==29&&clock==.03f&&playback.animation().lanes[1].clock==0&&
+          after.motion.position==before.motion.position,"changed receiver pose selects a low hit and starts a new program");
+}
+
 void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,const CharacterMotionDriver& driver,
             std::array<f32,3> ranges,const CharacterPoseRig& rig,const HsdBoneMotionClip& idle,
             const CharacterCollisionBank& contacts,SlashFixture& slashes){
@@ -937,6 +1204,8 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
     const auto saved=b.selected;
     for(int pulse:{-1,12}){
         HandFixture hand;slashes.children={};slashes.pairs.reset(true);
+        BattleReactionEntry slash;
+        BorgMeleeResolution first;
         const CharacterMotionVector position{-400,0,-240};
         b.selected=BorgMeleeTarget{{3,9,9},receiver(rig,idle,contacts,0,position).sphere().center64};
         begin();
@@ -956,6 +1225,51 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
             check(chain.pose(&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
                   character_pose_direct_world(rig,local,frame,&world,&error),"accepted travel to both pose lanes");
             hand.visit(tick,chain,result.requests,asset,contacts,world,target,slashes);
+            if(tick==22){slash=slashes.pairs.last_reaction;first=slashes.pairs.last_result;}
+            if(tick==23&&pulse==12){
+                follow_up(slash,first,slashes.pairs,hand,contacts,world,p,ground);
+                // A discarded fork supplies an incoming row with the same
+                // strength as the hand control. No second attack is awarded.
+                auto interrupted=action;
+                auto finite=hand.hand;
+                auto counters=hand.counters;
+                auto child=slashes.children[0].effect;
+                auto entry=slashes.pairs.last_reaction;
+                auto interrupted_frame=frame;
+                interrupted_frame.extra_angles[7]={1,2,3};
+                entry.position=in.root;entry.selection.dispatch_now=false;
+                BattleReactionPlayback playback;
+                const auto& bank=slashes.pairs.recovery;
+                check(interrupted.chain().latched()&&interrupted.target()&&finite.allocated()&&child.visible()&&
+                      !interrupted.interrupt_into(bank,entry,&interrupted_frame,&playback,&error)&&
+                      interrupted.chain().latched()&&interrupted.target()&&!playback.ready()&&
+                      interrupted_frame.extra_angles[7][0]==1,"deferred dispatch preserves attack and look");
+                entry.selection.dispatch_now=true;
+                check(interrupted.interrupt_into(bank,entry,&interrupted_frame,&playback,&error)&&playback.ready()&&
+                      interrupted.chain().phase()==Phase::Finished&&!interrupted.chain().latched()&&!interrupted.target()&&
+                      finite.allocated()&&child.visible()&&!interrupted_frame.extra_angles[7][0],
+                      "replace attack lanes, leaving independent collider and child ownership");
+                CharacterLocalPose next;CharacterWorldPose changed_world;
+                interrupted_frame.actor_base=mat4_rotation_y(playback.state().turn.body72*p.angle_unit);
+                for(unsigned j=0;j<3;++j)interrupted_frame.actor_base.at(j,3)=in.root[j];
+                check(playback.pose(&next,&error)&&character_pose_direct_world(rig,next,interrupted_frame,&changed_world,&error),
+                      "interrupted actor publishes reaction pose");
+                ColliderPlaneLifecycleOwnerFields owner;
+                owner.lifecycle_declared=owner.registration.declared=owner.registration.present=true;
+                owner.registration.active00=1;owner.registration.active76c=0xfffff;
+                ColliderAttackVisit change;
+                check(finite.visit(contacts,slashes.pairs.rows,0,BorgHandAllocation::None,bank.programs,
+                      playback.animation().lanes[0],collider_plane_fixture::profile(),owner,changed_world.matrices,1,
+                      &counters,&change,&error)&&!finite.allocated()&&!change.membership.lists&&
+                      change.operation==ColliderPlaneLifecycleOperation::RetirementRequired&&
+                      counters.serial==hand.counters.serial,"new common program retires the old hand on its next visit");
+                BorgSlashVisit child_in;
+                child_in.declared=child_in.slots.declared=true;child_in.owner_model=slashes.model;child_in.owner_phase=1;
+                child_in.bounds={{-999,999,-999,999,500,true},500,true};child_in.grids.fill(&slashes.wide_floor);
+                BorgSlashRequests requests;
+                check(child.visit(child_in,&requests,&error)&&child.visible()&&!requests.retire_contacts&&
+                      child.remaining()==slashes.children[0].effect.remaining()-1,"independent slash survives action interruption");
+            }
             if(!result.requests.finish)continue;
             check(changed&&!hand.hand.allocated()&&!action.target()&&in.root[2]>b.root[2]&&
                   hand.counters.serial==(pulse<0?2:4),"animated chain completes and retires hand");
@@ -1000,13 +1314,15 @@ void bank(){
     const auto model=block(4<<20),prefix=block(256),pose=block(4096),motions=block(4<<20),
                hit=block(7840),sequence=block(4096),bomb=block(168);
     SlashFixture slashes;slashes.load();
-    check(std::cin.peek()==EOF,"no trailing inputs");
     HsdModelBones bones;CharacterPoseRig rig;CharacterMotionBank motion;CharacterLocalPose initial;
     CharacterCollisionBank contacts;
     check(hsd_bones_load(view(prefix),view(model),&bones,&error)&&
           character_pose_rig_load(view(pose),bones,&rig,&error)&&character_pose_initial_local(rig,&initial,&error)&&
           character_motion_bank_load(view(motions),&motion,&error)&&contacts.load(view(hit),&error),"two-lane rig and banks");
     equipment(view(model),rig,motion,initial,bones,bomb);
+    slashes.pairs.recovery=load_reactions(view(model),rig);
+    reaction_sectors(slashes.pairs.recovery);
+    check(std::cin.peek()==EOF,"no trailing inputs");
     auto b=view(sequence);check(b.contains(0,42)&&b.be32(0)==1&&b.be32(8)==20,"approach row");
     BorgMeleeSequence spec{3,s16(b.be16(24)),u16(b.be32(8)),b.bef32(4),b.bef32(26),
                            b.bef32(12),b.bef32(16),b.bef32(20),{}};
