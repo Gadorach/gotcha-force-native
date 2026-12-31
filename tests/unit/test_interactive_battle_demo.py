@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.extract import interactive_battle_demo as demo
-from tools.analyze.retail_ninja_presentation import throw_rows
+from tools.analyze.retail_ninja_presentation import held_bomb_rows, throw_rows
 from tools.extract.portable_borg_preview import TEST_BATTLES
 
 
@@ -112,6 +112,13 @@ class InteractiveDemoTest(TestCase):
         self.assertIn(b"move=close-b-test|", data)
         self.assertNotIn(b"projectile-animation=shuriken", data)
         self.assertNotIn(b"look=shuriken", data)
+        self.index["basic_shot_battle_test"]["ninja_bomb_test"] = {"held_bomb": {}}
+        self.bind(self.rules+throw_rows()+held_bomb_rows())
+        self.assertEqual(self.generate(), data)
+        self.bind(self.rules+throw_rows()+held_bomb_rows().replace(b"21|14", b"22|14"))
+        with self.assertRaisesRegex(ValueError, "throw bindings"):
+            self.generate()
+        del self.index["basic_shot_battle_test"]["ninja_bomb_test"]
         self.bind(self.rules+throw_rows().replace(b"-4096", b"4096"))
         with self.assertRaisesRegex(ValueError, "throw bindings"):
             self.generate()

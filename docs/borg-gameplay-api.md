@@ -859,10 +859,14 @@ release=arc-twin|6|arc-stock|1|arc
   See the [retail attack-visual audit](borg-attack-visual-recovery.md) for
   the currently unbound exact cases.
 - `part-record=slot|bone|default record` binds a named cosmetic slot to
-  a logical bone. `part-swap=move|slot|first frame|last frame|record`
+  a logical bone. `part-swap=move|slot|first frame|last frame|record[|stock]`
   selects another published rigid model record for that slot, in an
   inclusive window of the accepted action's frame clock. Outside the
   window (including on interruption), the slot uses its default again.
+  The optional stock ID requires a normally hidden slot and a nonzero
+  replacement. It shows the item only while that channel has positive
+  stock. Simulation publishes the balance after debit and refill; all
+  views use the same result. Drawing never spends stock.
   `0` hides the slot; it does not select the body. Records are in the
   package model file and use shared model validation. Up to six slots
   and twelve prepared records are supported (material instances count

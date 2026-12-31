@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/native_battle_mvp_borg.hpp"
 namespace {unsigned checks=0;void check(bool ok,const char* why){++checks;if(!ok){std::fprintf(stderr,"MVP Borg animation: %s\n",why);std::abort();}}
 std::vector<gf::u8> read(const std::string& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
@@ -13,7 +14,8 @@ void ninja_walk_poses(const std::string& root){
         auto profile=std::make_shared<BorgGameplayProfile>();
         std::string error;
         check(borg_read_gameplay_profile(std::string(rules.begin(),rules.end()),profile.get(),&error)&&
-              profile->moves[0].walk_aim&&profile->ground_walk&&profile->walk_stop&&profile->part_slots.size()==3,
+              profile->moves[0].walk_aim&&profile->ground_walk&&profile->walk_stop&&
+              (profile->part_slots.size()==3||profile->part_slots.size()==4),
               "converted Ninja throw profile");
         const auto& move=profile->moves[0];
         check(!borg_part_active_swap(0,&move,8)&&borg_part_active_swap(0,&move,9)&&
@@ -126,6 +128,44 @@ void ninja_walk_poses(const std::string& root){
         throwing.reset_control_test_pose();
         BattleMvpVec stale{};
         check(!throwing.bone_point(7,{},&stale)&&throwing.update(BattleMvpActor{},0,&error),"restart clears frozen poses");
+        if(profile->part_slots.size()==4){
+            const auto& held=profile->part_slots.back();
+            check(held.id=="held-bomb"&&held.bone==11&&!held.record&&held.pose&&
+                  held.pose->offset==BattleMvpVec{20,-20,0}&&profile->moves.size()==2,"held bomb mount");
+            headless::Render backend;RenderEngine render{backend};
+            check(render.initialize({},nullptr,&error),"headless held bomb backend");
+            throwing.upload(render,1000);walking.upload(render,2000);
+            Camera camera;camera.eye[2]=-500;camera.eye[1]=130;camera.target[1]=80;camera.far_plane=3000;
+            walking.reset_control_test_pose();
+            check(walking.update(BattleMvpActor{},0,&error),"empty stock control");
+            BattleMvpActor full;full.package_move=1;full.package_stocked=2;
+            for(u16 frame=0;frame<24;++frame){
+                full.package_frame=frame;
+                auto empty=full;empty.package_stocked=1;
+                const bool visible=frame>=10&&frame<=21;
+                check(throwing.update(full,frame+1,&error)&&walking.update(empty,frame+1,&error),"paired bomb poses");
+                for(int view=0;view<2;++view){
+                    render.begin_frame({});
+                    unsigned with=0,without=0;
+                    check(throwing.draw(render,camera,&with)>0&&walking.draw(render,camera,&without)>0&&
+                          without>0&&(visible?with>without:with==without)&&render.end_frame(),"stock-gated bomb draw");
+                }
+                BattleMvpVec a{},b{};
+                check(throwing.bone_point(11,{55,0,0},&a)&&walking.bone_point(11,{55,0,0},&b)&&a==b,
+                      "held display leaves launch socket unchanged");
+            }
+            throwing.reset_control_test_pose();
+            for(u16 tick=0;tick<=12;++tick){
+                auto actor=full;
+                actor.package_frame=tick;
+                if(tick==12)actor.package_move=BorgBattleActionState::none;
+                check(throwing.update(actor,tick,&error),"interrupt held pose");
+                render.begin_frame({});
+                unsigned parts=0;
+                check(throwing.draw(render,camera,&parts)>0&&parts==(tick>=10&&tick<12?8u:6u)&&render.end_frame(),
+                      "interruption immediately hides held bomb");
+            }
+        }
     }
     std::puts("Both Ninja banks: directional throws, feet, return, hand cue, release sockets and restart passed");
 }

@@ -1,4 +1,5 @@
 #include "engine/gameplay/borg_melee_chain.hpp"
+#include "engine/gameplay/character_program_height_control.hpp"
 #include "engine/core/headless_backends.hpp"
 #include "engine/gameplay/borg_projected_slash_view.hpp"
 #include "engine/gameplay/collider_attack_quad.hpp"
@@ -230,10 +231,46 @@ struct SlashFixture {
     }
 };
 
+void equipment(ByteView model,const CharacterPoseRig& rig,const CharacterMotionBank& motion,
+               const CharacterLocalPose& initial,const HsdModelBones& bones,const std::vector<u8>& data){
+    check(data.size()>40,"grounded X program");
+    CharacterProgramAsset asset;asset.loaded=asset.control_flow=true;asset.lane_mask=3;
+    asset.model_hash=character_program_model_hash(model);
+    asset.programs.push_back({4,0,{data.begin()+40,data.end()}});
+    std::vector<CharacterMotionClipBinding> clips;
+    for(u8 group:{4,0}){
+        auto& descriptor=asset.descriptors.emplace_back();descriptor.group=group;
+        std::copy_n(data.data()+(group?0:20),20,descriptor.bytes.begin());
+        auto& clip=clips.emplace_back();clip.group=group;
+        CharacterMotionSelection selection;
+        check(character_motion_select(motion,group,0,&selection,&error)&&!selection.fallback&&
+              hsd_bone_motion_load(selection.archive,bones,&clip.clip,&error),"grounded X clip");
+    }
+    CharacterMotionDriver driver;
+    check(driver.load_frozen_target_transitions(model,rig,asset,clips,initial,&error),"grounded X motion driver");
+    const CharacterPoseHeightProfile height{0,.5f,-.05f,.7f,5,true};
+    CharacterPoseHeightFields fields;fields.scale_b4=1;
+    for(u8 mask:{3,2}){
+        CharacterProgramVm vm;CharacterProgramHeightControl controls;
+        std::vector<CharacterProgramOperation> ops;
+        check(vm.load_fresh_actor_height_controls(asset,{0,1,0},&error)&&
+              controls.bind(vm,height,fields,{},CharacterProgramHeightControlMode::DeclaredFields,&error)&&
+              vm.request_with_actor_controls(4,0,3,-1,1,driver,controls,&ops,&error),"grounded X setup");
+        // Admission frame 0, phase setup 1, first phase-one update 2.
+        for(int frame=2;frame<=22;++frame){
+            check(vm.update_with_actor_controls(mask,1,driver,controls,&ops,&error),"grounded X program visit");
+            const auto& actor=vm.state().actor;
+            check(actor.control0[2]==(mask==3&&frame>=10&&frame<=21?2:0)&&
+                  actor.control0[0]==(mask==3&&frame==22),"upper equipment window and release");
+            check(actor.pose_height.mode71d==(frame>=19),"independent lower pose-height update");
+        }
+    }
+}
+
 // Read only the qualified fixture piped by tests/host/retail_ninja_chain.py.
 void bank(){
     const auto model=block(4<<20),prefix=block(256),pose=block(4096),motions=block(4<<20),
-               hit=block(7840),sequence=block(4096);
+               hit=block(7840),sequence=block(4096),bomb=block(168);
     SlashFixture slashes;slashes.load();
     check(std::cin.peek()==EOF,"no trailing inputs");
     HsdModelBones bones;CharacterPoseRig rig;CharacterMotionBank motion;CharacterLocalPose initial;
@@ -241,6 +278,7 @@ void bank(){
     check(hsd_bones_load(view(prefix),view(model),&bones,&error)&&
           character_pose_rig_load(view(pose),bones,&rig,&error)&&character_pose_initial_local(rig,&initial,&error)&&
           character_motion_bank_load(view(motions),&motion,&error)&&contacts.load(view(hit),&error),"two-lane rig and banks");
+    equipment(view(model),rig,motion,initial,bones,bomb);
     auto b=view(sequence);check(b.contains(0,30)&&b.be32(0)==1&&b.be32(8)==20,"approach row");
     BorgMeleeSequence spec{3,s16(b.be16(24)),u16(b.be32(8)),b.bef32(4),b.bef32(26),
                            b.bef32(12),b.bef32(16),b.bef32(20),{}};

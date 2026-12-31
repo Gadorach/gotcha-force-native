@@ -142,6 +142,36 @@ def qualify_dagger(image, model):
             raise ValueError("Ninja dagger mount mismatch")
 
 
+def held_bomb_rows():
+    return (b"part-record=held-bomb|11|0\n"
+            b"part-basis=held-bomb|bone-zyx\n"
+            b"part-pose=held-bomb|20|-20|0|0|0|0\n"
+            b"part-swap=ninja-bomb|held-bomb|10|21|14|bomb-stock\n")
+
+
+def qualify_held_bomb(image, model, program):
+    # 4C424 writes byte 4 to +6E8 on lane zero. The odd equipment
+    # child draws only for mode 2 with a positive signed +784.
+    for at, size, pin in (
+        (0x8006F708, 184, "415eb157bfe22141c3216e612b9f399f02b3cfc870cc7bb93f920a000a3486e1"),
+        (0x8004C424, 100, "be8ac95c75902d94a0afcbb214ac797ca8f501e0676336d015a424da509cc839"),
+        (0x8004D978, 608, "fb9a4da5c955e1893eb96ef17f518c40c64a7171464586e0a20c4bf675362b03"),
+    ):
+        if sha256(image.read(at, size, "text")).hexdigest() != pin:
+            raise ValueError("Ninja equipment callback mismatch")
+    key = 7 if model else 1
+    if (image.read(0x802D0F88, 8) != bytes.fromhex("8004d850 8004d978") or
+            image.read(0x802D0DFC+240+12*key, 12) != struct.pack(">3f", 20, -20, 0) or
+            image.read(0x802D0F64+30, 6) != bytes(6) or
+            image.read(0x804336B0+5, 1) != b"\x0b" or image.read(0x802D0DE8+2*key, 2) != b"\0\x0e"):
+        raise ValueError("Ninja held bomb mount mismatch")
+    # The old-frame waits at 2 and 14 are twelve unit visits apart.
+    # At wait 11 opcode 8 changes lower-lane pose height, leaving +6E8 alone.
+    if (program != 0x802BE5EE or image.read(program+24, 32) != bytes.fromhex(
+            "00020002 02ff0000 02000000 0002000b 08000001 0002000e 02ff0100 00000000")):
+        raise ValueError("Ninja held bomb selector window mismatch")
+
+
 def qualify(image, model, profiles, parts, clips, timing, bomb):
     if image.sha256 != SOURCE_SHA256 or model not in PILOTS:
         raise ValueError("unqualified Ninja presentation source")
@@ -197,6 +227,7 @@ def qualify(image, model, profiles, parts, clips, timing, bomb):
     if bomb:
         row = image.read(0x802D6D68+56*PILOTS[model][4], 56)
         program = linker.table_choice(POSE_BANKS[0], 4, 0)
+        qualify_held_bomb(image, model, program)
         if (row[:2] != b"\x00\x0e" or struct.unpack_from(">f", row, 48) != (2.,) or row[53] != 1 or
                 image.read(program, 8) != bytes.fromhex("0104000106000000") or
                 linker.descriptors(POSE_BANKS, 3, 4, 0)[0][0][-1] != ((0, 4, 0), (1, 4, 0))):
@@ -310,6 +341,8 @@ def bind(image, model, member, digest, files, receipt, profiles, parts, clips, t
             raise ValueError("unexpected Ninja bomb presentation")
         lines[lines.index(old)] = b"projectile-yaw-record=ninja-bomb|14|200|6144"
         lines.append(b"pose-both=ninja-bomb|6")
+        if lines.count(b"release=ninja-bomb|22|bomb-stock|1|ninja-bomb") != 1:
+            raise ValueError("held bomb requires the grounded release clock")
         bank = b"impact-record-bank=visual/impact.hsd"
         if any(line.startswith(b"impact-record-bank=") for line in lines):
             if lines.count(bank) != 1 or files.get("visual/impact.hsd") != impact_art:
@@ -321,6 +354,8 @@ def bind(image, model, member, digest, files, receipt, profiles, parts, clips, t
         lines.extend(explosion_rows(image, impact_art))
         files["visual/impact.hsd"] = impact_art
         bomb.update(pose_policy="both lanes, mode 1", projectile_record=14, scale_percent=200,
+                    held_bomb={"record": 14, "joint": 11, "local": [20, -20, 0],
+                               "window": [10, 21], "requires_positive_stock": True},
                     spin_y=6144, spin_basis="owner heading at launch",
                     area_visual={"type": 5, "key": 0, "ring": 18, "growth": 22, "smoke": 23,
                                  "unit_rate": True, "archive": "common-single", "last_sample": 47})
@@ -329,6 +364,8 @@ def bind(image, model, member, digest, files, receipt, profiles, parts, clips, t
     pose[32:72] = ORDER+MIRROR
     files["visual/body.pose"] = bytes(pose)
     files["gameplay.txt"] = b"\n".join(lines)+b"\n"+throw_rows()
+    if bomb:
+        files["gameplay.txt"] += held_bomb_rows()
     receipt.update(pose_policy="two lanes; seed-zero moving upper or stationary upper and lower",
                    ninja_throw=dict(configs=[f"{p:08X}" for p in CONFIGS], programs=["2:0", "2:9", "2:6"],
                                     hand_records=[1, 6], hand_cue_visit=9, star_record=15, spin_y=-4096,

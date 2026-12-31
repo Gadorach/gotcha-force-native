@@ -189,9 +189,14 @@ def check(root, practice, start, target, opengl):
     if practice and start.endswith("000a"):
         assert "move=shuriken-test event=hit " in log and "move=ninja-bomb " not in log, log[-500:]
     else:
-        frame = 22 if start.endswith("0000") else 12
         assert "move=basic-shot event=hit " in log, log[-500:]
-        assert f"move=ninja-bomb event=debit frame={frame} " in log, log[-500:]
+        assert "move=ninja-bomb event=debit frame=22 " in log, log[-500:]
+        draws = {int(t): int(n) for t, n in re.findall(
+            r"borg-parts: round=0 tick=(\d+) actor=0 draws=(\d+)", log)}
+        # Grounded X is admitted on tick 42. The two extra draws disappear
+        # on the same tick as the debit and independent projectile launch.
+        for frame in range(24):
+            assert draws[42+frame] == (8 if 10 <= frame <= 21 else 6), (start, frame, draws)
         assert re.search(r"projectile-record: round=0 tick=\d+ draws=2\b",log)
         assert log.count("move=ninja-bomb event=hit ") == 2, log[-500:]
     return trace + check_walk(root, start, opengl)

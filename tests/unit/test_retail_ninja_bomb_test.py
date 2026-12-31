@@ -1,5 +1,6 @@
 """Limit the authored bomb to a fresh, exact normal Workshop bind."""
 from hashlib import sha256
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -41,13 +42,14 @@ class RetailNinjaBombTest(unittest.TestCase):
                 self.assertEqual(bound, GAMEPLAY + ("\n".join(bomb.gameplay_rows(model))+"\n").encode("ascii"))
                 self.assertIn(b"impact-area=ninja-bomb|impact|", bound)
                 self.assertIn(b"impact-area-shapes=ninja-bomb|shared\n", bound)
-                marker = 22 if key == 0 else 12
-                self.assertIn(f"release=ninja-bomb|{marker}|bomb-stock|1|ninja-bomb\n".encode(), bound)
-                self.assertEqual(b"entry-stock=ninja-bomb|" in bound, key != 0)
+                self.assertIn(b"release=ninja-bomb|22|bomb-stock|1|ninja-bomb\n", bound)
+                self.assertIn(b"stock=bomb-stock|5|300\n", bound)
+                self.assertNotIn(b"entry-stock=ninja-bomb|", bound)
                 proof = args["receipt"]["ninja_bomb_test"]
                 self.assertEqual((proof["source_factory_key"], proof["pose"]), (key, "4:0"))
                 self.assertFalse(proof["retail_behavior_verified"])
-                self.assertEqual(proof["source_timing_converted"], key == 0)
+                self.assertTrue(proof["source_timing_converted"])
+                self.assertEqual(proof["continuous_completion_verified"], key == 0)
                 with self.assertRaises(ValueError):
                     bomb.bind(**args)
         for model in (3, 12, 0x0600):
@@ -84,6 +86,23 @@ class RetailNinjaBombTest(unittest.TestCase):
             self.assertFalse(out.exists())
             with self.assertRaises(FileExistsError):
                 convert(None, None, None, root, ninja_bomb_test=True)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_both_grounded_programs_and_held_bomb(self):
+        from tools.extract.source_image import DolImage
+        image = DolImage((Path(os.environ["GF_RETAIL_ROOT"])/"sys/main.dol").read_bytes(), bomb.SOURCE_SHA256)
+        bomb.qualify(image)
+
+        class Changed:
+            def read(self, at, size, *args):
+                data = image.read(at, size, *args)
+                return bytes(size) if at == site else data
+
+        for model in (0, 10):
+            presentation.qualify_held_bomb(image, model, 0x802BE5EE)
+            for site in (0x8004C424, 0x8004D978, 0x802BE606, 0x802D0DFC+240+12*(7 if model else 1)):
+                with self.subTest(model=model, site=hex(site)), self.assertRaises(ValueError):
+                    presentation.qualify_held_bomb(Changed(), model, 0x802BE5EE)
 
     def test_throw_checks_source_before_reading_programs(self):
         with self.assertRaisesRegex(ValueError, "unqualified Ninja"):

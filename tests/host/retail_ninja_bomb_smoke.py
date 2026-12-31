@@ -8,6 +8,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 from tools.analyze.retail_ninja_bomb_test import EVIDENCE, PILOTS, gameplay_rows
+from tools.analyze.retail_ninja_presentation import held_bomb_rows
 from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
@@ -49,12 +50,15 @@ def verify_profiles(baseline, opt_in):
             assert current.count(SPLIT_BANK) == 1
             assert (new/"visual/impact-split.hsd").read_bytes() == (opt_in/"effects/common-split.hsd").read_bytes()
             current = current.replace(SPLIT_BANK, b"")
-        assert current == original[:at]+addition+original[at:], name
+        assert current.count(held_bomb_rows()) == 1
+        assert current.replace(held_bomb_rows(), b"") == original[:at]+addition+original[at:], name
         data = json.loads((new/"source-index.json").read_bytes())
         proof = data["basic_shot_battle_test"]["ninja_bomb_test"]
         assert data["selectable_variants"] == ["normal"] and not proof["retail_behavior_verified"], name
         assert proof["source_factory_key"] == PILOTS[int(name[-4:], 16)][4], name
         assert (proof["projectile_record"], proof["scale_percent"], proof["spin_y"]) == (14, 200, 6144)
+        assert proof["held_bomb"] == {"record": 14, "joint": 11, "local": [20, -20, 0],
+                                     "window": [10, 21], "requires_positive_stock": True}
         assert proof["source_evidence"] == {f"docs/api-map/gg4e08-bomb-{key}.json": digest
                                             for key, digest in EVIDENCE.items()}, name
         old_assets = json.loads((old/"source-index.json").read_bytes())["asset_sha256"]
@@ -142,7 +146,7 @@ def smoke(native, baseline, opt_in, opengl=False):
             debit, = one("debit")
             sampled, = one("socket-launch")
             area, = one("impact-hazard-placed")
-            assert debit[2] == sampled[2] == (22 if model == 0 else 12), bomb
+            assert debit[2] == sampled[2] == 22, bomb
             assert debit[5] == 4 and sampled[5] == 11 and area[3] != sampled[3], bomb
             if wall:
                 stage, = one("stage-impact")

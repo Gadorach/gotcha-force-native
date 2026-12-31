@@ -185,6 +185,7 @@ struct BattleMvpActor {
     bool source_ground_motion=false; //historical name: source-owned motion requires an explicit source-pose consumer
     u8 package_move=BorgBattleActionState::none;
     u16 package_frame=0;
+    u8 package_stocked=0; // positive stock channels for mounted artwork
     std::array<f32,2> placement_part_scale{};
     u8 placement_part_reset=0;
     bool package_volley_blending=false;
@@ -3141,6 +3142,13 @@ private:
         }
         if(package&&result_==BattleMvpResult::Fighting)publish_new_area_headings();
         for(unsigned i=0;i<actor_count();++i){
+            if(package){
+                static_assert(kBorgBattleStocks<=8);
+                auto& mask=actors_[i].package_stocked;
+                mask=0;
+                for(unsigned channel=0;channel<config_.packages[i]->stocks.size();++channel)
+                    if(package_actions_[i].stocks[channel].current>0)mask|=u8(1u<<channel);
+            }
             const auto* offer=offered(i);
             if(!offer){last_receipts_[i]={};continue;}
             last_offers_[i]=*offer;
@@ -3360,6 +3368,7 @@ private:
         actor.damage_target_mask=package.damage_target_mask;
         actor.damage_immunity=package.damage_immunity;
         actor.health=package.health;
+        actor.package_stocked=u8((1u<<package.stocks.size())-1);
         for(const auto& part:package.part_slots)if(const auto& rule=part.placement)
             if(package.stocks[package.placement_command->stock].capacity>rule->parity)
                 actor.placement_part_scale[rule->parity]=rule->growth;

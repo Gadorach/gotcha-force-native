@@ -1,4 +1,4 @@
-"""Check neutral Ninja B programs, their hand contacts and projected children offline."""
+"""Check Ninja equipment cues, neutral B, hand contacts and projected children offline."""
 from argparse import ArgumentParser
 from hashlib import sha256
 from io import BytesIO
@@ -156,7 +156,12 @@ def check_model(image, archive, model, native, roster, effects):
             data = read_bounded(folder / f"body.{suffix}", 4 << 20)
             assert sha256(data).hexdigest() == digest
             inputs.append(data)
-        inputs.extend((motion, hit, approach + turn + cap + b"".join(steps),
+        x = linker.table_choice(POSE_BANKS[0], 4, 0)
+        assert x == 0x802BE5EE
+        commands = decode_program(linker.data, x, max_commands=20, max_span=128)["commands"]
+        equipment = b"".join(image.read(linker.table_choice(POSE_BANKS[2], group, 0), 20)
+                             for group in (4, 0)) + b"".join(bytes.fromhex(c["raw"]) for c in commands)
+        inputs.extend((motion, hit, approach + turn + cap + b"".join(steps), equipment,
                        struct.pack(">H", model) + reaction + b"".join(children), *effects))
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)

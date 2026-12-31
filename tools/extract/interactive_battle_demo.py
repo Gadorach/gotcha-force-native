@@ -56,11 +56,13 @@ def practice_ground_rules(source, evidence, data):
     if sha256(ground).hexdigest() not in (PRACTICE_GROUND_SHA256, LEGACY_GROUND_SHA256):
         raise ValueError("unqualified practice ground bindings")
     if "ninja_throw" in evidence.get("basic_shot_battle_test", {}):
-        from tools.analyze.retail_ninja_presentation import throw_rows
+        from tools.analyze.retail_ninja_presentation import held_bomb_rows, throw_rows
+        bomb = evidence["basic_shot_battle_test"].get("ninja_bomb_test", {})
+        expected = throw_rows() + (held_bomb_rows() if "held_bomb" in bomb else b"")
         pose = "visual/body.pose"
         if (hashes.get(pose) != pins[2] or sha256(read_bounded(source/pose, 4096)).hexdigest() != pins[2] or
                 values(lines, (b"part-", b"pose-start=", b"pose-walk-aim=",
-                               b"projectile-spin-record=")) != throw_rows().splitlines()):
+                               b"projectile-spin-record=")) != expected.splitlines()):
             raise ValueError("unqualified practice throw bindings")
         replace = [b"look=shuriken|64|122|218|255", b"projectile-animation=shuriken|0.36|0|0",
                    b"pose-start=shuriken-test|7"]

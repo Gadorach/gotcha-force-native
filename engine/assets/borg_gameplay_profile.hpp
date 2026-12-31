@@ -520,6 +520,7 @@ struct BorgBattlePartSwap {
     u8 slot=0;u16 first=0,last=0,record=0;
     std::optional<BorgBattlePartPose> pose;
     std::optional<u8> bone;
+    std::optional<u8> stock{};
 };
 enum class BorgPartMaterialPlayback:u8 {Once,Loop,Sample};
 struct BorgBattlePartMaterial {u16 record=0,clip=0,first=0,last=0;BorgPartMaterialPlayback playback=BorgPartMaterialPlayback::Once;};
@@ -1080,9 +1081,12 @@ inline const BorgBattlePartSwap* borg_part_active_swap(u8 index,const BorgBattle
         if(swap.slot==index&&frame>=swap.first&&frame<=swap.last)return &swap;
     return nullptr;
 }
-inline u16 borg_part_record(const BorgBattlePartSlot& slot,u8 index,const BorgBattleMove* active,u16 frame){
-    const auto* swap=borg_part_active_swap(index,active,frame);
+inline u16 borg_part_record(const BorgBattlePartSlot& slot,const BorgBattlePartSwap* swap,u8 stocked){
+    if(swap&&swap->stock&&(*swap->stock>=kBorgBattleStocks||!(stocked&(1u<<*swap->stock))))return 0;
     return swap?swap->record:slot.record;
+}
+inline u16 borg_part_record(const BorgBattlePartSlot& slot,u8 index,const BorgBattleMove* active,u16 frame,u8 stocked=0){
+    return borg_part_record(slot,borg_part_active_swap(index,active,frame),stocked);
 }
 inline const BorgBattlePartPose* borg_part_pose(const BorgBattlePartSlot& slot,const BorgBattlePartSwap* swap){
     return swap&&swap->pose?&*swap->pose:slot.pose?&*slot.pose:nullptr;
@@ -1687,6 +1691,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         u32 swapped=0;
         for(const auto& swap:m.part_swaps){
             if(swap.slot>=p.part_slots.size()||p.part_slots[swap.slot].placement||swap.first>swap.last||swap.last>=m.duration||
+               (swap.stock&&(*swap.stock>=p.stocks.size()||!swap.record||p.part_slots[swap.slot].record))||
                swap.record>255||(swapped&(1u<<swap.slot))||(swap.pose&&(!swap.record||!part_pose_valid(swap.pose)))||
                (swap.bone&&(!swap.record||*swap.bone>=32)))return false;
             swapped|=1u<<swap.slot;
@@ -1960,7 +1965,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     struct PartSpinRef {unsigned line;std::string move;BorgBattlePartSpin spec;};
     struct PartMotionRef {unsigned line;std::string move;BorgBattlePartMotion spec;};
     struct PartScrollRef {unsigned line;std::string move;BorgBattlePartScroll spec;};
-    struct PartSwapRef {unsigned line;std::string move,slot;BorgBattlePartSwap spec;};
+    struct PartSwapRef {unsigned line;std::string move,slot;BorgBattlePartSwap spec;std::string stock;};
     struct PartPoseRef {unsigned line;std::string move,slot;BorgBattlePartPose spec;};
     struct PartTurnRef {unsigned line;std::string slot;std::array<u16,3> step;};
     struct PartBasisRef {unsigned line;std::string slot;BorgPartBasis basis;};
@@ -3318,10 +3323,17 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             part.id=a[0];part.bone=u8(bone);next.part_slots.push_back(std::move(part));
         }else if(key=="part-swap"){
             std::array<std::string_view,5> a;BorgBattlePartSwap spec;
-            if(swaps.size()>=kBorgBattleMoves*kBorgBattlePartSlots||!split_fields(value,&a)||!id(a[0])||!id(a[1])||
+            std::string_view stock;
+            auto fields=value;
+            if(std::count(value.begin(),value.end(),'|')==5){
+                const auto last=value.rfind('|');
+                stock=value.substr(last+1);fields=value.substr(0,last);
+                if(!id(stock))return fail("invalid part-swap stock");
+            }
+            if(swaps.size()>=kBorgBattleMoves*kBorgBattlePartSlots||!split_fields(fields,&a)||!id(a[0])||!id(a[1])||
                !number(a[2],0,600,&spec.first)||!number(a[3],spec.first,600,&spec.last)||!number(a[4],0,255,&spec.record))
                 return fail("invalid part-swap window");
-            swaps.push_back({line,std::string(a[0]),std::string(a[1]),spec});
+            swaps.push_back({line,std::string(a[0]),std::string(a[1]),spec,std::string(stock)});
         }else if(key=="part-scroll"){
             std::array<std::string_view,5> a;BorgBattlePartScroll spec;u16 bone=0;
             if(scrolls.size()>=kBorgBattleMoves*kBorgBattlePartAnimations||!split_fields(value,&a)||!id(a[0])||
@@ -4150,7 +4162,13 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     for(const auto& r:swaps){
         line=r.line;const auto mi=index(next.moves,r.move),si=index(next.part_slots,r.slot);
         if(mi==next.moves.size()||si==next.part_slots.size())return fail("unknown move or part-swap slot");
-        auto spec=r.spec;spec.slot=u8(si);next.moves[mi].part_swaps.push_back(spec);
+        auto spec=r.spec;spec.slot=u8(si);
+        if(!r.stock.empty()){
+            const auto stock=index(next.stocks,r.stock);
+            if(stock==next.stocks.size())return fail("unknown part-swap stock");
+            spec.stock=u8(stock);
+        }
+        next.moves[mi].part_swaps.push_back(spec);
     }
     for(const auto& r:part_poses){
         line=r.line;const auto si=index(next.part_slots,r.slot);

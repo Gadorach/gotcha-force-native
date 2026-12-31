@@ -1683,13 +1683,18 @@ python3 -m tools.extract.retail_borg_roster "$GF_CATALOG" \
 ```
 
 The trial uses a separate five-round stock, native ballistic aim/refit,
-and a growing area on an accepted actor or static-stage hit. Normal
-Ninja's unit-rate grounded action releases on action frame 22, completes
-on visit 48, and starts a 300-visit refill clock when depleted. The action
+and a growing area on an accepted actor or static-stage hit. Both
+unit-rate grounded actions release on action frame 22 and start a
+300-visit refill clock when depleted. Normal Ninja completes on visit 48;
+Sasuke's 48-visit recovery remains a native stand-in. The action
 can reach the cue with empty stock; a paid cue still spends stock if the
-carrier pool refuses the launch. Sasuke retains the authored tick-12
-release. Both request `4:0` on both lanes with a six-visit entry blend
-and draw record 14 at 200%. `8007E2DC` adds 6144 to launch yaw each
+carrier pool refuses the launch. Both request `4:0` on both lanes with
+blend operand 6. The upper program `802BE5EE` selects equipment mode 2
+after wait 2 and clears it after wait 14. `8004D978` and `8004DABC`
+place held record 14 on joint 11 at `(20,-20,0)` on frames 10–21
+with positive bomb stock. The dagger remains on joint 7. The projectile
+uses its own joint-11 socket `(55,0,0)` and record 14 at 200%.
+`8007E2DC` adds 6144 to launch yaw each
 active visit. The fuse remains upright and the silhouette barely changes.
 Both use native collision, damage and
 pool budgets. A stage with projectile geometry, such as Workshop, is
@@ -1698,7 +1703,8 @@ required. The trial plays no original bomb launch audio.
 `8007E5FC` requests `80085E00` with type-5 row zero. On successful
 placement the common effect uses ring 18 (ages 0–10), fireball 22
 (0–16) and smoke 23 (17–47). The display outlives the damage shape.
-The split view currently shares the single-view effect bank. Smoke
+New conversions use the split effect bank in both split viewports.
+Older profiles without `area-visual-split-bank` share the solo bank. Smoke
 shows distinct polygon bands; material playback and hardware appearance
 still need comparison. The picker can exercise the full window with
 `show-attacks.sh gg4e08:0000 --continuous-battle-demo --frames 134 --no-audio`.

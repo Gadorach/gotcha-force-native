@@ -122,6 +122,18 @@ movement-effect=air|air-jump|puff|0|0|0|0|62|16
 movement-sound=landing|audio/land.pcm
 )";
     const auto p=parse(setup);
+    const std::string held=std::string(setup)+"part-record=held|7|0\npart-swap=throw|held|1|4|";
+    const auto gated=parse(held+"1|shots\n");
+    for(u16 frame=0;frame<8;++frame)for(u8 mask:{0,1,2,3})
+        check(borg_part_record(gated->part_slots[1],1,&gated->moves[0],frame,mask)==
+              ((mask&1)&&frame>=1&&frame<=4?1:0),"held part needs its own stock and active window");
+    for(const auto* suffix:{"1|unknown","1|","0|shots","1|shots|shots"}){
+        BorgGameplayProfile refused;
+        check(!borg_read_gameplay_profile(held+suffix+"\n",&refused,nullptr),"invalid stock gate refuses");
+    }
+    BorgGameplayProfile refused_default;
+    check(!borg_read_gameplay_profile(std::string(setup)+"part-record=held|7|1\npart-swap=throw|held|1|4|2|shots\n",
+          &refused_default,nullptr),"stock gate requires a normally hidden slot");
     check(parse(std::string(setup)+"part-turn-start=badge|-13654|0|0\n")->part_slots[0].turn_start[0]==-13654,
           "mount can turn from a signed initial angle");
     const auto body=parse(std::string(setup)+"body-record=0\nbody-mount=2|1|-15|0|7\nanimated-translation-percent=50\n");
@@ -239,6 +251,23 @@ movement-sound=landing|audio/land.pcm
     origin.accept=false;check(world.start(config),"socket refusal world");step(BorgBattleInputs::b);step();
     check(!world.shots_spawned()&&std::any_of(world.package_events().begin(),world.package_events().end(),
         [](auto e){return e.kind==SocketRefused;}),"missing accepted socket never falls back");
+    auto single=std::make_shared<BorgGameplayProfile>(*gated);
+    single->stocks[0].capacity=1;single->stocks[0].refill_ticks=3;
+    config.packages[0]=single;
+    check(world.start(config)&&world.actors()[0].package_stocked==1,"seed positive stock");
+    step(BorgBattleInputs::b);step();
+    const auto visible=[&](){
+        const auto& actor=world.actors()[0];
+        return borg_part_record(single->part_slots[1],1,actor.package_move==0?&single->moves[0]:nullptr,
+                                actor.package_frame,actor.package_stocked);
+    };
+    for(unsigned frame=1;frame<=4;++frame){
+        check(world.actors()[0].package_frame==frame&&world.actors()[0].package_stocked==(frame==4)&&
+              visible()==(frame==4),"debit hides held item even on socket refusal; refill restores it");
+        if(frame!=4)step();
+    }
+    check(world.start(config)&&world.actors()[0].package_stocked==1&&!visible(),"restart clears active swap");
+    config.packages[0]=p;
     Camera camera;camera.eye[2]=10;camera.viewport_width=640;camera.viewport_height=480;
     std::vector<Vertex> triangles;const f32 center[]{0,0,0};
     check(ScreenDraw::shuriken(camera,center,2,0,{122,218,255,255},triangles)&&triangles.size()==24,

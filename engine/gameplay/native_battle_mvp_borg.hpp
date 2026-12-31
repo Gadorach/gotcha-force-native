@@ -1125,7 +1125,7 @@ private:
         for(unsigned i=0;i<package_profile_->part_slots.size();++i){
             const auto& slot=package_profile_->part_slots[i];
             const auto* swap=borg_part_active_swap(u8(i),move,frame);
-            const auto record=swap?swap->record:slot.record;
+            const auto record=borg_part_record(slot,swap,actor.package_stocked);
             if(!record){active_parts_[i]={};mount_turns_[i]={};continue;}
             const auto* placement=borg_part_pose(slot,swap);
             const BorgBattlePartPose identity;
