@@ -348,6 +348,17 @@ These are exact local clips and must pass the strict loader. The air start
 is an in-clip presentation offset, not a source-scheduled launch. Declare
 `air-dash=none` to refuse airborne bursts while leaving ground dash enabled.
 Omitting the new keys preserves older authored profiles.
+
+`air-dash-sound=path` binds one local raw stereo 48 kHz s16le clip
+(maximum three seconds). Only an animated normal grounded controller
+with dash and aerial dash enabled can declare it. Cruise, powered
+flight and flight toggling are excluded. A successful ordinary airborne
+dash emits `air-dash-sound` once at wind-up entry, or at the native
+burst start when no wind-up is declared. Held inputs, rejected requests,
+ground dashes, charge moves, drive handoff and recovery emit no such
+event. It shares the one-shot pool; `borg-air-dash-audio` reports its
+own starts, contributing blocks and nonzero flag.
+
 `ground-drive=entry|walk|dash` supplies ground-only speeds for an ordinary
 grounded controller with dash enabled. Without `ground-walk`, walking applies the entry speed on
 the first admitted visit and the sustained speed thereafter; a ground dash

@@ -84,6 +84,7 @@ from tools.analyze import retail_projectile_speed_ramp as projectile_speed_ramp
 from tools.analyze import retail_ninja_bomb_test as ninja_bomb
 from tools.analyze import retail_ninja_presentation
 from tools.analyze import retail_ground_audio
+from tools.analyze import retail_air_dash
 
 from tools.extract.pzz import PzzArchive
 from tools.extract.borg_movement_sfx import BANK as COMMON_MOVEMENT_BANK
@@ -1215,7 +1216,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
                   split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
-                  neutral_chain_preview=False,neutral_response_common=None,remote_audio=None,ninja_audio=None,ground_audio=None):
+                  neutral_chain_preview=False,neutral_response_common=None,remote_audio=None,ninja_audio=None,ground_audio=None,
+                  air_dash_audio=None):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1849,6 +1851,10 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if ground_audio is not None and "gameplay.txt" in files:
         ground_requests = retail_ground_audio.bind(dol, role_mapping["profiles"], operands["class_installer_binding"],
                                                    actor, landing, files, ground_audio)
+    dash_request = None
+    if air_dash_audio is not None and "gameplay.txt" in files:
+        dash_request = retail_air_dash.bind_sound(dol, role_mapping["profiles"], operands["class_installer_binding"],
+                                                  files, air_dash_audio)
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1878,6 +1884,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         summary["ground_pulses"] = ordinary_art
     if ground_requests:
         summary["sfx_bindings"]["ground_entries"] = ground_requests
+    if dash_request:
+        summary["sfx_bindings"]["air_dash"] = dash_request
     if anchor:
         summary["target_anchor"] = anchor[1]
     if ground_drop_source is not None and row.model in ground_drop_source and (
@@ -2003,7 +2011,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
                   remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
                   neutral_chain_preview=False,neutral_response_test=False,remote_audio_decoder=None,ninja_audio_decoder=None,
-                  ground_audio_decoder=None):
+                  ground_audio_decoder=None,air_dash_audio_decoder=None):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2015,6 +2023,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--landing-pcm requires --role-clips")
     if ground_audio_decoder is not None and (not basic_shot or source_variants or landing_decoder is not None):
         raise ValueError("--ground-entry-audio requires normal-only --basic-shot-test without --landing-pcm")
+    if air_dash_audio_decoder is not None and (not basic_shot or source_variants):
+        raise ValueError("--air-dash-audio requires normal-only --basic-shot-test")
     if source_pace and not role_clips:
         raise ValueError("--source-pace requires --role-clips")
     if basic_shot and not (source_pace and action_clips):
@@ -2255,6 +2265,11 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         launches = origin_tables(dol)
         projectile_sound = projectile_sound_index(dol,launches,shared_files,shared_index["audio_bank_members"])
         tone_banks = normal_tone_banks(dol,shared_files,shared_index["audio_bank_members"])
+        air_dash_audio=None
+        if air_dash_audio_decoder is not None:
+            retail_air_dash.verify(dol)
+            key=retail_air_dash.sound_key(tone_banks)
+            air_dash_audio=decode_shot_audio(air_dash_audio_decoder,[key],shared_files,shared_index["audio_bank_members"])[key]
         ground_audio=None
         if ground_audio_decoder is not None:
             keys=retail_ground_audio.source_tones(dol,tone_banks)
@@ -2436,6 +2451,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           remote_audio=remote_audio,
                                           ninja_audio=ninja_audio,
                                           ground_audio=ground_audio,
+                                          air_dash_audio=air_dash_audio,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2688,6 +2704,8 @@ def main():
                         help="bind both neutral swings, X motion scripts and bound explosion; requires --neutral-chain-preview")
     parser.add_argument("--ground-entry-audio", type=Path, metavar="WAV_DECODER",
                         help="bind ordinary jump, ground dash and landing sounds; incompatible with --landing-pcm")
+    parser.add_argument("--air-dash-audio", type=Path, metavar="WAV_DECODER",
+                        help="bind ordinary air dash entry sound on qualified normal battle packages")
     parser.add_argument("--ground-pulse-test", action="store_true",
                         help="bind ordinary ground bursts, landing dust and gated trails; requires normal-only --basic-shot-test and --source-pace")
     parser.add_argument("--target-anchor-test", action="store_true",
@@ -2763,6 +2781,7 @@ def main():
                                              neutral_response_test=args.neutral_response_test,
                                              ninja_audio_decoder=args.ninja_action_audio,
                                              ground_audio_decoder=args.ground_entry_audio,
+                                             air_dash_audio_decoder=args.air_dash_audio,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

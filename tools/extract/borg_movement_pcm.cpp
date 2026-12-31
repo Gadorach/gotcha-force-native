@@ -14,7 +14,7 @@ namespace {
 using namespace gf;
 struct Tone {std::string_view name;u32 tone,sample;bool loop;};
 constexpr std::array tones{Tone{"landing",15,15,false},Tone{"landing-18",18,18,false},Tone{"landing-22",22,22,false},
-                          Tone{"jump",30,29,false},Tone{"thrust",40,27,true}};
+                          Tone{"jump",30,29,false},Tone{"air-dash",37,25,false},Tone{"thrust",40,27,true}};
 bool read(const char* path,std::size_t size,std::vector<u8>* out){
     std::ifstream file(path,std::ios::binary|std::ios::ate);
     if(!file||file.tellg()!=std::streamoff(size))return false;
@@ -24,7 +24,7 @@ bool read(const char* path,std::size_t size,std::vector<u8>* out){
 ByteView bytes(const std::vector<u8>& v){return {v.data(),v.size()};}
 }
 int main(int argc,char** argv){
-    if(argc!=5){std::fputs("usage: borg_movement_pcm TSB CHD DPK landing|landing-18|landing-22|jump|thrust\n",stderr);return 2;}
+    if(argc!=5){std::fputs("usage: borg_movement_pcm TSB CHD DPK landing|landing-18|landing-22|jump|air-dash|thrust\n",stderr);return 2;}
     const auto tone=std::find_if(tones.begin(),tones.end(),[&](auto id){return id.name==argv[4];});
     auto fail=[](const char* why,const std::string& error={}){
         std::fprintf(stderr,"Borg movement PCM: %s%s%s\n",why,error.empty()?"":": ",error.c_str());return 2;

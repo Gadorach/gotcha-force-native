@@ -15,14 +15,15 @@ PCM = {
     18: "e40dea7dba79b339b8634a791c798193a68a3f0ee560df389344fc1f024808d9",
     22: "b8dac96aa2e7eca511b694fd9502839dc894b8c78736e3b06610a8d22e946ddb",
     30: "d7bd44d72badb02d7ff7dfa250d23f83ea6e0ec189a7c5e9601ad9a7cb01eb0f",
+    37: "436bb64264b573904fab89a65c3cebb90c5658f4bf75807d3d2b94072b65c34f",
 }
 
 
 def mechanics(rows):
-    return [line for line in rows if not line.startswith((b"#", b"ground-entry-sound="))]
+    return [line for line in rows if not line.startswith((b"#", b"ground-entry-sound=", b"air-dash-sound="))]
 
 
-def play(root, ident, mixed):
+def play(root, ident, mixed, air=False):
     args = [root/"show-attacks.sh", ident, "--frames", "150", "--exercise-battle-mobility",
             "--continuous-battle-demo", "--headless"]
     if not mixed:
@@ -32,7 +33,11 @@ def play(root, ident, mixed):
     assert result.returncode == 0 and "rejected=0 " in log, (ident, log[-1500:])
     trace = [line for line in log.splitlines() if any(tag in line for tag in
              ("borg-motion:", "borg-api:", "battle-mobility:", "borg-body:", "borg-parts:", "impact-record:"))
-             and "event=ground-sound " not in line]
+             and "event=ground-sound " not in line and "event=air-dash-sound " not in line]
+    bursts = re.findall(r"borg-api: round=0 tick=(\d+) actor=0 move=- event=air-dash-sound ", log)
+    assert bursts == (["78"] if air else []), (ident, bursts)
+    if air:
+        assert f"borg-air-dash-audio: starts={int(mixed)} blocks={33 if mixed else 0} nonzero={int(mixed)}" in log, ident
     events = [(int(tick), int(cue)) for tick, cue in re.findall(
         r"borg-api: round=0 tick=(\d+) actor=0 move=- event=ground-sound frame=0 object=0 recipient=255 value=(\d+)", log)]
     if mixed:
@@ -49,6 +54,7 @@ def main():
     parser.add_argument("baseline", type=Path, help="matching picker without --ground-entry-audio")
     parser.add_argument("enabled", type=Path)
     parser.add_argument("--v34", action="store_true", help="expect the initial type-zero conversion")
+    parser.add_argument("--air-dash", action="store_true", help="also check ordinary air dash entry sounds")
     args = parser.parse_args()
     totals = Counter()
     for path in sorted((args.enabled/"borgs").glob("gg4e08-*/gameplay.txt")):
@@ -77,10 +83,19 @@ def main():
             if request["cue"] == 22:
                 assert request["dispatch"] == "800F061C" and not request["spatialized"]
                 assert request["position_factor_bits"] == "3e4ccccd"
+        air = args.air_dash and movement in (0, 1) and b"dash-policy=disabled" not in rules
+        assert air == ("air_dash" in info["sfx_bindings"]) == (b"air-dash-sound=audio/air-dash.pcm" in rules), ident
+        if air:
+            row = info["sfx_bindings"]["air_dash"]
+            assert row["cue"] == 37 and row["site"] == "80061460" and row["selector"] == 15
+            assert row["trigger"] == ("windup" if any(r.startswith(b"air-dash-windup=") for r in rules)
+                                     else "native burst entry")
+            assert sha256((path.parent/row["path"]).read_bytes()).hexdigest() == info["asset_sha256"][row["path"]] == PCM[37]
+            totals["air_dash"] += 1
         prior, empty = play(args.baseline, ident, False)
-        trace, events = play(args.enabled, ident, True)
+        trace, events = play(args.enabled, ident, True, air)
         assert prior == trace and not empty, ident
-        assert play(args.enabled, ident, False) == (trace, events), ident
+        assert play(args.enabled, ident, False, air) == (trace, events), ident
         phases = [re.search(r" phase=(\S+)", line)[1] for line in trace if "borg-motion:" in line]
         assert len(phases) == 150, ident
         if "landing" in requests:
@@ -97,6 +112,8 @@ def main():
     print("Ordinary entry requests, identical muted, mixed and prior gameplay:", dict(totals))
     expected = (Counter(profiles=138, mixed=138, jump=81, dash=79, landing=137) if args.v34 else
                 Counter(profiles=179, mixed=179, jump=100, dash=100, landing=179))
+    if args.air_dash:
+        expected["air_dash"] = 145
     assert totals == expected, totals
 
 

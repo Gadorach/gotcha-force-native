@@ -29,7 +29,7 @@ def play(native, root, opengl, *, audio=False, malformed=False):
     result = run(args, cwd=root, capture_output=True, text=True, timeout=60)
     log = result.stderr + result.stdout
     if malformed:
-        assert result.returncode and "unqualified ground entry sound" in log, log[-900:]
+        assert result.returncode and f"unqualified {malformed} sound" in log, log[-900:]
         return
     assert not result.returncode and "actors=3 restarts=0" in log, log[-3000:]
     samples = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in log.splitlines() if "borg-motion:" in line]
@@ -51,6 +51,9 @@ def play(native, root, opengl, *, audio=False, malformed=False):
         assert re.findall(r"borg-api: round=0 tick=(\d+) actor=0 move=- event=ground-sound .* value=(\d+)",log)==[
             ("47","1"),("57","0"),("130","2")]
         assert f"borg-ground-audio: starts={3 if audio else 0} " in log
+    if "borg-air-dash-audio:" in log:
+        assert re.findall(r"borg-api: round=0 tick=(\d+) actor=0 move=- event=air-dash-sound ",log)==["78"]
+        assert f"borg-air-dash-audio: starts={int(audio)} " in log
     assert samples[-1]["phase"] == "ground"
     if opengl:
         assert "screenshot recovery.ppm (640x449) frame=115" in log
@@ -335,14 +338,14 @@ def compare_mixer(model, muted, mixed, counts):
     mask,dropped = int(meter[1],16),int(meter[2])
     assert "borg-roster-audio: mixed-actors=0x0 dropped=0" in muted
     assert not cues or mask&4, (model,mask,cues)
-    assert not re.search(r"borg-[a-z]+-audio: starts=[1-9]",muted)
+    assert not re.search(r"borg-[a-z-]+-audio: starts=[1-9]",muted)
     counts["mixed"]+=bool(mask&4)
     counts["dropped"]+=dropped
     if dropped:
         print(f"{model}: {dropped} dropped voices; requests {dict(cues)}")
     # Every request must correspond to a start or a dropped voice.
     missing=0
-    for kind in ("launch","release","contact","motion","impact","action","ground"):
+    for kind in ("launch","release","contact","motion","impact","action","ground","air-dash"):
         summary=re.search(rf"borg-{kind}-audio: (.*)",mixed)
         stats={k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",summary[1])} if summary else {}
         n=stats.get("starts",0)
@@ -561,12 +564,14 @@ def main():
         reference = play(native, root, False)
         if args.sweep_audio and b"ground-entry-sound=" in (root/"borgs/sasuke/gameplay.txt").read_bytes():
             assert play(native, root, False, audio=True)==reference
-            for cue in (30,15):
-                path=root/f"borgs/sasuke/audio/ground-{cue}.pcm"
+            for cue in ("ground-30","ground-15","air-dash"):
+                path=root/f"borgs/sasuke/audio/{cue}.pcm"
+                if cue=="air-dash" and not path.exists():
+                    continue
                 data=path.read_bytes()
                 try:
                     path.write_bytes(b"bad")
-                    play(native, root, False, malformed=True)
+                    play(native, root, False, malformed="air dash" if cue=="air-dash" else "ground entry")
                 finally:
                     path.write_bytes(data)
             print("Sasuke: ordinary dash, ascent and deferred landing audio; malformed samples refused")

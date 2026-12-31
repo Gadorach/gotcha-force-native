@@ -30,13 +30,14 @@ struct BorgAudioSlot {
     const BorgContactSoundBank* contact=nullptr;
     const BorgMotionSoundBank* motion=nullptr;
     const BorgGroundSoundBank* ground=nullptr;
+    const std::vector<s16>* air_dash=nullptr;
     bool operator==(const BorgAudioSlot&)const=default;
 };
 
 // Samples accepted cues exactly once at runtime. The common mixer owns
 // summing/clipping; this owns only the per-actor cue and looping cursors.
 class BorgMovementAudio {
-    enum class ShotCue:u8 {Launch,Release,Impact,Action,Contact,Motion,Ground,Count};
+    enum class ShotCue:u8 {Launch,Release,Impact,Action,Contact,Motion,Ground,AirDash,Count};
 public:
     struct CueStats {
         unsigned starts=0,blocks=0;
@@ -52,6 +53,7 @@ public:
     const CueStats& contact()const{return stats_[unsigned(ShotCue::Contact)];}
     const CueStats& motion()const{return stats_[unsigned(ShotCue::Motion)];}
     const CueStats& ground()const{return stats_[unsigned(ShotCue::Ground)];}
+    const CueStats& air_dash()const{return stats_[unsigned(ShotCue::AirDash)];}
     void reset(){voices_={};shot_voices_={};bindings_={};scope_.reset();tick_=movement_slots_=0;clear_visit();}
     unsigned launch_started()const{return launch().starts;}
     unsigned release_started()const{return release().starts;}
@@ -126,6 +128,9 @@ public:
             case BorgBattleEventKind::GroundSound:
                 if(event.move!=255||event.object||clip>=kBorgGroundEntries.size())continue;
                 kind=ShotCue::Ground;break;
+            case BorgBattleEventKind::AirDashSound:
+                if(event.move!=255||event.object||clip)continue;
+                kind=ShotCue::AirDash;break;
             case BorgBattleEventKind::MotionSound:{
                 const auto& sounds=world.config().packages[event.actor]->neutral_motion_sounds;
                 if(!sounds||event.object)continue;
@@ -198,6 +203,7 @@ private:
         case ShotCue::Contact:return lookup(banks.contact);
         case ShotCue::Motion:return lookup(banks.motion);
         case ShotCue::Ground:return lookup(banks.ground);
+        case ShotCue::AirDash:return banks.air_dash;
         case ShotCue::Count:return nullptr;
         case ShotCue::Release:return banks.release&&clip<banks.release->size()?&(*banks.release)[clip].pcm:nullptr;
         }

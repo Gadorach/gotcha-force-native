@@ -1562,7 +1562,7 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
   --basic-shot-audio build/retail_borg_sound --contact-audio build/retail_borg_sound \
   --remote-bomber-audio build/retail_borg_sound --ninja-action-audio build/retail_borg_sound \
-  --ground-entry-audio build/retail_borg_sound
+  --ground-entry-audio build/retail_borg_sound --air-dash-audio build/retail_borg_sound
 python3 -B -m tools.extract.interactive_battle_demo local/picker-input \
   build/battle-accuracy-cmake/gf_native local/content/native-battle-mvp-v1 \
   local/picker --source-ground-assets local/content/source-gred-ground-v9
@@ -1577,9 +1577,10 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined V35 audio conversion declares sounds on 186 of the 198.
+The combined V36 audio conversion declares sounds on 186 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
-action sounds on nine and ordinary ground sounds on 179, with overlap.
+action sounds on nine, ordinary ground sounds on 179 and air dash
+sounds on 145, with overlap.
 The audio sweep repeats the
 150-tick CPU exercise with and without mixing, compares the input,
 event and result traces and checks voice starts against requests and
@@ -1624,14 +1625,27 @@ The native movement controller supplies the actual entry time.
   landing only: their `80065394` can return to idle at `8006552C`
   if `+5B4 & 0x100` is clear at an earlier program completion.
 * `sfx_bindings.ground_entries` records sites and operands. The legacy
-  candidate still describes the lab path. The 279 new PCM files bring
-  the total to 1,644. Jump and dash share data per fighter. Eighteen
+  candidate still describes the lab path. The 279 ground PCM files and
+  145 air dash files bring the total to 1,789. Jump and ground dash
+  share data per fighter. Eighteen
   formerly silent profiles gained movement sounds; their attack cues
   still need independent evidence.
 
+`--air-dash-audio` checks the exact paired selector 15–17 handlers.
+`800693FC` excludes types 2 and 5 even with populated selector tables.
+On wind-up entry `80061338` clears the landing continuation, performs
+the conditional point seed, requests lower program `0:10`, then calls
+`800F036C` with 37 at `80061460`. No call repeats when the countdown
+hands off to active travel. The sound is independent of the `+041`
+ground cue gate. The converter binds only enabled animated type-0
+and type-1 packages. The V36 picker has Sasuke's wind-up and 144
+native burst starts. Admission still uses the package controller's
+button, resource and cooldown rules. These are dry one-shots.
+
 Compare two installations with matching gameplay using
-`python3 -B tests/host/retail_ground_audio.py OLD_PICKER NEW_PICKER`.
-Use a baseline without the option. Pass `--v34` to check the older
+`python3 -B tests/host/retail_ground_audio.py OLD_PICKER NEW_PICKER --air-dash`.
+Use a baseline without either sound option. Omit `--air-dash` for
+ground-only audio and pass `--v34` to check the older
 138-profile conversion. The V33/V35 comparison exercised 100 dashes,
 100 jumps and 179 landings. All 179 fighters supplied nonzero movement
 PCM and matched the prior and muted motion, action and effect traces.

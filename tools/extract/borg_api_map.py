@@ -165,6 +165,9 @@ def _bound_audio(folder):
     if not path.exists():
         return bound
     for line in _text(path).splitlines():
+        if line.startswith("air-dash-sound="):
+            bound["air_dash"] = line.split("=", 1)[1]
+            continue
         if line.startswith("ground-entry-sound="):
             bound.setdefault("ground_entries", []).append(line.split("=", 1)[1])
             continue

@@ -1004,6 +1004,7 @@ struct BorgGameplayProfile {
     std::optional<BorgWalkPulse> walk_pulse;
     std::array<std::string,4> movement_sound{};
     std::array<std::string,kBorgGroundEntries.size()> ground_entry_sound{};
+    std::string air_dash_sound;
     bool static_body()const{return static_cruise_body||static_grounded_body;}
     bool opening_pose_supported()const{
         return variant=="normal"&&movement==BorgBattleMovement::Grounded&&!static_body()&&!cruise;
@@ -1485,6 +1486,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        (p.movement!=BorgBattleMovement::Grounded||p.cruise||p.static_body()||p.dash_disabled))return false;
     if((p.air_dash_disabled&&p.air_dash_clip)||(!p.air_dash_clip&&p.air_dash_start)||p.air_dash_start>600||
        (p.air_dash_clip&&!clip(*p.air_dash_clip)))return false;
+    if(!p.air_dash_sound.empty()&&(p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||
+       p.static_body()||p.cruise||p.flight_ticks||p.fly_toggle||p.dash_disabled||p.air_dash_disabled||
+       !borg_package_asset_path_valid(p.air_dash_sound)))return false;
     for(const auto& c:p.directional_dash)if(c&&!clip(*c))return false;
     if((p.takeoff_clip||p.landing_clip)&&(p.movement!=BorgBattleMovement::Grounded||p.cruise||p.static_body()))return false;
     for(const auto& c:{p.takeoff_clip,p.landing_clip})if(c&&!clip(*c))return false;
@@ -2953,6 +2957,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             BorgBattleClip bound;
             if(slot||!clip(value,&bound))return fail("invalid or duplicate directional dash clip");
             slot=bound;
+        }else if(key=="air-dash-sound"){
+            if(!next.air_dash_sound.empty()||!borg_package_asset_path_valid(value))
+                return fail("invalid or duplicate air dash sound");
+            next.air_dash_sound=value;
         }else if(key=="air-dash"){
             if(next.air_dash_disabled||next.air_dash_clip)return fail("duplicate air dash policy");
             if(value=="none")next.air_dash_disabled=true;

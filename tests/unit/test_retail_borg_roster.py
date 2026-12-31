@@ -171,7 +171,55 @@ class RosterFormatTests(unittest.TestCase):
                             dict(basic_shot=True, role_clips=True, landing_decoder=Path("lab"))):
                 with self.assertRaisesRegex(ValueError, "--ground-entry-audio requires"):
                     convert(None, None, None, dest, ground_audio_decoder=Path("decoder"), **options)
-                self.assertFalse(dest.exists())
+            for options in ({}, dict(basic_shot=True, source_variants=True)):
+                with self.assertRaisesRegex(ValueError, "--air-dash-audio requires"):
+                    convert(None, None, None, dest, air_dash_audio_decoder=Path("decoder"), **options)
+            self.assertFalse(dest.exists())
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_ordinary_air_dash_sound_respects_request_gate_and_slot_ownership(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        from tools.analyze import retail_air_dash as dash
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        dash.verify(dol)
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            shared, index = roster.RetailArchive(stream).shared_assets()
+        banks = roster.normal_tone_banks(dol, shared, index["audio_bank_members"])
+        self.assertEqual(dash.sound_key(banks), ("snd_com01", 37))
+        with self.assertRaisesRegex(ValueError, "tone mismatch"):
+            dash.sound_key([banks[0] | {"tone_bytes": bytes(2048)}])
+        roles = [dict(selector=i, states=[i+1]*2, handler_addresses=[
+            dol.read(base+4*(i+1), 4).hex().upper() for base in HANDLERS]) for i in (15, 16, 17)]
+        def profile(config, table, movement, lanes=3):
+            return dict(config=config, selector_table=table, movement_type=movement, configured_lanes=lanes, roles=roles)
+        ninja = profile("802D3DC8", "802D3FF8", 0)
+        tank = profile("802D6AD0", "802D6BE8", 1)
+        wing = profile("802DB0F8", "802DB210", 2, 7)
+        phoenix = profile("8033B4F0", "8033B720", 5, 7)
+        binding = {"status":"one-static-slot-0-record"}
+        rules = b"variant=normal\nmovement=grounded-v1|5|13|15\ndash=0:2\n"
+        for p in (ninja, tank):
+            files = {"gameplay.txt": rules}
+            self.assertEqual(dash.bind_sound(dol,[p],binding,files,bytes(4))["cue"],37)
+            self.assertIn(b"air-dash-sound=audio/air-dash.pcm\n", files["gameplay.txt"])
+            with self.assertRaises(ValueError):
+                dash.bind_sound(dol,[p],binding,files,bytes(4))
+        for profiles, extra in (([ninja, wing],b""),([wing],b""),([phoenix],b""),
+                                ([tank],b"air-dash=none\n"),([ninja],b"dash-policy=disabled\n"),
+                                ([ninja | {"roles":roles[1:]}],b"")):
+            files = {"gameplay.txt": rules+extra}
+            self.assertIsNone(dash.bind_sound(dol,profiles,binding,files,bytes(4)))
+            self.assertEqual(files,{"gameplay.txt":rules+extra})
+        files = {"gameplay.txt": rules}
+        with self.assertRaisesRegex(ValueError, "air dash PCM"):
+            dash.bind_sound(dol,[ninja],binding,files,b"bad")
+        roles[0]["handler_addresses"][1] = "80061560"
+        with self.assertRaisesRegex(ValueError, "handler mismatch"):
+            dash.bind_sound(dol,[ninja],binding,files,bytes(4))
+        self.assertEqual(files, {"gameplay.txt": rules})
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_ground_entry_audio_handlers_and_independent_guards(self):

@@ -2632,7 +2632,12 @@ void movement_and_attraction_cases(){
             check(!borg_read_gameplay_profile(walking+entries+bad,&invalid,nullptr),"duplicate or unknown entry sound");
         check(!borg_read_gameplay_profile(walking+"ground-entry-sound=dash|../escape\n",&invalid,nullptr)&&
               !borg_read_gameplay_profile(std::string(target)+entries,&invalid,nullptr),"entry sounds require a grounded actor and local files");
-        config.packages[0]=parse(walking+art+entries);
+        const std::string air="air-dash-sound=audio/burst.pcm\n";
+        for(const auto& bad:{air,std::string("air-dash=none\n"),std::string("powered-flight=5|2\n")})
+            check(!borg_read_gameplay_profile(walking+air+bad,&invalid,nullptr),"conflicting air dash sound rules");
+        check(!borg_read_gameplay_profile(walking+"air-dash-sound=../escape\n",&invalid,nullptr)&&
+              !borg_read_gameplay_profile(std::string(target)+air,&invalid,nullptr),"air dash sound owner and path");
+        config.packages[0]=parse(walking+art+entries+air);
         config.spawn[1]={0,1000};
         check(world.start(config),"charge with independent ground art");
         for(int i=0;i<24;++i){
@@ -2650,15 +2655,19 @@ void movement_and_attraction_cases(){
         check(!has(world,BorgBattleEventKind::GroundSound),"dash sound is entry only");
         BorgGroundSoundBank bank;
         bank[0].assign(80,2000);bank[2].assign(80,-2000);
-        const std::array slots{BorgAudioSlot{.ground=&bank},BorgAudioSlot{}};
+        const std::vector<s16> burst(80,4000);
+        const std::array slots{BorgAudioSlot{.ground=&bank,.air_dash=&burst},BorgAudioSlot{}};
         BorgMovementAudio mixer;
         std::vector<s16> pcm;
         for(int round=0;round<2;++round){
             check(world.start(config),"ground audio restart");
             unsigned starts=0;
             for(unsigned i=0;i<80;++i){
-                GamePadState jump;jump.b=i<2;jump.l=i==5;
+                GamePadState jump;jump.b=i<2;jump.l=(i>=5&&i<=7)||i==10;
                 check(world.step({jump,{}},false)&&mixer.visit(world,slots,&pcm),"ground entry playback");
+                check(has(world,BorgBattleEventKind::AirDashSound)==(i==5)&&
+                      mixer.air_dash().starts==unsigned(i==5)&&mixer.air_dash().nonzero==(i==5),
+                      "ordinary airborne entry only, excluding held and refused re-presses");
                 if(mixer.ground().starts){
                     const bool launch=starts++==0;
                     check(mixer.ground().starts==1&&mixer.ground().nonzero&&mixer.mixed_actors()==1&&
@@ -2670,6 +2679,12 @@ void movement_and_attraction_cases(){
             }
             check(starts==2,"jump and landing only, including after restart");
         }
+        check(world.start(config),"airborne charge start");
+        GamePadState jump;jump.b=true;
+        check(world.step({jump,{}},false)&&world.step({},false,nullptr,nullptr,nullptr,nullptr,
+              {BorgBattleInputs{BorgBattleInputs::x,0,0},BorgBattleInputs{}})&&world.actors()[0].dash_airborne&&
+              world.actors()[0].package_charge_total&&!has(world,BorgBattleEventKind::AirDashSound),
+              "airborne charge reuses travel without firing an air dash cue");
     }
     for(unsigned scenario=0;scenario<4;++scenario){
         NativeBattleMvp world;BattleMvpConfig config;config.packages={pulse,parse(target)};

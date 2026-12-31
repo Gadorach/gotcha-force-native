@@ -17,12 +17,13 @@ struct BorgBattlePackageFiles {
     BorgActionSoundBank action_sounds;
     BorgMotionSoundBank motion_sounds;
     BorgGroundSoundBank ground_sounds;
+    std::vector<s16> air_dash_sound;
     BorgContactSoundBank contact_sounds;
     BorgImpactSoundBank impact_sounds;
     BorgReleaseSoundBank release_sounds;
     BorgAudioSlot audio()const{
         return {&movement_sounds,&launch_sounds,&release_sounds,&impact_sounds,&action_sounds,&contact_sounds,
-                &motion_sounds,&ground_sounds};
+                &motion_sounds,&ground_sounds,&air_dash_sound};
     }
     BorgBattleVisualAssets visuals()const{
         BorgBattleVisualAssets result;
@@ -101,6 +102,12 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
         std::string bytes;
         if(!read_local(folder,path,kBorgMovementSoundBytes,&bytes)||!borg_movement_sound_decode(bytes,&next.ground_sounds[i]))
             return fail("missing or unqualified ground entry sound: expected bounded stereo 48 kHz s16le PCM");
+    }
+    if(!definition.air_dash_sound.empty()){
+        std::string bytes;
+        if(!read_local(folder,definition.air_dash_sound,kBorgMovementSoundBytes,&bytes)||
+           !borg_movement_sound_decode(bytes,&next.air_dash_sound))
+            return fail("missing or unqualified air dash sound: expected bounded stereo 48 kHz s16le PCM");
     }
     for(unsigned i=0;i<definition.projectiles.size();++i)if(const auto& path=definition.projectiles[i].launch_sound;!path.empty()){
         std::string bytes;

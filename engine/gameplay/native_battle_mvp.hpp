@@ -2713,6 +2713,10 @@ private:
                             actor.facing=dash;
                         }
                         if(definition&&definition->air_action_budget)++actor.package_air_points_used;
+                        // Once on accepted entry. A native burst without a
+                        // wind-up uses its start as the entry stand-in.
+                        if(definition&&!definition->air_dash_sound.empty())
+                            record_package(BorgBattleEventKind::AirDashSound,i,255,0,0,0);
                     }
                 }
                 return true;

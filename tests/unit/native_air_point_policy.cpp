@@ -179,7 +179,14 @@ void active_air_dash_drive(){
 
 void air_dash_windup(){
     const std::string windup="air-dash-windup=0:14|0.5|5|6|7|8|9\n";
-    const auto c=config(jump_points+policy+"air-dash=0:23|0\nair-dash-drive=31|30|0.18|0.2|5\n"+windup);
+    const auto c=config(jump_points+policy+"air-dash=0:23|0\nair-dash-drive=31|30|0.18|0.2|5\n"+windup+
+                        "air-dash-sound=audio/burst.pcm\n");
+    const auto requests=[](const NativeBattleMvp& world){
+        const auto e=world.package_events();
+        return std::count_if(e.begin(),e.end(),[](const auto& row){
+            return row.kind==BorgBattleEventKind::AirDashSound&&row.actor==0&&row.move==255&&!row.object;
+        });
+    };
     const auto close=[](f32 actual,f32 expected){return std::abs(actual-expected)<.001f;};
     const std::array<std::array<s8,2>,5> axes{{{0,60},{60,60},{60,0},{60,-60},{0,-60}}};
     for(unsigned sector=0;sector<axes.size();++sector){
@@ -194,12 +201,14 @@ void air_dash_windup(){
         const unsigned turns=5+sector;
         GamePadState dash{};dash.l=true;dash.stick_x=axes[sector][0];dash.stick_y=axes[sector][1];
         step(world,dash);
+        check(requests(world)==1,"one wind-up cue for every turn sector");
         check(actor.package_air_dash_windup&&!actor.package_air_dash_speed&&actor.dash_ticks==turns+1&&
               actor.position==entry&&actor.facing==entry_facing&&actor.package_air_points_used==1&&
               close(actor.vertical_speed,vertical),"windup enters without moving, rotating or spending another point");
         f32 y=entry[1];
         for(unsigned visit=1;visit<=turns;++visit){
             step(world);
+            check(!requests(world),"wind-up updates stay silent");
             y+=vertical;vertical-=.2f;
             check(actor.package_air_dash_windup&&!actor.package_air_dash_speed&&actor.dash_ticks==turns+1-visit&&
                   close(actor.position[1],y)&&close(actor.vertical_speed,vertical)&&actor.movement_speed==0,
@@ -208,6 +217,7 @@ void air_dash_windup(){
         const auto goal=actor.dash_direction;
         check(actor.facing.x*goal.x+actor.facing.z*goal.z>.99999f,"signed turn reaches the captured dash direction");
         step(world);
+        check(!requests(world),"active handoff does not replay wind-up sound");
         check(!actor.package_air_dash_windup&&actor.package_air_dash_speed&&actor.dash_ticks==31&&
               close(actor.position[1],y)&&close(actor.movement_speed,30)&&close(actor.vertical_speed,-.2f),
               "active entry follows the last windup update at level altitude");
