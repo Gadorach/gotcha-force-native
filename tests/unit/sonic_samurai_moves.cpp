@@ -149,6 +149,19 @@ reaction-mode=nitoryu-air|4
 reaction-offset=nitoryu-air|0|24
 slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 slash-arc=nitoryu-air|28|39|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+landing-clip=0:9
+landing-sequence=24
+move=nitoryu-land|b|21|grounded|49|1:14
+full-body-action=nitoryu-land
+range=nitoryu-land|1000
+landing-strike=nitoryu-land|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125
+melee=nitoryu-land|12|14|185|40|60|80|30
+reaction-mode=nitoryu-land|4
+reaction-offset=nitoryu-land|0|32
+slash-arc=nitoryu-land|7|19|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
+swing-volume=nitoryu-land|12|14|capsule|7|0|0|5|0|0|185|20
+swing-volume=nitoryu-land|12|13|sphere|0|0|60|60|0|0|0|80
+swing-volume=nitoryu-land|12|13|sphere|0|0|60|170|0|0|0|80
 )";
 }
 int main(){
@@ -157,7 +170,7 @@ int main(){
         std::fprintf(stderr,"Sonic Samurai moves: profile parse: %s\n",error.c_str());
         std::abort();
     }
-    check(p.moves.size()==8,"eight declared moves");
+    check(p.moves.size()==9,"nine declared moves");
     const auto move_index=[&](std::string_view name){
         for(unsigned i=0;i<p.moves.size();++i)if(p.moves[i].id==name)return i;
         return unsigned(p.moves.size());
@@ -166,7 +179,8 @@ int main(){
     const auto opening=move_index("opening-slash"),n2=move_index("nitoryu-2"),n3=move_index("nitoryu-3");
     const auto x=move_index("x-musou"),x_air=move_index("x-musou-air");
     const auto air=move_index("nitoryu-air");
-    check(shot<8&&shot_air<8&&opening<8&&n2<8&&n3<8&&x<8&&x_air<8&&air<8,
+    const auto landing=move_index("nitoryu-land");
+    check(shot<9&&shot_air<9&&opening<9&&n2<9&&n3<9&&x<9&&x_air<9&&air<9&&landing<9,
           "all move identities");
     check(p.moves[opening].combo_next&&p.moves[opening].combo_next->next==u8(n2)&&p.moves[opening].combo_next->open==19&&
           !p.moves[opening].combo_next->requires_hit&&
@@ -248,6 +262,20 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    const auto tenth=std::string(profile_text)+"move=extra|x|50|any|8|1:2\nmelee=extra|1|2|40|5|20|10|5\n";
+    check(borg_read_gameplay_profile(tenth,&refused,&error)&&refused.moves.size()==10,"ten move slots");
+    check(!borg_read_gameplay_profile(tenth+"move=overflow|x|60|any|8|1:2\nmelee=overflow|1|2|40|5|20|10|5\n",
+                                      &refused,nullptr),"move capacity remains bounded");
+    for(const auto* row:{"landing-sequence=24","landing-strike=opening-slash|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125",
+                         "landing-strike=nitoryu-land|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125"}){
+        check(!borg_read_gameplay_profile(std::string(profile_text)+row+"\n",&refused,nullptr),"duplicate or mixed stance");
+    }
+    for(const auto* row:{"landing-clip=0:9","landing-sequence=24","range=nitoryu-land|1000","full-body-action=nitoryu-land"}){
+        auto invalid=std::string(profile_text);
+        const auto at=invalid.find(row);
+        invalid.erase(at,invalid.find('\n',at)+1-at);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"landing strike needs clip, clock, range and body");
+    }
     for(const auto* replacement:{"8|8|40","5|27|40","14|27|40","8|27|51","8|27|27"}){
         auto invalid=std::string(profile_text);
         invalid.replace(invalid.find("8|27|40"),7,replacement);
@@ -319,6 +347,57 @@ int main(){
               "buffered B advances through the three-stage Nitoryu chain");
     }
     check(state.move==n3,"chain reaches the third Nitoryu strike");
+    const auto& land_move=p.moves[landing];
+    check(p.landing_end==24&&land_move.landing_strike&&land_move.reaction_pitch_offset==32&&
+          land_move.melee->volumes.size()==3&&land_move.melee->volumes[2].last==13,"landing sequence and group 5");
+    using Stance=BorgLand::Stance;
+    for(unsigned left=0;left<=BorgLand::duration(p.landing_end);++left){
+        const auto stance=BorgLand::stance(p.landing_end,left);
+        check(stance==(left==27?Stance::Airborne:left>1?Stance::Landing:Stance::Standing),
+              "land entry still attacks in air, terminal hold then idle");
+        BorgVolleyVisit target;
+        target.landing=stance==Stance::Landing;target.strike_gap=450;target.strike_aim={0,0,450};
+        state.reset(p);state.recovery_left=8;
+        state.visit(p,press,stance!=Stance::Airborne,false,emit,trace,450,0,nullptr,{},&target);
+        check(state.move==(left==27?air:left>1?landing:opening),"stance selects the correct near role");
+    }
+    BorgVolleyVisit target;
+    target.landing=true;target.strike_gap=1001;
+    state.reset(p);state.visit(p,press,true,false,emit,trace,near,0,nullptr,{},&target);
+    check(state.move==shot,"outside 3D landing reach keeps the ranged move, even with a near planar gap");
+    for(const float gap:{149.f,150.f,450.f}){
+        target.strike_gap=gap;target.strike_aim={0,0,gap};
+        state.reset(p);
+        for(unsigned tick=0;tick<=50;++tick){
+            state.visit(p,tick==0||tick==10?press:none,true,false,emit,trace,gap,0,nullptr,{},&target);
+            if(tick==50)break;
+            const auto& plan=state.planned_strike;
+            check(state.move==landing&&state.frame==(tick?tick-1:0),"aim holds once; no link on a repeated press");
+            if(tick<2)check(!plan.travel,"entry and aim check stay still");
+            if(tick==2)check(plan.travel==std::min(gap*.125f,50.f)*(gap<150?.5f:1.f)*.95f,"driven capped approach");
+            if(tick==18)check(plan.acceleration==0,"drive waits for previous clip sample 17");
+            if(tick==19&&gap==450)check(std::abs(plan.acceleration+50*std::pow(.95f,17)*.125f)<.0001f&&
+                plan.speed==plan.travel+plan.acceleration,"brake takes pre-damping share and applies after travel");
+        }
+        check(state.move==255&&!state.planned_strike.stage_ticks&&state.stocks[0].current==5,"landing exit clears plan");
+    }
+    BorgPlannedStrikeState turn;
+    const auto& spec=*land_move.landing_strike;
+    for(unsigned i=0;i<=60;++i){
+        const s16 moving=source_heading_wrap(int(turn.facing)+16384);
+        check(turn.tick(spec,{0,moving,200},1000,0)==(i==60),"aim timeout counts entry");
+    }
+    const s16 heading=turn.facing;
+    turn.tick(spec,{0,s16(heading+100),200},1000,11);
+    turn.tick(spec,{0,s16(heading+500),200},1000,12);
+    check(turn.facing==s16(heading+100),"aims flag clears after the frame 12 wait");
+    BorgPlannedStrikeState blind;
+    for(int i=0;i<3;++i)blind.tick(spec,{0,{},0},400,0);
+    check(blind.travel==19,"blind drive uses reach and blind share, without near damping");
+    target.strike_gap=450;state.reset(p);
+    state.visit(p,press,true,false,emit,trace,450,0,nullptr,{},&target);
+    state.visit(p,none,true,true,emit,trace);
+    check(state.move==255&&!state.planned_strike.stage_ticks,"interruption clears alignment");
     const auto& aerial=p.moves[air];
     const auto& strike=*aerial.air_strike;
     check(strike.joint==3&&strike.turn==2560&&strike.speed(1200)==50&&

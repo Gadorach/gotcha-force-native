@@ -9,6 +9,7 @@ from hashlib import sha256
 import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
+from tools.analyze.capsule_strikes import SamuraiStrikes, driven_steps
 from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dragon_art import record_receipts
@@ -36,12 +37,16 @@ TONE_DIGESTS = {
 
 DEFAULT_NATIVE_WALK = 4.58
 DEFAULT_SOURCE_WALK = 11.0
+LANDING_STRIKE = (
+    "0a0500ff", "0103040000000000", "0200000000000000", "0328010000000000",
+    "00020006", "11000200", "0002000c", "030000000000ffff", "00020011",
+    "03fe00000000ffff", "00020013", "11000400", "0002001d", "02ffff0000000000", "0001ffff")
 
 EXPECTED_CLIPS = {
     (3, 0): 11.0, (3, 11): 19.0, (3, 22): 23.0,
     (1, 1): 56.0, (1, 2): 58.0, (1, 3): 78.0,
     (1, 6): 45.0, (1, 14): 48.0, (1, 18): 72.0,
-    (0, 2): 40.0, (0, 24): 1.0,
+    (0, 2): 40.0, (0, 9): 24.0, (0, 24): 1.0,
     (4, 0): 9.0, (4, 1): 20.0, (4, 2): 42.0, (4, 3): 5.0, (4, 4): 20.0,
 }
 EXPECTED_GROUPS = {
@@ -112,6 +117,15 @@ def bind_rush_camera(dol, gameplay):
 def verify_dol(dol):
     if dol.sha256 != SOURCE_SHA256:
         raise ValueError("Sonic Samurai source DOL mismatch")
+    # Capsule land.toml: non-sliding entry and the two landing lanes.
+    # Choice 7 dispatches before the lower program writes its new stance.
+    if (dol.read(0x8034D688+8, 4) != struct.pack(">I", 4) or
+            dol.read(0x8034D7A0+7*2, 2) != b"\x08\x08" or
+            dol.read(0x802D3300+7*4, 4) != struct.pack(">I", 0x80059574) or
+            dol.read(0x802D36A8+8*4, 4) != struct.pack(">I", 0x800601D0) or
+            dol.read(0x802D37A8+8*4, 4) != struct.pack(">I", 0x80060228) or
+            dol.read(0x8033ED20, 12) != struct.pack(">3I", 0x80148DC4, 0x80148EA8, 0x80148F4C)):
+        raise ValueError("Sonic Samurai landing or driven strike dispatch changed")
     # 80069FE0 flat selector, group 1. These are raw source contexts;
     # the native movement controller cannot yet supply every predicate.
     if (dol.read(0x8034D688+0xb9, 1) != b"\x00" or
@@ -172,6 +186,14 @@ def verify_dol(dol):
             dol.read(0x80165054, 12, "text") != bytes.fromhex("a81f0272540007b8b01f0272")):
         raise ValueError("Sonic Samurai rush solid-role mask changed")
     for at, size, digest in (
+            (0x80055568, 0x124, "4ef4d2db70068dec76e280773b3d58c546452599966914bffd4f8cbaf56472c7"),
+            (0x80059068, 0xD0, "ea22383e1d48094534b9c882b22400b794423bdea5657be04bcfab050da3716c"),
+            (0x80059574, 0x70, "374994791cd3709a3021d2ac83a5bdc71914553c5d126dfe7406a9db1fc5d035"),
+            (0x800601D0, 0x58, "deb4a3653c8119e72e493466b78d0b45508bbc003d4ab30c5982ed29e729fe5c"),
+            (0x80065E64, 0x4C, "639d986cce7856b16e4cc71c6a88e2b20df50b7561a816f3e90805d96f37281f"),
+            (0x800699D8, 0xB0, "c809fe8851e308079759e95d7cb982414ac6399dae30d964ee36ee00f0ba07fd"),
+            (0x8006A474, 0x80, "254ebfce2f18acfac6e7f3ba7fc926366c46d18bb2a1552513a0be08218b95ac"),
+            (0x800670DC, 0x234, "6c6a07dc509880f833baaa6e15c2115ba88791863783bf67d314910f4a856c22"),
             (0x8005FAF0, 0x314, "c0b779ce414959e90194cd49da7613628ad1ccc06db304cbd2d8a181b53a7afa"),
             (0x8005FECC, 0x304, "32a4f703f32fac7eae3625b95009e0d9cabddbc9241e68c7d8eee1eb174220ff"),
             (0x80060228, 0x154, "6aea155fb310e59309a9ded7745296119e2933376552ba2331cdcd0973b289cf"),
@@ -309,9 +331,9 @@ def verify_programs(dol, clips):
                              "0002001e", "0303000000000020"))
         expected.append("0001ffff")
         address = signed_table(dol.read, signed_table(dol.read, DESCRIPTOR_ROOT, 16)[0])[descriptor]
-        lower = descriptor_lanes(dol.read, address, 3)["lanes"][1]
+        lanes = descriptor_lanes(dol.read, address, 3)["lanes"]
         if (p["status"] != "terminal_wait" or [op["raw"] for op in p["commands"]] != expected or
-                (lower["group"], lower["index"], lower["flags"]) != (0, clip, 1)):
+                any((r["group"], r["index"], r["flags"]) != (0, clip, 1) for r in lanes)):
             raise ValueError(f"Sonic Samurai lower movement program {choice} changed")
 
     # B-shot: grounded choices 0..2 and airborne duplicates 3..5.
@@ -369,11 +391,12 @@ def verify_programs(dol, clips):
                 table = signed_table(dol.read, DESCRIPTOR_ROOT, 16)[group]
                 if dol.read(signed_table(dol.read, table)[choice], 20) != bytes.fromhex(raw):
                     raise ValueError("Sonic Samurai air strike descriptor lanes changed")
-        if i == 4 and [op["raw"] for op in p["commands"]] != [
-                "0a0500ff", "0103040000000000", "0200000000000000", "0328010000000000",
-                "00020006", "11000200", "0002000c", "030000000000ffff", "00020011",
-                "03fe00000000ffff", "00020013", "11000400", "0002001d", "02ffff0000000000", "0001ffff"]:
+        if i == 4 and tuple(op["raw"] for op in p["commands"]) != LANDING_STRIKE:
             raise ValueError("Sonic Samurai landing strike drive or marks changed")
+        if i == 4:
+            table = signed_table(dol.read, DESCRIPTOR_ROOT, 16)[3]
+            if dol.read(signed_table(dol.read, table)[4], 20) != bytes.fromhex("ff000000010e01000cffff00010e0100ff000501"):
+                raise ValueError("Sonic Samurai landing strike lanes changed")
         got_descriptors = tuple(_clip_of(dol, None, p, j)
                                for j in range(sum(c["kind"] == "select_descriptor" for c in p["commands"])))
         if got_descriptors != tuple(descriptors):
@@ -474,6 +497,11 @@ def verify_collision(dol, member):
 def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_WALK):
     if not (1.0 < native_walk < 8.0 and 4.0 < source_walk < 30.0):
         raise ValueError("Sonic Samurai walk conversion operands")
+    strikes = SamuraiStrikes(turn=2560, strike_speed=50)
+    controls, signals = driven_steps(LANDING_STRIKE)
+    (trail_start, start_key), (trail_stop, stop_key) = signals
+    if (start_key, stop_key) != (2, 4):
+        raise ValueError("Sonic Samurai landing trail callbacks changed")
     lines = [
         "# Sonic Samurai source routes: B Shinkuu Giri, close-B Onsoku Nitoryu chain, X Onsoku Musou Ken.",
         "# Native movement handoff, grounded close-B timing and receiver capsule are stand-ins.",
@@ -515,12 +543,12 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         # 80148F4C: fresh B latch and signed link; no hit test.
         # Positive drive 40 * (1/16) * .05 sets the initial distance share.
         "combo-next=opening-slash|nitoryu-2|19",
-        "strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0",
+        strikes.slide("opening-slash", 0, 40),
         "slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "move=nitoryu-2|b|19|grounded|58|1:2",
         "chain-only=nitoryu-2",
         "range=nitoryu-2|1000",
-        "strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0",
+        strikes.slide("nitoryu-2", 1, 40),
         "melee=nitoryu-2|17|22|185|40|60|80|30",
         "reaction-mode=nitoryu-2|4",
         "reaction-offset=nitoryu-2|0|24",
@@ -529,7 +557,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "move=nitoryu-3|b|18|grounded|78|1:3",
         "chain-only=nitoryu-3",
         "range=nitoryu-3|1000",
-        "strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27",
+        strikes.slide("nitoryu-3", 2, 40, renew=27),
         "melee=nitoryu-3|22|30|185|40|60|80|30",
         "melee-window=nitoryu-3|38|44|185|40|60|80|30",
         "reaction-mode=nitoryu-3|4",
@@ -542,13 +570,24 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "range=nitoryu-air|1000",
         "pose-segment=nitoryu-air|0|1:6|0|hold|5",
         "pose-segment=nitoryu-air|51|0:24|0|hold|15",
-        "air-strike=nitoryu-air|3|2560|60|20|50|150|0.25|0.92|0.95|8|27|40|0.8|40|175|1",
+        strikes.air_strike("nitoryu-air", joint=3, hold=8, renew=27, fall=40, gravity=.8, limit=40, height=175),
         "melee=nitoryu-air|17|20|185|40|60|80|30",
         "melee-window=nitoryu-air|29|33|185|40|60|80|30",
         "reaction-mode=nitoryu-air|4",
         "reaction-offset=nitoryu-air|0|24",
         "slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "slash-arc=nitoryu-air|28|39|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        # Capsule near_landing -> near_4. SequenceState checks the previous
+        # clip frame for steps; SwingClock uses the resulting frame.
+        "landing-clip=0:9",
+        "landing-sequence=24",
+        "move=nitoryu-land|b|21|grounded|49|1:14",
+        "range=nitoryu-land|1000",
+        strikes.landing_strike("nitoryu-land", controls),
+        "melee=nitoryu-land|12|14|185|40|60|80|30",
+        "reaction-mode=nitoryu-land|4",
+        "reaction-offset=nitoryu-land|0|32",
+        f"slash-arc=nitoryu-land|{trail_start}|{trail_stop-1}|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         # X: the direct contact volume rows are attached by bind() below.
         # Entry is visit zero. Program 4:1 starts on visit 20; the old
         # frame tests at 4 and 6 publish the signal at 25 and mark at 27.
@@ -585,7 +624,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
     ]
     lines.extend("full-body-action="+name for name in (
-        "opening-slash", "nitoryu-2", "nitoryu-3", "nitoryu-air", "x-musou", "x-musou-air",
+        "opening-slash", "nitoryu-2", "nitoryu-3", "nitoryu-air", "nitoryu-land", "x-musou", "x-musou-air",
         "shinkuu-giri", "shinkuu-giri-air"))
     return lines
 
@@ -681,10 +720,13 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None):
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
     lines.extend(swing_rows(block, 3, "nitoryu-3", {3: (22, 30), 17: (38, 44)}))
     lines.extend(swing_rows(block, 4, "nitoryu-air", {8: (17, 20), 18: (29, 33)}, held_blend=5))
+    lines.extend(swing_rows(block, 5, "nitoryu-land", {4: (12, 14)}))
     for move in ("x-musou", "x-musou-air"):
         lines.extend(swing_rows(block, 7, move, {19: (25, 35)}, placed=dol.read(PLACED_SWING, 20)))
     text = gameplay.decode("ascii") if isinstance(gameplay, (bytes, bytearray)) else str(gameplay)
     rows = text.splitlines()
+    if any(row.startswith(("landing-clip=", "landing-sequence=")) for row in rows):
+        raise ValueError("Sonic Samurai landing sequence already bound")
     out = []
     replaced_move = replaced_melee = replaced_range = False
     for row in rows:

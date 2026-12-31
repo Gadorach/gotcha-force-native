@@ -20,7 +20,7 @@
 #include <cmath>
 
 namespace gf {
-inline constexpr unsigned kBorgBattleMoves=8,kBorgBattleStocks=8,kBorgBattleAttacks=16,kBorgBattleReleases=8,kBorgBattleVolley=8;
+inline constexpr unsigned kBorgBattleMoves=10,kBorgBattleStocks=8,kBorgBattleAttacks=16,kBorgBattleReleases=8,kBorgBattleVolley=8;
 inline constexpr unsigned kBorgBattleMeleeWindows=8,kBorgBattlePoseSegments=8,kBorgBattleSlashArcs=4;
 inline constexpr unsigned kBorgStockCapacity=255,kBorgReleaseFollowups=5;
 inline constexpr unsigned kBorgReleaseSounds=8;
@@ -374,6 +374,10 @@ struct BorgBattleMoveApproach {u16 first=0,ticks=0;f32 speed=0,stop_distance=0,t
 struct BorgStrikeSlide {
     f32 gain=0,cap=0,turn=0,near_distance=0,damping=0,near_damping=0;
     u16 renew=0;
+};
+struct BorgLandingStrike {
+    u16 turn=0,aim_ticks=0,way_ticks=0,stop_aim=0,brake=0;
+    f32 drive=0,blind_share=0,cap=0,near_reach=0,damping=0,near_damping=0,acceleration_share=0;
 };
 // An airborne approach holds the attack pose at a mark until contact
 // distance or timeout. Motion pitch is independent of the skeleton.
@@ -781,6 +785,7 @@ struct BorgBattleMove {
     std::optional<BorgBattleMoveDrive> move_drive{};
     std::optional<BorgBattleMoveApproach> move_approach{};
     std::optional<BorgStrikeSlide> strike_slide{};
+    std::optional<BorgLandingStrike> landing_strike{};
     std::optional<BorgAirStrike> air_strike{};
     std::optional<BorgRush> rush{};
     std::optional<BorgAttachedSwing> attached_swing{};
@@ -1194,6 +1199,7 @@ struct BorgGameplayProfile {
     std::array<std::optional<BorgBattleClip>,3> directional_dash{}; // back, left, right
     std::optional<BorgBattleClip> air_dash_clip;
     std::optional<BorgBattleClip> takeoff_clip,landing_clip;
+    u16 landing_end=0; // opt-in, non-sliding landing sequence
     u16 air_dash_start=0;
     bool air_dash_disabled=false;
     std::vector<BorgBattleStockDefinition> stocks;
@@ -1723,6 +1729,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     for(const auto& c:p.directional_dash)if(c&&!clip(*c))return false;
     if((p.takeoff_clip||p.landing_clip)&&(p.movement!=BorgBattleMovement::Grounded||p.cruise||p.static_body()))return false;
     for(const auto& c:{p.takeoff_clip,p.landing_clip})if(c&&!clip(*c))return false;
+    if(p.landing_end&&(!p.landing_clip||p.landing_end>600||p.air_meter||p.fly_toggle||p.flight_ticks||
+       p.neutral_chain||p.area_reaction_landing||p.variant!="normal"))return false;
     if(const auto& c=p.cruise;c&&(p.movement!=BorgBattleMovement::Grounded||p.air_jump_points||p.flight_ticks||p.walk_pulse||
         !borg_cruise_boost_valid(*c)))return false;
     if(const auto& q=p.walk_pulse;q&&(p.movement!=BorgBattleMovement::Grounded||q->stride<16||q->stride>800||
@@ -2305,8 +2313,18 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
            unsigned(d->decay_ticks)>m.duration||(!finite(d->decay_share,.01f,.99f)&&d->decay_share!=1)))return false;
         if(const auto& a=m.move_approach;a&&(!a->ticks||!finite(a->speed,.01f,140)||unsigned(a->first)+unsigned(a->ticks)>m.duration||
            !finite(a->stop_distance,0,2000)||!finite(a->turn,0,3.141593f)))return false;
-        if((m.strike_slide||m.rush||m.air_strike)&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
+        if((m.strike_slide||m.rush||m.air_strike||m.landing_strike)&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
             m.move_drive||m.charge||p.air_meter||p.cruise||p.fly_toggle||p.neutral_chain||p.flight_ticks))return false;
+        if(const auto& s=m.landing_strike;s){
+            if(!p.landing_end||m.context!=BorgBattleContext::Grounded||m.activation!=BorgBattleActivation::Press||
+               m.strike_slide||m.air_strike||m.rush||m.attached_swing||m.chain_only||m.combo_next||m.guard||
+               m.pose_start||m.pose_followup||m.pose_authored_loop_window||!m.pose_segments.empty()||
+               m.melee->volumes.empty()||!m.entry_range||!s->turn||s->turn>16384||s->aim_ticks<2||s->aim_ticks>120||
+               !s->way_ticks||s->way_ticks>120||!s->stop_aim||s->stop_aim>=s->brake||s->brake>=m.duration||
+               !finite(s->drive,.01f,8)||!finite(s->blind_share,0,8)||!finite(s->cap,.01f,140)||
+               !finite(s->near_reach,0,m.entry_range)||!finite(s->damping,0,1)||!finite(s->near_damping,0,1)||
+               !finite(s->acceleration_share,-1,-.001f))return false;
+        }
         if(const auto& s=m.air_strike;s){
             if(m.strike_slide||m.rush||m.attached_swing||m.context!=BorgBattleContext::Airborne||
                p.movement!=BorgBattleMovement::Grounded||m.activation!=BorgBattleActivation::Press||
@@ -2651,6 +2669,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::tuple<unsigned,std::string,BorgShotPhases>> shot_phases;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgAirStrike>> air_strikes;
+    std::vector<std::tuple<unsigned,std::string,BorgLandingStrike>> landing_strikes;
     std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<std::tuple<unsigned,std::string,BorgRushAim>> rush_aims;
     std::vector<std::tuple<unsigned,std::string,BorgRushRest>> rush_tails;
@@ -3420,6 +3439,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 if(!split_fields(value,&a)||a[0]!="grounded-v1"||!scalar(a[1],.4f,16,&next.walk)||
                    !scalar(a[2],2,24,&next.jump)||!scalar(a[3],next.walk,32,&next.dash))return fail("unsupported movement or walk/jump/dash values");
             }
+        }else if(key=="landing-sequence"){
+            if(next.landing_end||!number(value,1,600,&next.landing_end))return fail("invalid landing sequence");
         }else if(key=="takeoff-clip"||key=="landing-clip"){
             auto& slot=key=="takeoff-clip"?next.takeoff_clip:next.landing_clip;
             BorgBattleClip bound;
@@ -4467,6 +4488,17 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(move_drive_shares.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
                !scalar(a[1],.01f,.99f,&share))return fail("invalid move-drive decay share");
             move_drive_shares.emplace_back(line,std::string(a[0]),share);
+        }else if(key=="landing-strike"){
+            std::array<std::string_view,13> a;BorgLandingStrike spec;
+            if(landing_strikes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,16384,&spec.turn)||!number(a[2],2,120,&spec.aim_ticks)||
+               !number(a[3],1,120,&spec.way_ticks)||!scalar(a[4],.01f,8,&spec.drive)||
+               !scalar(a[5],0,8,&spec.blind_share)||!scalar(a[6],.01f,140,&spec.cap)||
+               !scalar(a[7],0,1200,&spec.near_reach)||!scalar(a[8],0,1,&spec.damping)||
+               !scalar(a[9],0,1,&spec.near_damping)||!number(a[10],1,599,&spec.stop_aim)||
+               !number(a[11],1,599,&spec.brake)||!scalar(a[12],-1,-.001f,&spec.acceleration_share))
+                return fail("invalid landing strike");
+            landing_strikes.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="air-strike"){
             std::array<std::string_view,17> a;BorgAirStrike spec;u16 joint=0;
             if(air_strikes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -5468,6 +5500,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(mi==next.moves.size()||!next.moves[mi].move_drive||!next.moves[mi].move_drive->decay_ticks||
            next.moves[mi].move_drive->decay_share!=1)return fail("move-drive decay share needs one declared decay");
         next.moves[mi].move_drive->decay_share=share;
+    }
+    for(const auto& [at,move,spec]:landing_strikes){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||next.moves[mi].landing_strike)return fail("unknown or duplicate landing strike");
+        next.moves[mi].landing_strike=spec;
     }
     for(const auto& [at,move,spec]:air_strikes){
         line=at;const auto mi=index(next.moves,move);

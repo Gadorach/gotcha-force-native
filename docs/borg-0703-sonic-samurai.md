@@ -15,7 +15,8 @@ tables and source trail rows before emitting portable profile declarations.
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
 | Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Aligned segments at 0/17/37; marker, debit and joint-1 launch at 23. Unfinished yaw can delay the release. Speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Initial velocity, floor, lock admission, aim radius and receiving bodies use native adapters. |
-| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Landing and step variants remain unbound. |
+| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Step variant remains unbound. |
+| Landing close B `nitoryu-land` | `3:4`, clip `1:14`, collision group 5 | Capsule `near_landing`, range 1000; one 30-power strike on frames 12–14, reaction 4 / pitch 32. | Ordinary non-sliding landing; native floor, input and receiving bodies. |
 | Airborne close B `nitoryu-air` | `3:3`, clips `1:6` and `0:24`, collision group 4 | Glides into a pitched approach, then two 30-power strikes, reaction 4 / pitch 24. The pose can stall while travel continues. | Ordinary ascent and flight only. Native movement history, solids and floor. |
 | Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in root axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Stage, body contacts, child capacity and root axes use native adapters. |
 
@@ -225,9 +226,20 @@ The normal B request at `80069B10` also checks the command mask, `+748`,
 `80060228` clears airborne and sets `0x200`. It requests lower program
 `0:2` and then `0:8`, which selects clip `0:9` (end 24) and writes
 `0x200` through the lower control. The terminal callback `8006A474`
-clears that bit. A native six-tick landing pose cannot identify this
-window. The landing strike `3:4` starts with drive 40, stops turning
-after the frame-12 wait and sets drive −2 after the frame-17 wait.
+clears that bit. The [Capsule landing port](source-decoders-from-capsule.md)
+uses the landing sequence clock. `80055568` checks transitions before
+calling the lower handler. `80059574` calls the attack selector on this
+path. On the first check the attack still uses the airborne stance.
+Subsequent fresh near presses during the landing select `3:4`, including
+the terminal visit. This route has no combo link.
+
+Capsule's `near_landing` plan holds frame zero while turning, then uses the
+sequence drive `40 / 16` times the planar distance divided by 20, capped
+at 50. Distance below 150 halves speed before `.95` damping. The first
+unsteered sample is 13. On sample 18 the signed drive `−2 / 16` sets a
+lasting negative acceleration from the incoming speed. The sword trail
+uses key 29 on samples 7–19. A joint-7 capsule lasts through 14. Both
+root spheres stop at 13. The shared hit token is spent once.
 
 `80060C94` stores 1 at `+7CC` and requests lower program `27 + direction`.
 Sonic's `0:27..30` select clips `0:2/4/3/5`, write `0x20` and set
@@ -235,8 +247,8 @@ lower control `+1D0F` to 1 and 3 after waits at 14 and 30. `80060F78`
 can hold the program on the first mark. `80061160` clears `+7CC` at
 the second mark when `+545` is zero; `80060EC4` and `80061084` also
 update it on the airborne floor path. Native dash duration alone cannot
-supply the bit. These programs are verified during conversion. Neither
-selector has a complete native lower-controller handoff yet.
+supply the bit. These programs are verified during conversion. The step
+selector still needs the dash and recovery handoffs.
 
 Program `3:6` starts group 6 and clip `1:18`. At frame 19 it restarts
 that clip from 10 and jumps to the frame-19 wait. The event at frame 8
@@ -303,13 +315,20 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Verification performed
 
-- `tests/unit/sonic_samurai_moves.cpp` covers eight declared moves,
+- `tests/unit/sonic_samurai_moves.cpp` covers nine declared moves,
   the three-stage buffered close-B chain, strike slide, projectile
   stock/debit/ramp, extended source trail fields and X recovery clocks.
 - `tools/analyze/retail_sonic_moves.py` revision tests pass with
   `GF_RETAIL_ROOT` set. Tests perturb individual landing, dash and strike
   commands in memory and verify refusal. A separate native package with
   recovery starting one visit early failed clip binding.
+- `--demo-package-battle --exercise-landing-strike --frames 150` follows
+  Capsule's `AttackStart::Landing`: jump for eight ticks and press B on
+  reaching the landing stance. Against Sonic, G-Red and `test:target` at
+  450, the attack started on tick 51, hit once at 64 for 30 and finished
+  at 101. At 1200 all three runs selected the ground wave and hit at 92.
+  OpenGL captures showed the landing, slash and recovery. The eight
+  existing 300-tick B/X runs retained their battle event streams.
 - At separation 1200, the B projectile launched on tick 30 and hit once
   for 30 on tick 48 in separate headless fights against `test:target` and
   `gg4e08:0615`. Both missed with only the native root sphere. Removing
@@ -354,9 +373,9 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X child axes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Recover the landing and step selectors, special airborne conditions,
-  solid-contact latch, approach effect and movement handoffs. The current
-  eight-move package limit is full.
+- Port Capsule's stepping and repeating swing behavior and verify the
+  special airborne conditions, solid-contact latch, approach effect and
+  movement handoffs. One of the ten move slots remains available.
 - Verify the shot's incoming movement, speed-gated ground effects,
   stage contacts and flight cleanup.
 - Verify source timing and presentation against an original execution.

@@ -1,12 +1,40 @@
-# Source decoders aligned with Capsule (reference only)
+# Capsule ports and source decoders
 
-Reference examined: `https://github.com/UmihaDA/Capsule`, MIT, commit
-`bd0c600`. Its content targets the Japanese/European discs (`GG4J08`/`GG4P08`)
-and bundles no retail assets, so it is used as a structural and semantic map,
-not as runnable evidence for our USA `GG4E08` inputs. Every constant used by our
-native paths is still verified against the local GG4E08 DOL or extracted member.
+Source: [Capsule](https://github.com/UmihaDA/Capsule/tree/bd0c600f3443c8b5bd2b067a1534eb23554d6cb1),
+© 2026 Umihara Data Architects, [MIT](../third_party/capsule/LICENSE).
+Its content targets Japanese/European discs (`GG4J08`/`GG4P08`).
+The US converter checks the local `GG4E08` DOL and member before publishing
+the corresponding gameplay rows. [File origins](../third_party/capsule/README.md)
+identify the copied definition and the adapted code.
 The portable engine formats below are independent of retail IDs: authored Borgs
 and actions can fill the same structures directly.
+
+## Samurai strike plans and landing
+
+`tools/analyze/capsule_strikes.py` reads the [unchanged shared plan](../third_party/capsule/samurai_strikes.toml)
+with Python 3.11's `tomllib`. It bounds the read and checks the reviewed
+file digest before interpreting any fields. The importer resolves `like`
+references for the grounded chain, binds `strike_speed` from the importing
+Borg, and lowers the air and landing stages into portable move properties.
+The signed drive conversion comes from Capsule's `clip_writer.rs` and
+the frame-wait order from `sequence_state.rs`. No Rhai interpreter or
+external checkout is needed to load or play the generated package.
+
+`BorgLand` ports the non-sliding path of `land.toml`, including the
+airborne stance during the initial transition check. `BorgPlannedStrikeState`
+ports the three stages used by `near_landing` in `planned_strike.toml`:
+hold the sequence while turning, consume a drive once, then brake on a
+negative drive. It uses Capsule's previous aim test, current clip signal,
+blind distance share, near damping and post-movement speed update. Native
+heading, body contact, floor, effects and presentation stay with their
+existing owners. GG4E08 sets the braking change **before** this tick's
+damping at `801490BC`; Capsule assigns acceleration after updating speed.
+The US handler also tests the planar distance before requesting dash dust.
+
+The port covers these stages and the ordinary landing transition. It does
+not import the full scripting language, all possible stage fields, or
+Capsule's complete locomotion and collision systems. Existing ground
+chain and air-strike clocks retain their own adapters.
 
 ## Source trail records and ribbon geometry
 

@@ -413,6 +413,52 @@ int main(){
           "two posed windows have distinct contact tokens");
     check(w.package_action(0).move==255&&w.actors()[0].socket_target.seat==255&&w.actors()[0].grounded&&
           w.package_action(0).recovery_left==2,"floor waits for negative upper mark and clears retention");
+    // Capsule attack_start.rs and samurai_and_dragons.rs (MIT, see
+    // third_party/capsule/LICENSE): jump for eight ticks, wait for the
+    // landing stance, then issue a fresh press. Short custom clips here.
+    auto landing=std::make_shared<BorgGameplayProfile>();
+    const auto landing_rules=flight_rules+
+        "landing-clip=0:9\nlanding-sequence=8\nmove=land-cut|b|25|grounded|20|1:4\n"
+        "range=land-cut|500\nfull-body-action=land-cut\n"
+        "landing-strike=land-cut|2560|60|20|2.5|1|50|150|0.95|0.5|10|13|-0.125\n"
+        "melee=land-cut|9|12|10|5|0|10|30\nswing-volume=land-cut|9|12|sphere|0|0|40|90|0|0|0|100\n";
+    const bool landing_ok=borg_read_gameplay_profile(landing_rules,landing.get(),&error);
+    check(landing_ok,error.c_str());
+    c.packages[0]=landing;
+    const auto land=[&](float gap){
+        c.spawn[1].z=gap;start(0);
+        for(unsigned tick=0;tick<8;++tick)step(0,0,jump);
+        for(unsigned tick=0;tick<200&&!w.actors()[0].grounded;++tick)step();
+        check(w.actors()[0].grounded&&w.actors()[0].landing_ticks==11,"land enters after ground contact");
+    };
+    land(300);step(BorgBattleInputs::b);
+    check(w.package_action(0).move==2&&!w.actors()[0].grounded&&!w.actors()[0].landing_ticks,
+          "first transition check still attacks in air");
+    land(450);step(0,0,right);
+    check(w.actors()[0].position[0]==0&&w.primary_melee(0,1),"non-sliding landing and near reticle");
+    step(BorgBattleInputs::b);
+    const auto retained=w.actors()[0].socket_target;
+    check(w.package_action(0).move==3&&retained.seat==1&&!w.actors()[0].landing_ticks,"landing strike replaces land");
+    step(0,0,left);
+    check(!w.package_action(0).frame&&!w.actors()[0].movement_speed&&w.actors()[0].socket_target==retained,
+          "held opening keeps the original target and ignores new movement input");
+    step();check(w.package_action(0).frame==1&&std::abs(w.actors()[0].position[2]-47.5f)<.001f,
+                 "first driven travel after alignment");
+    advance(8);check(event(Event::Hit)&&w.actors()[1].health==220,"landing contact uses the shared swing pass");
+    advance(11);check(w.package_action(0).move==255&&w.actors()[0].socket_target.seat==255&&terrain.samples==1,
+                      "finish retires the one-shot swing and releases aim");
+    land(450);advance(9);step(BorgBattleInputs::b);
+    check(w.package_action(0).move==3,"last clip sample still admits landing");
+    land(450);advance(10);step(BorgBattleInputs::b);
+    check(w.package_action(0).move==1,"sequence over returns to ordinary melee");
+    land(500);step();
+    check(!w.primary_melee(0,1),"vertical offset keeps the body centre outside landing reach");
+    step(BorgBattleInputs::b);
+    check(w.package_action(0).move==255,"landing cannot fall through to an ordinary slide");
+    land(300);step();step(0,0,jump);
+    check(!w.actors()[0].grounded&&!w.actors()[0].landing_ticks,"jump leaves landing");
+    land(300);step();GamePadState dash;dash.l=true;step(0,0,dash);
+    check(w.actors()[0].dash_ticks&&!w.actors()[0].landing_ticks,"dash cancels landing");
     BorgSwingSample sample;CharacterWorldPose pose;pose.matrices.resize(3);
     const auto& charge=*p->moves[0].melee;
     pose.matrices[1].at(2,3)=300;

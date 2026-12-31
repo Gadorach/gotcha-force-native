@@ -400,6 +400,10 @@ different movement controller after a refusal.
 ## Extract your own assets
 
 Python 3 is sufficient for the supplied raw-disc/AFS/PZZ readers and PNG export.
+Converting Sonic Samurai's complete set of supported moves uses Python 3.11+
+for the standard TOML reader. The shared strike plans and parts of the battle
+logic come from [Capsule](third_party/capsule/README.md), © 2026 Umihara Data
+Architects. Keep `LICENSE-Capsule.txt` with distributed desktop builds.
 Extraction writes only to a new directory or new file and never modifies
 the input image.
 

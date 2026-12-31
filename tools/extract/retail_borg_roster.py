@@ -1539,7 +1539,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "sound_ids":[sonic_moves.SWING_SOUND,sonic_moves.WAVE_SOUND] if launch_pcm is not None else [],
                 "retail_behavior_verified":False,
-                "scope":"posed sword contacts, airborne two-strike approach, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with grounded and airborne recovery, two capsules and team material; native contact and movement adapters; step and landing close-B unbound",
+                "scope":"posed sword contacts, airborne two-strike approach, landing sequence and driven strike, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with grounded and airborne recovery, two capsules and team material; native contact and movement adapters; step close-B unbound",
+                "strike_plan":"Capsule bd0c600 shared/samurai_strikes.toml (MIT, Umihara Data Architects)",
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"

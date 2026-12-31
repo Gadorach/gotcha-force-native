@@ -301,6 +301,8 @@ public:
                 return fail("Borg gameplay: metered relaunch opening clip or end refused");
             if((profile->takeoff_clip&&!load_package_clip(*profile->takeoff_clip,&package_locomotion_[8],error))||
                (profile->landing_clip&&!load_package_clip(*profile->landing_clip,&package_locomotion_[9],error)))return false;
+            if(profile->landing_end&&package_locomotion_[9].end_frame!=profile->landing_end)
+                return fail("Borg gameplay: landing sequence differs from its clip end");
             if(const auto& recovery=profile->area_reaction_recovery;recovery)
                 for(unsigned i=0;i<package_recovery_clips_.size();++i){
                     const auto& window=recovery->windows[i];
@@ -418,6 +420,8 @@ public:
                (move.pose_segments.empty()&&package_moves_[i].end_frame<f32(required_end))))
                  return fail("Borg gameplay: unavailable action clip or active frame outside clip for "+move.id);
             package_segments_[i].clear();
+            if(move.landing_strike&&package_moves_[i].end_frame!=move.duration-1)
+                return fail("Borg gameplay: landing strike differs from its clip end for "+move.id);
             for(const auto& segment:move.pose_segments){
                 HsdBoneMotionClip clip;
                 if(!load_package_clip(segment.clip,&clip,error,action_mode)||
@@ -1025,11 +1029,16 @@ private:
             if(direction&&package_profile_->directional_dash[direction-1])return 3+direction;
         }
         if(actor.takeoff_ticks&&!actor.grounded&&package_profile_->takeoff_clip)return 8;
-        if(actor.landing_ticks&&actor.grounded&&package_profile_->landing_clip)return 9;
+        if(actor.landing_ticks&&actor.grounded&&package_profile_->landing_clip){
+            const auto end=package_profile_->landing_end;
+            return end&&actor.landing_ticks==BorgLand::duration(end)?2:9;
+        }
         if((actor.walk||actor.walk_brake)&&actor.grounded&&package_profile_->ground_walk)return 1;
         return actor.dash_ticks||actor.package_boosting?3:!actor.grounded?2:actor.movement_speed>.05f?1:0;
     }
     u32 package_clock(const BattleMvpActor& actor,u32 tick)const{
+        if(package_profile_->landing_end&&package_locomotion_role(actor)==9)
+            return BorgLand::frame(package_profile_->landing_end,actor.landing_ticks);
         if(actor.walk&&package_locomotion_role(actor)==1)return actor.walk->visits;
         if(!tick&&actor.package_opening_idle_frame&&package_locomotion_role(actor)==0)
             return *actor.package_opening_idle_frame;

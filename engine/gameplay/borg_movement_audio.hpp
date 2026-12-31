@@ -19,6 +19,7 @@ inline constexpr unsigned kBorgContactSoundClips=kBorgContactSoundBands*2;
 inline constexpr unsigned kBorgNeutralSoundOffset=kBorgBattleMoves*kBorgContactSoundClips;
 inline constexpr unsigned kBorgSwingSoundOffset=kBorgNeutralSoundOffset+2;
 using BorgContactSoundBank=std::array<std::vector<s16>,kBorgSwingSoundOffset+kBorgBattleMoves>;
+static_assert(kBorgSwingSoundOffset+kBorgBattleMoves<=256); // ShotVoice::clip is a byte
 
 // One borrowed, immutable set per physical actor for the life of the
 // round. Two actors can share sample data without sharing voice cursors.

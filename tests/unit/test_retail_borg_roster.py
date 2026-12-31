@@ -1347,6 +1347,26 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"exact pose"):
             knight.melee_battle_test(*args,clip_metadata=(loop,loop))
 
+    def test_capsule_shared_strikes_lower_only_reviewed_stages(self):
+        from tools.analyze import capsule_strikes as capsule
+        plans = capsule.SamuraiStrikes(turn=1024, strike_speed=35)
+        self.assertEqual(plans.slide("other", 2, 16), "strike-slide=other|0.05|35|5.625|150|0.92|0.8|0")
+        controls, signals = capsule.driven_steps(sonic_moves.LANDING_STRIKE)
+        self.assertEqual(controls, [(0, 2.5, True), (13, 0, False), (18, -.125, False)])
+        self.assertEqual(signals, [(7, 2), (20, 4)])
+        for index, broken in ((1, "0103040102000000"), (4, "000200ff"), (6, "0600000e"), (-1, "00010005")):
+            program = list(sonic_moves.LANDING_STRIKE)
+            program[index] = broken
+            with self.assertRaises(ValueError):
+                capsule.driven_steps(program)
+        self.assertEqual(plans.landing_strike("custom", controls),
+                         "landing-strike=custom|1024|60|20|2.5|1|35|150|0.95|0.5|13|18|-0.125")
+        controls[2] = (18, -.25, False)
+        with self.assertRaisesRegex(ValueError, "acceleration share"):
+            plans.landing_strike("custom", controls)
+        with patch.object(capsule, "PLAN_SHA256", "0" * 64), self.assertRaisesRegex(ValueError, "unreviewed"):
+            capsule.samurai_plans()
+
     def test_sonic_samurai_verified_move_rows_keep_source_operands(self):
         lines = sonic_moves.source_lines(native_walk=4.58, source_walk=11.0)
         joined = "\n".join(lines)
@@ -1371,6 +1391,12 @@ class RosterFormatTests(unittest.TestCase):
             "pose-segment=nitoryu-air|51|0:24|0|hold|15",
             "melee-window=nitoryu-air|29|33|185|40|60|80|30",
             "reaction-offset=nitoryu-air|0|24",
+            "landing-clip=0:9",
+            "landing-sequence=24",
+            "move=nitoryu-land|b|21|grounded|49|1:14",
+            "landing-strike=nitoryu-land|2560|60|20|2.5|1|50|150|0.95|0.5|13|18|-0.125",
+            "reaction-offset=nitoryu-land|0|32",
+            "slash-arc=nitoryu-land|7|19|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
             "slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
             "move=x-musou|x|30|grounded|121|4:0",
             "move=x-musou-air|x|29|airborne|121|4:3",
@@ -1588,8 +1614,11 @@ class RosterFormatTests(unittest.TestCase):
             roster.retail_trails.bind(dol, atlas, bound, files)
         with self.assertRaises(ValueError):
             roster.retail_trails.bind(dol, atlas[:-1], bound, {})
-        self.assertEqual(bound.count(b"move="), 8)
-        self.assertEqual(bound.count(b"swing-volume="), 18)
+        self.assertEqual(bound.count(b"move="), 9)
+        self.assertEqual(bound.count(b"swing-volume="), 21)
+        self.assertIn(b"swing-volume=nitoryu-land|12|14|capsule|7|0|0|5|0|0|185|20\n", bound)
+        self.assertIn(b"swing-volume=nitoryu-land|12|13|sphere|0|0|60|60|0|0|0|80\n", bound)
+        self.assertIn(b"swing-volume=nitoryu-land|12|13|sphere|0|0|60|170|0|0|0|80\n", bound)
         self.assertIn(b"swing-volume=nitoryu-air|17|20|capsule|7|0|0|5|0|0|185|20\n", bound)
         self.assertIn(b"swing-volume=nitoryu-air|29|33|capsule|11|0|0|5|0|0|185|20\n", bound)
         self.assertIn(b"swing-volume=nitoryu-air|29|31|sphere|0|0|80|80|0|0|0|110\n", bound)

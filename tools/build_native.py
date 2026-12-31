@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -41,6 +42,7 @@ def main():
         flags += ["-g1", "-fsanitize=address,undefined,float-cast-overflow", "-fno-omit-frame-pointer"]
     jobs = []
     if args.host or args.practice_replay:
+        shutil.copyfile(ROOT / "third_party/capsule/LICENSE", output / "LICENSE-Capsule.txt")
         platform = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "sdl2", "gl"], text=True))
         platform_sources = [str(ROOT / "platform/pc/sdl_platform.cpp"), str(ROOT / "platform/gl/gl_renderer.cpp"),
                             str(ROOT / "platform/pc/account_save_storage.cpp")]

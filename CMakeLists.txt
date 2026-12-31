@@ -36,6 +36,11 @@ endif()
 if(GF_BUILD_DESKTOP)
   add_executable(gf_native platform/pc/native_main.cpp)
   target_link_libraries(gf_native PRIVATE gf_platform_pc)
+  add_custom_command(TARGET gf_native POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/capsule/LICENSE"
+      "$<TARGET_FILE_DIR:gf_native>/LICENSE-Capsule.txt"
+    VERBATIM)
   # Keep the ordinary single-config desktop build playable. Leave explicit
   # configurations, sanitizer builds and unit-test optimization levels alone.
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)

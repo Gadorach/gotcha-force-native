@@ -1,0 +1,99 @@
+# How most samurai strike, at the highest speed `strike_speed`.
+[actions]
+near = "planned_strike"
+near_landing = "planned_strike"
+near_in_air = "planned_strike"
+
+# It rushes to its target and strikes, up to three times.
+[plans.near]
+raises_dust = false
+range = "near"
+
+[[plans.near.stages]]
+sequence = "near_0"
+turns = "always"
+pace = { blended = 0.0 }
+exits = [{ aimed = true }, { ticks = 60 }]
+
+[[plans.near.stages]]
+name = "strike"
+turns = "aims"
+start = { driven = true, way_ticks = 20, blind_share = 1, highest_speed = "strike_speed" }
+damping = 0.92
+near_damping = 0.8
+near_reach = 150
+listens = true
+exits = [{ pressed = true, link = "negative", stays = true }, { finished = true, over = "end" }]
+
+[[plans.near.stages]]
+like = "strike"
+sequence = "near_1"
+start = { driven = true, way_ticks = 20, blind_share = 1, highest_speed = "strike_speed" }
+
+[[plans.near.stages]]
+like = "strike"
+sequence = "near_2"
+start = { driven = true, way_ticks = 20, blind_share = 1, highest_speed = "strike_speed" }
+
+[plans.near_landing]
+raises_dust = false
+range = "near"
+
+[[plans.near_landing.stages]]
+sequence = "near_4"
+turns = "always"
+pace = { blended = 0.0 }
+exits = [{ aimed = true }, { ticks = 60 }]
+
+[[plans.near_landing.stages]]
+turns = "aims"
+start = { driven = true, way_ticks = 20, blind_share = 1, highest_speed = "strike_speed" }
+damping = 0.95
+near_damping = 0.5
+near_reach = 150
+exits = [{ drive = "negative", moves_at_once = true }, { finished = true, over = "end" }]
+
+[[plans.near_landing.stages]]
+start = { acceleration_share = -0.125 }
+damping = 0.95
+keeps_acceleration = true
+near_damping = 0.5
+near_reach = 150
+exits = [{ finished = true }]
+
+# It flies straight to its target, then strikes twice as it flies on.
+[plans.near_in_air]
+range = "near_in_air"
+
+[[plans.near_in_air.stages]]
+sequence = "near_3"
+turns = "always"
+pitches = "always"
+glide = 0.95
+pace = { blended = 0.0 }
+exits = [{ aimed = true }, { ticks = 60 }]
+
+[[plans.near_in_air.stages]]
+turns = "always"
+pitches = "always"
+heading = "target"
+flight = { speed = "strike_speed" }
+pace = { marked = 0.0, after_blending = true }
+exits = [{ ticks = 20 }, { gap = 150 }]
+
+[[plans.near_in_air.stages]]
+pitches = "always"
+start = { speed_share = 0.25 }
+damping = 0.92
+exits = [{ drive = "positive", moves_at_once = true }]
+
+[[plans.near_in_air.stages]]
+pitches = "always"
+start = { thrust = "strike_speed" }
+damping = 0.92
+exits = [{ drive = "negative", moves_at_once = true }]
+
+[[plans.near_in_air.stages]]
+start = { falls = true }
+damping = 0.92
+exits = [{ landed = true, mark = "negative", over = "land", recovery = 1 }, { finished = true, over = "fall" }]

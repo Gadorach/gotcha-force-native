@@ -5,6 +5,7 @@
 #include "engine/assets/borg_gameplay_profile.hpp"
 #include "engine/core/source_heading.hpp"
 #include "engine/gameplay/borg_air_strike.hpp"
+#include "engine/gameplay/borg_planned_strike.hpp"
 #include "engine/gameplay/weapon_stock_mode_zero.hpp"
 
 namespace gf {
@@ -75,6 +76,8 @@ struct BorgVolleyVisit {
     bool shot_yaw_aligned=true;
     std::optional<f32> strike_gap{};
     f32 strike_scale=1;
+    bool landing=false;
+    BorgStrikeAim strike_aim{};
     bool turn(u16 limit){
         const s32 error=source_heading_wrap(s32(desired.value_or(body))-body);
         body=source_heading_wrap(s32(body)+std::clamp(error,-s32(limit),s32(limit)));
@@ -144,6 +147,7 @@ struct BorgBattleActionState {
     u16 rush_hit_frame=0;
     u16 shot_turn_left=0,shot_fall_left=0;
     BorgAirStrikeState air_strike{};
+    BorgPlannedStrikeState planned_strike{};
     u16 recovery_left=0; // +694; normal row selection sets +595 before its guard
     unsigned rush_rest(const BorgRush& r)const{
         return rush_hit_frame?unsigned(rush_hit_frame)+r.through:r.rest();
@@ -165,7 +169,7 @@ struct BorgBattleActionState {
             stocks[i]={s16(s.capacity),s16(s.capacity),s16(s.refill_ticks),0};
         }
     }
-    void cancel_action(){move=none;frame=0;cycle=0;rush_hit_frame=shot_turn_left=shot_fall_left=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};air_strike={};discard_input();}
+    void cancel_action(){move=none;frame=0;cycle=0;rush_hit_frame=shot_turn_left=shot_fall_left=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};air_strike={};planned_strike={};discard_input();}
     void discard_input(){armed=0;hold_ticks={};tap_remaining={};}
     static WeaponStockRefillMode stock_mode(const BorgBattleStockDefinition& spec){
         if(spec.add_on_debit)return WeaponStockRefillMode::AddOnDebit;
@@ -220,7 +224,11 @@ struct BorgBattleActionState {
             return context==BorgBattleContext::Any||(context==BorgBattleContext::Grounded)==grounded;
         };
         auto range_matches=[&](const BorgBattleMove& action){
-            if(action.air_strike){
+            // Capsule battle.toml: the ordinary near role is closed while
+            // landing. near_landing does not consult memory.can_attack.
+            if(target&&target->landing&&action.strike_slide)return false;
+            if(action.landing_strike&&(!target||!target->landing))return false;
+            if(action.air_strike||action.landing_strike){
                 return target&&target->strike_gap&&*target->strike_gap>=0&&std::isfinite(target->strike_scale)&&
                     target->strike_scale>0&&battle_target_close(*target->strike_gap,action.entry_range,target->strike_scale);
             }
@@ -421,6 +429,9 @@ struct BorgBattleActionState {
                 return;
             }
             unsigned duration=action.duration;
+            if(const auto& s=action.landing_strike;s&&!interrupted){
+                if(!planned_strike.tick(*s,target?target->strike_aim:BorgStrikeAim{},action.entry_range,frame))return;
+            }
             if(const auto& s=action.air_strike;s&&!interrupted){
                 const auto next=air_strike.next_frame(*s,action.pose_segments.front().blend,frame);
                 air_strike.advance(*s);
@@ -479,7 +490,7 @@ struct BorgBattleActionState {
                 if(!interrupted&&action.rush&&action.rush->tail)recovery_left=action.rush->tail->recovery+1;
                 trace(interrupted?BorgBattleEventKind::Interrupted:BorgBattleEventKind::Completed,move,frame,0,0);
                 move=none;frame=0;cycle=0;combo_latched=hit_latched=false;rush_hit_frame=shot_turn_left=shot_fall_left=0;
-                air_strike={};
+                air_strike={};planned_strike={};
             }else{
                 ++frame;
                 if(action.aim_lock==frame)trace(BorgBattleEventKind::AimCommitted,move,frame,0,0);
@@ -506,6 +517,10 @@ struct BorgBattleActionState {
         if(move!=none){
             const auto& chosen=p.moves[move];
             if(chosen.air_strike)air_strike.begin(*chosen.air_strike);
+            if(chosen.landing_strike){
+                planned_strike={};
+                planned_strike.tick(*chosen.landing_strike,target->strike_aim,chosen.entry_range,0);
+            }
             recovery_left=0;
             shot_turn_left=chosen.shot_phases?chosen.shot_phases->turn_budget:0;
             shot_fall_left=0;

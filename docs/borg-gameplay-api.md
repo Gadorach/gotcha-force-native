@@ -349,6 +349,14 @@ is an in-clip presentation offset, not a source-scheduled launch. Declare
 `air-dash=none` to refuse airborne bursts while leaving ground dash enabled.
 Omitting the new keys preserves older authored profiles.
 
+`landing-sequence=end frame` opts a non-sliding normal grounded controller
+into a timed landing with `landing-clip`. The end must match the actual clip
+(1–600). After floor contact, the first attack check still uses the airborne
+stance. The next check can select a landing attack, through the visit that
+observes the end sample. The following visit returns to ordinary grounded
+selection. A jump, dash or full-body action can replace the landing.
+Without this declaration the existing short native landing stays in use.
+
 `air-dash-sound=path` binds one local raw stereo 48 kHz s16le clip
 (maximum three seconds). Only an animated normal grounded controller
 with dash and aerial dash enabled can declare it. Cruise, powered
@@ -1247,8 +1255,9 @@ release=arc-twin|6|arc-stock|1|arc
   two-actor exchange.
 - `move=id|button|priority|context|duration ticks|group:clip`: fresh `b` or
   `x` chooses the highest eligible priority, with `any`, `grounded` or
-  `airborne` context. There is one active move per actor. Its authored
-  upper-body clip advances one frame per simulation tick, not render tick.
+  `airborne` context. Up to ten moves can be declared. There is one active
+  move per actor. Its authored clip advances on simulation ticks, subject
+  to any action-specific holds.
 - `range=move|units` adds an optional planar entry-distance gate (1–1200
   units to the remaining live opponent in this duel). Constrain the
   higher-priority melee row while leaving the ordinary shot unconstrained
@@ -1290,6 +1299,19 @@ release=arc-twin|6|arc-stock|1|arc
   drives a grounded strike from the initial gap, renewing at the optional
   nonzero frame. `combo-next=move|next|open` buffers a fresh press;
   `combo-next-hit` also requires an accepted hit.
+- `landing-strike=move|turn|aim ticks|way ticks|drive|blind share|cap|near reach|damping|near damping|stop aim|brake|acceleration share`
+  requires `landing-sequence`, a grounded full-body press action, a positive
+  `range` and direct swing volumes. Admission uses the prepared 3D gap and
+  owner scale. The grounded slide is closed in the landing stance. The
+  `turn` limit uses 65536 units per revolution. The opening holds frame
+  zero until a previous turn succeeded or the aim budget expires. The first
+  drive uses `min(cap, planar distance × drive / way ticks)`; after target
+  loss it uses range and blind share instead. Near damping applies strictly
+  below `near reach` before regular damping. `stop aim` is the first
+  unsteered action frame. `brake` starts a persistent acceleration equal
+  to the incoming speed times the negative `acceleration share`. Each tick
+  moves before adding acceleration. Duration must equal the clip end plus
+  one. Held ticks are outside this duration.
 - `air-strike=move|joint|turn|aim ticks|travel ticks|cap|gap|share|damping|glide|hold|renew|fall|gravity|fall limit|height|recovery`
   binds a full-body, direct airborne melee on press. It needs a positive
   `range`, two held pose segments and posed volumes for every hit. A
