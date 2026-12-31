@@ -384,8 +384,10 @@ private:
             }
             const auto& profile=*world.config().packages[local];
             const auto scale=world.recipient_size(local).value_or(BattleMvpSizeSample{}).applied;
-            battle_target_mark_state(next,world.actors()[local].position,profile.target_ranges.value_or(std::array<f32,2>{}),
-                                     scale,actor.invulnerability720,actor.status272);
+            // A package without cockpit thresholds keeps the plain gear.
+            const auto ranges=profile.target_ranges.value_or(std::array<f32,2>{std::numeric_limits<f32>::max(),0});
+            battle_target_mark_state(next,world.actors()[local].position,ranges,scale,actor.invulnerability720,
+                                     actor.status272,ranges[1]>0&&world.primary_melee(local,target));
             next.health=std::min(1.f,f32(actor.health)/std::max(1u,unsigned(world.maximum_health(target))));
             // 800812A8 resets phase on a change of the melee bit only.
             next.pulse_start=mark.melee==next.melee?mark.pulse_start:world.tick();

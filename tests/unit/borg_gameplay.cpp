@@ -4482,10 +4482,35 @@ int main(){
     auto outside=blade_text;outside.replace(outside.find("cut|4|7"),7,"cut|4|10");
     check(!borg_read_gameplay_profile(outside,&unchanged,&error),"melee end must fit move");
 
-    config.packages={blade,t};config.spawn[1]={0,120};
-    check(world.start(config,&terrain),"close melee fixture");
+    config.packages={p,t};config.spawn[1]={0,120};
+    check(world.start(config,&terrain)&&!world.primary_melee(0,1),"shot-only B never indicates melee");
+    auto low_priority=blade_text;low_priority.replace(low_priority.find("cut|b|30"),8,"cut|b|5");
+    config.packages={parse(low_priority),t};
+    check(world.start(config,&terrain)&&!world.primary_melee(0,1),"eligible lower-priority slash loses to ranged B");
     tick(true);
-    check(world.package_action(0).move==2&&!world.shots_spawned()&&!world.hits(),"higher priority close B selects without a hit or shot");
+    check(world.package_action(0).move==0&&!world.primary_melee(0,1),"active shot keeps the ranged indication");
+    config.packages={parse(low_priority+"entry-stock=b-shot|primary|2\n"),t};
+    check(world.start(config,&terrain)&&!world.primary_melee(0,1),"stock admits the higher-priority shot");
+    tick(true);
+    for(unsigned i=0;i<4;++i)tick();
+    check(world.package_action(0).move==BorgBattleActionState::none&&world.package_action(0).stocks[0].current==1&&
+          world.primary_melee(0,1),"stock gate makes the lower-priority slash available");
+    tick(true);
+    check(world.package_action(0).move==2,"stock-gated preview matches the next B press");
+    config.packages={blade,t};config.spawn[1]={0,170};
+    check(world.start(config,&terrain)&&world.primary_melee(0,1)&&!world.primary_melee(0,0)&&
+          !world.primary_melee(1,0)&&!world.primary_melee(255,1),"inclusive B range belongs to the viewer and selected rival");
+    std::array<GamePadState,2> jumping{};jumping[0].b=true;
+    check(world.step(jumping,false,&terrain)&&!world.actors()[0].grounded&&!world.primary_melee(0,1),
+          "grounded slash is unavailable to airborne B");
+    config.spawn[1]={0,120};
+    check(world.start(config,&terrain),"close melee fixture");
+    check(world.primary_melee(0,1)&&world.primary_melee(0,1)&&world.package_action(0).move==BorgBattleActionState::none&&
+          world.package_action(0).stocks[0].current==2&&world.package_events().empty()&&!world.shots_spawned(),
+          "repeated HUD queries do not begin a move, debit or emit");
+    tick(true);
+    check(world.package_action(0).move==2&&world.primary_melee(0,1)&&!world.shots_spawned()&&!world.hits(),
+          "higher priority close B keeps the melee indicator during wind-up");
     for(unsigned i=0;i<3;++i)tick();
     check(!world.hits()&&!has(world,BorgBattleEventKind::MeleeArmed),"wind-up cannot hit early");
     tick();
@@ -4497,7 +4522,7 @@ int main(){
     check(world.hits()==1&&has(world,BorgBattleEventKind::MeleeRetired)&&!world.shots_spawned()&&world.package_action(0).stocks[0].current==2,
         "window retires, cannot duplicate damage, and is not a projectile or a debit");
     config.spawn[1]={0,171};
-    check(world.start(config,&terrain),"outside entry range");
+    check(world.start(config,&terrain)&&!world.primary_melee(0,1),"outside melee entry range");
     tick(true);tick();tick();
     check(world.shots_spawned()==1&&world.package_action(0).move==0,"standard shot when close B is ineligible");
     config.spawn[1]={0,165};
@@ -4515,6 +4540,7 @@ int main(){
     for(unsigned i=0;i<10;++i){
         check(world.step({},false,&terrain),"interruption visit");
         interrupted_cut|=has(world,BorgBattleEventKind::Interrupted);
+        if(world.actors()[0].hit_flash)check(!world.primary_melee(0,1),"hit interruption suppresses the slash preview");
         check(!has(world,BorgBattleEventKind::MeleeArmed),"prior damage interrupts before arming melee");
     }
     check(interrupted_cut&&world.actors()[1].health==250,"interrupted cut cannot damage recipient");

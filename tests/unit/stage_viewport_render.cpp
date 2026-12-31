@@ -116,17 +116,26 @@ private:
 int main(int argc,char** argv){
     {
         BattleTargetMark mark;mark.point={300,400,0};
-        const auto sample=[&](f32 range,f32 scale,f32 timer,u16 flags){
-            battle_target_mark_state(mark,{}, {500,range},scale,timer,flags);
+        const auto sample=[&](f32 range,f32 scale,f32 timer,u16 flags,bool melee=true){
+            battle_target_mark_state(mark,{}, {500,range},scale,timer,flags,melee);
         };
         sample(499,1,0,0);
         check(!mark.melee&&mark.in_range&&!mark.protected_target,"XYZ distance, inclusive outer ring");
         sample(500,1,.01f,0);
-        check(mark.melee&&!mark.in_range&&mark.protected_target,"exact melee threshold and positive timer");
+        check(mark.melee&&mark.in_range&&mark.protected_target,"exact melee threshold and positive timer");
+        sample(800,1,.01f,0,false);
+        check(!mark.melee&&mark.in_range&&mark.protected_target,"ranged B keeps the protected gear inside the HUD cutoff");
+        battle_target_mark_state(mark,{},{0,500},1,0,0,false);
+        check(mark.in_range&&!mark.melee,"close range alone retains the gear when B cannot start melee");
+        battle_target_mark_state(mark,{},{0,499},1,0,0,true);
+        check(!mark.in_range&&!mark.melee,"outside both cockpit ranges uses only the distant ring");
         sample(400,2,0,2);
         check(mark.melee&&mark.protected_target,"enlarged reach and protection flag");
         sample(900,.5f,0,1);
         check(!mark.melee&&!mark.protected_target,"reduced reach and unrelated flag");
+        mark.point={};
+        sample(0,1,0,0);
+        check(!mark.melee,"zero melee range disables spikes even at coincidence");
         Camera camera;camera.viewport_width=1920;camera.viewport_height=1080;
         check(BattleTargetHud::pixel_scale(camera,false)==2.25f,"widescreen keeps square HUD units");
         camera.viewport_height=540;
@@ -199,7 +208,17 @@ int main(int argc,char** argv){
         mark.point={100000,0,0};
         check(!probe.project(camera,mark,&projected),"fully offscreen ring skipped");
         mark.point={0,0,0};
-        battle_target_mark_state(mark,{0,0,500},{5500,800},1,1,0);
+        const auto plain=[&](f32 distance){
+            battle_target_mark_state(mark,{0,0,distance},{5500,800},1,1,0,false);
+            render.begin_frame({0,0,0,0});render.reset_arena();
+            check(probe.project(camera,mark,&projected)&&probe.draw_ring(render,camera,mark,0,projected)==1&&
+                  render.end_frame()&&backend.marks.size()==1,"ranged B never submits the spike mesh");
+            return backend.marks.front();
+        };
+        const auto close=plain(500),ranged=plain(5500),distant=plain(5501);
+        check(close.x==ranged.x&&close.y==ranged.y&&close.colour==0xffea0000&&
+              (ranged.x!=distant.x||ranged.y!=distant.y),"only beyond lock range uses the broken ring");
+        battle_target_mark_state(mark,{0,0,500},{5500,800},1,1,0,true);
         auto sample=[&](u32 tick){
             render.begin_frame({tick,0,0,0});render.reset_arena();
             check(probe.project(camera,mark,&projected)&&probe.draw_ring(render,camera,mark,tick,projected)==2&&
@@ -209,6 +228,7 @@ int main(int argc,char** argv){
             return backend.marks;
         };
         const auto initial=sample(0),half=sample(4),wrap=sample(8),turn=sample(64);
+        check(initial[0].x==ranged.x&&initial[0].y==ranged.y,"melee adds spikes to the same ranged gear");
         check(initial[1].alpha==255&&(half[1].alpha==127||half[1].alpha==128)&&wrap[1].alpha==255&&
               initial[0].x!=half[0].x&&initial[0].x==turn[0].x&&initial[0].y==turn[0].y,
               "eight-visit spike pulse and 64-visit rotation");

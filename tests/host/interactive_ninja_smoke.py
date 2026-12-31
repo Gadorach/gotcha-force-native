@@ -1,6 +1,6 @@
 """Check both installed Ninja profiles, picker handoff and ST42 projectile inputs."""
 from argparse import ArgumentParser
-from math import hypot
+from math import cos, hypot, radians, sin
 import os
 from pathlib import Path
 import re
@@ -23,6 +23,52 @@ def check_hud(root):
                 assert row[3*(x-1):3*x] != bytes(rgb) and row[3*(x+span):3*(x+span+1)] != bytes(rgb)
                 assert any(b"\xff\xff\xff" in pixels[3*(width*y+x):3*(width*y+x+span)] for y in range(24))
         print("Battle HUD: separate gauges and HP labels passed at four widths")
+
+
+def check_reticle(ordinary, practice):
+    # The demo strafes on ticks 3-5 before pressing B on tick 7. At 145
+    # units this moves practice Sasuke just outside the inclusive cutoff.
+    cases = (
+        (ordinary, "0000", 120, 0, "basic-shot", False),
+        (ordinary, "000a", 120, 8, "basic-shot", False),
+        (ordinary, "0001", None, 0, "opening-slash", True),
+        (practice, "000a", 145, 0, "shuriken-test", True),
+        (practice, "000a", 145, 8, "shuriken-test", False),
+        (practice, "000a", 146, 0, "shuriken-test", False),
+        (practice, "000a", 120, 8, "close-b-test", True),
+    )
+    with TemporaryDirectory() as directory:
+        for n, (root, model, distance, frame, move, spikes) in enumerate(cases):
+            ident = f"gg4e08:{model}"
+            capture = Path(directory)/f"ring-{n}.ppm"
+            args = [ident, "--size", "960", "720", "--benchmark-battle",
+                    "--capture-frame", str(frame), "--screenshot", str(capture)]
+            if distance is not None:
+                args.extend(["--package-battle-distance", str(distance)])
+            log = launch(root, "show-attacks.sh", args, ident, True, frames=10)
+            assert f"tick=7 actor=0 move={move} event=start " in log, (ident, log[-1000:])
+            header, _, pixels = capture.read_bytes().partition(b"\n255\n")
+            assert header == b"P6\n960 720" and len(pixels) == 960*720*3
+
+            def red(x, y, tolerance):
+                i = 3*(960*y+x)
+                return all(abs(pixels[i+k]-v) <= tolerance for k, v in enumerate((255, 44, 0)))
+
+            # Locate the opaque gear independently of the camera and model.
+            gear = [(x, y) for y in range(240, 590) for x in range(310, 650)
+                    if pixels[3*(960*y+x):3*(960*y+x+1)] == b"\xff,\x00"]
+            assert len(gear) > 1300, (n, len(gear))
+            cx, cy = ((min(axis)+max(axis))/2 for axis in zip(*gear))
+
+            def sample(angle, radius):
+                a = radians(angle-(frame+1)*360/64)
+                return red(round(cx+radius*cos(a)), round(cy+radius*sin(a)), 12)
+
+            for angle in range(0, 360, 90):
+                assert sample(angle, 62), (n, angle, "missing gear tooth")
+                assert not sample(angle, 94), (n, angle, "spike over tooth")
+                assert sample(angle+45, 94) == spikes, (n, angle, "between teeth")
+    print("Battle reticle: four rotating teeth, interleaved melee spikes and B selection passed")
 
 
 def check_stars(root):
@@ -49,8 +95,8 @@ def check_stars(root):
             print(f"{ident}: three coloured star layers, consecutive projected widths {widths}")
 
 
-def launch(root, script, args, start, opengl):
-    result = run([root/script, *args, "--frames", "120", "--no-audio",
+def launch(root, script, args, start, opengl, frames=120):
+    result = run([root/script, *args, "--frames", str(frames), "--no-audio",
                   *([] if opengl else ["--headless"])],
                  env=dict(os.environ, GF_DEMO_BORG=start), capture_output=True, text=True, timeout=60)
     log = result.stderr+result.stdout
@@ -157,6 +203,7 @@ if __name__ == "__main__":
     parser.add_argument("--sweep-stops", action="store_true", help="check all ordinary clear-stop blends headlessly")
     args = parser.parse_args()
     if args.opengl:
+        check_reticle(args.ordinary, args.practice)
         check_hud(args.ordinary)
         check_stars(args.ordinary)
     for practice, root in enumerate((args.ordinary, args.practice)):

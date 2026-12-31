@@ -87,7 +87,7 @@ def badge_bank(image, archive):
 
 def extract(image, archive):
     qualify(image)
-    base, near, spikes = struct.unpack(">3H", image.read(0x802D7188, 6))
+    gear, distant, spikes = struct.unpack(">3H", image.read(0x802D7188, 6))
     word = lambda at: int.from_bytes(image.read(at+2, 2), "big")
     result = {"battle-hud/badges.gfh": badge_bank(image, archive)}
     for split, (name, index, member, digest) in enumerate(BANKS):
@@ -96,9 +96,9 @@ def extract(image, archive):
             raise ValueError(f"{name} cockpit archive mismatch")
         # Fixed-size portable header, followed by one shared HSD archive.
         offset, = struct.unpack(">f", image.read(0x80437A60 if split else 0x80437A64, 4))
-        if (base, near, spikes, word(0x80080970), word(0x800808F4)) != (48, 49, 50, 50, 81):
+        if (gear, distant, spikes, word(0x80080970), word(0x800808F4)) != (48, 49, 50, 50, 81):
             raise ValueError("target HUD record assignment mismatch")
-        header = struct.pack(">4s8Hf", b"GFTH", 1, split, base, near, spikes, word(0x800808F4),
+        header = struct.pack(">4s8Hf", b"GFTH", 1, split, gear, distant, spikes, word(0x800808F4),
                              word(0x800809B0), word(0x800809D4), offset)
         result[f"battle-hud/{name}.gfh"] = header + data
     return result

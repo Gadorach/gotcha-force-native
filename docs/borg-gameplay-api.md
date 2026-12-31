@@ -754,7 +754,15 @@ release=arc-twin|6|arc-stock|1|arc
 - `target-ranges=outer|melee` supplies two inclusive XYZ thresholds
   (0–40000 world units) for the optional opponent HUD. Melee uses the
   owner's current scale, with one quarter of the excess above 1. The
-  display has no authority over attack selection, hit tests or damage.
+  four-toothed gear (48) gains spikes (50) only inside that threshold
+  when the selected primary B move is melee and its entry range still
+  holds. Zero melee range disables spikes. Both meshes use the same
+  centre and rotation; the spike tips sit between the teeth. A ranged
+  action keeps the plain gear even when the target moves closer.
+  `80081018–80081034` selects the broken circle (49) only outside
+  **both** cockpit ranges. Some profiles have zero outer range but a
+  positive close range. Without thresholds the gear stays plain.
+  The display has no authority over attack selection, hit tests or damage.
 - `projectile-record=projectile|record|scale percent` replaces an `orb`'s
   procedural appearance with a static drawable record from the owning
   package's model archive. Record indices are 1–31 and scale is 1–400%.

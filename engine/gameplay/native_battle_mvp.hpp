@@ -3190,6 +3190,30 @@ public:
     u8 aim_target_of(unsigned actor)const{
         return actor_participating(actor)?package_aim_target(actor):u8(255);
     }
+    // The reticle describes primary B against the selected rival. An
+    // accepted action keeps its identity even if the target moves closer.
+    // At rest, probe a fresh press on a private copy so priority, context,
+    // cooldown and stock gates stay identical to actual action admission.
+    bool primary_melee(unsigned owner,u8 target)const{
+        if(!actor_participating(owner)||!actor_participating(target)||target!=aim_target_of(owner)||
+           !config_.packages[owner]||result_!=BattleMvpResult::Fighting)return false;
+        const auto& actor=actors_[owner];
+        if(actor.hit_flash||area_reactions_[owner]||area_recoveries_[owner]||
+           actor.package_fly.phase!=CharacterFlyPhase::Idle)return false;
+        const auto& profile=*config_.packages[owner];
+        const auto& other=actors_[target];
+        const auto distance=std::hypot(other.position[0]-actor.position[0],other.position[2]-actor.position[2]);
+        auto probe=package_actions_[owner];
+        if(probe.move==BorgBattleActionState::none){
+            BorgVolleyVisit volley;
+            volley.distance=std::hypot(distance,other.position[1]-actor.position[1]);
+            probe.visit(profile,{BorgBattleInputs::b,BorgBattleInputs::b,0},actor.grounded,false,
+                        [](const auto&,u8,u8){return 0u;},[](auto...){},distance,0,nullptr,{},&volley);
+        }
+        if(probe.move>=profile.moves.size())return false;
+        const auto& move=profile.moves[probe.move];
+        return move.button==BorgBattleButton::B&&move.melee&&(!move.entry_range||distance<=move.entry_range);
+    }
     // 80025944 ranks eligible seats by XYZ distance, replacing on ties.
     // Participation and team checks remain native. Physical contact and
     // player aim cycling keep their independent planar nearest-body query.

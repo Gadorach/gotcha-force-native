@@ -15,15 +15,17 @@ struct BattleTargetMark {
     u32 pulse_start=0;
 };
 
-// Ordinary opponent path of 8006AE60 / 80080F88. The near ring and
-// additional melee mesh are mutually exclusive. No input or weapon writes.
+// 80080F88 uses slot 0 (gear) for either range bit, slot 1 (broken
+// circle) outside lock range. Only a playable close B adds slot 2.
 inline void battle_target_mark_state(BattleTargetMark& mark,const std::array<f32,3>& owner,
-                                     const std::array<f32,2>& ranges,f32 scale,f32 timer720,u16 status272){
+                                     const std::array<f32,2>& ranges,f32 scale,f32 timer720,u16 status272,
+                                     bool primary_melee){
     const f32 x=mark.point[0]-owner[0],y=mark.point[1]-owner[1],z=mark.point[2]-owner[2];
     const f32 distance=std::sqrt(std::fma(x,x,y*y)+z*z);
     const f32 factor=scale>1?std::fma(.25f,scale-1,1.f):scale;
-    mark.melee=distance<=ranges[1]*factor;
-    mark.in_range=!mark.melee&&distance<=ranges[0];
+    const bool close=ranges[1]>0&&distance<=ranges[1]*factor;
+    mark.in_range=close||distance<=ranges[0];
+    mark.melee=close&&primary_melee;
     mark.protected_target=battle_ordinary_protected(timer720,status272);
 }
 
@@ -142,8 +144,10 @@ public:
         const s16 angle=s16(u16(spin_*tick));
         const auto c=source_angle_cos(angle),s=source_angle_sin(angle);
         const unsigned key=mark.protected_target;
-        unsigned draws=models_[mark.in_range][key].draw_screen_model(render,camera,x,y,c,s,unit,unit);
+        unsigned draws=models_[!mark.in_range][key].draw_screen_model(render,camera,x,y,c,s,unit,unit);
         if(mark.melee){
+            // 80080F5C reuses the gear transform. The spike mesh already
+            // places its tips halfway between the four teeth.
             // 80080990 clears the pulse on the first negative signed angle.
             const auto age=tick-mark.pulse_start;
             const auto phase=s16((u64(age)*pulse_)%((32768u+pulse_-1)/pulse_*pulse_));
