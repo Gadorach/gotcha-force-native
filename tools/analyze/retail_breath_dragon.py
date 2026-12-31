@@ -1,7 +1,7 @@
 """Authored breath proxy for Dragons whose B drives a phase/effect window.
 
-The source release is a paid debit followed by the shared program driver
-8006D144; no origin factory, socket or area row is reached. The engine's
+Cyber Death and Machine Dragon have a paid type-32 route with borrowed
+endpoints. Their active geometry is not bound to the proxy. The engine's
 sustained-beam capability exists for exactly this shape, so this module
 binds the exact debit, body, poses and tail and declares an authored
 resident beam. The eight Dragons also get one airborne form: the two
@@ -10,6 +10,7 @@ angle. Length, cadence, damage, sweep geometry and the caster joint are
 native tuning, not retail breath values.
 """
 from hashlib import sha256
+import struct
 
 from tools.analyze.retail_action_links import direct_branch
 from tools.analyze.retail_basic_shot_test import whole_body_pose
@@ -18,16 +19,17 @@ from tools.analyze.retail_dragon_shot import trailing_chain
 
 DRIVER = 0x8006D144
 DEBIT = 0x8006DBE0
-# model: neutral B callback, first paid release, program driver, span, program id
+# model: B callback, first paid release, program call, span, program ID
+# (None for an existing program's masked update).
 COHORTS = {
     0x0502: (0x80142B30, 0x80142D40, 0x80142C48, 0x400, 0xC1),
     0x050E: (0x80142B30, 0x80142D40, 0x80142C48, 0x400, 0xC1),
-    0x0503: (0x800B8F10, 0x800B93AC, 0x800B91D4, 0x500, 0x81),
-    0x050F: (0x800B8F10, 0x800B93AC, 0x800B91D4, 0x500, 0x81),
+    0x0503: (0x800B8F10, 0x800B93AC, 0x800B8FBC, 0x778, 0xC1),
+    0x050F: (0x800B8F10, 0x800B93AC, 0x800B8FBC, 0x778, 0xC1),
     0x0504: (0x80108FBC, 0x801091D0, 0x80109114, 0x400, 0xC1),
     0x0510: (0x80108FBC, 0x801091D0, 0x80109114, 0x400, 0xC1),
-    0x0506: (0x800B8AD0, 0x800B8CDC, 0x800B8FBC, 0x500, 0xC1),
-    0x0512: (0x800B8AD0, 0x800B8CDC, 0x800B8FBC, 0x500, 0xC1),
+    0x0506: (0x800B8AD0, 0x800B8CDC, 0x800B8CA8, 0x440, None),
+    0x0512: (0x800B8AD0, 0x800B8CDC, 0x800B8CA8, 0x440, None),
 }
 # 0503 and 050f request their own neutral clip (local 0:1). The other four
 # request none; the engine now admits a field-only pose-free move, so their
@@ -52,27 +54,46 @@ BOUND_POSE = {0x0503: (0, 1), 0x050F: (0, 1),
 MODELS = set(BOUND_POSE)
 
 
-def _span_texts(dol):
-    seen = {}
-    for callback, _, _, size, _ in COHORTS.values():
-        seen[(callback, size)] = sha256(dol.read(callback, size, "text")).hexdigest()
-    return seen
+CALLBACK_PINS = {
+    0x80142B30: "f741affaeca757584ce05618ccde91482e4b338ad3b73e08c435dee28d989c1d",
+    0x800B8F10: "3d1271ed3e1318948a1079be368223e6b70711eb7aef949d8506a2e331b06806",
+    0x80108FBC: "1118d762a8631e12be766609be2d2b9e0b94985a65f1a1b3f1df9bee72819fc1",
+    0x800B8AD0: "21ec11aafb064187b76def0d2e61439546a356880d1818d19f5e9675f97a3bf7",
+}
+
+
+def program_call(model):
+    _, _, site, _, program = COHORTS[model]
+    if program is None:
+        return {"site": f"{site:08X}", "helper": "8004CD24", "mask": 15}
+    return {"site": f"{site:08X}", "helper": f"{DRIVER:08X}", "id": program}
 
 
 def verify_source(dol, linker):
-    for (callback, size), digest in _span_texts(dol).items():
-        if sha256(dol.read(callback, size, "text")).hexdigest() != digest:
+    for callback, size in sorted({(v[0], v[3]) for v in COHORTS.values()}):
+        if sha256(dol.read(callback, size, "text")).hexdigest() != CALLBACK_PINS[callback]:
             raise ValueError(f"breath pilot span signature: {callback:08X}")
-    for model, (callback, debit, driver, _, program) in COHORTS.items():
+    if (sha256(dol.read(0x802FF380, 68, "data")).hexdigest() !=
+            "ad12ca76ef0b16b30da2de28da5cb04bd50c656c62ba92707fe523d4903646ce" or
+            sha256(dol.read(0x801DEB68, 296, "text")).hexdigest() !=
+            "bde9d039e79832648d1e4cb8eb05d728a13548e376c9d36fb5031d0c4a438011"):
+        raise ValueError("breath pilot type-32 dispatch, offsets or constructor changed")
+    if dol.read(0x802FF310, 12, "data") != bytes.fromhex("800b8b50 800b8c44 800b8d6c"):
+        raise ValueError("breath pilot dive dispatch changed")
+    for model, (_, debit, driver, _, program) in COHORTS.items():
+        if program is None:
+            valid_call = linker.text(driver-4) == 0x3880000F and direct_branch(driver, linker.text(driver)) == 0x8004CD24
+        else:
+            valid_call = (direct_branch(driver, linker.text(driver)) == DRIVER and
+                          any(linker.text(driver-4*k) == 0x38800000 | program for k in range(1, 13)))
         if (tuple(linker.text(debit-12+4*i) for i in range(3)) != (0x38800000, 0x38A00001, 0x38C00001) or
                 direct_branch(debit, linker.text(debit)) != DEBIT or linker.text(debit+4) != 0x2C030000 or
-                direct_branch(driver, linker.text(driver)) != DRIVER or
-                not any(linker.text(driver-4*k) == 0x38800000 | program for k in range(1, 13))):
+                not valid_call):
             raise ValueError(f"breath pilot needs the exact paid program window for {model:04X}")
 
 
 def source_breath(linker, model, actions):
-    callback, debit, driver, _, program = COHORTS[model]
+    callback, debit, _, _, _ = COHORTS[model]
     if (not actions["profiles"] or any(actions.get(k) for k in
                                        ("refused_bindings", "open_path_boundaries", "unresolved_stores"))):
         raise ValueError("breath pilot needs its exact normal installers")
@@ -89,13 +110,30 @@ def source_breath(linker, model, actions):
             raise ValueError("breath pilot expected no neutral B pose")
     elif any(r != pose for r in requested):
         raise ValueError("breath pilot exact neutral B pose")
+    evidence = {"origin_evidence": "no qualified socket binding for this breath"}
+    if model in (0x0503, 0x050F):
+        if any(r.get("substate") != 0 or r["entry_clip_candidate"].get("entry") != "800B8F88" for r in rows):
+            raise ValueError("breath pilot requires the neutral type-32 entry")
+        # 800B9450 passes actor+144+2C/+38 by address. 800B946C
+        # recomputes them; only the first point is a joint-local offset.
+        row = 0x802FF3AC + (12 if model == 0x050F else 0)
+        evidence = {
+            "origin_evidence": "type-32 borrows two actor points; joint 12 supplies the first",
+            "borrowed_endpoints": {
+                "factory": "801DEB68", "site": "800B9450", "key": 7 if model == 0x050F else 0,
+                "actor_points": ["170", "17C"], "gate": "6F7", "writer": "800B946C",
+                "logical_joint": 12, "local": list(struct.unpack(">3f", linker.dol.read(row, 12, "data"))),
+                "negate_x_when_zero": "6E8", "second_point_reference": "164",
+                "live_schedule_verified": False,
+            },
+        }
     return {"model": f"{model:04X}", "raw_context": [0, 0], "action_group": "B-shot",
             "callback": f"{callback:08X}",
             "pose": list(BOUND_POSE[model]) if BOUND_POSE[model] else None,
             "debit": {"site": f"{debit:08X}", "channel": 0, "cost": 1,
                                                      "commit": True, "same_input_actor": True},
-            "program_driver": {"site": f"{driver:08X}", "helper": f"{DRIVER:08X}", "id": program},
-            "origin_evidence": "none; the leaf reaches no origin factory, socket or area row",
+            "program_driver": program_call(model),
+            **evidence,
             "attack": "authored forward field; not retail breath geometry, damage or timing",
             "live_equivalence_verified": False}
 
@@ -126,6 +164,8 @@ def battle_test(model, joints, roles, mapping, pace, level, source, *, chain=Non
                 "pose": list(BOUND_POSE[model]) if BOUND_POSE[model] else None}
     if any(source[k] != v for k, v in expected.items()):
         raise ValueError("breath pilot requires its exact paid debit")
+    if source.get("program_driver") != program_call(model):
+        raise ValueError("breath pilot requires its neutral program driver")
     clips = {name: (g, c) for name, g, c in roles}
     if not pace or "ground-travel" not in clips or "air-continuation" not in clips:
         raise ValueError("breath pilot lacks exact movement evidence")
@@ -175,6 +215,7 @@ def battle_test(model, joints, roles, mapping, pace, level, source, *, chain=Non
         "source_pose": source["pose"],
         "source_debit_site": source["debit"]["site"], "source_program_driver": source["program_driver"],
         "source_origin_evidence": source["origin_evidence"],
+        **({"source_borrowed_endpoints": source["borrowed_endpoints"]} if "borrowed_endpoints" in source else {}),
         "native_beam": {"length": 1500, "interval": 8, "turn": 0, "radius": 60, "lifetime": 30, "damage": 6,
                         "look": {"size": 160, "rgb": [255, 150, 60]},
                         "charge": {"activation": "release-window", "hold": [24, 90]},

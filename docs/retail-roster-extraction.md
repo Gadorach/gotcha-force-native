@@ -2005,9 +2005,7 @@ Cyber Death Dragon (`0503`), Machine Dragon (`050f`), Cosmic Dragon
 Dragon (`0512`) use the engine's **sustained beam** for an authored
 breath (drawn with `look=breath|160|255|150|60`). Their shared neutral B callbacks pay one channel-0 debit
 (`800B93AC` for the `0503`/`050f` pair, `801091D0` for `0504`/`0510`,
-`800B8CDC` for `0506`/`0512`) and then call the program driver
-`8006D144`; no origin factory, socket or area row is reached anywhere in
-those leaves. The pilot binds that exact debit, the neutral pose where the
+`800B8CDC` for `0506`/`0512`). The pilot binds that debit, the neutral pose where the
 source requests one (`0:1` for `0503`/`050f`, none for the other four),
 idle `0:0`, walk `0:1`, air `0:7`, the reviewed `27-31` tail, and its
 source-relative pace doubled like the elemental cohort. The authored beam
@@ -2033,6 +2031,30 @@ Length, cadence, damage, radius and caster joint are native tuning, not
 retail breath values, and the caster joint is authored rather than an
 indexed socket. `shared-dragon-breath.json` records the window and the
 authored beam.
+
+For `0503` and `050f`, neutral B selects `800B8F88 → 800B8FBC`
+(`8006D144`, operand `0xC1`). The `0x81` call at `800B91D4` belongs
+to the other branch of `802FF380`. A positive program event in
+`800B90A8` calls `800B9378`. After the payment gate, `800B9450`
+requests [type 32 with borrowed endpoints](retail-code-atlas.md#type-32-borrowed-endpoints-carrier-bind-versus-segment-bind)
+from `801DEB68`: key 0 for Cyber Death and key 7 for Machine Dragon.
+The carrier keeps addresses of actor `+170`, `+17C` and gate `+6F7`
+(hexadecimal). The event, allocation and damage clocks remain unverified.
+
+`800B946C` transforms a local point through joint 12 into `+170`.
+The local offsets are `(-200,450,-150)` and `(-100,225,-75)`
+respectively, with X negated when `+6E8` is zero. `+17C` uses a
+separate construction with retained point `+164` and pitch `+548`.
+The [Pop Honey example](borg-video-reference.md#pop-honey-and-ultimate-cannon)
+does not establish how both Dragon points respond to spin. Neither
+Dragon uses the Cannon's type-71 calculation here. These findings
+update extraction evidence only.
+
+Cyber and Mechanical Dragon (`0506`, `0512`) have a different dispatch
+table at `802FF310`. Their payment phase `800B8C44` updates the existing
+program with mask 15 at `800B8CA8 → 8004CD24` before checking the event
+and model. Their receipts no longer borrow the `800B8FBC` call from
+the adjacent Dragon callback.
 
 Ultimate Cannon (`0c04`) keeps its four-missile B volley and adds an
 authored charged **X** beam, matching the user-observed retail shape of a

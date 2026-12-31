@@ -1,3 +1,4 @@
+import os
 import struct
 import unittest
 import wave
@@ -123,6 +124,29 @@ class RosterFormatTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"exact muzzle"):
                 tanks.battle_test(model,joints,roles,{"native_units_per_tick_x100":333},[300,20,20,0,60],source,{})
 
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_dragon_borrowed_endpoints_and_neutral_branch(self):
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        dol = DolImage((Path(os.environ["GF_RETAIL_ROOT"])/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        linker = retail_action_links.ActionLinker(dol, {}, [])
+        breath.verify_source(dol, linker)
+        entry = {"entry": "800B8F88", "clip": [0, 1]}
+        row = {"contexts": [[0, 0]], "substate": 0, "class_callback_candidate": "800B8F10",
+               "entry_clip_candidate": entry}
+        actions = {"profiles": [{"groups": [{"group": "B-shot", "rows": [row]}]}]}
+        for model, key, offset in ((0x0503, 0, [-200, 450, -150]), (0x050F, 7, [-100, 225, -75])):
+            source = breath.source_breath(linker, model, actions)
+            self.assertEqual(source["program_driver"], {"site": "800B8FBC", "id": 0xC1, "helper": "8006D144"})
+            points = source["borrowed_endpoints"]
+            self.assertEqual((points["key"], points["logical_joint"], points["local"]), (key, 12, offset))
+            self.assertFalse(points["live_schedule_verified"])
+        entry["entry"] = "800B91A0"
+        with self.assertRaisesRegex(ValueError, "neutral type-32"):
+            breath.source_breath(linker, 0x0503, actions)
+        with patch.dict(breath.CALLBACK_PINS, {0x800B8F10: "0"*64}), self.assertRaisesRegex(ValueError, "signature"):
+            breath.verify_source(dol, linker)
+
     def test_breath_pilot_needs_its_paid_window_pose_and_beam(self):
         joints=[{"index":i,"descriptor_offset":i*4,"local_translation":[0,0,0],
                  "child_next_parent":[255,255,i-1]} for i in range(32)]
@@ -134,7 +158,7 @@ class RosterFormatTests(unittest.TestCase):
         roles=[("ground-travel",0,1),("ground-takeoff",0,2),("landing",0,5),("air-continuation",0,7)]
         source={"model":"0503","action_group":"B-shot","pose":[0,1],
                 "debit":{"site":"800B93AC","channel":0,"cost":1,"commit":True,"same_input_actor":True},
-                "program_driver":{"site":"800B91D4","helper":"8006D144","id":0x81},
+                "program_driver":{"site":"800B8FBC","helper":"8006D144","id":0xC1},
                 "origin_evidence":"none"}
         def export(src=source):
             return breath.battle_test(0x0503,joints,roles,mapping,{"native_units_per_tick_x100":375},
@@ -159,7 +183,9 @@ class RosterFormatTests(unittest.TestCase):
         self.assertIn(b"activation=breath-test|release-window|24|90\n",rules)
         self.assertIn(b"dash-policy=disabled\n",rules)
         self.assertNotIn(b"field=",rules)
-        self.assertEqual(receipt["source_program_driver"]["id"],0x81)
+        self.assertEqual(receipt["source_program_driver"]["id"],0xC1)
+        with self.assertRaisesRegex(ValueError,"neutral program driver"):
+            export(dict(source,program_driver={"site":"800B91D4","helper":"8006D144","id":0x81}))
         self.assertEqual(receipt["native_pace"],750)
         self.assertEqual(receipt["native_beam"]["length"],1500)
         # A borrowed or unrequested pose is refused, and so is a wrong debit.
@@ -169,12 +195,14 @@ class RosterFormatTests(unittest.TestCase):
             export(dict(source,debit=dict(source["debit"],channel=2)))
         # A model with no neutral B clip uses a pose-free action instead.
         pose_free_source=dict(source,model="0504",pose=None,
+                              program_driver=breath.program_call(0x0504),
                               debit=dict(source["debit"],site=f"{breath.COHORTS[0x0504][1]:08X}"))
         pose_free,_,_=breath.battle_test(0x0504,joints,roles,mapping,{"native_units_per_tick_x100":271},
                                          [1300,5,5,1,300],pose_free_source,chain=None)
         self.assertIn(b"move=breath-test|b|10|grounded|48|none\n",pose_free)
         # The two mechanical Dragons add an airborne downward beam from the chest.
         dive_source=dict(source,model="0506",pose=None,
+                         program_driver=breath.program_call(0x0506),
                          debit=dict(source["debit"],site=f"{breath.COHORTS[0x0506][1]:08X}"))
         dive_rules,_,dive_receipt=breath.battle_test(0x0506,joints,roles,mapping,
                                                     {"native_units_per_tick_x100":375},[2000,5,5,0,300],
@@ -185,6 +213,8 @@ class RosterFormatTests(unittest.TestCase):
         self.assertIn(b"release=breath-dive|8|breath-stock|1|dive\n",dive_rules)
         self.assertNotIn(b"breath-sweep",dive_rules)
         self.assertEqual(dive_receipt["native_dive"]["origin_joint"],12)
+        self.assertEqual(dive_receipt["source_program_driver"],{"site":"800B8CA8","helper":"8004CD24","mask":15})
+        self.assertEqual(breath.program_call(0x0512),dive_receipt["source_program_driver"])
 
     def test_static_spawner_binds_row23_and_authors_the_free_shot(self):
         joints=[{"index":i,"descriptor_offset":i*4} for i in range(3)]
