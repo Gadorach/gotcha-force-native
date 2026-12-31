@@ -1,25 +1,12 @@
 #pragma once
 #include "engine/gameplay/battle_reaction_playback.hpp"
 #include "engine/gameplay/battle_ground_pulse.hpp"
+#include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/borg_melee_chain.hpp"
 #include "engine/gameplay/character_movement_motion.hpp"
 #include "engine/graphics/source_intersection.hpp"
 
 namespace gf {
-// Ordinary, kind-zero shape ownership. The scene supplies stable identities
-// for both the actor and shape; no borrowed pointers survive a visit.
-struct BorgMeleeTargetId {
-    u8 seat=255;
-    u32 generation=0,shape=0;
-    bool operator==(const BorgMeleeTargetId&)const=default;
-};
-struct BorgMeleeTarget {
-    BorgMeleeTargetId id;
-    CharacterMotionVector center64{};
-    bool valid()const{
-        return id.seat<6&&id.generation&&id.shape&&source_intersection_detail::valid(center64);
-    }
-};
 using BorgMeleeMembers=std::array<u8,6>; // ordinary owners' +5E6
 struct BorgNeutralB {
     u32 requests5d4=0,flags5e0=0;
@@ -38,10 +25,6 @@ struct BorgNeutralProbe {
     f32 distance=20000;
     std::optional<BorgMeleeTargetId> retained;
 };
-inline f32 borg_melee_distance(const CharacterMotionVector& a,const CharacterMotionVector& b){
-    // BC88 paired sum followed by a host square root for the refined distance.
-    return f32(std::sqrt(f64(source_paired_squared_distance(a,b))));
-}
 // 6AE60, independent of whether the subsequent flat selector is supported.
 inline bool borg_melee_close_bit(const BorgNeutralB& in,f32* distance,bool* close){
     if(!distance||!close||!(in.scale>0&&in.scale<=1e4f)||
@@ -51,9 +34,8 @@ inline bool borg_melee_close_bit(const BorgNeutralB& in,f32* distance,bool* clos
     if(!in.selected->valid())return false;
     const auto range=in.ranges[in.flags5e0&0x80?2:in.flags5e0&0x40?1:0];
     if(!(range>=0&&range<=40000))return false;
-    const f32 factor=in.scale>1?std::fma(.25f,in.scale-1,1.f):in.scale;
     *distance=borg_melee_distance(in.root,in.selected->center64);
-    *close=*distance<=f32(range*factor);
+    *close=battle_target_close(*distance,range,in.scale);
     return true;
 }
 // After 699D8's higher priority probes have declined. Only idle flat

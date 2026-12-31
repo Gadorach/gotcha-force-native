@@ -448,6 +448,9 @@ def check_model(image, archive, model, native, roster, effects, recovery):
         inputs.extend((motion, hit, approach + turn + cap + ranges + b"".join(steps), equipment,
                        struct.pack(">H", model) + reactions + b"".join(children), damage, *effects, *recovery))
         gameplay = read_bounded(folder.parent / "gameplay.txt", 16 << 10)
+        if b"target-anchor=" in gameplay:
+            row, proof = retail_target_hud.preferred_anchor(hit, [{"index": i} for i in range(20)])
+            assert proof["descriptor"] == 7 and row == b"target-anchor=7|3|0|1|0\n" and gameplay.count(row) == 1
         if b"ground-pulse=" in gameplay:
             base = b"".join(line for line in gameplay.splitlines(True) if not line.startswith(b"ground-pulse"))
             files = {"gameplay.txt": base, "visual/impact.hsd": effects[0], "visual/impact-split.hsd": effects[1]}

@@ -1414,12 +1414,36 @@ ally cursor `+73E`, and filters the registered target shapes by flag
 `0x200`, team, owner state, self and linked actor. On release it can
 restore the saved actor through `+502=2`; `8006BBA4` resolves the
 current shape via `+530`. A stale saved shape must never be rebound
-directly. Native opponent cycling lacks this registry and linked-actor
-handling. Keep it separate from ally abilities and damage permission.
+directly. The preferred point alone cannot restore an old target or
+resolve linked actors. Keep opponent cycling separate from ally abilities
+and damage permission.
 
 All 198 ordinary profiles have a common close reach across
-the three source states; 52 have zero reach. The native view uses
-the body bounds centre as a stand-in for the selected target shape.
+the three source states; 52 have zero reach. Add `--target-anchor-test`
+to normal-only `--source-pace --basic-shot-test` conversions to extract
+the unique preferred point on each qualifying animated record-zero rig.
+The combined picker binds 179 targets (165 spheres, 10 capsules, four
+boxes). The 17 static profiles and two without the record-zero binding
+retain the body-bounds proxy.
+
+`8008AB30` walks signed body IDs. `8008A2BC` registers the `0x400`
+rows in `803C1D7C`. After finding an owner, `8006B850` prefers a row
+with `0x200` set on that same owner. `8006BA60` keeps that preferred
+shape. Repeating an unrelated row in a header does not create another
+preferred candidate. The native controller still chooses the opponent.
+It snapshots the selected shape's prior `+64` before movement, with
+round, seat, generation and descriptor checks. The normal body starts
+with all logical joints enabled; dynamic visibility writes, linked
+actors, alternate shape selection and original owner search remain open.
+The cockpit reads the new centre at `80080FE8`. It uses the earlier
+distance bits and checks real B admission before showing spikes.
+Run the publication and pixel controls with:
+
+```sh
+PYTHONPATH=. python3 -B tests/host/retail_target_anchor_smoke.py \
+  local/walk-picker-v23 --opengl build/battle-accuracy-cmake/gf_native
+```
+
 The original protected selector is yellow with a black outline.
 Hit flash and hit stop do not establish protection. The roster still
 needs the original spawn, stun and knockback state producers. Team

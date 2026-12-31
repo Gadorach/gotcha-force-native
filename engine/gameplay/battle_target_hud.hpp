@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/gameplay/battle_protection.hpp"
+#include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/hsd_record_animation.hpp"
 #include "engine/gameplay/menu_scene.hpp"
 #include "engine/graphics/source_angles.hpp"
@@ -19,11 +20,11 @@ struct BattleTargetMark {
 // circle) outside lock range. Only a playable close B adds slot 2.
 inline void battle_target_mark_state(BattleTargetMark& mark,const std::array<f32,3>& owner,
                                      const std::array<f32,2>& ranges,f32 scale,f32 timer720,u16 status272,
-                                     bool primary_melee){
-    const f32 x=mark.point[0]-owner[0],y=mark.point[1]-owner[1],z=mark.point[2]-owner[2];
-    const f32 distance=std::sqrt(std::fma(x,x,y*y)+z*z);
-    const f32 factor=scale>1?std::fma(.25f,scale-1,1.f):scale;
-    const bool close=ranges[1]>0&&distance<=ranges[1]*factor;
+                                     bool primary_melee,const BattlePreparedTarget* prepared=nullptr){
+    // 6AE60 computes the range bits before actor travel. 80F88 projects
+    // the current shape later, without recomputing those bits.
+    const f32 distance=prepared?prepared->distance():borg_melee_distance(owner,mark.point);
+    const bool close=ranges[1]>0&&battle_target_close(distance,ranges[1],prepared?prepared->scale:scale);
     mark.in_range=close||distance<=ranges[0];
     mark.melee=close&&primary_melee;
     mark.protected_target=battle_ordinary_protected(timer720,status272);

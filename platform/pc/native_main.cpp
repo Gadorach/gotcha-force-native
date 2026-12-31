@@ -2700,6 +2700,19 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     movement_audio_frames+=movement_pcm.size()/2;
             }
             for(unsigned i=0;i<world.actor_count();++i){
+                if(options.trace_package_battle)if(const auto selected=world.selected_target(i)){
+                    const auto& shape=selected->target;
+                    std::optional<BattleMvpVec> current;
+                    if(view.target_anchor_point(world,shape.id.seat,&current)&&current){
+                        const auto& prior=shape.center64;
+                        gf::log_info(context,"borg-target","round=%u tick=%u actor=%u target=%u generation=%u descriptor=%u "
+                            "prepared=%.5f,%.5f,%.5f current=%.5f,%.5f,%.5f distance=%.5f melee=%u",
+                            restarts,world.tick(),i,unsigned(shape.id.seat),shape.id.generation,shape.id.shape-1,
+                            double(prior[0]),double(prior[1]),double(prior[2]),double((*current)[0]),
+                            double((*current)[1]),double((*current)[2]),double(selected->distance()),
+                            unsigned(world.primary_melee(i,shape.id.seat)));
+                    }
+                }
                 if(options.trace_package_battle)
                     if(const auto* tail=view.package_trailing_chain(world,i)){
                         const auto& tip=*tail->tip();const auto& actor=world.actors()[i];

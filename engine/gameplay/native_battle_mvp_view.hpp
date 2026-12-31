@@ -383,10 +383,19 @@ private:
             const auto& actor=world.actors()[target];
             const auto generation=world.actor_generation(target);
             BattleTargetMark next{target,generation};
-            // Native stand-in for the targeting shape centre at +504 -> +64.
-            // Use the visible body only, excluding equipment and effect bounds.
+            // 80080FE8 reads the selected shape's current +64. Legacy
+            // packages keep the old body-only bounds stand-in.
+            const auto prepared=world.selected_target(owner);
+            const auto* frozen=prepared&&prepared->target.id.seat==target?&*prepared:nullptr;
             BattleMvpVec low,high;
-            if(package_body_bounds(world,target,&low,&high)){
+            if(world.config().packages[target]->target_anchor){
+                // A changed owner or a newly registered descriptor needs its
+                // own preparation visit. Only tick zero has no predecessor.
+                if(world.tick()&&!frozen){mark={};continue;}
+                std::optional<BattleMvpVec> point;
+                if(!target_anchor_point(world,target,&point)||!point){mark={};continue;}
+                next.point=*point;
+            }else if(package_body_bounds(world,target,&low,&high)){
                 for(unsigned k=0;k<3;++k)next.point[k]=(low[k]+high[k])*.5f;
             }else{
                 next.point=actor.position;
@@ -397,7 +406,7 @@ private:
             // A package without cockpit thresholds keeps the plain gear.
             const auto ranges=profile.target_ranges.value_or(std::array<f32,2>{std::numeric_limits<f32>::max(),0});
             battle_target_mark_state(next,world.actors()[owner].position,ranges,scale,actor.invulnerability720,
-                                     actor.status272,local&&ranges[1]>0&&world.primary_melee(owner,target));
+                                     actor.status272,local&&ranges[1]>0&&world.primary_melee(owner,target),frozen);
             next.health=std::min(1.f,f32(actor.health)/std::max(1u,unsigned(world.maximum_health(target))));
             // 800812A8 resets phase on a change of the melee bit only.
             next.pulse_start=mark.melee==next.melee?mark.pulse_start:world.tick();
@@ -774,6 +783,24 @@ public:
     }
     bool pose_current(const NativeBattleMvp& world)const{
         return ready_&&rendered_tick_==world.tick()&&world.owns_motion_scope(rendered_scope_);
+    }
+    bool target_anchor_point(const NativeBattleMvp& world,unsigned seat,std::optional<BattleMvpVec>* out)const override{
+        if(!out||!pose_current(world)||!world.actor_participating(seat))return false;
+        const auto& borg=borgs_[model_slot(world,seat)];
+        const auto& p=world.config().packages[seat];
+        if(!p||!p->target_anchor||p!=borg.package_profile_||borg.source_pose_active_||!borg.presentation_ready_||
+           borg.last_tick_!=world.tick())return false;
+        const auto& spec=*p->target_anchor;
+        const auto& rig=borg.scene_.rig().binding;
+        if(!rig.has_identity(spec.bone)||spec.bone>=borg.world_.matrices.size()||
+           spec.bone>=borg.world_.joint_offsets.size()||borg.world_.joint_offsets[spec.bone]!=rig.bones[spec.bone].joint_offset)
+            return false;
+        const auto& actor=world.actors()[seat];
+        CollisionRegistrationOwnerFields owner;
+        owner.declared=owner.present=true;owner.active00=1;
+        owner.active76c=0xffffffffu; // ordinary native body has no per-joint mask writes
+        owner.timer720=actor.invulnerability720;owner.suppressed272=actor.status272;
+        return battle_target_anchor_point(owner,spec.bone,borg.world_.matrices[spec.bone],spec.local,out);
     }
     bool look_publication_current(const NativeBattleMvp& world)const override{
         return world.has_pose_look()&&look_view_current(world,nullptr)&&pose_current(world);

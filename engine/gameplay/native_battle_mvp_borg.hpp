@@ -131,7 +131,7 @@ public:
         // Whole-seat effect and sound owners are not reserved here.
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
                 !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.ground_drop_limit&&!p.scaled_ground_drop_limit&&
-                !p.pose_look&&!p.pose_look_anchor&&
+                !p.pose_look&&!p.pose_look_anchor&&!p.target_anchor&&
                 !p.area_reaction_landing&&p.area_receivers.empty()&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
@@ -282,6 +282,8 @@ public:
             }
         }
         ready_=false; // only the complete package can publish, even after the legacy body bind
+        if(profile->target_anchor&&!scene_.rig().binding.has_identity(profile->target_anchor->bone))
+            return fail("Borg gameplay: target anchor outside the bound rig");
         if(profile->ground_pose&&!borg_ground_legs_bind(profile->ground_legs,scene_.rig()))
             return fail("Borg gameplay: ground legs must bind exact terminal rig chains under bone one");
         if(const auto& look=profile->pose_look;look){

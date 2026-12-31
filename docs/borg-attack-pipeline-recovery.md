@@ -652,9 +652,37 @@ tokens are independent, and the second proposal requests neither a
 new flash nor a new sound. This does not establish a second HP award
 in the reference video or qualify a whole live chain.
 
-Live target publication, body acceptance, allocation and matrix scheduling,
-cross-actor ordering, damage, particle scheduling and audio playback
-remain open. Ordinary matches still use their existing declarations.
+### Preferred target and previous pose
+
+The selected body centre is independent of which body receives a hit.
+Both Ninja banks have exactly one ordinary descriptor with both the
+registration bit `0x400` and preferred bit `0x200`: **7**, a sphere
+on logical joint 3 at local `(0,1,0)`. The [original look trace](remote-look-inlets-checkpoint.md)
+also observed opponents targeting Sasuke through 7. The descriptor-9
+test above remains a geometry control.
+
+Two more runs use identical actor positions and a fresh B on visit 12.
+For each visit, the attacker reads the last completed point. Both poses
+then advance before contact tests. The idle receiver advances once per
+visit without reacting. The only input change is the selected descriptor.
+
+| Selected descriptor | Initial XYZ distance | Final attacker XZ | First slash / hand | Second slash / hand |
+| --- | ---: | --- | --- | --- |
+| 9 (control) | 183.025 | −405.592, −263.007 | 12 / 13 | 7 / 13 |
+| 7 (preferred) | 187.175 | −402.461, −254.842 | 12 / 13 | miss / 12 |
+
+The numbers in the last two columns are receiving descriptors. On
+both rigs the second projected child still allocates, but its geometry
+misses. The hand reaches descriptor 12 on visit 46. Both programs
+finish on visit 80. These cases use a permissive flat-floor body
+predicate and independently initialized responses, so they do not
+establish damage totals.
+
+Ordinary package battles can now publish [target centres](../engine/gameplay/battle_target_anchor.hpp)
+and retain a shape by round, seat, generation and descriptor. The
+existing native owner selection, visibility assumptions and attack
+declarations remain. Live close-B body acceptance, allocation and matrix
+scheduling, cross-actor ordering, damage, particles and audio remain open.
 
 ## The trace harness exists
 

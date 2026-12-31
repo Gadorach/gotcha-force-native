@@ -66,6 +66,9 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
         bool height(f32,f32,f32,f32* out)const override{*out=12;return true;}
         bool static_surface(f32,f32,f32,NativeBorgStaticSurface* out)const override{out->height=12;return true;}
         bool supports_projectile_stage()const override{return true;}
+        bool target_anchor_point(const NativeBattleMvp&,unsigned,std::optional<BattleMvpVec>* out)const override{
+            out->reset();return true; // isolated pulse test: no registered target
+        }
     } floor;
     BattleMvpConfig config;config.packages[0]=config.packages[1]=profile;
     NativeBattleMvp world;

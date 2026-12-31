@@ -751,6 +751,16 @@ release=arc-twin|6|arc-stock|1|arc
   validation. No missing-clip substitution, loop, or blend is implied.
   This changes presentation only: the move, hitbox, activation, and
   damage clocks are unchanged.
+- `target-anchor=descriptor|joint|x|y|z` identifies the preferred body
+  point on an animated, normal, grounded record-zero rig. Both indices
+  are 0–31. Offsets are finite joint-local units in ±4000. The descriptor
+  identifies the shape within one actor generation. It does not add a
+  receiver or grant damage permission. The bound pose provider must
+  supply the preceding completed publication before every active visit.
+  A stale provider refuses the visit. A masked or degenerate joint has
+  no anchor. The HUD projects the current point, while the previous
+  point and the entering owner's root and scale determine range.
+  Older profiles without a declaration retain the body-bounds proxy.
 - `target-ranges=outer|melee` supplies two inclusive XYZ thresholds
   (0–40000 world units) for the optional opponent HUD. Melee uses the
   owner's current scale, with one quarter of the excess above 1. The

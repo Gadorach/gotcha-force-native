@@ -39,6 +39,14 @@ enum class BorgBattleContext:u8 {Any,Grounded,Airborne};
 enum class BorgBattleActivation:u8 {Press,ReleaseWindow,Tap,DoubleTap};
 enum class BorgAttackVisual:u8 {Bullet,Beam,Shuriken,Orb};
 struct BorgBattleSocket {u8 bone=0;std::array<f32,3> local{};bool aim_height=false;};
+struct BorgTargetAnchor {
+    u8 descriptor=0,bone=0;
+    std::array<f32,3> local{};
+    bool valid()const{
+        return descriptor<32&&bone<32&&std::all_of(local.begin(),local.end(),
+            [](f32 v){return std::isfinite(v)&&std::abs(v)<=4000;});
+    }
+};
 struct BorgBattlePlacementLaunch {
     u8 point_bone=0,direction_bone=0;
     std::array<f32,3> local_point{};
@@ -803,6 +811,7 @@ struct BorgGameplayProfile {
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     std::optional<BorgBattleCameraFollow> camera_follow;
     std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
+    std::optional<BorgTargetAnchor> target_anchor;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1210,6 +1219,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
        p.movement!=BorgBattleMovement::Grounded||p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.camera_follow&&!p.camera_follow->valid())return false;
     if(p.target_ranges)for(f32 range:*p.target_ranges)if(!(range>=0&&range<=40000))return false;
+    if(p.target_anchor&&(!p.target_anchor->valid()||p.variant!="normal"||p.static_body()||
+       p.movement!=BorgBattleMovement::Grounded||p.cruise||!p.record_zero_body))return false;
     if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.dash_disabled))return false;
     if(const auto& w=p.ground_walk;w&&(!w->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
@@ -2537,6 +2548,15 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="target-anchor"){
+            std::array<std::string_view,5> fields;
+            BorgTargetAnchor anchor;u16 descriptor=0,bone=0;
+            if(next.target_anchor||!split_fields(value,&fields)||!number(fields[0],0,31,&descriptor)||
+               !number(fields[1],0,31,&bone))return fail("invalid or duplicate target anchor");
+            anchor.descriptor=u8(descriptor);anchor.bone=u8(bone);
+            for(unsigned k=0;k<3;++k)
+                if(!scalar(fields[k+2],-4000,4000,&anchor.local[k]))return fail("invalid target anchor offset");
+            next.target_anchor=anchor;
         }else if(key=="target-ranges"){
             std::array<std::string_view,2> fields;std::array<f32,2> ranges;
             if(next.target_ranges||!split_fields(value,&fields)||!scalar(fields[0],0,40000,&ranges[0])||

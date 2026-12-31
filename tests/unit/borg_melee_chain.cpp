@@ -488,6 +488,7 @@ void synthetic(){
 struct Receiver {
     std::vector<BorgMeleeBody> bodies;
     f32 reference_y=0;
+    std::optional<CharacterMotionVector> preferred;
     const ColliderInitialFields& sphere()const{return bodies.at(4).plan.fields;}
     const ColliderInitialFields& capsule()const{return bodies.at(2).plan.fields;}
 };
@@ -515,8 +516,15 @@ Receiver posed_receiver(const CharacterCollisionBank& contacts,const CharacterWo
               plan.fields.conditional_complete&&plan.membership.contains(CollisionRegistrationList::L417C),
                "posed body registration");
         result.bodies.push_back({*it,d.binding1,d.flags2,plan});
+        if((d.flags2&0x600)==0x600){
+            check(!result.preferred&&*it==7&&d.binding1==3&&
+                  plan.membership.contains(CollisionRegistrationList::L1D7C)&&
+                  battle_target_anchor_point(owner.registration,d.binding1,world.matrices.at(d.binding1),
+                                             d.local_point,&result.preferred)&&
+                  result.preferred==plan.fields.center64,"preferred target matches registered centre");
+        }
     }
-    check(result.bodies.size()==9&&result.bodies[4].descriptor==9&&result.bodies[2].descriptor==11,
+    check(result.preferred&&result.bodies.size()==9&&result.bodies[4].descriptor==9&&result.bodies[2].descriptor==11,
           "ordered receiving descriptors");
     return result;
 }
@@ -997,12 +1005,13 @@ struct ContactFixture {
     }
     BorgMeleeRecipient state{};
     std::vector<std::array<int,3>> admitted;
+    std::vector<bool> projected;
     std::vector<u8> subtypes;
     void reset(bool animated=false){
         moving=animated;
         state={};state.actor=2;state.team=1;state.index26e=47;state.flags6fd=0x40;state.rank71c=5;
         state.row_flags10=rows[0].flags10;state.row_flags12=rows[0].flags12;
-        admitted.clear();subtypes.clear();
+        admitted.clear();projected.clear();subtypes.clear();
     }
     template<class Attack>
     void scan(int tick,const Attack& attack,u16 token,const ColliderAttackVisit& visit,const Receiver& target,
@@ -1050,6 +1059,7 @@ struct ContactFixture {
         source.row.flags10=0;
         check(!query(state)&&!hit,"other selection routes refuse");
         admitted.push_back({tick,token,first.descriptor});
+        projected.push_back(slash);
         state=first.receiver;
     }
 };
@@ -1469,9 +1479,58 @@ void moving(const BorgMeleeSequence& spec,const CharacterProgramAsset& asset,con
         }
         check(action.chain().phase()==Phase::Finished,"bounded moving completion");
     }
-    // Controlled visit order: sample one idle pose per tick, refresh the
-    // selected sphere, accept floor travel, then compose the attack pose.
     const auto saved=b.selected;
+    // 6AE60 reads the last completed centre, before either fighter poses.
+    // Keep the descriptor-9 collision controls below as a separate experiment.
+    for(bool use_preferred:{false,true}){
+        const CharacterMotionVector position{-400,0,-240};
+        auto prior=receiver(rig,idle,contacts,0,position);
+        auto point=[&](const Receiver& body){return use_preferred?*body.preferred:body.sphere().center64;};
+        b.selected=BorgMeleeTarget{{3,9,use_preferred?8u:10u},point(prior)};
+        BorgNeutralProbe probe;
+        check(borg_neutral_b_probe(b,&probe)&&probe.route==BorgNeutralRoute::Close&&
+              probe.retained==b.selected->id&&
+              (probe.distance!=borg_melee_distance(b.root,prior.sphere().center64))==use_preferred,
+              "actual targeting descriptor is independent of the swept collision control");
+        HandFixture hand;slashes.children={};slashes.pairs.reset(true);
+        begin();
+        unsigned changed=0;
+        for(int tick=0;tick<=80;++tick){
+            check(in.retained&&in.retained->id==b.selected->id,"preferred target retained");
+            in.retained->center64=point(prior);in.pressed=tick==12;
+            const auto distance=borg_melee_distance(in.root,point(prior));
+            check(visit()&&result.saved_distance==distance,"retained point uses prior completed pose");
+            const auto next=receiver(rig,idle,contacts,u32(tick+1),position);
+            const auto& chain=action.chain();
+            CharacterLocalPose local;CharacterPoseFrame frame;CharacterWorldPose world;
+            auto base=mat4_rotation_y(chain.heading()*p.angle_unit);
+            for(unsigned i=0;i<3;++i)base.at(i,3)=in.root[i];
+            check(chain.pose(&local,&error)&&character_pose_initial_frame(rig,base,&frame,&error)&&
+                  character_pose_direct_world(rig,local,frame,&world,&error),"preferred target attack lanes");
+            hand.visit(tick,chain,result.requests,asset,contacts,world,next,slashes);
+            changed+=point(prior)!=point(next);
+            prior=next;
+            if(!result.requests.finish)continue;
+            std::printf("prior: descriptor %d, entry %.3f, complete %d, XZ %.3f %.3f, changed %u\n",
+                        use_preferred?7:9,probe.distance,tick,in.root[0],in.root[2],changed);
+            std::printf("prior contacts:");
+            for(auto [t,token,id]:slashes.pairs.admitted)std::printf(" %d/%d/%d",t,token,id);
+            std::puts("");
+            check(tick==80&&!action.target()&&changed,"two swings with a moving prior point");
+            if(use_preferred)check(changed==81&&std::abs(probe.distance-187.175f)<.001f&&
+                  slashes.pairs.admitted==std::vector<std::array<int,3>>{{22,1,12},{23,2,13},{46,4,12}}&&
+                  slashes.pairs.projected==std::vector<bool>{true,false,false}&&
+                  std::abs(in.root[0]+402.461f)<.001f&&std::abs(in.root[2]+254.842f)<.001f,
+                  "two swings complete with animated preferred target");
+            else check(std::abs(probe.distance-183.025f)<.001f&&
+                       slashes.pairs.projected==std::vector<bool>{true,false,true,false}&&
+                       slashes.pairs.admitted==std::vector<std::array<int,3>>{{22,1,12},{23,2,13},{45,3,7},{46,4,13}},
+                       "descriptor nine prior-point control");
+        }
+        check(action.chain().phase()==Phase::Finished,"preferred target bounded completion");
+    }
+    // Controlled visit order: sample one idle pose per tick, refresh the
+    // descriptor-9 control, accept floor travel, then compose the attack pose.
     for(int pulse:{-1,12}){
         HandFixture hand;slashes.children={};slashes.pairs.reset(true);
         BattleReactionEntry slash;

@@ -18,6 +18,7 @@
 #include "engine/gameplay/battle_protection.hpp"
 #include "engine/gameplay/battle_swept_circle.hpp"
 #include "engine/gameplay/battle_pair_targeting.hpp"
+#include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
 #include "engine/gameplay/native_borg_contact.hpp"
 #include "engine/gameplay/native_battle_reaction.hpp"
@@ -919,6 +920,10 @@ public:
         const bool has_pose_look=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&p->pose_look.has_value();
         });
+        const bool has_targets=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&p->target_anchor.has_value();
+        });
+        if(has_targets&&!terrain)return false;
         const bool has_area_reaction=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&std::any_of(p->projectiles.begin(),p->projectiles.end(),[](const auto& shot){
                 return shot.placement_terminal_area&&shot.placement_terminal_area->reaction_flight;
@@ -994,6 +999,7 @@ public:
         next.ground_pose_terrain_=has_ground_pose?terrain:nullptr;
         next.ground_drop_terrain_=has_ground_drop?terrain:nullptr;
         next.pose_look_terrain_=has_pose_look?terrain:nullptr;
+        next.target_terrain_=has_targets?terrain:nullptr;
         next.area_reaction_terrain_=has_area_reaction?terrain:nullptr;
         next.area_pose_retention_=has_area_reaction&&std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&borg_package_retains_area_pose(*p);
@@ -1136,7 +1142,8 @@ private:
                           BattleMvpLocalRosterInput local_input){
         if(!ready_||active_placement_query_||active_area_receiver_query_||!bound_pose_publishable()||
            tick_==std::numeric_limits<u32>::max())return false;
-        if((ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(ground_drop_terrain_&&terrain!=ground_drop_terrain_)||
+        if((target_terrain_&&terrain!=target_terrain_)||
+           (ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(ground_drop_terrain_&&terrain!=ground_drop_terrain_)||
            (area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
         if(pose_look_terrain_&&(terrain!=pose_look_terrain_||!terrain->look_publication_current(*this)))return false;
         bound_pose_visiting_=has_ground_pose()||has_area_pose_retention()||has_pose_look()||has_size_contact();
@@ -1185,6 +1192,7 @@ private:
         if(human.y&&!previous_[0].y){const auto config=config_;if(!start(config,terrain))return false;previous_[0]=human;return true;}
         if(human.start&&!previous_[0].start){set_paused(!paused_);remember_pads(pads);return true;}
         if(paused_||result_!=BattleMvpResult::Fighting){remember_pads(pads);return true;}
+        if(target_terrain_)bound_pose_visiting_=true;
         for(unsigned i=0;i<actor_count();++i)
             if(!offered(i)&&(actors_[i].source_ground_motion||config_.solo_model==0x0615||
                 (package&&config_.packages[i]->movement==BorgBattleMovement::NormalGRed)))return false; //no legacy fallback
@@ -2302,12 +2310,35 @@ private:
                 scaled_drop_limits[i]=character_scaled_support_limit(*coefficient,size_leases_[i]->applied_scale());
                 if(!scaled_drop_limits[i])return false;
             }
+        // 8006AE60 reads the last completed geometry before any actor moves.
+        // Preflight the entire list before cycling aim or advancing a tick.
+        std::array<std::optional<BorgMeleeTarget>,kBattleMvpMaxActors> shapes{};
+        if(target_terrain_)for(u8 seat=0;seat<actor_count();++seat){
+            const auto& anchor=config_.packages[seat]->target_anchor;
+            if(!anchor||!actor_participating(seat))continue;
+            std::optional<BattleMvpVec> point;
+            if(!terrain->target_anchor_point(*this,seat,&point))return false;
+            if(!point)continue;
+            BorgMeleeTarget shape{{seat,actor_generation(seat),u32(anchor->descriptor)+1},*point};
+            if(!shape.valid())return false;
+            shapes[seat]=shape;
+        }
         if(config_.local_aim_cycle)for(unsigned i=0;i<local_count;++i){
             if(!actors_[i].health||!aim_eligible(i,local_aim_[i]))local_aim_[i]=255;
             if(actors_[i].health&&(local_input.cycle_aim&(1u<<i)))cycle_package_aim(i);
         }
         cpu_aim_.fill(255);
         std::copy(local_input.cpu_aim.begin(),local_input.cpu_aim.end(),cpu_aim_.begin());
+        if(target_terrain_){
+            target_shapes_=shapes;
+            selected_targets_={};
+            for(unsigned i=0;i<actor_count();++i)if(actor_participating(i)){
+                const auto seat=package_aim_target(i);
+                if(seat<shapes.size()&&shapes[seat])
+                    selected_targets_[i]=BattlePreparedTarget{*shapes[seat],actor_generation(i),actors_[i].position,
+                        recipient_size(i).value_or(BattleMvpSizeSample{}).applied};
+            }
+        }
         ++tick_;
         package_event_count_=0;
         const auto area_amount_mirrors=capture_area_amount_mirrors();
@@ -3281,6 +3312,20 @@ public:
     }
     u8 aim_target_of(unsigned actor)const{
         return actor_participating(actor)?package_aim_target(actor):u8(255);
+    }
+    std::optional<BorgMeleeTarget> retained_target(const std::weak_ptr<const NativeBorgMotionScope>& round,
+                                                   BorgMeleeTargetId id)const{
+        if(!owns_motion_scope(round)||!actor_participating(id.seat))return {};
+        const auto& shape=target_shapes_[id.seat];
+        if(!shape||shape->id!=id||actor_generation(id.seat)!=id.generation)return {};
+        return shape;
+    }
+    std::optional<BattlePreparedTarget> selected_target(unsigned owner)const{
+        if(!actor_participating(owner))return {};
+        const auto& prepared=selected_targets_[owner];
+        if(!prepared||prepared->owner_generation!=actor_generation(owner)||
+           !retained_target(presentation_scope(),prepared->target.id))return {};
+        return prepared;
     }
     // The reticle describes primary B against the selected rival. An
     // accepted action keeps its identity even if the target moves closer.
@@ -6516,6 +6561,9 @@ private:
     const IBattleMvpTerrain* ground_pose_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* ground_drop_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* pose_look_terrain_=nullptr;
+    const IBattleMvpTerrain* target_terrain_=nullptr;
+    std::array<std::optional<BorgMeleeTarget>,kBattleMvpMaxActors> target_shapes_{};
+    std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> selected_targets_{};
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;
     std::array<std::optional<LiveAreaReaction>,kBattleMvpMaxActors> area_reactions_{};
     std::array<std::optional<LiveAreaRecovery>,kBattleMvpMaxActors> area_recoveries_{};

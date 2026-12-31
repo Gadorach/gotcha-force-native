@@ -47,6 +47,64 @@ def ranges(record):
     return f"target-ranges={far:.9g}|{close:.9g}"
 
 
+def qualify_anchor(image):
+    """Normal owner, unlinked record-zero rig, persistent body descriptors."""
+    qualify(image)
+    for at, size, pin in (
+        (0x8006B450, 932, "cfc8c375b1bce3d53cbfe9f1d3283341bc7c8ca09ff463b1afaed3a838eca0a7"),
+        (0x8006B7F4, 92, "227945853f20b8b08ef9f71c6dde02a0ea8136652eb1e4e5d034fdab962d5b12"),
+        (0x8006B850, 528, "8a01e4c3f1a21269d2b9fb98b2d6c71ab2d46859d9670049069db7c6eafabb51"),
+        (0x8006BA60, 324, "6e6ac8ad748a9cdba5b2cb8a7a2b69c6f2594f583eac060390f60206a61fcbb3"),
+        (0x8008AB30, 336, "9af045cf898354aadd281a64834e3cdde963848553ea25260df7d4f3de9b439b"),
+        (0x8008AA40, 240, "48b0c49de83b28a396e02f233ec8298596003ab69f3746744c69ab3acb14d682"),
+        (0x8008A65C, 996, "92fa6953e7aea5fe06460450ea539bf738406dc0632251b89ccba4c973b3adf4"),
+        (0x8008A2BC, 788, "2c811080af75624f6664c00f6e11b229fdb83bea44b41482b53b2ed14d2f0528"),
+        (0x8003A4B8, 300, "b3238a9a5df814d1f999a4007e720d90c7c090d74a263d9542e138a21044aea2"),
+        (0x8003A5E4, 792, "c061830cbfaee70e83dbbb502a66c10e4d12c4ba053f28695885896a2df7c0c3"),
+        (0x8003A8FC, 1020, "81b005a53be4266741847b811983b2819fe5f3ba57aa08a6a1a6c5a0bcc620a2"),
+        (0x8003ACF8, 1144, "abc5c260ec2c303647383ca976d5a1e67bbf6c3044a59a45dbdf2b65fc0ca321"),
+        (0x8003B170, 404, "d860895a26a36c0288e9ba750edace11d62e5c7ca3a79cb307d1772eaefecfbd"),
+        (0x8003B304, 2692, "06a06236e9e610b581fa099742287697a9b2dbae47168ef0a3f5ac1e13f44edc"),
+    ):
+        if sha256(image.read(at, size, "text")).hexdigest() != pin:
+            raise ValueError(f"target anchor source mismatch at {at:08X}")
+    if (image.read(0x802D39A0, 8) != struct.pack(">II", 0x8006B850, 0x8006BA60) or
+            image.read(0x802DA740, 12) != struct.pack(">III", 0x8003A5E4, 0x8003ACF8, 0x8003B304) or
+            image.read(0x802DA758, 12) != struct.pack(">III", 0x8003A4B8, 0x8003A8FC, 0x8003B170) or
+            image.read(0x8043EA20-28124, 4) != struct.pack(">f", .01)):
+        raise ValueError("target anchor dispatch or matrix threshold mismatch")
+
+
+def preferred_anchor(hit, joints):
+    # 8A2BC includes flag 400 in the target list. 6B850 prefers flag 200
+    # within the winning owner. 6BA60 retains a preferred selection.
+    if len(hit) != 7840:
+        raise ValueError("target anchor needs the exact normal collision block")
+    preferred = []
+    for index in hit[:32]:
+        if index >= 128:
+            break
+        if index >= 32:
+            raise ValueError("target anchor body list extent")
+        # 8AB30 allocates per header visit. Some rigs repeat a non-target
+        # descriptor. A repeated preferred row counts as two candidates.
+        descriptor = struct.unpack_from(">BBHHhhH3f", hit, 32+80*index)
+        if descriptor[2] & 0x600 == 0x600:
+            preferred.append((index, descriptor))
+    if len(preferred) != 1:
+        return None
+    index, (shape, joint, flags, parameter, start, end, extra, *point) = preferred[0]
+    if (shape not in (0, 1, 2) or flags & 0x81 or (parameter, start, end, extra) != (0, 0, -1, 0) or
+            joint >= 32 or joint >= len(joints) or joints[joint]["index"] != joint):
+        return None
+    if not all(-4000 <= value <= 4000 for value in point):
+        raise ValueError("target anchor point outside portable range")
+    row = f"target-anchor={index}|{joint}|" + "|".join(f"{value:.9g}" for value in point)
+    return (row+"\n").encode("ascii"), dict(descriptor=index, joint=joint, shape=shape, flags=flags,
+                                             local=point, collision_sha256=sha256(hit).hexdigest(),
+                                             native_owner_selection=True)
+
+
 def badge_bank(image, archive):
     """Bake the fixed battle names into a copy of the original CI4 atlas."""
     def member(spec):

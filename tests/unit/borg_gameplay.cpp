@@ -55,6 +55,55 @@ void ground_walk(){
           "timed walk preserves the full clip end");
     BorgGameplayProfile refused;
     {
+        const std::string rules=base+"body-record=0\ntarget-anchor=7|3|0|1|0\n";
+        const auto rig=parse(rules);
+        check(rig->target_anchor&&rig->target_anchor->bone==3&&rig->target_anchor->descriptor==7,
+              "preferred anchor uses a logical body joint");
+        check(!borg_read_gameplay_profile(rules+"target-anchor=7|3|0|1|0\n",&refused,nullptr),"duplicate anchor");
+        for(auto bad:{"target-anchor=32|3|0|1|0","target-anchor=1|32|0|1|0",
+                      "target-anchor=1|0|0|4001|0","target-anchor=7|3|0|nan|0"})
+            check(!borg_read_gameplay_profile(base+"body-record=0\n"+bad,&refused,nullptr),"invalid anchor");
+        check(!borg_read_gameplay_profile(base+"target-anchor=7|3|0|1|0\n",&refused,nullptr),
+              "preferred anchor requires record zero");
+        struct Targets final:IBattleMvpTerrain {
+            bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+            unsigned tick=0;
+            bool drop=false;
+            bool target_anchor_point(const NativeBattleMvp& world,unsigned seat,
+                                     std::optional<BattleMvpVec>* out)const override{
+                if(world.tick()!=tick||seat>1)return false;
+                if(drop){out->reset();return true;}
+                *out=BattleMvpVec{float(tick),80,seat?60.f:0.f};return true;
+            }
+        } provider,foreign;
+        NativeBattleMvp duel;BattleMvpConfig config;
+        config.spawn={BattlePoint{0,0},BattlePoint{0,500}};
+        config.packages[0]=config.packages[1]=rig;
+        check(!duel.start(config)&&duel.start(config,&provider)&&!duel.selected_target(0),
+              "round starts without an invented previous shape");
+        const auto round=duel.presentation_scope();
+        GamePadState forward;forward.dpad_up=true;
+        check(!duel.step({},false,&foreign)&&!duel.tick()&&duel.step({forward,{}},false,&provider),
+              "only bound provider supplies anchors");
+        const auto first=duel.selected_target(0);
+        check(first&&first->target.id==BorgMeleeTargetId{1,1,8}&&first->distance()==100&&
+              first->root==BattleMvpVec{}&&!duel.primary_melee(0,1),"shape XYZ before movement, ranged B remains ranged");
+        const auto id=first->target.id;
+        check(!duel.step({},false,&provider)&&duel.tick()==1&&duel.retained_target(round,id)->center64==first->target.center64,
+              "stale provider refuses before time or registry mutation");
+        provider.tick=1;
+        check(duel.step({},false,&provider)&&duel.retained_target(round,id)->center64[0]==1&&
+              !duel.retained_target(round,{1,2,8})&&!duel.retained_target(round,{1,1,9}),
+              "retained reference refreshes only its own generation and descriptor");
+        provider.tick=2;provider.drop=true;
+        check(duel.step({},false,&provider)&&!duel.selected_target(0)&&!duel.retained_target(round,id),
+              "unregistered target cannot inherit the previous point");
+        provider.tick=0;provider.drop=false;
+        GamePadState restart;restart.y=true;
+        check(duel.step({restart,{}},false,&provider)&&!duel.tick()&&duel.step({},false,&provider)&&
+              duel.selected_target(0)&&!duel.retained_target(round,id),"same seat in a new round rejects old scope");
+    }
+    {
         auto rules=cycle;
         rules.replace(rules.find("|beam|"),6,"|shuriken|");
         rules.replace(rules.find("|any|4|"),7,"|grounded|10|");
@@ -380,6 +429,9 @@ struct PullGround final:IBattleMvpTerrain {
 struct WallGround final:IBattleMvpTerrain {
     f32 plane=60;bool available=true,plane_is_floor=false;
     mutable unsigned queries=0;
+    bool target_anchor_point(const NativeBattleMvp&,unsigned,std::optional<BattleMvpVec>* out)const override{
+        out->reset();return true; // movement-only roster control has no registered pose
+    }
     bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
     bool supports_projectile_stage()const override{return true;}
     bool projectile_stage(const std::array<f32,3>& start,const std::array<f32,3>& end,NativeBorgStageProjectileHit* out)const override{

@@ -27,6 +27,10 @@ public:
     virtual bool supports_projectile_stage()const{return false;}
     // A stateful authored look round advances only with its own completed view.
     virtual bool look_publication_current(const NativeBattleMvp&)const{return false;}
+    // Only the completed, matching round's body publication may supply an
+    // ordinary target. A successful empty result means unregistered.
+    virtual bool target_anchor_point(const NativeBattleMvp&,unsigned,
+                                     std::optional<std::array<f32,3>>*)const{return false;}
     virtual bool projectile_stage(const std::array<f32,3>&,const std::array<f32,3>&,NativeBorgStageProjectileHit*)const{return false;}
     // Portion of the requested planar step clear of explicitly authored
     // body partitions. Ground-only and legacy terrains are unobstructed.

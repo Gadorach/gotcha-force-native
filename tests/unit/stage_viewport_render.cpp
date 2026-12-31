@@ -133,6 +133,24 @@ int main(int argc,char** argv){
         check(mark.melee&&mark.protected_target,"enlarged reach and protection flag");
         sample(900,.5f,0,1);
         check(!mark.melee&&!mark.protected_target,"reduced reach and unrelated flag");
+        BattlePreparedTarget prepared{{{1,1,8},{60,80,0}},1,{},1};
+        battle_target_mark_state(mark,{}, {99,100},1,0,0,true,&prepared);
+        check(mark.melee&&mark.in_range&&mark.point==BattleMvpVec{300,400,0},
+              "previous centre controls close range while current centre projects");
+        prepared.target.center64[1]=81;
+        battle_target_mark_state(mark,mark.point,{99,100},1,0,0,true,&prepared);
+        check(!mark.melee&&!mark.in_range,"current root cannot retroactively change prepared range");
+        CollisionRegistrationOwnerFields owner;
+        owner.declared=owner.present=true;owner.active00=1;owner.active76c=8;owner.timer720=60;owner.suppressed272=2;
+        Mat4 frame;frame.at(2,3)=40;
+        std::optional<BattleMvpVec> anchor;
+        auto publish=[&]{return battle_target_anchor_point(owner,3,frame,{0,1,0},&anchor);};
+        check(publish()&&anchor==BattleMvpVec{0,1,40},"protected receiver remains a target");
+        owner.active76c=4;check(publish()&&!anchor,"joint masked");
+        owner.active76c=8;owner.suppressed272=0x400;check(publish()&&!anchor,"target list masked");
+        owner.suppressed272=0;frame.at(0,0)=.01f;check(publish()&&!anchor,"degenerate column equality");
+        frame.at(0,0)=.0101f;check(publish()&&anchor,"nonuniform live column");
+        frame.at(2,3)=NAN;check(!publish(),"nonfinite target pose refuses");
         mark.point={};
         sample(0,1,0,0);
         check(!mark.melee,"zero melee range disables spikes even at coincidence");

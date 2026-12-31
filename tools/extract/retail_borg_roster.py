@@ -1211,7 +1211,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
-                  split_impact_art=None,ground_pulse_test=False):
+                  split_impact_art=None,ground_pulse_test=False,target_anchor_test=False):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1820,6 +1820,18 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     if ground_pulse_test and "gameplay.txt" in files and not ninja_bomb_pilot:
         ordinary_art = bind_ordinary_ground_art(dol, role_mapping["profiles"], operands["class_installer_binding"],
                                                 files, dragon_impact_art, split_impact_art)
+    anchor = None
+    if target_anchor_test and "gameplay.txt" in files:
+        from tools.analyze.retail_target_hud import preferred_anchor
+        rules = files["gameplay.txt"]
+        if (b"\nbody-record=0\n" in rules and b"\nmovement=grounded-v1|" in rules and
+                b"\nbody-motion=" not in rules and b"\ncruise-boost=" not in rules and
+                b"\ntarget-ranges=" in rules and joints):
+            anchor = preferred_anchor(member.read(2, reaction_emit.HIT_BYTES)[0], joints)
+            if anchor:
+                if b"\ntarget-anchor=" in rules or len(rules)+len(anchor[0]) > 16 << 10:
+                    raise ValueError("target anchor conflict or gameplay byte budget")
+                files["gameplay.txt"] += anchor[0]
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1847,6 +1859,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     }
     if ordinary_art:
         summary["ground_pulses"] = ordinary_art
+    if anchor:
+        summary["target_anchor"] = anchor[1]
     if ground_drop_source is not None and row.model in ground_drop_source and (
             row.model in ground_drop_binding.SHORT_BINDINGS or row.model in ground_drop_binding.P125_SPEC_SHA):
         # Keep this movement evidence out of shared combat/charge receipts.
@@ -1968,7 +1982,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                    ground_drop_short_ledge_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
-                  remote_bomber_battle_test=False,ground_pulse_test=False):
+                  remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2014,6 +2028,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--ninja-bomb-test requires --basic-shot-test")
     if ground_pulse_test and (not basic_shot or not source_pace or source_variants):
         raise ValueError("--ground-pulse-test requires normal-only --basic-shot-test and --source-pace")
+    if target_anchor_test and (not basic_shot or not source_pace or source_variants):
+        raise ValueError("--target-anchor-test requires normal-only --basic-shot-test and --source-pace")
     if basic_melee and not (source_pace and action_clips):
         raise ValueError("--basic-melee-test requires --source-pace and --action-clips")
     if ko_force_cost_test and not basic_melee:
@@ -2104,6 +2120,9 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
     if placement_scopes:
         bomber_placements={scope.borg:bomber_placement.qualify(
             dol,scope,x_close_test=remote_bomber_x_close_test and scope==bomber_placement.REMOTE) for scope in placement_scopes}
+    if target_anchor_test:
+        from tools.analyze.retail_target_hud import qualify_anchor
+        qualify_anchor(dol)
     ninja_bomb_source=ninja_bomb.qualify(dol) if ninja_bomb_test else None
     contact_roles = None
     if contact_scale_test:
@@ -2357,6 +2376,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           dragon_impact_art=art_files["effects/common-single.hsd"],dragon_impact_pcm=impact_pcm,
                                           split_impact_art=art_files["effects/common-split.hsd"],
                                           ground_pulse_test=ground_pulse_test,
+                                          target_anchor_test=target_anchor_test,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2607,6 +2627,8 @@ def main():
                          help="append an authored grounded X bomb for normal Normal Ninja and Sasuke; requires --basic-shot-test")
     parser.add_argument("--ground-pulse-test", action="store_true",
                         help="bind ordinary ground bursts, landing dust and gated trails; requires normal-only --basic-shot-test and --source-pace")
+    parser.add_argument("--target-anchor-test", action="store_true",
+                        help="bind the unique preferred body target on animated normal packages")
     parser.add_argument("--basic-melee-test", action="store_true",
                          help="add a normal-only authored close-B Battle Test to the qualified melee cohort")
     parser.add_argument("--ko-force-cost-test", action="store_true",
@@ -2664,6 +2686,7 @@ def main():
                                             projectile_speed_ramp_test=args.projectile_speed_ramp_test,
                                              ninja_bomb_test=args.ninja_bomb_test,
                                              ground_pulse_test=args.ground_pulse_test,
+                                             target_anchor_test=args.target_anchor_test,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

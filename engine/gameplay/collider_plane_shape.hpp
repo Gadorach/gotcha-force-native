@@ -17,10 +17,14 @@ inline f32 length(const std::array<f32,3>& v){return f32(std::sqrt(f64(source_in
 }
 //8AA40 tests COLUMN lengths after shape construction, not determinant or an
 //arbitrary epsilon. Reflection/nonuniform scale are not automatically rejected.
+inline bool collider_frame_columns_degenerate(const Mat4& frame,f32 cutoff,bool* out){
+    if(out)*out=false;
+    if(!out||!std::isfinite(cutoff)||cutoff<0||!collider_plane_detail::matrix(frame))return false;
+    for(unsigned c=0;c<3;++c){const f32 n=collider_plane_detail::length({frame.at(0,c),frame.at(1,c),frame.at(2,c)});if(!std::isfinite(n))return false;if(n<=cutoff){*out=true;return true;}}return true;
+}
 inline bool collider_frame_degenerate(const ColliderGeometryProfile& p,const Mat4& frame,bool* out){
     if(out)*out=false;
-    if(!out||!collider_geometry_profile_valid(p)||!collider_plane_detail::matrix(frame))return false;
-    for(unsigned c=0;c<3;++c){const f32 n=collider_plane_detail::length({frame.at(0,c),frame.at(1,c),frame.at(2,c)});if(!std::isfinite(n))return false;if(n<=p.value(7)){*out=true;return true;}}return true;
+    return collider_geometry_profile_valid(p)&&collider_frame_columns_degenerate(frame,p.value(7),out);
 }
 //3C3D8 initialization /3C614 update numeric fields. Prior fields are EXPLICIT;
 //a zero normal retains source conditional fields, never a fabricated fallback.
