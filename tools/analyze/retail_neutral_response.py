@@ -2,7 +2,7 @@
 from hashlib import sha256
 import struct
 
-from tools.analyze import contact_impact_visuals, retail_remote_area_damage as amounts
+from tools.analyze import contact_impact_visuals, contact_sound, retail_remote_area_damage as amounts
 from tools.analyze.retail_action_links import ActionLinker
 from tools.analyze.retail_ninja_bomb_test import POSE_BANKS
 from tools.analyze.retail_ninja_presentation import CONFIGS, BODY
@@ -33,7 +33,30 @@ def programs(image):
             image.read(config+0x44, 20)+b"".join(landing))
 
 
-def bind(image, model, actor, files, receipt, common):
+def neutral_sound(image, rules, audio, files, receipt):
+    """Both hands and both projected children use the same ordinary pair."""
+    report, tones, samples, _ = audio
+    configs = contact_sound.configuration_samples(report, image, [f"{c:08X}" for c in CONFIGS])
+    rows = image.read(0x802D4160, 120)
+    codes = {rows[i*24+10] for i in (2,3,4)}
+    if (not configs or any(s["size"]!=1 for s in configs) or codes!={0x80} or
+            rules.splitlines().count(b"contact-sound-band=0")!=1 or b"\nneutral-sound=" in rules):
+        raise ValueError("neutral sound requires size-one normal receivers and ordinary impact codes")
+    lane, base = contact_sound.normal_pairs(report, codes.pop())[0]
+    paths = []
+    for sound in (base, base+1):
+        tone = tones[sound]
+        pcm = samples[tone["bank"],tone["tone"]]
+        path = f"audio/contact-{sound}.pcm"
+        if files.setdefault(path,pcm)!=pcm:
+            raise ValueError("conflicting neutral contact PCM")
+        paths.append(path)
+    receipt["neutral_sound"] = dict(lane=lane, sound_ids=[base,base+1], receiver_band=0,
+                                    scope="ordinary neutral response duel; shared native mixer")
+    return f"neutral-sound={lane}|{'|'.join(paths)}\n".encode("ascii")
+
+
+def bind(image, model, actor, files, receipt, common, audio=None):
     body = files["visual/body.hsd"]
     rules = files["gameplay.txt"]
     if (image.sha256 != SOURCE_SHA256 or model not in BODY or sha256(body).hexdigest() != BODY[model] or
@@ -90,6 +113,8 @@ def bind(image, model, actor, files, receipt, common):
     if any(key in rules for key in (b"\nneutral-sparks=", b"\nneutral-wave=", b"\nneutral-flash-key=")):
         raise ValueError("duplicate neutral impact declaration")
     rules += b"neutral-response=visual/response.gfnr\n"+effects
+    if audio is not None:
+        rules += neutral_sound(image, rules, audio, files, receipt)
     if len(rules)>16 << 10 or b"\nko-force-cost=150\n" not in rules:
         raise ValueError("reaction profile budget or KO cost")
     files["visual/response.gfnr"] = payload

@@ -59,10 +59,17 @@ def hand_flashes(log):
                 assert [float(layer[i]["scale"]) for i in (0,2,3,12)]==[0,0,1,1.45]
 
 
+def sound_events(log, actor="0"):
+    return [(r["round"],int(r["tick"]),int(r["object"]),int(r["value"]),r["recipient"])
+            for r in rows(log,"api",actor) if r["event"]=="neutral-contact-sound"]
+
+
 def exercise(native, picker, opengl):
-    def play(args, cwd, *, frames=200, restart=False, capture=None, frame=60, refuse=False):
+    def play(args, cwd, *, frames=200, restart=False, capture=None, frame=60, refuse=False, audio=False):
         cmd = [*args, "--demo-package-battle", "--exercise-neutral-chain", "--trace-package-battle",
-               "--no-audio", "--size", "960", "720", "--frames", str(frames)]
+               "--size", "960", "720", "--frames", str(frames)]
+        if not audio:
+            cmd.append("--no-audio")
         if not restart:
             cmd.append("--continuous-battle-demo")
         if capture:
@@ -116,7 +123,9 @@ def exercise(native, picker, opengl):
         sender=root/"borgs/gg4e08-0000/gameplay.txt"
         source=sender.read_bytes()
         effects=b"neutral-sparks=" in source
+        sound=b"neutral-sound=" in source
         assert effects==(b"neutral-sparks=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
+        assert sound==(b"neutral-sound=" in (root/"borgs/gg4e08-000a/gameplay.txt").read_bytes())
         command=[native,"--battle-borg","gg4e08:0000","--borg-variant","normal","--against-borg","gg4e08:000a",
                  "--against-variant","normal","--neutral-response-duel","--battle-stage","example:workshop",
                  "--stage-spawns","attacker","receiver"]
@@ -124,9 +133,21 @@ def exercise(native, picker, opengl):
             script=[picker/"play-response.sh",*args]
             log=play(script,root)
             verify(log,hp,effects)
+            if sound:
+                audible=play(script,root,audio=True)
+                assert trace(audible)==trace(log)
+                assert sound_events(log)==sound_events(audible)==[("0",29,1,0,"1"),("0",52,3,1,"1")]
+                assert "borg-contact-audio: starts=0 nonzero=0" in log
+                assert "borg-contact-audio: starts=2 nonzero=1" in audible
+            else:
+                assert not sound_events(log)
             if opengl:
                 assert trace(play(script,root,capture=root/f"{hp}.ppm"))==trace(log)
-            swapped=play(script,root,restart=True,frames=232)
+            swapped=play(script,root,restart=True,frames=232,audio=sound)
+            if sound:
+                assert sound_events(swapped)==[("0",29,1,0,"1")]
+                assert sound_events(swapped,"1")==[("1",29,1,0,"0"),("1",52,3,1,"0")]
+                assert "borg-contact-audio: starts=3 nonzero=1" in swapped
             if effects:
                 sparks(swapped,"1")
                 assert all(r["round"]=="0" for r in rows(swapped,"sparks"))
@@ -138,6 +159,7 @@ def exercise(native, picker, opengl):
             control=play([picker/"play-chain.sh",*args],root,frames=88)
             assert "borg-melee-hit:" not in control and len(rows(control,"close-probe"))==4
             assert not any(k in control for k in IMPACTS)
+            assert not sound_events(control)
         log=play(command,root)
         verify(log,180,effects)
         if effects:
@@ -147,7 +169,11 @@ def exercise(native, picker, opengl):
             assert source.count(offset)==2
             hand=source.replace(offset,b"0000000044fa00004248000041f00000")
             sender.write_bytes(hand)
-            hand_flashes(play(command,root,frames=85))
+            direct=play(command,root,frames=85,audio=sound)
+            hand_flashes(direct)
+            if sound:
+                assert sound_events(direct)==[("0",30,2,0,"1"),("0",53,4,1,"1")]
+                assert "borg-contact-audio: starts=2 nonzero=1" in direct
             # The tick-46 ground trail also draws from the cosmetic stream.
             # Compare after both the trail and the second spray have expired.
             for rules, samples in ((source,((28,False),(29,True),(34,True),(72,False))),
@@ -172,6 +198,25 @@ def exercise(native, picker, opengl):
                         assert (before[1]!=after[1])==changed, frame
             sender.write_bytes(source)
             print("Delayed waves, hand-only layers, suppression, restart and retirement passed")
+        if sound:
+            # Use distinct private clips so the ordinary move's binding
+            # cannot mask a wrong index or a missing neutral sample.
+            pair=b"neutral-sound=0|audio/contact-48.pcm|audio/contact-49.pcm\n"
+            assert source.count(pair)==1
+            sender.write_bytes(source.replace(pair,b"neutral-sound=0|audio/even.pcm|audio/odd.pcm\n"))
+            even,odd=(sender.parent/"audio"/f"{k}.pcm" for k in ("even","odd"))
+            even.write_bytes(bytes(4))
+            play(command,root,refuse=True)
+            odd.write_bytes(b"bad")
+            play(command,root,refuse=True)
+            odd.write_bytes(b"\0\x10"*2)
+            assert "borg-contact-audio: starts=1 nonzero=0" in play(command,root,frames=40,audio=True)
+            assert "borg-contact-audio: starts=2 nonzero=1" in play(command,root,frames=70,audio=True)
+            sender.write_bytes(source.replace(pair,b""))
+            silent=play(command,root,audio=True)
+            assert not sound_events(silent) and trace(silent)==trace(log)
+            sender.write_bytes(source)
+            print("Neutral contact PCM, alternating variants, mute and missing file refusals passed")
         held=play(command,root,restart=True,frames=232)
         assert "actors=2 restarts=1" in held
         assert any(r["round"]=="0" for r in rows(held,"close","1"))

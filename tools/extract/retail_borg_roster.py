@@ -1838,7 +1838,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                                                     member.read(2, reaction_emit.HIT_BYTES)[0])
         if neutral_response_common is not None:
             from tools.analyze import retail_neutral_response
-            retail_neutral_response.bind(dol, row.model, actor, files, battle_receipt, neutral_response_common)
+            retail_neutral_response.bind(dol, row.model, actor, files, battle_receipt, neutral_response_common,
+                                         contact_audio)
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,

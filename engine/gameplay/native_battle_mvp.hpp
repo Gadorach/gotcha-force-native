@@ -229,6 +229,14 @@ struct BattleMvpActor {
     BattleMvpDamageTier damage_tier{}; // receiver-owned, independent of the legacy per-owner chain
     u16 contact_sound_parity=0;
     u8 contact_sound_cooldown=0;
+    // 800F088C: use the old low bit and increment the receiver's lane
+    // before dispatch. Physical seats supply distinct rows in the duel.
+    u16 take_contact_variant(u8 lane){
+        const u16 bit=u16(1u<<lane);
+        const u16 variant=bool(contact_sound_parity&bit);
+        contact_sound_parity^=bit;
+        return variant;
+    }
     u8 contact_pose_hold_ticks=0; // presentation only; never gates movement, stock, or hit resolution
     u8 damage_kind=0;             // declared 8002FD7C relation fields
     u16 damage_attack_key=0,damage_target_mask=0;
@@ -4494,9 +4502,7 @@ private:
             if(attacker&&receiver&&move<attacker->moves.size()&&receiver->contact_sound_band){
                 const unsigned band=*receiver->contact_sound_band;
                 if(const auto& cue=attacker->moves[move].contact_sounds[band];cue){
-                    const unsigned bit=1u<<cue->lane;
-                    const unsigned alternate=bool(target.contact_sound_parity&bit);
-                    target.contact_sound_parity^=u16(bit);
+                    const unsigned alternate=target.take_contact_variant(cue->lane);
                     target.contact_sound_cooldown=4;
                     record_package(BorgBattleEventKind::ContactSound,owner,move,frame,object,
                                    u16(2*band+alternate),recipient);
@@ -5127,6 +5133,12 @@ private:
             trace.visual=hit.cues.visual_request.value_or(255);trace.sound=hit.cues.sound_lane.value_or(255);
             if(hit.cues.visual_request&&config_.packages[i]->neutral_impact)
                 neutral_impacts_.request(u8(i),actor_generation(i),actors_[i].team,trace.visual,trace.point);
+            // The ordered proposal already consumed the receiver's +2AE
+            // gate. Keep the melee token distinct from projectile IDs.
+            if(const auto& cue=config_.packages[i]->neutral_sound;
+               cue&&hit.cues.sound_lane==cue->lane&&config_.packages[j]->contact_sound_band==0)
+                record_package(BorgBattleEventKind::NeutralContactSound,i,255,0,trace.token,
+                               actor.take_contact_variant(cue->lane),u8(j));
             actor.package_damage_serial=++hits_;actor.package_last_hit_tick=tick_;
             ++actor.hits_taken;actor.damage_taken+=trace.amount;
             ++actors_[i].hits_dealt;actors_[i].damage_credited+=trace.amount;

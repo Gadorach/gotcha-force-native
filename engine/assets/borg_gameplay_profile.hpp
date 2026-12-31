@@ -852,6 +852,7 @@ struct BorgGameplayProfile {
     std::shared_ptr<const BorgNeutralContacts> neutral_contacts;
     std::string neutral_response;
     std::optional<BorgNeutralImpact> neutral_impact;
+    std::optional<BorgContactSound> neutral_sound;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1278,15 +1279,20 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.neutral_contacts&&(!p.neutral_chain||!p.neutral_contacts->valid(*p.neutral_chain)))return false;
     if(!p.neutral_response.empty()&&(!p.neutral_contacts||!p.ko_force_cost||
        !borg_package_asset_path_valid(p.neutral_response)))return false;
-    if(p.neutral_impact){
-        if(p.neutral_response.empty()||!p.neutral_impact->valid())return false;
+    if(p.neutral_impact||p.neutral_sound){
+        if(p.neutral_response.empty()||(p.neutral_impact&&!p.neutral_impact->valid()))return false;
+        // The qualified response handler passes size one to 2FC18.
+        if(p.neutral_sound&&(p.neutral_sound->lane!=0||p.contact_sound_band!=0||
+           !std::all_of(p.neutral_sound->paths.begin(),p.neutral_sound->paths.end(),borg_package_asset_path_valid)))return false;
         for(unsigned i=0;i<2;++i){
             CharacterCollisionDescriptor d;
             if(!p.neutral_contacts->attack(p.neutral_chain->sequence.steps[i].contact_group,&d))return false;
-            const auto selector=p.neutral_contacts->rows[d.parameter4].visual9;
-            if(selector!=2&&selector!=4)return false;
-            if(!p.neutral_contacts->attack(p.neutral_chain->slashes[i].contact_group,&d)||
-               p.neutral_contacts->rows[d.parameter4].visual9!=1)return false;
+            const auto& hand=p.neutral_contacts->rows[d.parameter4];
+            if(!p.neutral_contacts->attack(p.neutral_chain->slashes[i].contact_group,&d))return false;
+            const auto& slash=p.neutral_contacts->rows[d.parameter4];
+            if(p.neutral_impact&&((hand.visual9!=2&&hand.visual9!=4)||slash.visual9!=1))return false;
+            if(p.neutral_sound&&(hand.sound_a!=0x80||slash.sound_a!=0x80||
+                                 hand.visual9==255||slash.visual9==255))return false;
         }
     }
     if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
@@ -2617,6 +2623,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="neutral-sound"){
+            std::array<std::string_view,3> a;
+            if(next.neutral_sound||!split_fields(value,&a)||a[0]!="0"||
+               !borg_package_asset_path_valid(a[1])||!borg_package_asset_path_valid(a[2]))
+                return fail("invalid or duplicate neutral contact sound");
+            next.neutral_sound=BorgContactSound{0,{std::string(a[1]),std::string(a[2])}};
         }else if(key=="neutral-sparks"){
             std::array<std::string_view,7> a;
             if(next.neutral_impact||!split_fields(value,&a))return fail("invalid neutral spark declaration");

@@ -104,14 +104,19 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
         if(!read_local(folder,path,kBorgMovementSoundBytes,&bytes)||!borg_movement_sound_decode(bytes,&next.action_sounds[i]))
             return fail("missing or unqualified action sound: expected bounded stereo 48 kHz s16le PCM");
     }
+    const auto load_pair=[&](const BorgContactSound& cue,unsigned first){
+        for(unsigned sample=0;sample<cue.paths.size();++sample){
+            std::string bytes;
+            auto& clip=next.contact_sounds[first+sample];
+            if(!read_local(folder,cue.paths[sample],kBorgMovementSoundBytes,&bytes)||!borg_movement_sound_decode(bytes,&clip))
+                return fail("missing or unqualified contact sound: expected bounded stereo 48 kHz s16le PCM");
+        }
+        return true;
+    };
+    if(definition.neutral_sound&&!load_pair(*definition.neutral_sound,kBorgNeutralSoundOffset))return false;
     for(unsigned i=0;i<definition.moves.size();++i)for(unsigned band=0;band<kBorgContactSoundBands;++band)
-        if(const auto& cue=definition.moves[i].contact_sounds[band];cue)
-            for(unsigned sample=0;sample<cue->paths.size();++sample){
-                std::string bytes;
-                auto& clip=next.contact_sounds[i*kBorgContactSoundClips+2*band+sample];
-                if(!read_local(folder,cue->paths[sample],kBorgMovementSoundBytes,&bytes)||!borg_movement_sound_decode(bytes,&clip))
-                    return fail("missing or unqualified contact sound: expected bounded stereo 48 kHz s16le PCM");
-            }
+        if(const auto& cue=definition.moves[i].contact_sounds[band];
+           cue&&!load_pair(*cue,i*kBorgContactSoundClips+2*band))return false;
     for(unsigned i=0;i<definition.projectiles.size();++i)if(const auto& cue=definition.projectiles[i].impact_sound;cue){
         std::string bytes;
         if(!read_local(folder,cue->path,kBorgImpactSoundBytes,&bytes)||

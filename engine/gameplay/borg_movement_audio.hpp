@@ -14,7 +14,8 @@ struct BorgReleaseSound {u8 move=255;u16 frame=0;std::vector<s16> pcm;};
 using BorgReleaseSoundBank=std::array<BorgReleaseSound,kBorgReleaseSounds>;
 using BorgActionSoundBank=std::array<std::vector<s16>,kBorgBattleMoves>;
 inline constexpr unsigned kBorgContactSoundClips=kBorgContactSoundBands*2;
-using BorgContactSoundBank=std::array<std::vector<s16>,kBorgBattleMoves*kBorgContactSoundClips>;
+inline constexpr unsigned kBorgNeutralSoundOffset=kBorgBattleMoves*kBorgContactSoundClips;
+using BorgContactSoundBank=std::array<std::vector<s16>,kBorgNeutralSoundOffset+2>;
 
 // One borrowed, immutable set per physical actor for the life of the
 // round. Two actors can share sample data without sharing voice cursors.
@@ -100,6 +101,10 @@ public:
                 clip=unsigned(found-bank->begin());kind=ShotCue::Release;break;
             }
             case BorgBattleEventKind::ActionSound:kind=ShotCue::Action;break;
+            case BorgBattleEventKind::NeutralContactSound:
+                if(event.move!=255||clip>=2||event.recipient>=slots.size())continue;
+                clip+=kBorgNeutralSoundOffset;
+                kind=ShotCue::Contact;break;
             case BorgBattleEventKind::ContactSound:
                 if(!event.object||event.move>=kBorgBattleMoves||clip>=kBorgContactSoundClips)continue;
                 clip+=event.move*kBorgContactSoundClips;

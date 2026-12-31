@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 from tools.analyze import contact_sound
+from tools.analyze import retail_neutral_response as neutral
 from tools.analyze import retail_normal_receiver_sound as normal
 from tools.extract.retail_borg_roster import NORMAL_SOUND_RECORDS, NORMAL_SOUND_RECORDS_SHA256, _normal_receiver_proofs
 
@@ -101,6 +102,26 @@ class ContactSoundTest(unittest.TestCase):
         self.assertEqual(use(0, 1)["code"], 0x80)
         for indices in ((0, 2), (3,), (4,), (5,)):
             self.assertIsNone(use(*indices)["code"])
+
+    @unittest.skipUnless(DOL.is_file(), "original DOL not available")
+    def test_neutral_sound_pair(self):
+        image = contact_sound.DolImage(DOL.read_bytes(), contact_sound.SOURCE_SHA256)
+        files, receipt = {}, {}
+        tones = {i:dict(bank="common",tone=i) for i in (48,49)}
+        samples = {("common",i):bytes([i])*4 for i in tones}
+        audio = contact_sound.recover(image), tones, samples, {}
+        rules = b"contact-sound-band=0\n"
+        line = neutral.neutral_sound(image,rules,audio,files,receipt)
+        self.assertEqual(line,b"neutral-sound=0|audio/contact-48.pcm|audio/contact-49.pcm\n")
+        self.assertEqual(receipt["neutral_sound"]["sound_ids"],[48,49])
+        self.assertEqual(files,{f"audio/contact-{i}.pcm":samples["common",i] for i in tones})
+        for bad in (b"",rules+rules,rules+line,b"contact-sound-band=1\n"):
+            with self.assertRaises(ValueError):
+                neutral.neutral_sound(image,bad,audio,files,receipt)
+        files["audio/contact-49.pcm"]=b"other"
+        with self.assertRaisesRegex(ValueError,"conflicting"):
+            neutral.neutral_sound(image,rules,audio,files,receipt)
+        self.assertEqual(files["audio/contact-49.pcm"],b"other")
 
     @unittest.skipUnless(DOL.is_file(), "original DOL not available")
     def test_regeneration_and_refusal_to_replace(self):

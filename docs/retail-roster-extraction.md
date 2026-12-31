@@ -1150,8 +1150,11 @@ PYTHONPATH=. python3 -B tests/host/retail_contact_sound_smoke.py \
 ```
 
 For a full shot and melee conversion, add `--normal-roster` to the
-smoke command to check all 206 receiver declarations and the four
-mixed-band refusals.
+smoke command to check all 206 receiver records and the four
+mixed-band refusals. This check uses `--cruise-lab` and the ordinary
+move declarations. The 198-profile walking picker with Remote placement
+uses a different roster. For packages requiring stage collision, pass
+`--source-ground-assets local/content/source-gred-ground-v9` to the smoke.
 
 `--contact-art-test` is a separate opt-in for exact common hit records
 at reviewed ordinary projectile and close-B contacts. It uses the
@@ -1488,7 +1491,11 @@ close B on tick 1. The native KO regression visits are 530, 693 and
 ### Neutral response duel
 
 Add `--neutral-response-test` to the preview conversion to include the
-two reaction banks and the contact effects. The converter checks the
+two reaction banks and the contact effects. Add `--contact-audio
+build/retail_borg_sound` to include the ordinary hit sounds and the
+neutral pair. Build the decoder from `tools/extract/retail_borg_sound.cpp`
+using `c++ -std=c++20 -O2 -I. tools/extract/retail_borg_sound.cpp -o build/retail_borg_sound`.
+The converter checks the
 effect callbacks, both local common archives and all five static records.
 Earlier response packages without effect rows remain usable.
 Install into a fresh normal picker with
@@ -1496,12 +1503,12 @@ Install into a fresh normal picker with
 enables damage and common hit animations for this duel only:
 
 ```sh
-local/walk-picker-v28/play-response.sh
-local/walk-picker-v28/play-response.sh sasuke
-local/walk-picker-v28/play-response.sh --demo-package-battle --exercise-neutral-chain \
-  --continuous-battle-demo --trace-package-battle --frames 200 --no-audio
+local/walk-picker-v29/play-response.sh
+local/walk-picker-v29/play-response.sh sasuke
+local/walk-picker-v29/play-response.sh --demo-package-battle --exercise-neutral-chain \
+  --continuous-battle-demo --trace-package-battle --frames 200
 PYTHONPATH=. python3 -B tests/host/retail_neutral_response_smoke.py \
-  build/battle-accuracy-cmake/gf_native local/walk-picker-v28 --opengl
+  build/battle-accuracy-cmake/gf_native local/walk-picker-v29 --opengl
 ```
 
 In this mode the continuous exercise leaves the receiver free to land
@@ -1509,7 +1516,10 @@ and get up. The restart exercise interrupts a competing chain, then
 switches the attacking seat. `play-chain.sh` remains the non-damaging
 control. `borg-sparks` reports wave sizes, active count, shared alpha
 and the first particle position. `borg-flash` reports each active hand
-layer. Both retain the original `borg-close-probe` point. See the
+layer. Both retain the original `borg-close-probe` point.
+`event=neutral-contact-sound` reports each accepted variant, including
+when muted. `borg-contact-audio` reports mixer starts and whether any
+nonzero contact samples reached the mix. See the
 [response scope](borg-attack-pipeline-recovery.md#neutral-response-duel)
 and [contact effects](borg-attack-pipeline-recovery.md#neutral-contact-effects).
 

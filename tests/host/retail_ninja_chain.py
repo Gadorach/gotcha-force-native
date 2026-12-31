@@ -476,6 +476,13 @@ def check_model(image, archive, model, native, roster, effects, recovery):
                 keys = ("visual/impact.hsd","visual/impact-split.hsd")
                 impact, _ = contact_impact_visuals.neutral_rows(image,dict(zip(keys,effects,strict=True)))
                 assert gameplay.count(impact)==1
+            if b"neutral-sound=" in gameplay:
+                assert gameplay.count(b"neutral-sound=0|audio/contact-48.pcm|audio/contact-49.pcm\n")==1
+                assert gameplay.count(b"contact-sound-band=0\n")==1
+                # These two tone identities select the same dry source sample.
+                for tone in (48,49):
+                    pcm = read_bounded(folder.parent/f"audio/contact-{tone}.pcm", 48000*4*3)
+                    assert sha256(pcm).hexdigest()=="9204c2d70b61df9352e82b9d21ae11afae202fba77fd7e2c271c34884f1d1f01"
             inputs.append(data)
         payload = b"".join(struct.pack(">I", len(data)) + data for data in inputs)
         subprocess.run([native.resolve(), "--bank"], input=payload, check=True, timeout=60)

@@ -784,6 +784,16 @@ release=arc-twin|6|arc-stock|1|arc
   through the layer duration (1–120). Scale is uniform, 0–4; alpha is
   0–1. The duration is exclusive for drawing. These declarations reuse
   the existing solo and split effect archives and leave GFNR1 unchanged.
+- `neutral-sound=0|even-path|odd-path` binds the neutral response
+  contact pair independently of the flash and spark rows. Both paths
+  must resolve to bounded package-local stereo 48 kHz s16le PCM. The
+  current duel supports lane zero, ordinary code `0x80` for both hands
+  and both children, and `contact-sound-band=0` on both sides. The
+  ordered hit proposal owns the four-tick sound gate. A committed
+  `neutral-contact-sound` event names the attacking seat, receiver,
+  melee token and variant 0 or 1. It uses the shared contact mixer
+  without claiming a ranged move or projectile identity. Muting leaves
+  events intact. Missing declarations leave the damage path unchanged.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767

@@ -41,6 +41,7 @@ def main():
     parser.add_argument("roster", type=Path)
     parser.add_argument("stage", type=Path)
     parser.add_argument("--opengl", action="store_true")
+    parser.add_argument("--source-ground-assets", type=Path, help="matching collision grids for stage-aware packages")
     parser.add_argument("--normal-roster", action="store_true", help="validate the full shot and melee conversion")
     args = parser.parse_args()
     exe, roster, stage = (p.resolve(strict=True) for p in (args.executable, args.roster, args.stage))
@@ -64,6 +65,8 @@ def main():
             raise ValueError("unexpected G-Red contact audio binding")
         common = [exe, "--demo-package-battle", "--trace-package-battle",
                   "--frames", "150", "--battle-mvp-assets", stage]
+        if args.source_ground_assets:
+            common.extend(("--source-ground-assets",args.source_ground_assets.resolve(strict=True)))
         if not args.opengl:
             common.append("--headless")
         for attacker, move, receiver, band, mute in cases:

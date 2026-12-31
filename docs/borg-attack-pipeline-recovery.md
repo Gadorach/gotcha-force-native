@@ -511,7 +511,7 @@ receiver or damage award.
 a class-2 request at the head of group 31. `800294A8` has already run
 the group traversal before `800294F4` starts the pair pass. Consequently
 the [effect owner](../engine/gameplay/battle_neutral_impact.hpp) initializes
-on the next simulation tick. `8001970C/750/78C/7A0` separate initialization,
+on the next simulation tick. `8001970C/80019750/8001978C/800197A0` separate initialization,
 update, hiding and release. Rendering consumes no random bytes.
 
 * `80019A14..8001A23C` reserves both waves together, up to 32 groups
@@ -550,6 +550,33 @@ differ. This comparison cannot establish the same effect selector or
 pixel equivalence. The native 48-slot pool, initial random state and
 CPU transforms are approximations. Coincident axes without a valid
 basis suppress the affected draw. The duel remains single-view.
+
+### Neutral contact audio
+
+`8002F894` calls `8002FC18` with the receiver, contact point and row
+byte `+A`. Rows 2, 3 and 4 all supply `80`. Both configurations give
+size 1 from `80068004`, so the threshold tests select lane 0.
+`800F088C` reads base 48 at `8031B874`, adds the old low bit of the
+counter at `803D3AE8 + 13 * receiver[96] + lane`, increments that
+counter and calls `800F04B4`. The [original lookup replay](retail-code-atlas.md#contact-sound-installed-normal-receiver-configurations)
+also covers held gates and shared partitions. The duel uses one
+partition per physical seat, starting at zero on round start. It only
+needs the low bit. Native direct contact and neutral contact share
+that bit. Their gates still have separate owners pending mixed ordering.
+
+The two `snd_com01` tone records differ at byte 6 (`80`/`81`), which
+feeds the sound group in `startup_sound_commands.hpp`. Both resolve to
+program 0, key 0, sample 0, DSP 0. The decoded dry PCM is identical.
+The shared native mixer can overlap the two starts. It retains its
+existing gain, voice cap and stereo mix. Original spatial gains, global
+group competition, envelope and voice replacement remain unverified.
+
+With sound enabled, the two-edge exercise starts variants 0 and 1 on
+ticks 29 and 52. The hands on the next ticks leave parity unchanged.
+The hand-only fixture starts the same pair on 30 and 53. A separate
+fixture binds a silent even clip and a nonzero odd clip to distinguish
+the two paths in the mixer. The muted run checks identical accepted
+events and no starts. Older packages can omit the pair.
 
 ### Blocked and lethal contacts
 
