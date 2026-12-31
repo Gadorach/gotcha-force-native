@@ -1529,22 +1529,24 @@ remaining Borgs with cues, `0104` and `0c05`, are refused deliberately: both
 carry only a `b` move while their recovered cues belong to `X`, so binding them
 would play an X action sound on B.
 
-`movement-sound=cue|path` independently binds a local raw stereo 48 kHz
-signed 16-bit little-endian PCM clip (up to 3 seconds). The extractor now emits
-`movement-sound=landing|audio/lab-landing.pcm` for the 181 packages whose landing
-candidate resolves, so that sample is played instead of sitting unused; the
-receipt records `retail_trigger_verified: false`, because the landing trigger is
-still authored even though the sample is recovered.
+`ground-entry-sound=jump/dash/landing|path` binds one ordinary movement
+entry per line on an animated normal grounded package without cruise,
+powered flight or flight toggling. A disabled dash cannot own a dash cue.
+Paths use local raw stereo 48 kHz signed 16-bit little-endian PCM, up to
+three seconds per clip. An ascent from ground, an ordinary ground dash
+and an accepted ordinary landing each request one independent voice.
+`ground-sound` reports values 0, 1 and 2 respectively on the owning seat.
+Air jumps, air dashes, charge travel, floor probes, knockdown landings and
+area reaction handoffs have separate owners. A pending landing may be
+cancelled by leaving its plane. It requests sound only on actual entry.
+Ground sounds use the shared one-shot pool and `borg-ground-audio` meter.
 
-That the clip now loads is directly observable: `0004` had no launch, release,
-impact or movement clips before, so an audio-enabled run printed no `borg-audio`
-line at all. After the binding, the same run reports `borg-audio: device=open`,
-because `has_sounds` is satisfied by the landing clip. It reports
-`frames-accepted=0` because the test harness never jumps, so no landing cue
-fires — audible playback of a package landing is therefore still unverified, and
-`--no-audio` gates cannot cover it. Rise loops while
-eligible; jump and landing sounds are one-shots mixed through the shared
-SFX bus. Sound playback can be disabled without disabling visual effects.
+`movement-sound=cue|path` keeps the same PCM format and its own movement
+edges and looping rise lane. The older `--landing-pcm` conversion uses
+`movement-sound=landing|audio/lab-landing.pcm` on the native contact edge.
+The parser refuses double bindings of `takeoff` with ground entry `jump`,
+or `landing` with ground entry `landing`. Both APIs work independently of
+visual effects and permit muted simulation.
 No original media is bundled in Git. Normal G-Red and Sasuke can opt into
 locally extracted original movement PCM:
 

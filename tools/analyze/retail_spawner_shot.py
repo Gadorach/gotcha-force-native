@@ -1,12 +1,7 @@
-"""Authored two-shot B for 010a from the shared 80-byte child.
+"""Authored two-shot B for 010a.
 
-The source release pays one channel-2 unit and the state machine
-80199490 -> 8036FB48 spawns rows 11 and 12 through 800853EC. Each row is
-a moving hitbox: joint 25 (a child-rig index), speed 25.0 (+0x2C), timer
-60.0 (+0x10). The child asset is in the shared effect archive and its
-placement is animation-sampled, so the native projectile uses an authored
-chest origin, look and damage while keeping the exact speed, lifetime,
-order and debit.
+80199608 also serves 0105 X. The channel-2 debit and keys 11/12 belong
+to that model. 010a pays channel 0 and checks two occupancy bytes.
 """
 from tools.analyze.retail_basic_shot_test import whole_body_pose
 
@@ -15,7 +10,8 @@ CALLBACK = 0x80199490
 CONFIG = "8036FD68"
 CONTEXT_TABLE = "8036FFB8"
 MAIN_HANDLER = "8019889C"
-ROWS = ((11, 25.0, 60), (12, 25.0, 60))
+AUTHORED_SPEED = 25
+AUTHORED_LIFETIME = 60
 STOCK_CAP = 1
 AUTHORED_DAMAGE = 8
 AUTHORED_RADIUS = 16
@@ -53,7 +49,7 @@ def battle_test(model, joints, role_clips, pace, level, actions):
         raise ValueError("spawner shot pilot needs its exact locomotion clips and chest joint")
     lines = [
         "GFBORG-GAMEPLAY 1",
-        "# Authored two-shot moving hitbox; exact rows/debit, origin/look/damage authored.",
+        "# Authored simultaneous pair, travel, damage and refill; no occupancy tracking.",
         "variant=normal", f"health={level[0]}",
         f"movement=grounded-v1|{walk//100}.{walk%100:02d}|13|15",
         "rig-prefix=visual/body.prefix", "pose-profile=visual/body.pose", "body-record=0",
@@ -63,10 +59,9 @@ def battle_test(model, joints, role_clips, pace, level, actions):
         f"dash={roles['ground-dash-forward'][0]}:{roles['ground-dash-forward'][1]}",
         f"stock=spawn-stock|{STOCK_CAP}|180",
     ]
-    for index, (key, speed, lifetime) in enumerate(ROWS):
-        name = "spawn-a" if index == 0 else f"spawn-{chr(ord('a') + index)}"
+    for name in ("spawn-a", "spawn-b"):
         lines.extend((
-            f"projectile={name}|bullet|1|{speed:g}|0|0|0|{AUTHORED_RADIUS}|{lifetime}|{AUTHORED_DAMAGE}|ignore-floor",
+            f"projectile={name}|bullet|1|{AUTHORED_SPEED}|0|0|0|{AUTHORED_RADIUS}|{AUTHORED_LIFETIME}|{AUTHORED_DAMAGE}|ignore-floor",
             f"origin={name}|{ORIGIN_JOINT}|0|0|{ORIGIN_HEIGHT}|target-height",
             f"look={name}|28|255|170|90",
         ))
@@ -77,20 +72,19 @@ def battle_test(model, joints, role_clips, pace, level, actions):
         "release-followup=spawn-shot|12|spawn-b",
     ))
     return ("\n".join(lines) + "\n").encode("ascii"), whole_body_pose(joints), {
-        "kind": "authored two-shot moving hitbox; exact rows/debit, origin/look/damage authored",
+        "kind": "authored two-shot proxy for the two occupancy slots",
         "retail_behavior_verified": False, "preview_clip": "none",
         "source_profile": {"config": CONFIG, "context_table": CONTEXT_TABLE,
                            "main_handler": MAIN_HANDLER, "callback": f"{CALLBACK:08X}",
                            "state": 2, "selector": 44, "handler_pair": [61, 0],
-                           "rows": [{"key": key, "speed": speed, "lifetime": lifetime}
-                                    for key, speed, lifetime in ROWS],
-                           "child": {"factory": "80084600", "state_table": "802DA018"},
-                           "origin": "animation-sampled child transform"},
-        "source_debit": {"site": "8006DBE0", "channel": 2, "cost": 1, "commit": True},
+                           "state_table": "8036FB48", "model_branch": "801997D8",
+                           "child": {"factory": "800E0E90", "type": 40, "keys": [4, 5],
+                                     "occupancy_offsets": ["144", "145"], "clear": "800E199C"},
+                           "sound": {"cue": 219, "site": "8019984C", "requires": "at least one attempted slot"}},
+        "source_debit": {"site": "801997F0", "helper": "8006DBE0", "channel": 0, "cost": 1, "commit": True},
         "authored": {"damage": AUTHORED_DAMAGE, "radius": AUTHORED_RADIUS,
+                     "speed": AUTHORED_SPEED, "lifetime": AUTHORED_LIFETIME,
                      "origin_joint": ORIGIN_JOINT, "origin_height": ORIGIN_HEIGHT,
                      "stock": "one paid pair, refill 180",
-                     "note": "the child asset is in the shared effect archive and the "
-                     "source placement is animation-sampled; the chest origin, look and "
-                     "damage are authored"},
+                     "note": "always requests a pair from the chest; slot claims and returns are absent"},
     }

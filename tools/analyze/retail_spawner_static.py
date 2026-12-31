@@ -1,10 +1,8 @@
 """Authored single-shot B for 0f04 from the shared 80-byte child.
 
-The B state machine (callback 801F0EC4, state table 803A15B8) spawns row
-23 through 800853EC. Row 23 carries speed 25.0 (+0x2C) and timer 60.0
-(+0x10), joint 25 in the child rig, and no visible channel debit. The
-body has no motion bank. The native free static projectile keeps the exact
-speed/lifetime and authors the origin, look and damage.
+The B state machine aims through 800853EC, then pays channel 0 before
+requesting row 23 through 80084600. The native free projectile keeps
+the row speed and timer. Its stock policy and placement are stand-ins.
 """
 from tools.analyze.retail_basic_shot_test import whole_body_pose
 
@@ -48,7 +46,7 @@ def battle_test(model, joints, level, actions):
         raise ValueError("static spawner shot needs its record-zero body")
     lines = [
         "GFBORG-GAMEPLAY 1",
-        "# Authored 80-byte spawner hitbox; exact key/speed, origin/look/damage authored.",
+        "# Authored free shot, origin, look and damage; source row 23 requires payment.",
         "variant=normal", f"health={level[0]}",
         f"movement=grounded-v1|{AUTHORED_PACE//100}.{AUTHORED_PACE%100:02d}|13|15",
         "rig-prefix=visual/body.prefix", "pose-profile=visual/body.pose", "body-record=0",
@@ -68,12 +66,13 @@ def battle_test(model, joints, level, actions):
                            "main_handler": MAIN_HANDLER, "callback": f"{CALLBACK:08X}",
                            "state": 0, "selector": 44, "handler_pair": [61, 0],
                            "row": {"key": ROW_KEY, "speed": ROW_SPEED, "lifetime": ROW_LIFETIME},
-                           "child": {"factory": "800853EC", "state_table": "803A15B8"},
-                           "origin": "animation-sampled child transform",
-                           "debit": "no visible channel debit in the scoped state"},
+                           "state_table": "803A15B8", "aim": "800853EC",
+                           "child": {"factory": "80084600", "site": "801F10FC", "type": 1,
+                                     "update": "80084740", "state_table": "802DA018"},
+                           "sound": {"cue": 6, "site": "80084CC8", "requires": "child shape bind"}},
+        "source_debit": {"site": "801F10DC", "helper": "8006DBE0", "channel": 0, "cost": 1, "commit": True},
         "authored": {"damage": AUTHORED_DAMAGE, "radius": AUTHORED_RADIUS,
                      "origin_joint": ORIGIN_JOINT, "origin_height": ORIGIN_HEIGHT,
-                     "note": "the child asset is in the shared effect archive and the "
-                     "source placement is animation-sampled; the chest origin, look and "
-                     "damage are authored"},
+                     "stock": "free release; source channel-0 lifecycle absent",
+                     "note": "chest origin, look and damage are authored; no child shape bind"},
     }

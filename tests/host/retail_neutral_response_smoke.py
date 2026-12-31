@@ -144,6 +144,8 @@ def exercise(native, picker, opengl):
             if sound or motion:
                 audible=play(script,root,audio=True)
                 assert trace(audible)==trace(log)
+                if b"ground-entry-sound=" in source:
+                    assert "event=ground-sound " not in audible and "borg-ground-audio: starts=0 " in audible
             if motion:
                 assert motion_events(log)==motion_events(audible)==swings
                 assert motion_events(log,"1")==motion_events(audible,"1")==([(114,0,16)] if landing else [])

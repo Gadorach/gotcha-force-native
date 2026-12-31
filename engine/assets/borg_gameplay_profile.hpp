@@ -73,6 +73,9 @@ struct BorgProjectileRecordTrail {u16 record=0,scale_percent=100;u8 count=0,inte
 struct BorgProjectileAnimation {f32 spin=0;u16 pulse_period=0;u8 pulse_percent=0;};
 enum class BorgMovementCue:u8 {Takeoff=1,AirJump=2,Landing=4,Rise=8};
 inline constexpr std::array<std::string_view,4> kBorgMovementCueNames{"takeoff","air-jump","landing","rise"};
+// Ordinary lower-body entries have different owners from velocity/contact edges.
+enum class BorgGroundEntry:u8 {Jump,Dash,Landing};
+inline constexpr std::array<std::string_view,3> kBorgGroundEntries{"jump","dash","landing"};
 enum class BorgMovementLook:u8 {Jet,Puff};
 struct BorgMovementFx {
     std::string id;BorgMovementCue event=BorgMovementCue::Takeoff;BorgMovementLook style=BorgMovementLook::Puff;
@@ -1000,6 +1003,7 @@ struct BorgGameplayProfile {
     std::vector<BorgMovementFx> movement_fx;
     std::optional<BorgWalkPulse> walk_pulse;
     std::array<std::string,4> movement_sound{};
+    std::array<std::string,kBorgGroundEntries.size()> ground_entry_sound{};
     bool static_body()const{return static_cruise_body||static_grounded_body;}
     bool opening_pose_supported()const{
         return variant=="normal"&&movement==BorgBattleMovement::Grounded&&!static_body()&&!cruise;
@@ -1705,6 +1709,15 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                         set.fence->damage>10000||!set.fence->ticks||set.fence->ticks>600||set.fence->recoil>40)))return false;
     for(const auto& path:p.movement_sound)if(!path.empty()&&
         (p.movement==BorgBattleMovement::Stationary||!borg_package_asset_path_valid(path)))return false;
+    for(unsigned i=0;i<p.ground_entry_sound.size();++i){
+        const auto& path=p.ground_entry_sound[i];
+        if(path.empty())continue;
+        if(p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
+           p.cruise||p.fly_toggle||p.flight_ticks||!borg_package_asset_path_valid(path)||
+           (i==unsigned(BorgGroundEntry::Dash)&&p.dash_disabled)||
+           (i==unsigned(BorgGroundEntry::Jump)&&!p.movement_sound[0].empty())||
+           (i==unsigned(BorgGroundEntry::Landing)&&!p.movement_sound[2].empty()))return false;
+    }
     for(const auto& fx:p.movement_fx){
         const auto event=u8(fx.event);
         if((event!=1&&event!=2&&event!=4&&event!=8)||unsigned(fx.style)>1||!fx.size||fx.size>180||fx.bone>=32||
@@ -3507,6 +3520,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid contact sound move, band, lane or path");
             contact_sounds.push_back({line,std::string(a[0]),u8(band),
                                       {u8(lane),{std::string(a[3]),std::string(a[4])}}});
+        }else if(key=="ground-entry-sound"){
+            std::array<std::string_view,2> a;
+            if(!split_fields(value,&a)||!borg_package_asset_path_valid(a[1]))return fail("invalid ground entry sound path");
+            const auto cue=std::find(kBorgGroundEntries.begin(),kBorgGroundEntries.end(),a[0]);
+            if(cue==kBorgGroundEntries.end())return fail("unknown ground entry sound trigger");
+            auto& path=next.ground_entry_sound[cue-kBorgGroundEntries.begin()];
+            if(!path.empty())return fail("duplicate ground entry sound");
+            path=a[1];
         }else if(key=="movement-sound"){
             std::array<std::string_view,2> a;
             if(!split_fields(value,&a)||!borg_package_asset_path_valid(a[1]))return fail("invalid movement-sound path");

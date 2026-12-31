@@ -13,19 +13,24 @@ from tools.extract.demo_borgs import prepare
 from tools.extract.portable_stage_example import prepare_stage
 
 
-def play(native, root, opengl):
+def play(native, root, opengl, *, audio=False, malformed=False):
     args = [native, "--battle-borg", "gg4e08:000a", "--borg-variant", "normal",
             "--against-borg", "example:flight-stick", "--against-variant", "normal",
             "--roster-borg", "0", "example:flight-stick", "--battle-stage", "example:workshop",
             "--stage-spawns", "dash", "target", "standby", "--demo-package-battle",
             "--continuous-battle-demo", "--trace-package-battle", "--exercise-battle-mobility",
-            "--split-battle", "--size", "640", "449", "--frames", "150", "--no-audio"]
+            "--split-battle", "--size", "640", "449", "--frames", "150"]
+    if not audio:
+        args.append("--no-audio")
     if opengl:
         args.extend(["--capture-frame", "115", "--screenshot", "recovery.ppm"])
     else:
         args.append("--headless")
     result = run(args, cwd=root, capture_output=True, text=True, timeout=60)
     log = result.stderr + result.stdout
+    if malformed:
+        assert result.returncode and "unqualified ground entry sound" in log, log[-900:]
+        return
     assert not result.returncode and "actors=3 restarts=0" in log, log[-3000:]
     samples = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in log.splitlines() if "borg-motion:" in line]
     assert [int(s["tick"]) for s in samples] == list(range(1, 151))
@@ -42,6 +47,10 @@ def play(native, root, opengl):
     assert samples[122]["phase"] == "fall" and float(samples[122]["offset"]) == 0
     pending, = [i for i, s in enumerate(samples) if s["pending"] == "1"]
     assert pending == 128 and samples[pending]["phase"] == "fall" and samples[pending + 1]["phase"] == "landing"
+    if "borg-ground-audio:" in log:
+        assert re.findall(r"borg-api: round=0 tick=(\d+) actor=0 move=- event=ground-sound .* value=(\d+)",log)==[
+            ("47","1"),("57","0"),("130","2")]
+        assert f"borg-ground-audio: starts={3 if audio else 0} " in log
     assert samples[-1]["phase"] == "ground"
     if opengl:
         assert "screenshot recovery.ppm (640x449) frame=115" in log
@@ -333,7 +342,7 @@ def compare_mixer(model, muted, mixed, counts):
         print(f"{model}: {dropped} dropped voices; requests {dict(cues)}")
     # Every request must correspond to a start or a dropped voice.
     missing=0
-    for kind in ("launch","release","contact","motion","impact","action"):
+    for kind in ("launch","release","contact","motion","impact","action","ground"):
         summary=re.search(rf"borg-{kind}-audio: (.*)",mixed)
         stats={k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",summary[1])} if summary else {}
         n=stats.get("starts",0)
@@ -550,6 +559,17 @@ def main():
             "GFBORG-GAMEPLAY 1\nvariant=normal\nhealth=500\nrig-prefix=body.prefix\n"
             "pose-profile=body.pose\nidle=0:0\nmovement=stationary-v1\n", encoding="ascii")
         reference = play(native, root, False)
+        if args.sweep_audio and b"ground-entry-sound=" in (root/"borgs/sasuke/gameplay.txt").read_bytes():
+            assert play(native, root, False, audio=True)==reference
+            for cue in (30,15):
+                path=root/f"borgs/sasuke/audio/ground-{cue}.pcm"
+                data=path.read_bytes()
+                try:
+                    path.write_bytes(b"bad")
+                    play(native, root, False, malformed=True)
+                finally:
+                    path.write_bytes(data)
+            print("Sasuke: ordinary dash, ascent and deferred landing audio; malformed samples refused")
         if args.opengl:
             assert play(native, root, True) == reference, "OpenGL changed the motion or gameplay trace"
             ground_pulse_pixels(native, root)

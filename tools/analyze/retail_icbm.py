@@ -2,7 +2,7 @@
 
 The private deep-0d06 receipt records the no-stock X request, the exact
 terminal eligibility/life/hold phases, the supplied floor/terrain impact
-to a type-73 area request, and the empty terminal geometry/damage service
+to a type-73 area request on 0d06, and the empty terminal geometry/damage service
 as unresolved. The bodies have no motion bank. The native free static
 projectile is the matching shape: a no-stock launch, a floor landing and
 an authored expiry area.
@@ -61,11 +61,12 @@ def battle_test(model, joints, level, actions):
         "retail_behavior_verified": False, "preview_clip": "none",
         "source_profile": {"row": {"state": 0, "substate": 0, "selector": 45,
                                    "handler_pair": [61, 0], "callback": None},
-                           "receipt": SOURCE_RECEIPT,
-                           "source": "no-stock X terminal, type-73 area request, floor/terrain impact"},
+                           "main": "801AE7F4", "entry_sounds": [232, 233],
+                           "stop": {"callback": "801AE7CC", "command": 234, "slot": "4CC"},
+                           "terminal": ({"type": 73, "key": 0, "factory": "800BDD9C", "receipt": SOURCE_RECEIPT}
+                                        if model == 0x0D06 else {"type": 5, "key": 17, "factory": "80085F28"})},
         "authored": {"speed": PROJECTILE_SPEED, "radius": PROJECTILE_RADIUS,
                      "lifetime": PROJECTILE_LIFETIME, "origin_height": ORIGIN_HEIGHT,
                      "blast_radius": BLAST_RADIUS, "damage": BLAST_DAMAGE, "pace": AUTHORED_PACE,
-                     "note": "the source terminal geometry, type-73 service, damage and real "
-                     "lifetime are unresolved; this is an authored bomb proxy"},
+                     "note": "the actor terminal, stop callback and child service are absent from this bomb proxy"},
     }

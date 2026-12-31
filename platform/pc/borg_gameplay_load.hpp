@@ -16,11 +16,13 @@ struct BorgBattlePackageFiles {
     BorgLaunchSoundBank launch_sounds;
     BorgActionSoundBank action_sounds;
     BorgMotionSoundBank motion_sounds;
+    BorgGroundSoundBank ground_sounds;
     BorgContactSoundBank contact_sounds;
     BorgImpactSoundBank impact_sounds;
     BorgReleaseSoundBank release_sounds;
     BorgAudioSlot audio()const{
-        return {&movement_sounds,&launch_sounds,&release_sounds,&impact_sounds,&action_sounds,&contact_sounds,&motion_sounds};
+        return {&movement_sounds,&launch_sounds,&release_sounds,&impact_sounds,&action_sounds,&contact_sounds,
+                &motion_sounds,&ground_sounds};
     }
     BorgBattleVisualAssets visuals()const{
         BorgBattleVisualAssets result;
@@ -94,6 +96,11 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
         if(!read_local(folder,definition.movement_sound[i],kBorgMovementSoundBytes,&bytes)||
            !borg_movement_sound_decode(bytes,&next.movement_sounds[i]))
             return fail("missing or unqualified movement sound: expected bounded stereo 48 kHz s16le PCM");
+    }
+    for(unsigned i=0;i<definition.ground_entry_sound.size();++i)if(const auto& path=definition.ground_entry_sound[i];!path.empty()){
+        std::string bytes;
+        if(!read_local(folder,path,kBorgMovementSoundBytes,&bytes)||!borg_movement_sound_decode(bytes,&next.ground_sounds[i]))
+            return fail("missing or unqualified ground entry sound: expected bounded stereo 48 kHz s16le PCM");
     }
     for(unsigned i=0;i<definition.projectiles.size();++i)if(const auto& path=definition.projectiles[i].launch_sound;!path.empty()){
         std::string bytes;

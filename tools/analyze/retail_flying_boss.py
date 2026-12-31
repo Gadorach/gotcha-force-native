@@ -1,4 +1,4 @@
-"""Authored flying-boss field for the four slot-activating models.
+"""Authored flying-boss field for six models.
 
 `0e01`-`0e04` share the cruise handler `800633C8` (selector 27) and the
 boost handler `80063644` (selector 28). The movement-operand schema labels
@@ -7,26 +7,12 @@ cruise planar target `+0x02C`, cruise pitch term `+0x044`, boost planar
 `+0x058`, planar change `+0x05C`, boost clock `+0x064` and vertical bases
 `+0x068`/`+0x070`.
 
-Their neutral B row scans four bits and activates type-36 carried children
-through `8013212C`. The child update `801322DC` hands its shape to
-`8008AFF0`, which is the same collision handoff the Roach and ICBM pilots
-use, so the contact exists; only the damage amount is unrecovered because
-the HP writer `8003D358` is not statically reachable.
-
-The native `cruise-boost` pilot carries the exact meter and cruise
-operands with `body-motion=static-cruise`, and an owner-following field
-carries the recovered corner contact. Radius, damage, interval, height and
-boost cost per tick are authored; the corner layout (±132/±232) and the
-meter operands are recorded in the receipt.
+Only 0e01 scans four slots on B. The following field is a stand-in on all
+six pilots, including 0e04 whose B callback returns immediately.
 """
 from tools.analyze.retail_basic_shot_test import whole_body_pose
 
-# model -> (button, neutral-row selector, callback). 0e01-0e04 bind B, which
-# activates four type-36 body children for free; 0e00/0e05 bind X, which pays
-# channel-2 cost 1 through 8006DBE0 and spawns a mirrored part pair whose
-# child update registers lists with 80089100 and releases with 80088E50.
-# 0e04 shares every operand and row shape; its 12,360-unit posed body needed
-# the opt-in far-plane growth in camera_dolly_to_fit_bounds.
+# model -> (button, neutral-row selector, callback)
 ROUTES = {0x0E01: ("b", 44, 0x801D5964), 0x0E02: ("b", 44, 0x801D75A0),
           0x0E03: ("b", 44, 0x801D5ECC), 0x0E04: ("b", 44, 0x801D66CC),
           0x0E00: ("x", 45, 0x80189FA8), 0x0E05: ("x", 45, 0x80189FA8)}
@@ -37,10 +23,6 @@ EXPECTED = {"004": 10000, "006": 0, "008": 2000, "044": 2.0, "058": 40.0,
             "05C": 0.0, "064": 30.0, "068": 0.0, "070": 0.0}
 CRUISE = {0x0E01: 10.0, 0x0E02: 10.0, 0x0E03: 0.0, 0x0E04: 10.0,
           0x0E00: 0.0, 0x0E05: 0.0}
-PART_PAIR = {"id": 65, "table": "803072C8", "entry_bytes": 8,
-             "descriptor": [0x33010000, 2.0, 191.0, 532.0, -1192.0, 4.0],
-             "mirror": True}
-CORNER_LAYOUT = [(0, 132, 232), (0, -132, -232), (0, 132, -232), (0, -132, 232)]
 
 AUTHORED_HEIGHT = 50
 AUTHORED_COST = 1
@@ -51,6 +33,28 @@ AUTHORED_DAMAGE = 10
 AUTHORED_INTERVAL = 6
 STOCK_CAP = 1
 MIN_WALK = 40  # native grounded-v1 floor, used when the recovered target is 0
+
+
+def source_action(model):
+    if model == 0x0E01:
+        return dict(leaf="801D59B0", debit=None, child_allocator="8013212C", child_update="801322DC",
+                    selection="first of four slots with bit zero set", keys=[22, 23, 24, 25],
+                    sound=dict(site="8013229C", cue=7, requires="model match and successful allocation"))
+    if model == 0x0E02:
+        return dict(leaf="801D75DC", debit=dict(site="801D7614", channel=0, cost=1),
+                    child_allocator="801DEB68", child_update="801DEC90", key=9,
+                    sound=dict(site="801DEF60", cue=281, requires="child initialization, biased dispatch"))
+    if model == 0x0E03:
+        return dict(leaf="801D6034", debit=dict(site="801D6060", channel=0, cost=1),
+                    child_allocator="801F3784", child_update="801F38B0",
+                    sound=dict(site="801F3D94", cue=272, requires="later child phase, biased dispatch"))
+    if model == 0x0E04:
+        return dict(leaf="801D66CC", debit=None, behavior="immediate return")
+    if model in (0x0E00, 0x0E05):
+        return dict(leaf="8018A23C", debit=dict(site="8018A01C", channel=2, cost=1),
+                    child_allocator="801F2BF8", child_update="801F2D40",
+                    sound=dict(site="801F32B8", cue=272, requires="later child phase, biased dispatch"))
+    raise ValueError("unknown flying boss")
 
 
 def walk_for(model):
@@ -76,14 +80,6 @@ def battle_test(model, joints, role_clips, operands, level, actions):
         raise ValueError("flying boss field needs its exact cruise and meter operands")
     if values.get("02C") != CRUISE[model]:
         raise ValueError("flying boss field needs its exact cruise planar target")
-    neutral = []
-    for profile in actions.get("profiles", []):
-        for group in profile.get("groups", []):
-            if group.get("group") != "B-shot":
-                continue
-            for row in group.get("rows", []):
-                if (0, 0) in map(tuple, row.get("contexts", [])):
-                    neutral.append(row)
     button, selector, callback = ROUTES[model]
     group_name = "B-shot" if button == "b" else "X"
     state = 0 if button == "b" else 2
@@ -124,15 +120,13 @@ def battle_test(model, joints, role_clips, operands, level, actions):
         "kind": "authored flying-boss field; exact cruise/meter operands, "
                 "geometry and damage authored",
         "retail_behavior_verified": False, "preview_clip": "none",
-        "source_profile": {"callback": f"{callback:08X}", "state": 0, "selector": 44,
-                           "button": "b", "handler_pair": [61, 0],
+        "source_profile": {"callback": f"{callback:08X}", "state": state, "selector": selector,
+                           "button": button, "handler_pair": [61, 0],
                            "cruise_handler": "800633C8", "cruise_selector": 27,
                            "boost_handler": "80063644", "boost_selector": 28,
-                           "child_allocator": "8013212C", "child_update": "801322DC",
-                           "shape_handoff": "8008AFF0", "debit": "none in the scoped state",
+                           **source_action(model),
                            "operands": {key: EXPECTED[key] for key in sorted(EXPECTED)}
                            | {"02C": CRUISE[model]},
-                           "corner_layout": [list(p) for p in CORNER_LAYOUT],
                            "walk": walk,
                            **({"walk_authored": True, "recovered_cruise": CRUISE[model]}
                               if CRUISE[model] == 0.0 else {})},
@@ -140,7 +134,6 @@ def battle_test(model, joints, role_clips, operands, level, actions):
                      "ticks": AUTHORED_TICKS, "damage": AUTHORED_DAMAGE,
                      "interval": AUTHORED_INTERVAL, "cruise_height": AUTHORED_HEIGHT,
                      "boost_cost_per_tick": AUTHORED_COST,
-                     "note": "the type-36 child contact exists (shape handoff 8008AFF0) "
-                             "but its damage amount is unrecovered; radius, damage, "
-                             "interval, height and boost cost are authored"},
+                     "stock": "one paid field, refill 180" if button == "x" else "free field",
+                     "note": "the native field, contact, timing and boost cost are authored; no child lifecycle"},
     }

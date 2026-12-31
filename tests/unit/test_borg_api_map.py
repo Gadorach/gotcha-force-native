@@ -102,6 +102,12 @@ class BorgApiMapTest(unittest.TestCase):
             self.assertEqual(bound["launch"], ["shot|audio/launch.pcm"])
             self.assertEqual(bound["release"], [])
             self.assertEqual(bound["impact"], [])
+            (folder / "gameplay.txt").write_text(
+                "ground-entry-sound=jump|audio/jump.pcm\n"
+                "ground-entry-sound=landing|audio/land.pcm\n")
+            bound = api._bound_audio(folder)
+            self.assertIsNone(bound["landing"])
+            self.assertEqual(bound["ground_entries"], ["jump|audio/jump.pcm", "landing|audio/land.pcm"])
 
     def test_stock_channels_summarise_the_recovered_operands(self):
         self.assertIsNone(api._stock_channels(None))

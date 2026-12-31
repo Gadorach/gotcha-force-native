@@ -2625,19 +2625,51 @@ void movement_and_attraction_cases(){
         check(!borg_read_gameplay_profile(rules+art,&invalid,nullptr)&&
               !borg_read_gameplay_profile(walking+art+"ground-drive=10|12|30\n",&invalid,nullptr),
               "native pulse path requires a walker without partial dash overrides");
-        config.packages[0]=parse(walking+art);
+        const std::string entries="ground-entry-sound=jump|audio/lift.pcm\nground-entry-sound=dash|audio/lift.pcm\n"
+                                  "ground-entry-sound=landing|audio/land.pcm\n";
+        for(const auto* bad:{"ground-entry-sound=jump|a\n","ground-entry-sound=rise|a\n",
+                             "movement-sound=takeoff|a\n","movement-sound=landing|a\n"})
+            check(!borg_read_gameplay_profile(walking+entries+bad,&invalid,nullptr),"duplicate or unknown entry sound");
+        check(!borg_read_gameplay_profile(walking+"ground-entry-sound=dash|../escape\n",&invalid,nullptr)&&
+              !borg_read_gameplay_profile(std::string(target)+entries,&invalid,nullptr),"entry sounds require a grounded actor and local files");
+        config.packages[0]=parse(walking+art+entries);
         config.spawn[1]={0,1000};
         check(world.start(config),"charge with independent ground art");
         for(int i=0;i<24;++i){
             check(world.step({},false,nullptr,nullptr,nullptr,nullptr,
                 {BorgBattleInputs{u8(i==0?BorgBattleInputs::x:0),0,0},BorgBattleInputs{}}),"charge travel");
             check((i!=1||world.actors()[0].dash_ticks)&&!world.actors()[0].package_ground_trail.elapsed80c&&
-                  !world.ground_pulses()[0].state.allocated,"charge cannot inherit ordinary trail");
+                  !world.ground_pulses()[0].state.allocated&&!has(world,BorgBattleEventKind::GroundSound),
+                  "charge cannot inherit ordinary trail or sound");
         }
         GamePadState press;press.l=true;
         check(world.step({press,{}},false)&&world.ground_pulses()[0].state.visible&&
+              has(world,BorgBattleEventKind::GroundSound)&&world.package_events().front().value==u16(BorgGroundEntry::Dash)&&
               world.step({},false)&&world.ground_pulses()[1].state.kind==1&&world.ground_pulses()[1].state.visible,
-              "ordinary dash owns entry and active effects");
+               "ordinary dash owns entry and active effects");
+        check(!has(world,BorgBattleEventKind::GroundSound),"dash sound is entry only");
+        BorgGroundSoundBank bank;
+        bank[0].assign(80,2000);bank[2].assign(80,-2000);
+        const std::array slots{BorgAudioSlot{.ground=&bank},BorgAudioSlot{}};
+        BorgMovementAudio mixer;
+        std::vector<s16> pcm;
+        for(int round=0;round<2;++round){
+            check(world.start(config),"ground audio restart");
+            unsigned starts=0;
+            for(unsigned i=0;i<80;++i){
+                GamePadState jump;jump.b=i<2;jump.l=i==5;
+                check(world.step({jump,{}},false)&&mixer.visit(world,slots,&pcm),"ground entry playback");
+                if(mixer.ground().starts){
+                    const bool launch=starts++==0;
+                    check(mixer.ground().starts==1&&mixer.ground().nonzero&&mixer.mixed_actors()==1&&
+                          (launch?(i==0&&pcm.front()>0):(world.actors()[0].grounded&&pcm.front()<0)),
+                          "jump and landing each select their own sample");
+                }
+                check(has(world,BorgBattleEventKind::GroundSound)==bool(mixer.ground().starts),
+                      "no ground dash request during air dash");
+            }
+            check(starts==2,"jump and landing only, including after restart");
+        }
     }
     for(unsigned scenario=0;scenario<4;++scenario){
         NativeBattleMvp world;BattleMvpConfig config;config.packages={pulse,parse(target)};

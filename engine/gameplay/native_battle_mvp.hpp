@@ -2506,6 +2506,10 @@ private:
                 continue;
             }
             const auto* definition=config_.packages[i].get();
+            const auto ground_sound=[&](BorgGroundEntry entry){
+                if(definition&&!definition->ground_entry_sound[unsigned(entry)].empty())
+                    record_package(BorgBattleEventKind::GroundSound,i,255,0,0,u16(entry));
+            };
             const auto fly_visit=[&](bool interrupted){
                 if(!definition||!definition->fly_toggle)return;
                 auto& flight=actor.package_fly;
@@ -2545,6 +2549,7 @@ private:
                 actor.package_landing_pending=false;
             if(actor.package_landing_pending){
                 begin_native_landing(actor,ground[i],definition);
+                ground_sound(BorgGroundEntry::Landing);
                 landing_entry[i]=true;
                 actor.velocity={};actor.movement_speed=actor.move_forward=actor.move_right=0;
                 actor.action=BattleMvpAction::Land;
@@ -2621,6 +2626,7 @@ private:
             if(!fly_owns_input[i]&&pads[i].b&&!previous_[i].b){
                 if(actor.grounded){
                     ground_jump_entry=true;
+                    ground_sound(BorgGroundEntry::Jump);
                     actor.package_ground_jump=ground_jump&&!actor.dash_ticks&&!actor.landing_ticks&&!package_interrupted[i];
                     actor.grounded=false;
                     actor.vertical_speed=actor.package_ground_jump?ground_jump->launch:jump;
@@ -2676,6 +2682,7 @@ private:
                     actor.dash_ticks=actor.dash_duration=config_.dash_duration;actor.dash_cooldown=config_.dash_cooldown;actor.dash_airborne=!actor.grounded;
                     if(definition&&!actor.dash_airborne){
                         ground_dash_entry[i]=true;
+                        ground_sound(BorgGroundEntry::Dash);
                         actor.package_ground_trail.reset_timer();
                         actor.package_untimed_dash=!definition->ground_dash[unsigned(actor.dash_motion)];
                         if(const auto& timing=definition->ground_dash[unsigned(actor.dash_motion)];timing){
@@ -2764,6 +2771,7 @@ private:
                         }
                     }else{
                         begin_native_landing(actor,ground[i],definition);
+                        ground_sound(BorgGroundEntry::Landing);
                         landing_entry[i]=true;
                     }
                 }

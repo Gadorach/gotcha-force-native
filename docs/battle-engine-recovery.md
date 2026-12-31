@@ -573,7 +573,7 @@ or the round resets. This mixer does not reproduce the original
 64-entry event allocator, priority tests or group voice replacement.
 
 `--trace-package-battle` now counts contributing blocks before bus
-summation for launch, release, impact, contact, action and motion.
+summation for launch, release, impact, contact, action, motion and ground entries.
 One tick contributes at most one block per kind even when several
 voices overlap. A silent sample can start and contribute blocks while
 its own `nonzero` remains zero. Calls dropped for capacity are counted
@@ -592,6 +592,16 @@ physical seats contributed, with no drops. Enabling mixing preserved
 the CPU, action, targeting, melee and KO traces through tick 1315.
 These counts describe the native fixtures; other overlapping effects
 can still exhaust the mixer budget.
+
+The V34 [ordinary movement conversion](retail-roster-extraction.md#interactive-ninja-comparison)
+uses the native ascent, dash and landing entries. In the flat Workshop
+Sasuke fixture the dash sounds on tick 47 and the ascent on 57. The
+air dash starts on 78 and has no ordinary dash sound. The floor candidate
+on 129 becomes a landing on 130. In the separate installed-stage run,
+landing occurs on 128. The common knockdown landing in the response duel
+still requests only motion cue 16. The native entry time depends on the
+controller and terrain; the original takeoff program and complete
+movement scheduler remain outside this comparison.
 
 ### Optional ordinary contact art
 

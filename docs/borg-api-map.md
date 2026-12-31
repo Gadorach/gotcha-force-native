@@ -143,19 +143,20 @@ The map records what is actually bound rather than what is hoped for:
 A generic scan was tried and rejected. Walking each action entry's bounded
 local CFG for `SOUND_REQUEST` (`800F036C`) calls and accepting only a
 same-block literal `r4` recovered nothing: at the sites that exist the id is a
-caller argument, not an immediate. For example the type-36 child update calls
-`800F036C` at `8013229C` with whatever `r4` the caller supplied. Emitting those
-would mean inventing the id, so the scan was removed rather than shipped.
+caller argument or a value set earlier in the function. For example the
+type-36 factory sets `r4` to 7 at `801321E8` and preserves it through
+`8013229C`. The call requires a matching model and successful allocation.
+The native flying-boss field does not implement those checks.
 Coverage has to come from reviewing individual sites, which is what the curated
 `DIRECT`/`RELAY` tables do.
 
-So the "missing sfx" complaint is accurate and locatable. Most Borgs carry a
-landing candidate with no qualified trigger, and only thirteen have recovered
-action-SFX routes at all (`0007`, `0104`, `0203`, `020c`, `0619`, `061b`,
-`061f`, `0620`, `0625`, `0804`, `080c`, `0c05`, `0f05`). That is the next audio
-unit: recover the cue tables per action from the source banks for the other 193,
-then bind them per move through the existing `movement-cue`, `launch-sound` and
-`impact-sound` API instead of adding per-Borg exceptions.
+`audio.bound.ground_entries` lists the optional `jump`, `dash` and
+`landing` declarations from the [ordinary movement conversion](retail-roster-extraction.md#interactive-ninja-comparison).
+The legacy `audio.landing` candidate and `audio.bound.landing` contact
+edge stay separate. The reviewed action-SFX index covers thirteen models
+(`0007`, `0104`, `0203`, `020c`, `0619`, `061b`, `061f`, `0620`, `0625`,
+`0804`, `080c`, `0c05`, `0f05`). Its count excludes other owners such as
+motion scripts, child initialization and movement entries.
 
 ## Posed floor
 

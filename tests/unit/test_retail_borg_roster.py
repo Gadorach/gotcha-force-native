@@ -162,6 +162,66 @@ class RosterFormatTests(unittest.TestCase):
                 roster.bind_ordinary_ground_art(dol, [enabled], binding, files, solo, bank)
             self.assertEqual(files, {"gameplay.txt": rules, **extra})
 
+    def test_ground_entry_audio_requires_normal_battle_and_excludes_lab_landing(self):
+        from tempfile import TemporaryDirectory
+        from tools.extract.retail_borg_roster import convert
+        with TemporaryDirectory() as directory:
+            dest = Path(directory)/"borgs"
+            for options in ({}, dict(basic_shot=True, source_variants=True),
+                            dict(basic_shot=True, role_clips=True, landing_decoder=Path("lab"))):
+                with self.assertRaisesRegex(ValueError, "--ground-entry-audio requires"):
+                    convert(None, None, None, dest, ground_audio_decoder=Path("decoder"), **options)
+                self.assertFalse(dest.exists())
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_ground_entry_audio_handlers_and_independent_guards(self):
+        from tools.extract import retail_borg_roster as roster
+        from tools.extract.battle_initial_target import SOURCE_SHA256
+        from tools.extract.source_image import DolImage
+        from tools.analyze import retail_ground_audio as audio
+        root = Path(os.environ["GF_RETAIL_ROOT"])
+        dol = DolImage((root/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        with (root/"files/afs_data.afs").open("rb") as stream:
+            shared, index = roster.RetailArchive(stream).shared_assets()
+        banks = roster.normal_tone_banks(dol, shared, index["audio_bank_members"])
+        keys = audio.source_tones(dol, banks)
+        self.assertEqual(keys, {i: ("snd_com01", i) for i in (15, 18, 30)})
+        with self.assertRaisesRegex(ValueError, "tone mismatch"):
+            audio.source_tones(dol, [banks[0] | {"tone_bytes": bytes(2048)}])
+        roles = [dict(selector=i, states=[i+1]*2, handler_addresses=[
+            dol.read(base+4*(i+1), 4).hex().upper() for base in HANDLERS]) for i in (4, 5, 7, 12)]
+        profile = dict(config="8034C8A0", selector_table="8034C9B8", movement_type=0, configured_lanes=7, roles=roles)
+        binding = dict(status="one-static-slot-0-record", selected_record=1)
+        actor = bytearray(2*ACTOR_BYTES)
+        actor[65] = 1
+        pcm = {i: bytes([i])*4 for i in keys}
+        rules = b"variant=normal\nmovement=grounded-v1|5|13|15\ndash=0:2\n"
+        def exercise(profiles, model=4, samples=pcm, extra=b""):
+            files = {"gameplay.txt": rules+extra}
+            try:
+                result = audio.bind(dol, profiles, binding, actor, roster.landing_sound(dol, model), files, samples)
+            except ValueError:
+                self.assertEqual(files, {"gameplay.txt": rules+extra})
+                raise
+            return result and result["requests"], files
+        requests, files = exercise([profile])
+        self.assertEqual({k: v["cue"] for k, v in requests.items()}, {"jump": 30, "dash": 30, "landing": 15})
+        self.assertEqual(len(files), 3)
+        self.assertEqual(exercise([profile], 0x400)[0]["landing"]["cue"], 18)
+        self.assertNotIn("landing", exercise([profile], 0x50b)[0])
+        self.assertIsNone(exercise([profile | {"movement_type": 5}])[0])
+        self.assertNotIn("dash", exercise([profile, profile | {"roles": roles[:-1]}])[0])
+        self.assertNotIn("jump", exercise([profile | {"roles": roles[1:]}])[0])
+        with self.assertRaisesRegex(ValueError, "ground entry PCM"):
+            exercise([profile], samples=pcm | {15: b"x"})
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            exercise([profile], extra=b"movement-sound=landing|audio/lab.pcm\n")
+        actor[ACTOR_BYTES+65] = 1
+        self.assertEqual(list(exercise([profile])[0]), ["landing"])
+        roles[2]["handler_addresses"][1] = "800601D0"
+        with self.assertRaisesRegex(ValueError, "handler mismatch"):
+            exercise([profile])
+
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_dragon_borrowed_endpoints_and_neutral_branch(self):
         from tools.extract.battle_initial_target import SOURCE_SHA256
@@ -269,12 +329,15 @@ class RosterFormatTests(unittest.TestCase):
                      "free-release=spawn-shot","release=spawn-shot|12|none|0|spawn"):
             self.assertIn((line+"\n").encode(),rules)
         self.assertEqual(receipt["source_profile"]["row"]["key"],23)
+        self.assertEqual(receipt["source_profile"]["child"]["factory"],"80084600")
+        self.assertEqual(receipt["source_debit"]["site"],"801F10DC")
+        self.assertEqual(receipt["source_profile"]["sound"]["cue"],6)
         self.assertFalse(receipt["retail_behavior_verified"])
         profile["groups"][0]["rows"]=[dict(row,state=2)]
         with self.assertRaisesRegex(ValueError,"neutral B-shot row"):
             spawner_static.battle_test(0x0F04,joints,[40],actions)
 
-    def test_spawner_shot_binds_the_80_byte_rows_and_authors_the_origin(self):
+    def test_spawner_shot_separates_the_model_branch_from_the_authored_pair(self):
         joints=[{"index":i,"descriptor_offset":i*4} for i in range(20)]
         roles=[("ground-stop",0,0),("ground-travel",0,1),("air-continuation",0,24),("ground-dash-forward",0,2)]
         row={"state":2,"substate":0,"selector":44,"handler_pair":[61,0],
@@ -291,8 +354,10 @@ class RosterFormatTests(unittest.TestCase):
                      "release=spawn-shot|12|spawn-stock|1|spawn-a",
                      "release-followup=spawn-shot|12|spawn-b"):
             self.assertIn((line+"\n").encode(),rules)
-        self.assertEqual(receipt["source_profile"]["rows"][0]["key"],11)
-        self.assertEqual(receipt["source_debit"]["channel"],2)
+        self.assertNotIn("rows",receipt["source_profile"])
+        self.assertEqual(receipt["source_profile"]["child"]["keys"],[4,5])
+        self.assertEqual(receipt["source_profile"]["child"]["type"],40)
+        self.assertEqual(receipt["source_debit"]["channel"],0)
         self.assertFalse(receipt["retail_behavior_verified"])
         profile["groups"][0]["rows"]=[dict(row,state=0)]
         with self.assertRaisesRegex(ValueError,"neutral B-shot row"):
@@ -311,6 +376,10 @@ class RosterFormatTests(unittest.TestCase):
                      "release=icbm|12|none|0|icbm"):
             self.assertIn((line+"\n").encode(),rules)
         self.assertEqual(receipt["source_profile"]["row"]["selector"],45)
+        self.assertEqual(receipt["source_profile"]["terminal"]["type"],73)
+        other=icbm.battle_test(0x0D07,joints,[30],actions)[2]["source_profile"]
+        self.assertEqual(other["terminal"],dict(type=5,key=17,factory="80085F28"))
+        self.assertEqual(other["stop"]["command"],234)
         self.assertEqual(receipt["authored"]["blast_radius"],300)
         self.assertFalse(receipt["retail_behavior_verified"])
         actions["profiles"][0]["groups"][0]["rows"]=[dict(row,selector=44)]
@@ -387,6 +456,14 @@ class RosterFormatTests(unittest.TestCase):
                      "move=wing-hit|x|10|airborne|28|none"):
             self.assertIn((line+"\n").encode(),xrules)
         self.assertTrue(xreceipt["source_profile"]["walk_authored"])
+        self.assertEqual(xreceipt["source_profile"]["button"],"x")
+        self.assertEqual(xreceipt["source_profile"]["selector"],45)
+        self.assertEqual(zreceipt["source_profile"]["debit"]["channel"],0)
+        for model, factory, cue in ((0,"801F2BF8",272),(1,"8013212C",7),(2,"801DEB68",281),
+                                    (3,"801F3784",272),(4,None,None),(5,"801F2BF8",272)):
+            source=flying_boss.source_action(0x0E00+model)
+            self.assertEqual(source.get("child_allocator"),factory)
+            self.assertEqual(source.get("sound",{}).get("cue"),cue)
         bad=dict(zero,**{"008":{"value":1000}})
         operands["records"][0]["operands"]=bad
         with self.assertRaisesRegex(ValueError,"cruise and meter operands"):

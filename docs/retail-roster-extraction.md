@@ -1561,7 +1561,8 @@ python3 -B -m tools.extract.retail_borg_roster "$GF_CATALOG" \
   --remote-bomber-battle-test --ground-pulse-test --target-anchor-test \
   --retained-throw-test --neutral-chain-preview --neutral-response-test \
   --basic-shot-audio build/retail_borg_sound --contact-audio build/retail_borg_sound \
-  --remote-bomber-audio build/retail_borg_sound --ninja-action-audio build/retail_borg_sound
+  --remote-bomber-audio build/retail_borg_sound --ninja-action-audio build/retail_borg_sound \
+  --ground-entry-audio build/retail_borg_sound
 python3 -B -m tools.extract.interactive_battle_demo local/picker-input \
   build/battle-accuracy-cmake/gf_native local/content/native-battle-mvp-v1 \
   local/picker --source-ground-assets local/content/source-gred-ground-v9
@@ -1576,9 +1577,10 @@ PYTHONPATH=. python3 -B tests/host/retail_battle_motion_smoke.py \
 ```
 
 The ordinary picker has 198 extracted fighters and two test sticks.
-The combined audio conversion declares sounds on 168 of the 198.
+The combined V34 audio conversion declares sounds on 180 of the 198.
 It includes launch samples on 75 profiles, contact pairs on 159 and
-action sounds on nine, with overlap. The audio sweep repeats the
+action sounds on nine and ordinary ground sounds on 138, with overlap.
+The audio sweep repeats the
 150-tick CPU exercise with and without mixing, compares the input,
 event and result traces and checks voice starts against requests and
 reported drops. The two audio passes give the temporary stationary
@@ -1589,17 +1591,48 @@ nonzero samples before mixing. For example, a duel with only motion
 and contact cues reports `borg-launch-audio: starts=0 blocks=0 nonzero=0`
 even when the packages include shuriken sounds.
 
-The other 30 converted profiles have no PCM in this extraction. These
+`--ground-entry-audio` requires a normal-only basic shot conversion and
+excludes `--landing-pcm`. Each request needs agreement across the
+installed movement configurations and both lane handlers on an animated
+type-zero body. The sound test is independent of the dust dimensions and
+travel flags: it covers the 119 ground art profiles plus 19 others.
+The native movement controller supplies the actual entry time.
+
+* `800562F0` and `8006A91C` copy configuration byte 1 to actor `+661`.
+  On the first lower landing visit (`+544 == 0`), `80060228` requests
+  dust and then skips sound for movement type 5. `80060318 → 800F07E8`
+  maps the model through `8031B7F4` and `80434410`. Direct selectors
+  0 and 1 give 120 cue-15 and 17 cue-18 bindings. `050b` uses the biased
+  selector `82` hex; its landing remains silent.
+* Takeoff `8005F978` installs selector 5 after the lower program completes.
+  On ascent entry `8005FD38` or `80062108` requests 30 when the selected
+  actor record byte `041` is zero. Native jump starts directly at ascent.
+  The conversion binds 81 jumps. Selector 12 state 13 uses
+  `80060C48 → 80060C94` and the same byte test at `80060D9C` for 79
+  ground dash bindings. State 44 on `0005/0009` is outside this pass.
+  A nonzero byte sets `+709` bit zero; no direct sound is inferred.
+* `sfx_bindings.ground_entries` records sites and operands. The legacy
+  candidate still describes the lab path. The 218 new PCM files bring
+  the total to 1,583. Jump and dash share data per fighter. Twelve
+  formerly silent profiles gained movement sounds; their attack cues
+  still need independent evidence.
+
+Compare two installations with matching gameplay using
+`python3 -B tests/host/retail_ground_audio.py OLD_PICKER NEW_PICKER`.
+V33 against V34 exercised all 297 bindings in 138 separate mobility runs.
+Every profile delivered nonzero PCM and preserved the motion, gameplay
+and effect traces. The 198-profile CPU sweep exercises attacks without
+ordinary jump or dash inputs, so its ground count stays zero. The separate
+four-fighter Workshop run mixed two ground sounds with no drops.
+
+The other 18 converted profiles have no PCM in this extraction. These
 are the current native move IDs and normal model IDs (hex). A shared
 move name alone supplies no sound identity or timing.
 
 | Native move | Models still without a sound binding |
 | --- | --- |
-| `charge-hit` | `0004 0308 0806 0809 080a 080f` |
-| `spawn-shot` | `010a 0f04` |
-| `stage-hit` | `0205` |
+| `spawn-shot` | `0f04` |
 | `breath-test` and sweep or dive | `0502 0503 0504 0506 050e 050f 0510 0512` |
-| `z-hit` | `0705 070b 070c 070d` |
 | `icbm` | `0d06 0d07` |
 | `wing-hit` | `0e00 0e01 0e02 0e03 0e04 0e05` |
 | `f03-hit` | `0f03` |
@@ -2501,9 +2534,10 @@ The shared landing lookup at `800F07E8` joins family/member to the selector
 table, then uses the low seven bits to resolve the common tone. Across the
 206 normal collection IDs, the static selections are **15** (166 Borgs),
 **18** (31), and **22** (9). The selector's high bit marks the alternate
-gain dispatch and is retained separately. Both dispatch paths are conditional
-on reaching the original shared landing arm; the extractor does not bind
-them as live cues. All three dry samples decoded at 44.1 kHz and matched
+position dispatch and is retained separately. Both dispatch paths are conditional
+on reaching the original shared landing arm. The static candidate alone
+does not enable playback. See the [ground entry option](#interactive-ninja-comparison)
+for battle bindings. All three dry samples decoded at 44.1 kHz and matched
 byte-for-byte on a repeat export. Stop tone 41 refused.
 
 For **provisional solo landing audio**, build the existing PCM exporter and
@@ -3001,8 +3035,13 @@ rounds. Each family below records how it was admitted and what stays authored:
 - **ICBM pilots** (`0d06`, `0d07`, admitted): the private
   `deep-0d06-death-icbm.json` receipt records a no-stock X terminal, the
   exact eligibility/life/hold phases, a supplied floor/terrain impact to a
-  type-73 area request, and the terminal geometry/damage/service as
-  unresolved. Both bodies have no motion bank. The new `free-release`
+  type-73 area request (`800BDD9C`, key 0) on `0d06`. `0d07` takes
+  `80085F28` key 17, type 5, at `801AE790`. Both bodies have no motion
+  bank. The direct X main `801AE7F4` requests 232 and 233 on first
+  entry. Slot `+4CC` holds `801AE7CC` and requests stop command 234.
+  Its call sites include `80054E28`, `80054F80`, `80055050`, `80058F1C`
+  and `8005BD30`. The native projectile lacks these actor transitions;
+  no paired voices or standalone stop PCM are emitted. `free-release`
   policy binds a zero-cost static projectile; the native bomb launches,
   lands and blasts with an authored 300 radius, 20 damage and 30-tick
   lifetime. The source terminal geometry and type-73 service remain
@@ -3029,32 +3068,39 @@ rounds. Each family below records how it was admitted and what stays authored:
   entry is run: the substates, their `800B2190` children and the staged
   timing remain unbound, and a move chain is still excluded as a
   combo/cancel tree.
-- **Spawner-shot pilot** (`010a`, admitted): its B state machine
-  `80199490` → `8036FB48` spawns rows **11** and **12** through
-  `800853EC` and pays channel-2 cost 1 through `8006DBE0`. Rows 11/12
-  give speed 25.0 and timer 60.0. The pilot binds the exact row/debit and
-  locomotion, and authors a two-shot ordered projectile with chest joint
-  12 plus `(0,0,60)`, look and damage; the source child asset and
-  animation-sampled placement remain unclaimed.
+- **Spawner-shot pilot** (`010a`, admitted): `80199490` → `8036FB48`
+  reaches `80199608`. The `0105` arm pays channel 2 for keys 11/12.
+  The `010a` arm at `801997D8` pays one channel-0 unit, claims free
+  bytes `+144/+145` and requests `800E0E90` keys 4/5. The factory
+  installs type 40 and clears the referenced byte on failure through
+  `800E199C`. `8019984C` requests 219 if at least one slot was tried.
+  The native pair always requests two shots. Speed 25, lifetime 60,
+  chest placement, stock return and damage remain authored.
 - **Static spawner pilot** (`0f04`, admitted): its B state machine
-  (callback `801F0EC4`, state table `803A15B8`) spawns row **23**
-  through `800853EC`; row 23 carries speed 25.0 and timer 60.0, and the
-  scoped state has no visible channel debit. The body has no motion bank.
+  (callback `801F0EC4`, state table `803A15B8`) aims through `800853EC`,
+  pays channel 0 at `801F10DC` and requests `80084600` row 23 at
+  `801F10FC` on success. Row 23 carries speed 25.0 and timer 60.0.
+  The body has no motion bank. The native stock policy is provisional.
   `free-release` binds a static projectile with an authored joint-2 chest
   origin, look and 8 damage; the shared effect child asset and
-  animation-sampled placement remain unclaimed. The same child update
-  (`80084740` → `802DA018`: moving hitbox with shape handoff `8008AFF0`
-  and release `80088E50`) is documented with the `010a` pilot above.
+  animation-sampled placement remain unclaimed. The type-1 child
+  (`80084740` → `802DA018` → `80084790`) requires successful shape
+  binding before `80084CC8` can request row byte 78, cue 6.
 - **Flying-boss pilot** (`0e00`-`0e05`, admitted; module
-  `tools/analyze/retail_flying_boss.py`): the neutral
-  B-shot row (`state 0`, `substate 0`, selector 44, handler `[61,0]`,
-  callbacks `801D5964`/`801D75A0`/`801D5ECC`/`801D66CC`) scans four bits
-  and
-  activates type-36 carried children through `8013212C`. The child update
-  `801322DC` hands its shape to `8008AFF0`, the same collision handoff the
-  Roach and ICBM pilots use, so the contact exists; only the damage amount
-  is unrecovered because the HP writer `8003D358` is not statically
-  reachable.
+  `tools/analyze/retail_flying_boss.py`): the neutral B-shot rows
+  (`state 0`, selector 44) have four distinct callbacks:
+
+  * `0e01`: `801D5964` → `801D59B0` tries the first of four slots with
+    bit zero set. `8013212C` key `22+slot` requests 7 after model and
+    allocation checks. The timer changes from 10 to 30 on an attempt.
+  * `0e02`: `801D75A0` → `801D75DC` pays channel 0 and selects a joint
+    for `801DEB68` key 9. The type-32 child dispatches at `80391648`.
+    Its `80391620` row has byte 36 set, bypassing the initial shape
+    check. `801DEF60` requests 281 through the biased helper.
+  * `0e03`: `801D5ECC` → `801D6034` pays channel 0 and calls `801F3784`
+    with the selected index. `801F38B0` dispatches through `803A2490`.
+    The later `801F3B68` phase gates 272 at `801F3D94` on child `+168`.
+  * `0e04`: `801D66CC` returns immediately. Its B field is entirely authored.
 
   The native `cruise-boost` pilot carries the exact meter and cruise
   operands (cap 10000, refill 2000, delay 0, boost clock 30), and the walk
@@ -3062,10 +3108,9 @@ rounds. Each family below records how it was admitted and what stays authored:
   planar 10.0 → 4.17). `0e03`'s recovered target is 0.0, below the native
   `grounded-v1` floor, so its walk is the documented 0.40 minimum and is
   labelled authored. `body-motion=static-cruise` covers the missing motion
-  bank. An owner-following field carries the recovered corner contact;
+  bank. An authored owner-following field supplies contact;
   radius 240, damage 10, interval 6, height band 40, cruise height 50 and
-  boost cost per tick 1 are authored, and the `(0,±132,±232)` corner
-  layout is recorded in the receipt. `0e04`'s posed body spans about
+  boost cost per tick 1 are authored. `0e04`'s posed body spans about
   12,360 x 6,337 x 12,360 units, which exceeded the battle camera's
   25,000-unit far plane, so `camera_dolly_to_fit_bounds` now takes an
   opt-in `grow_far` flag: the packaged-battle call site grows the far
@@ -3074,15 +3119,12 @@ rounds. Each family below records how it was admitted and what stays authored:
 
   `0e00`/`0e05` bind **X** instead (`state 2`, selector 45, callback
   `80189FA8`). Their X leaf pays the exact channel-2 cost 1 through
-  `8006DBE0(actor,2,1,1)` and then spawns a mirrored part pair through
-  `800C74EC(actor,65)`, which indexes 8-byte rows at `803072C8 + id*8`
-  and a 24-byte descriptor `{0x33010000, 2.0, ±191, 532, −1192, 4.0}`;
-  the child update `800C7664` registers lists with `80089100` and
-  releases with `80088E50`. The pilot binds that exact debit with a
-  capacity-one `wing-stock` pool plus `field-debit`, and carries the same
-  authored field. Their B route is not bound: `801FC1B0` spawns a
-  pose-only sequence child (`8020C2A8`/`8020CBB8`, byte `+0x83` = 16)
-  that never calls the collision API.
+  `8006DBE0(actor,2,1,1)` at `8018A01C` when `+CC` is nonzero.
+  `8018A23C` calls `801F2BF8`, whose update `801F2D40` dispatches
+  through `803A2320`. The later `801F308C` phase can request 272 at
+  `801F32B8`. The native `wing-stock` pool and `field-debit` keep
+  the authored field. None of these child sound requests are attached
+  to field placement.
 - **Roach bomb pilot** (`0f05`, admitted): its B-shot row (`state 0`,
   `substate 0`, selector 45, callback `801E7F28`) pays `8006DBE0` and
   creates a placed carrier at `801FAD10`. Its later inner phase
