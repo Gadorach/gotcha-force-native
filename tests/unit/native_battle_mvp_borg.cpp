@@ -161,6 +161,7 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     const bool loop=!stop;
     const bool follow=bool(profile->air_dash_recovery_followup);
     const bool metered=bool(profile->air_meter),knight=metered&&stop==16;
+    const auto& relaunch=profile->metered_relaunch_clips;
     const unsigned recovery_visits=metered?(knight?9:43):follow?38:loop?11:*stop==40?13:*stop==23?34:26;
     if(metered){
         check(spec.windup==(knight?2:10)&&spec.drive==(knight?2:8)&&spec.recovery==(knight?0:40)&&
@@ -218,6 +219,14 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
         program(8,8,knight?0:15,0,0);
         auto& bytes=asset.programs.back().bytes;
         bytes.insert(bytes.end(),{1,0,24,u8(!knight),u8(knight?0:25),0,0,0,0,1,255,255});
+        if(relaunch){
+            // Test program numbers are independent of the descriptor slots.
+            program(30,knight?7:14,knight?2:10);
+            program(31,7,knight?4:5);
+            program(32,8,knight?0:15,0,0);
+            auto& fall=asset.programs.back().bytes;
+            fall.insert(fall.end(),{1,0,24,u8(!knight),u8(knight?0:9),0,0,0,0,1,255,255});
+        }
     }else program(8,loop?8:24,0);
     if(follow)program(14,23,5,0,1,5);
     else program(14,14,spec.windup);
@@ -247,24 +256,33 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     actor.package_ground_jump=loop;
     unsigned tick=0;
     const auto phase=[&](u8 index,unsigned visits,u32 duration){
-        if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
-        else actor.package_air_blend.reset();
+        const bool paired=index==30||index==31;
+        if(!paired){
+            if(duration)actor.package_air_blend=BorgGroundBlend{duration,0};
+            else actor.package_air_blend.reset();
+        }
         for(unsigned age=0;age<visits;++age,++tick){
             if(metered&&index==6)actor.takeoff_ticks=visits-age;
             if(actor.package_lift){
                 const unsigned at=knight?35:17;
                 auto& lift=*actor.package_lift;
-                if(index==8&&age==at){
+                if((index==8||index==32)&&age==at){
                     lift.tail=true;
-                    if(!knight)actor.package_air_blend=BorgGroundBlend{25,0};
+                    if(!knight)actor.package_air_blend=BorgGroundBlend{index==32?9u:25u,0};
                 }
-                lift.age=lift.tail?age-at:age;
+                if(paired){
+                    if(actor.package_air_blend)++actor.package_air_blend->visits;
+                    check(lift.advance_relaunch(*relaunch,actor.package_air_blend)&&actor.package_air_blend&&
+                          actor.package_air_blend->visits==age&&actor.package_air_blend->duration==duration,
+                          "paired relaunch selects the next request on both lanes");
+                }
+                lift.age=lift.tail?age-at:index==31?age+(knight?5:13):age;
             }
             if(follow&&index==25&&age==15){
                 actor.package_air_dash_recovery->following=true;
                 actor.package_air_blend=BorgGroundBlend{20,0};
             }
-            if(actor.package_air_blend){
+            if(actor.package_air_blend&&!paired){
                 const bool second=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->following;
                 actor.package_air_blend->visits=actor.package_lift?actor.package_lift->age:second?age-15:age;
             }
@@ -275,7 +293,11 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
                   "VM air pose request or advance");
             const auto& lanes=vm.state().lanes;
             if(metered&&index==6)check(lanes[1].done==(age+1==visits),"takeoff waits for the lower lane");
-            if(metered&&index==8)check(lanes[1].descriptor_choice==(age<(knight?35u:17u)?8:24),
+            if(index==30)check(lanes[1].done==(age+1==visits)&&lanes[0].done==lanes[1].done&&
+                               (actor.package_lift->stages.lower_stage==2)==lanes[1].done&&
+                               (actor.package_lift->stages.upper_stage==2)==lanes[0].done,
+                               "both relaunch latches observe terminal opening on the same visit");
+            if(metered&&(index==8||index==32))check(lanes[1].descriptor_choice==(age<(knight?35u:17u)?8:24),
                                        "ordinary fall hands off on the nonterminal wait");
             if(follow&&index==14)check(lanes[1].motion.frame==0&&lanes[1].done==(age>=6),
                                        "elapsed windup wait freezes frame zero through the longest turn");
@@ -313,6 +335,13 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
         actor.grounded=false;actor.takeoff_ticks=0;actor.package_lift.emplace();
         phase(7,27,0);
         actor.package_lift->release();phase(8,knight?38:45,knight?0:15);
+        if(relaunch){
+            actor.package_air_blend.reset();
+            actor.package_lift.emplace().relaunch=true;
+            phase(30,knight?5:13,knight?2:10);
+            phase(31,34,knight?4:5);
+            actor.package_lift->release();phase(32,knight?38:30,knight?0:15);
+        }
         actor.package_lift.reset();
     }else phase(8,1,0);
     actor.package_ground_jump=false;actor.dash_airborne=true;
@@ -331,6 +360,11 @@ void air_blends(const std::shared_ptr<gf::BorgGameplayProfile>& profile,gf::Byte
     if(loop)std::puts("Ninja air: 63 two-lane VM poses, loop, terminal wait, sockets and redraws passed");
     else{
         auto invalid=std::make_shared<BorgGameplayProfile>(*profile);
+        if(relaunch){
+            ++invalid->metered_relaunch_clips->end;
+            check(!live.load_package(invalid,model,prefix,pose,motions,&error),"incorrect relaunch opening end refused");
+            *invalid=*profile;
+        }
         invalid->air_dash_drive->hold_frame=600;
         check(!live.load_package(invalid,model,prefix,pose,motions,&error),"hold outside the active bank refused");
         if(follow){

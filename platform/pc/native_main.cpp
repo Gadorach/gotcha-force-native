@@ -2416,7 +2416,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             if(config.packages[0]->air_jump_points)pads[0].b|=frame==64||frame==70||frame==104;
             if(config.packages[0]->flight_ticks)pads[0].b=(frame>=51&&frame<85)||(frame>=98&&frame<134);
             if(options.exercise_battle_mobility){
-                if(config.packages[0]->air_meter)pads[0].b=frame>=56&&frame<=75;
+                if(config.packages[0]->air_meter)
+                    pads[0].b=(frame>=56&&frame<=75)||(frame>=156&&frame<=188)||(frame>=190&&frame<=210);
                 pads[0].r=frame>=2&&frame<=4;
                 pads[0].l=frame==46||frame==77;
                 pads[0].dpad_left=frame==46||(frame>=74&&frame<=79);

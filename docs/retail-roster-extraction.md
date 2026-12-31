@@ -1522,10 +1522,14 @@ airborne bit for regeneration.
 record, matching selector pairs, both primary lanes, the local programs
 and descriptor controls, indexed end frames and the previous budget
 receipt. It replaces that budget with `air-meter`, `metered-lift`,
-`metered-lift-clips` and the timed dash fields. The V41 conversion
+`metered-lift-clips`, optionally `metered-relaunch-clips`, and the timed
+dash fields. The V42 conversion
 qualifies Sapphire Knight `0208`, Ruby Knight `020e` and Robots `0400`–`0405`
 and `0407`–`040a`. Only these 12 gameplay declarations change from V40.
-The other 54 metered profiles retain the native burst.
+The other 54 metered profiles retain the native burst. All 12 also qualify
+paired relaunch requests: the Knights open with clip 7 and rise with clip 4;
+all ten Robots open with clip 14 and rise with clip 7. Both lanes request
+the same four fall clips in both groups.
 
 * `8005F978` clears planar speed on the reviewed class flags and waits for
   program 2. Launch uses record `+48`; `80062458` adds `+4C` to existing
@@ -1546,16 +1550,25 @@ The other 54 metered profiles retain the native burst.
   `0401`: 5). Acceleration is 0.6 and 0.4 respectively, except 0.3 on
   `0405/0409`. Wind-up starts at 78, drive at 85 and recovery at 116.
   Fuel reaches 6370 and 4950 respectively before grounded refill.
+  The exercise presses jump again at 156 and holds through 210; release
+  selects fall at 190, readiness expires at 191 and relaunch runs through
+  211. Fuel spends 200 on entry and 100 per held update, then refills after
+  landing.
   Run `python3 -B tests/host/retail_air_motion.py V40_PICKER V41_PICKER --metered --opengl`
-  for the 12 timelines and four captures. Set `GF_METERED_AIR_ROSTER` to
+  for the 12 timelines and four captures. For the paired relaunch extension,
+  run `python3 -B tests/host/retail_air_motion.py V41_PICKER V42_PICKER --relaunch --opengl`.
+  Set `GF_METERED_AIR_ROSTER` to
   the converted `borgs` directory for `test_native_battle_mvp_borg` to
-  compare the packed poses against the animation VM, including a 50-visit drive.
+  compare the packed poses against the animation VM, including a 50-visit
+  drive and paired relaunch/fall. V42 raises that check total to 1,224,710.
 
 This is a unit-rate experiment. Input, dash counts and cooldown, body
 and terrain resolution and landing duration still use native rules.
-Relaunch uses the ordinary air pose pending the independent upper and
-lower program 14→15 handoff. The numeric fuel readout, sustained audio,
-alternate glide and perpetual flight still need separate qualification.
+The shared relaunch latch
+[8006235C/80062284 helper](../engine/gameplay/character_relaunch.hpp)
+owns the lower-then-upper visit order. The numeric fuel readout, sustained
+audio, alternate glide and perpetual flight still need separate
+qualification.
 
 #### Opponent reticle and target status
 

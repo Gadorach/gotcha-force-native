@@ -1567,6 +1567,7 @@ enable metered ascent and air dash at unit rate:
 air-meter=10000|0|2000|200|100|450|100
 metered-lift=4|4|0.4|4096|0.05|6|5|15|30|0.98|0.8|20|11|13|15|17|19
 metered-lift-clips=0:6|4|0:7|0:8|1|15|25
+metered-relaunch-clips=0:14|1|10|5|15|9
 ```
 
 * `air-meter` gives capacity (1–10,000), refill delay (0–120), refill
@@ -1586,8 +1587,15 @@ metered-lift-clips=0:6|4|0:7|0:8|1|15|25
 * `metered-lift-clips` gives takeoff clip and end, rise clip, fall clip and
   end, then mode-1 durations for fall and its continuation into `air` (0–60).
   Both ends must match loaded frames (1–120). Takeoff stays grounded through
-  its terminal wait. The first lift debit occurs on launch. The native
-  relaunch pose currently uses `air`.
+  its terminal wait. The first lift debit occurs on launch.
+* `metered-relaunch-clips=clip|end|opening-blend|rise-blend|fall-blend|tail-blend`
+  optionally pairs both relaunch lanes when their opening, rise and all
+  four coarse-direction fall requests select the same clips. `end` must
+  match the loaded opening clip (1–120); opening and rise blends are 1–60,
+  and fall blends are 0–60. Relaunch waits one visit before advancing,
+  observes the opening completion on the next visit and selects rise on
+  the following visit. Both latches clear on release. Without this row,
+  relaunch uses the ordinary `air` pose.
 
 These rows require `air-dash`, `air-dash-drive`, `air-dash-windup`,
 `air-dash-turn`, `air-dash-recovery` and `air-dash-blend`. They exclude
@@ -1597,7 +1605,9 @@ cruise, powered flight and Fly toggles. Wind-up spends once on its last
 movement update. Active travel spends before movement, including the
 depleting visit. Early depletion carries the drive's planar loss into
 recovery until fall. The numeric `FLIGHT` readout shows available fuel;
-native dash count, cooldown and input admission still apply.
+native dash count, cooldown and input admission still apply. Interruption
+cancels takeoff or lift before the movement or launch update; fuel is
+still read from the born-grounded update's prepared cache.
 
 `fly-toggle=capacity|refill|handoff-cost|active-cost|windup|recovery|lift`
 opts a grounded normal record-zero package into an X movement toggle.

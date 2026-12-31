@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/gameplay/borg_ground_walk.hpp"
+#include "engine/gameplay/character_relaunch.hpp"
 #include "engine/gameplay/metered_air_dash_scalar.hpp"
 
 namespace gf {
@@ -12,6 +13,7 @@ inline AirMeterRules borg_air_meter_rules(const BorgAirMeter& m){
 // input admission, contact and the separate dash/recovery phases.
 struct BorgMeteredLift {
     CharacterMovementTurn turn{};
+    CharacterRelaunchStages stages{};
     s16 travel=0;
     f32 speed=0;
     unsigned delay=0,age=0;
@@ -38,7 +40,28 @@ struct BorgMeteredLift {
         return character_movement_turn_begin(turn,s.turns[source_heading_sector(turn.delta5aa,1)],&turn);
     }
     void release(){
-        falling=true;age=0;turning=false;
+        falling=true;age=0;turning=false;stages={};
+    }
+    // Only for paired unit-rate requests with the same primary tracks.
+    // The lower terminal wait observes the previous held-frame sample.
+    bool advance_relaunch(const BorgMeteredRelaunchClips& clips,std::optional<BorgGroundBlend>& blend){
+        using Action=CharacterRelaunchStages::Action;
+        const auto action=stages.begin_lower();
+        if(action==Action::RequestOpening)blend=BorgGroundBlend{clips.opening_blend,0};
+        else if(action==Action::RequestRise)blend=BorgGroundBlend{clips.rise_blend,0};
+        else if(!blend)return false;
+        else if(action==Action::UpdateOpening)stages.finish_lower(blend->held_samples()>clips.end);
+        return stages.advance_upper()==action;
+    }
+    unsigned blend_duration(const BorgGameplayProfile& profile)const{
+        if(relaunch){
+            const auto& r=profile.metered_relaunch_clips;
+            if(!r)return 0;
+            if(falling)return tail?r->tail_blend:r->fall_blend;
+            return stages.lower_stage==3?r->rise_blend:r->opening_blend;
+        }
+        const auto& c=*profile.metered_lift_clips;
+        return !falling?0:tail?c.tail_blend:c.fall_blend;
     }
     // 80061F50 first turns toward the entry direction, then steers.
     // 8006235C instead steers on every visit, including entry.

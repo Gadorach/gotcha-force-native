@@ -13,6 +13,7 @@ def verify(image):
     # Shared handlers, turn/acceleration and motion clocks are already
     # checked by the timed movement and clip passes.
     for at, size, digest in (
+            (0x800555C4,88,"c1eda1bc03a543c036484419ed62732c29c59a056a5ef3c3a3b8f2d81237c8d0"),
             (0x8005940C,156,"db575ee39441d3596dc70d3be2fc9833b0b186ef76ed0b94843a1f0df68aa285"),
             (0x800594A8,204,"ecdc678ffc7d7079142f43d1153591fc0f548d21835ec8ad170fae0b36cf2963"),
             (0x800595E4,172,"161691e5a8be77022b7c4b1660ad9444cc657a1e40b723b005c69853bf62a395"),
@@ -65,7 +66,7 @@ def resolve(image, profile, ends):
                 b"\xff\0\0\0"+lane+b"\xff\xff\xff\0"+lane+bytes((255,control,5,0))):
             return None
     # Check complete ordinary controls, including the nonterminal fall
-    # wait. Relaunch has separate upper/lower requests, left unbound.
+    # wait. Relaunch has separate upper/lower requests checked below.
     def commands(choice):
         row = decode_program(image.read,programs[choice])
         return [c["raw"] for c in row["commands"]] if row["status"]=="terminal_wait" else []
@@ -86,6 +87,52 @@ def resolve(image, profile, ends):
             return None
         blends.append(duration)
     return turns,dash,tuple(blends)
+
+
+def relaunch_plan(image, profile, ends):
+    # Only project a whole-body pose when the exact paired entry, handoff
+    # and every retained coarse-direction fall are equivalent on both lanes.
+    roles = [r for r in profile["roles"] if r["selector"]==8]
+    if len(roles)!=1 or sorted((r["site"],r["lanes"],r["program_group"],r["program_choice"])
+            for r in roles[0].get("program_candidates",()))!=[
+            ("800622E8",13,0,14),("80062338",13,0,15),("80062464",2,0,14),("800624E8",2,0,15)]:
+        return None
+    ps,_,ds,_ = (int(s,16) for s in profile["program_and_descriptor_roots"])
+    programs = local_choices(image.read,ps)
+    descriptors = local_choices(image.read,ds)
+    if len(programs)<=24 or len(descriptors)<=20:
+        return None
+    def program(choice):
+        row = decode_program(image.read,programs[choice])
+        return tuple(bytes.fromhex(c["raw"]) for c in row["commands"]) if row["status"]=="terminal_wait" else ()
+    def selection(raw, choices, slots):
+        if len(raw)!=8 or raw[2] not in choices or raw[2]>=len(descriptors):
+            return None
+        duration = raw[4]
+        if duration>60 or raw!=bytes((1,0,raw[2],int(bool(duration)),duration,0,0,0)):
+            return None
+        desc = image.read(descriptors[raw[2]],20)
+        slot = desc[5]
+        lane = bytes((0,slot,1,0))
+        if (slot not in slots or not ends.get(slot) or
+                desc!=b"\xff\0\0\0"+lane+b"\xff\xff\xff\0"+lane+b"\xff\x03\x05\0"):
+            return None
+        return slot,duration
+    controls = (bytes.fromhex("02ff000000000000"),bytes.fromhex("0300000000000040"))
+    terminal = bytes.fromhex("0001ffff")
+    wind,active = program(14),program(15)
+    fall = program(21)
+    if (any(len(p)!=4 or p[1:]!=(*controls,terminal) for p in (wind,active)) or
+            len(fall)!=6 or fall[1:4]!=(*controls,bytes.fromhex("0000ffff")) or fall[5]!=terminal or
+            any(program(i)!=fall for i in (22,23,24))):
+        return None
+    first = selection(wind[0],(15,),(7,14))
+    second = selection(active[0],(20,),(7,))
+    falling = selection(fall[0],(4,21),(8,))
+    tail = selection(fall[4],(14,),(24,))
+    if not all((first,second,falling,tail)) or not first[1] or not second[1]:
+        return None
+    return first[0],ends[first[0]],first[1],second[1],falling[1],tail[1]
 
 
 def bind(image, profiles, binding, actor, clips, timing, active, blend, files, receipt):
@@ -124,7 +171,7 @@ def bind(image, profiles, binding, actor, clips, timing, active, blend, files, r
             receipt.get("retail_behavior_verified") is not False or
             receipt.get("air_action_budget")!=timed.budget_receipt(record[0x9f]) or
             any(lines.count(s)!=1 for s in (b"air=0:24",b"body-record=0",b"air-dash=0:23|0",b"walk-stick=30")) or
-            any(l.startswith((b"air-meter=",b"metered-lift",b"air-jump-points=",b"air-dash-drive=",
+            any(l.startswith((b"air-meter=",b"metered-lift",b"metered-relaunch",b"air-jump-points=",b"air-dash-drive=",
                               b"air-dash-turn=",b"ground-jump=",b"landing-clip=",b"takeoff-clip=",b"move-charge="))
                 for l in lines)):
         raise ValueError("conflicting metered air profile or receipt")
@@ -142,6 +189,10 @@ def bind(image, profiles, binding, actor, clips, timing, active, blend, files, r
             f"air-dash-windup=0:{wind[0]}|{carry:.9g}|"+"|".join(str(n>>1) for n in turns),
             f"air-dash-recovery=0:{recovery[0]}|{recovery[1]}:{recovery[2]}|{retention:.9g}|{-gravity:.9g}|{drift:.9g}",
             "air-dash-blend="+"|".join(map(str,durations))]
+    relaunches = {relaunch_plan(image,p,ends) for p in profiles}
+    relaunch_clips = relaunches.pop() if len(relaunches)==1 else None
+    if relaunch_clips:
+        rows.append("metered-relaunch-clips=0:"+"|".join(map(str,relaunch_clips)))
     updated = rules.replace(old,b"").replace(previous,("\n".join(rows)+"\n").encode())
     if len(updated)>16<<10:
         raise ValueError("metered air gameplay byte budget")
@@ -149,6 +200,7 @@ def bind(image, profiles, binding, actor, clips, timing, active, blend, files, r
     receipt.pop("air_action_budget")
     active["scope"]="metered drive with release gate and terminal hold"
     blend["durations"]=durations
+    scope = "ordinary air meter, lift and dash; native input, landing duration and terrain"
     return dict(record=0,policy=1,meter=meter,turns=turns,phases=phases,release_visits=int(count)+1,
                 takeoff_end=ends[6],fall_blends=fall_blends,unit_rate=True,retail_behavior_verified=False,
-                scope="ordinary air meter, lift and dash; native input, relaunch pose, landing duration and terrain")
+                relaunch_clips=relaunch_clips,scope=scope if relaunch_clips else scope+", native relaunch pose")

@@ -1,13 +1,14 @@
 #pragma once
 #include "engine/gameplay/borgs/normal_gred_movement_programs.hpp"
 #include "engine/gameplay/character_air_resource.hpp"
+#include "engine/gameplay/character_relaunch.hpp"
 #include "engine/gameplay/character_movement_motion.hpp"
 #include "engine/gameplay/gred_surface_contact.hpp"
 namespace gf {
 //6235C/62284 ordinary normal-G-Red subset. Lower and upper stage latches
 //are intentionally separate; this is numeric planning, not an actor callback
 //or original collision/effect receipt.
-struct GRedRelaunchState {u8 lower_stage=0,upper_stage=0;};
+using GRedRelaunchState=CharacterRelaunchStages;
 struct GRedRelaunchPlan {
     GRedRelaunchState state;CharacterMovementMotionState motion;
     bool request=false;u8 program=NormalGRedMovementPrograms::relaunch_windup,cost_index=u8(AirMeterCharge::LiftEntry);bool entry=false;
@@ -19,29 +20,29 @@ inline bool gred_relaunch_plan(const CharacterMovementProfile& p,const GRedRelau
        input.lower_stage>3||input.upper_stage>3||input.upper_stage>input.lower_stage)return false;
     GRedRelaunchPlan plan;plan.state=input;plan.motion=motion;plan.entry=input.lower_stage==0;
     plan.cost_index=u8(plan.entry?AirMeterCharge::LiftEntry:AirMeterCharge::LiftUpdate);
-    if(plan.entry){
-        plan.state.lower_stage=1;plan.request=true;
-        plan.motion.vertical48=f32(motion.vertical48+p.air[2]);
-    }else if(input.lower_stage==2){
-         plan.state.lower_stage=3;plan.program=NormalGRedMovementPrograms::relaunch_active;plan.request=true;
-    }else if(input.lower_stage==3)plan.program=NormalGRedMovementPrograms::relaunch_active;
+    using Action=CharacterRelaunchStages::Action;
+    const auto action=plan.state.begin_lower();
+    plan.request=action==Action::RequestOpening||action==Action::RequestRise;
+    if(plan.entry)plan.motion.vertical48=f32(motion.vertical48+p.air[2]);
+    if(action==Action::RequestRise||action==Action::UpdateRise)plan.program=NormalGRedMovementPrograms::relaunch_active;
     if(!character_movement_motion_valid(plan.motion))return false;
     *out=plan;return true;
 }
 inline bool gred_relaunch_lower_finished(const GRedRelaunchPlan& plan,bool done,GRedRelaunchState* out){
     if(!out||plan.state.lower_stage<1||plan.state.lower_stage>3)return false;
     auto state=plan.state;
-    if(!plan.request&&state.lower_stage==1&&done)state.lower_stage=2;
+    if(!plan.request)state.finish_lower(done);
     *out=state;return true;
 }
 struct GRedRelaunchUpperPlan {u8 next_stage=0,program=NormalGRedMovementPrograms::relaunch_windup;bool request=false;};
 inline bool gred_relaunch_upper_plan(const GRedRelaunchState& input,GRedRelaunchUpperPlan* out){
     if(!out||input.lower_stage<1||input.lower_stage>3||input.upper_stage>3)return false;
-    GRedRelaunchUpperPlan plan;plan.next_stage=input.upper_stage;
-    if(!input.upper_stage){plan.next_stage=1;plan.request=true;}
-    else if(input.upper_stage==1){if(input.lower_stage>1)plan.next_stage=2;} //update14 now, request15 NEXT update
-     else if(input.upper_stage==2){plan.next_stage=3;plan.program=NormalGRedMovementPrograms::relaunch_active;plan.request=true;}
-     else plan.program=NormalGRedMovementPrograms::relaunch_active;
+    using Action=CharacterRelaunchStages::Action;
+    auto state=input;
+    const auto action=state.advance_upper();
+    GRedRelaunchUpperPlan plan;plan.next_stage=state.upper_stage;
+    plan.request=action==Action::RequestOpening||action==Action::RequestRise;
+    if(action==Action::RequestRise||action==Action::UpdateRise)plan.program=NormalGRedMovementPrograms::relaunch_active;
     *out=plan;return true;
 }
 //6A750 clears754 on selecting8;6235C does not reinstall it. Static ret1 is

@@ -296,6 +296,9 @@ public:
                    package_locomotion_[8].end_frame!=c->takeoff_end||package_locomotion_[13].end_frame!=c->fall_end)
                     return fail("Borg gameplay: metered lift needs exact takeoff and fall clips");
             }
+            if(const auto& r=profile->metered_relaunch_clips;r&&
+               (!load_package_clip(r->opening,&package_locomotion_[14],error)||package_locomotion_[14].end_frame!=r->end))
+                return fail("Borg gameplay: metered relaunch opening clip or end refused");
             if((profile->takeoff_clip&&!load_package_clip(*profile->takeoff_clip,&package_locomotion_[8],error))||
                (profile->landing_clip&&!load_package_clip(*profile->landing_clip,&package_locomotion_[9],error)))return false;
             if(const auto& recovery=profile->area_reaction_recovery;recovery)
@@ -939,9 +942,8 @@ private:
         if(package_profile_->metered_lift_clips){
             if(actor.takeoff_ticks&&actor.grounded)return 8;
             if(const auto& lift=actor.package_lift;lift){
-                // The single-lane fallback for relaunch cannot reproduce
-                // the separately latched upper/lower 14 -> 15 requests.
-                if(lift->relaunch||lift->tail)return 2;
+                if(lift->tail||(lift->relaunch&&!package_profile_->metered_relaunch_clips))return 2;
+                if(lift->relaunch&&!lift->falling&&lift->stages.lower_stage!=3)return 14;
                 return lift->falling?13:12;
             }
         }
@@ -993,13 +995,17 @@ private:
         const auto& lift=actor.package_lift;
         if(lift&&(!package_profile_->metered_lift_clips||actor.grounded||actor.dash_ticks||
                   actor.package_air_dash_recovery||actor.package_air_dash_windup))return false;
+        if(lift&&lift->relaunch&&package_profile_->metered_relaunch_clips){
+            const auto& stages=lift->stages;
+            if(stages.lower_stage!=stages.upper_stage||stages.lower_stage>3||
+               (!stages.lower_stage)!=lift->falling||bool(lift->blend_duration(*package_profile_))!=bool(air))return false;
+        }
         const bool following=actor.package_air_dash_recovery&&actor.package_air_dash_recovery->following;
         if(following&&(!package_profile_->air_dash_recovery_followup||!air||role!=2||actor.package_air_dash_recovery->falling))
             return false;
         if(air){
             const auto& spec=package_profile_->air_dash_blend;
-            const unsigned duration=!spec?0:lift&&lift->falling&&!lift->relaunch?
-                (lift->tail?package_profile_->metered_lift_clips->tail_blend:package_profile_->metered_lift_clips->fall_blend):
+            const unsigned duration=!spec?0:lift?lift->blend_duration(*package_profile_):
                 following?package_profile_->air_dash_recovery_followup->blend:
                 role==7?spec->drive:role==10?spec->windup:
                 role==11?spec->recovery:role==2&&actor.package_air_dash_recovery?spec->fall:0;
@@ -1417,7 +1423,7 @@ private:
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
     CharacterMotionDriver chain_driver_;
     std::shared_ptr<const BattleNeutralBank> neutral_response_;
-    std::array<HsdBoneMotionClip,14> package_locomotion_;
+    std::array<HsdBoneMotionClip,15> package_locomotion_;
     HsdBoneMotionClip package_brake_;
     std::array<HsdBoneMotionClip,3> package_recovery_clips_;
     std::array<HsdBoneMotionClip,kBorgBattleMoves> package_moves_;

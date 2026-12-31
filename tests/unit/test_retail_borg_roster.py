@@ -465,6 +465,38 @@ class RosterFormatTests(unittest.TestCase):
         self.assertIn(b"metered-lift-clips=0:6|4|0:7|0:8|1|15|25\n",files["gameplay.txt"])
         self.assertNotIn("air_action_budget",receipt)
         self.assertNotIn(b"air-action-budget=",files["gameplay.txt"])
+        self.assertIsNone(proof["relaunch_clips"])
+        self.assertNotIn(b"metered-relaunch-clips=",files["gameplay.txt"])
+        relaunch = next(role for role in roles if role["selector"]==8)
+        relaunch["program_candidates"] = [
+            dict(site=site,lanes=lanes,program_group=0,program_choice=choice)
+            for site,lanes,choice in (("800622E8",13,14),("80062338",13,15),
+                                      ("80062464",2,14),("800624E8",2,15))]
+        self.assertEqual(powered.relaunch_plan(dol,robot,ends),(14,1,10,5,15,9))
+        self.assertIsNone(powered.relaunch_plan(dol,robot,ends|{14:None}))
+        class Changed:
+            def __init__(self, address):
+                self.address = address
+            def read(self,at,size,*args):
+                data = bytearray(dol.read(at,size,*args))
+                if at<=self.address<at+size:
+                    data[self.address-at]^=1
+                return bytes(data)
+        programs = powered.local_choices(dol.read,0x802C0980)
+        descriptors = powered.local_choices(dol.read,0x802C0660)
+        for address in (programs[14]+3,programs[15]+7,descriptors[15]+13):
+            self.assertIsNone(powered.relaunch_plan(Changed(address),robot,ends))
+        # All four fall selectors alias one program. Redirect only the last
+        # table entry so the other three continue to use the original wait.
+        from tools.analyze.gred_animation_controller import signed_table
+        group = signed_table(dol.read,0x802C0980,16)[0]
+        class DifferentFall:
+            @staticmethod
+            def read(at,size,*args):
+                return dol.read(group+2*20 if at==group+2*24 else at,size,*args)
+        self.assertIsNone(powered.relaunch_plan(DifferentFall(),robot,ends))
+        relaunch["program_candidates"][0]["lanes"]=2
+        self.assertIsNone(powered.relaunch_plan(dol,robot,ends))
 
     def test_air_blend_active_duration_and_budget(self):
         from tools.analyze import retail_air_motion as air

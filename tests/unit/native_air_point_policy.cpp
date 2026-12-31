@@ -519,6 +519,7 @@ void metered_air(){
     const std::string meter="air-meter=10000|0|2000|200|100|450|100\n";
     const std::string lift="metered-lift=4|4|0.4|4096|0.05|6|5|15|30|0.98|0.8|20|11|13|15|17|19\n";
     const std::string clips="metered-lift-clips=0:6|4|0:7|0:8|1|15|25\n";
+    const std::string paired="metered-relaunch-clips=0:14|1|10|5|15|9\n";
     const std::string dash="air-dash=0:23|0\nair-dash-drive=31|30|0.05|0.05|hold:36\n"
         "air-dash-windup=0:14|0.5|5|6|7|8|9\nair-dash-turn=0.02\n"
         "air-dash-recovery=0:24|1|0.99|0.6|3\nair-dash-blend=10|8|40|40\n";
@@ -562,6 +563,30 @@ void metered_air(){
         step(world,jump);
         check(actor.package_lift&&actor.package_lift->relaunch==(attempt==21)&&
               fuel.value736==left-(attempt==21?200:0),"fall publishes readiness after its timer reaches zero");
+    }
+    for(unsigned held:{2u,13u,20u}){
+        check(world.start(config(meter+lift+clips+dash+paired)),"paired relaunch fixture");
+        for(unsigned i=0;i<30;++i)step(world,jump);
+        step(world);
+        const auto left=fuel.value736;
+        for(unsigned age=0;age<held;++age){
+            step(world,jump);
+            const auto stage=age<12?1u:age==12?2u:3u;
+            check(actor.package_lift&&actor.package_lift->relaunch&&actor.package_lift->age==age&&
+                  actor.package_lift->stages.lower_stage==stage&&actor.package_lift->stages.upper_stage==stage&&
+                  actor.package_air_blend&&actor.package_air_blend->duration==(age<13?10u:5u)&&
+                  actor.package_air_blend->visits==(age<13?age:age-13)&&fuel.value736==int(left)-200-100*int(age),
+                  "both requests advance after the old-frame wait with one debit per lower visit");
+        }
+        const auto remaining=fuel.value736;
+        for(unsigned age=0;age<29;++age){
+            step(world);
+            check(actor.package_lift&&actor.package_lift->falling&&!actor.package_lift->stages.lower_stage&&
+                  !actor.package_lift->stages.upper_stage&&actor.package_lift->tail==(age>=17)&&
+                  actor.package_air_blend&&actor.package_air_blend->duration==(age<17?15u:9u)&&
+                  actor.package_air_blend->visits==(age<17?age:age-17)&&fuel.value736==remaining,
+                  "release discards both latches and uses the relaunch fall continuation");
+        }
     }
     {
         check(world.start(c),"directed lift fixture");
@@ -688,7 +713,9 @@ void metered_air(){
         }
     }
     BorgGameplayProfile bad;
-    for(const auto& text:{meter+dash,lift+clips+dash,meter+lift+dash,meter+lift+clips,
+    for(const auto& text:{meter+dash,lift+clips+dash,meter+lift+dash,meter+lift+clips,paired,
+                         meter+lift+clips+dash+paired+paired,
+                         meter+lift+clips+dash+"metered-relaunch-clips=0:14|1|0|5|15|9\n",
                          meter+lift+clips+dash+meter,meter+lift+clips+dash+jump_points,
                          meter+lift+clips+dash+"air-action-budget=5\n",meter+lift+clips+dash+"air-dash-floor-offset=5\n",
                          lift+clips+dash+"air-meter=10000|0|2000|200|100|450|0\n"})

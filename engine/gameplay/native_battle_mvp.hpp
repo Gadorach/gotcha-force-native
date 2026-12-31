@@ -2725,11 +2725,15 @@ private:
                     actor.vertical_speed=0;
                 }else if(released){
                     lift->release();
-                    if(!lift->relaunch)air_entry(clips.fall_blend);
-                }else if(lift&&lift->falling&&!lift->relaunch&&!lift->tail&&
-                         lift->age>unsigned(clips.fall_end)+clips.fall_blend){
+                    air_entry(lift->blend_duration(*definition));
+                }else if(lift&&lift->falling&&!lift->tail&&(!lift->relaunch||definition->metered_relaunch_clips)&&
+                         lift->age>unsigned(clips.fall_end)+lift->blend_duration(*definition)){
                     lift->tail=true;lift->age=0;
-                    air_entry(clips.tail_blend);
+                    air_entry(lift->blend_duration(*definition));
+                }
+                if(lift&&lift->relaunch&&!lift->falling&&definition->metered_relaunch_clips&&
+                   !lift->advance_relaunch(*definition->metered_relaunch_clips,actor.package_air_blend)){
+                    ready_=false;return false;
                 }
             }else if(!fly_owns_input[i]&&jump_press){
                 if(actor.grounded){

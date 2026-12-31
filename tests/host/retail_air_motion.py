@@ -46,7 +46,29 @@ def check_meter(log,model,motion):
         assert samples[123]["phase"]=="recovery" and samples[124]["phase"]=="fall"
 
 
-def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None, metered=False):
+def check_relaunch(log,model,motion):
+    knight = model in ("0208","020e")
+    launch = 171 if knight else 163
+    fuel = [(int(t),int(left)) for t,left in re.findall(
+        r"borg-mobility: round=0 tick=(\d+) actor=0 resource=flight remaining=(\d+)/10000",log) if int(t)>150]
+    expected = [(t,9800-(t-launch)*100) for t in range(launch,190)]
+    start = expected[-1][1]-200
+    expected.extend((t,start-(t-191)*100) for t in range(191,212))
+    samples = [dict(re.findall(r"(\w+)=(\S+)", row)) for row in motion]
+    assert samples[189]["phase"]=="fall"
+    assert all(s["phase"]=="relaunch" and int(s["visit"])==age for age,s in enumerate(samples[190:211]))
+    impulse = 9 if knight else 5 if model=="0401" else 4
+    assert abs(float(samples[190]["y"])-float(samples[189]["y"])-float(samples[189]["vy"])-impulse)<.001
+    assert float(samples[190]["vy"])==15
+    landing = next(i for i,s in enumerate(samples,1) if i>211 and s["phase"]=="landing")
+    assert all(s["phase"]=="fall" for s in samples[211:landing-1])
+    while expected[-1][1]<10000:
+        landing+=1
+        expected.append((landing,min(10000,expected[-1][1]+2000)))
+    assert fuel==expected,(model,fuel,expected)
+
+
+def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None, metered=False, relaunch=False):
     args = [root/"show-attacks.sh", f"gg4e08:{model}", "--exercise-battle-mobility",
             "--continuous-battle-demo", "--frames", str(visits), "--size", "640", "448"]
     if capture:
@@ -65,6 +87,8 @@ def play(root, model, capture=None, frame=82, *, visits=150, jump_limit=None, me
     assert len(motion) == len(body) == visits, model
     if metered:
         check_meter(log,model,motion)
+    if relaunch:
+        check_relaunch(log,model,motion)
     if jump_limit:
         jumps = [(int(t),int(left),int(cap)) for t,left,cap in re.findall(
             r"borg-mobility: round=0 tick=(\d+) actor=0 resource=jumps remaining=(\d+)/(\d+)",log)]
@@ -217,6 +241,7 @@ def main():
     modes.add_argument("--timed", action="store_true", help="compare V38 with timer-controlled movement")
     modes.add_argument("--counts", action="store_true", help="compare V39 with separate jump points and recovery followups")
     modes.add_argument("--metered", action="store_true", help="compare V40 with metered lift, drive and refill")
+    modes.add_argument("--relaunch", action="store_true", help="compare V41 with paired relaunch and fall poses")
     args = parser.parse_args()
     totals = Counter()
     for path in sorted((args.enabled/"borgs").glob("gg4e08-*/gameplay.txt")):
@@ -226,11 +251,25 @@ def main():
         if previous == current:
             continue
         index = json.loads((path.parent/"source-index.json").read_bytes())
-        visits = 175 if args.counts else 150
+        visits = 310 if args.relaunch else 175 if args.counts else 150
         limit = index.get("ordinary_air_points",index.get("timed_air_dash",{})).get("point_limit") if args.counts else None
-        before = play(args.baseline,model,visits=visits)
-        after = play(args.enabled,model,visits=visits,jump_limit=limit,metered=args.metered)
-        if args.metered:
+        before = play(args.baseline,model,visits=visits,relaunch=args.relaunch)
+        after = play(args.enabled,model,visits=visits,jump_limit=limit,metered=args.metered,relaunch=args.relaunch)
+        if args.relaunch:
+            knight = model in ("0208","020e")
+            plan = index["metered_air"]["relaunch_clips"]
+            assert plan==([7,1,2,4,0,0] if knight else [14,1,10,5,15,9])
+            row = ("metered-relaunch-clips=0:"+"|".join(map(str,plan))+"\n").encode()
+            assert current.replace(row,b"")==previous
+            assert before[2]==after[2] and before[1][:190]==after[1][:190]
+            assert before[1][190:211]!=after[1][190:211] and before[1][211:228]!=after[1][211:228]
+            # Only the pose clock resets on the second fall request.
+            handoff = 247 if knight else 229
+            assert before[0][:handoff-1]==after[0][:handoff-1] and "visit=0 " in after[0][handoff-1]
+            for old,new in zip(before[0],after[0],strict=True):
+                assert re.sub(r"visit=\d+","",old)==re.sub(r"visit=\d+","",new),model
+            totals["knight" if knight else "robot"]+=1
+        elif args.metered:
             proof = index["metered_air"]
             assert proof["policy"]==1 and proof["unit_rate"] and proof["release_visits"]==31
             assert not proof["retail_behavior_verified"] and "air_action_budget" not in index
@@ -263,7 +302,7 @@ def main():
             captures = ("0200","0201","0204","0700")
         if args.counts:
             captures = ("0107","0802","0900","0902")
-        if args.metered:
+        if args.metered or args.relaunch:
             captures = ("0208","020e","0400","0405")
         if args.opengl and model in captures:
             frame = 116 if args.blends and model in ("0000","000a") else 82
@@ -273,18 +312,20 @@ def main():
                 frame = 131 if model=="0902" else 98
             if args.metered:
                 frame = 103 if model.startswith("02") else 95
+            if args.relaunch:
+                frame = 196 if model in ("0208","0400") else 220
             with TemporaryDirectory() as temp:
                 paths = [Path(temp)/f"{i}.ppm" for i in range(2)]
                 for i, root in enumerate((args.baseline, args.enabled)):
                     assert play(root,model,paths[i],frame,visits=visits,jump_limit=limit if i else None,
-                                metered=args.metered and i==1)==(before,after)[i]
+                                metered=args.metered and i==1,relaunch=args.relaunch)==(before,after)[i]
                 assert paths[0].read_bytes() != paths[1].read_bytes(), model
             totals["capture"] += 1
     expected = (Counter({"steer":2,"hold-40":6,"hold-23":2,"hold-9":7}) if args.timed else
                 Counter(clip=46 if args.blends else 70,ninja=2 if args.blends else 1))
     if args.counts:
         expected = Counter({"points-2":2,"points-3":46,"points-4":1,"followup":11})
-    if args.metered:
+    if args.metered or args.relaunch:
         expected = Counter(knight=2,robot=10)
     if args.opengl:
         expected["capture"] = 4

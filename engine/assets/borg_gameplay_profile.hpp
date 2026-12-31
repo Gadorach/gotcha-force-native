@@ -838,6 +838,10 @@ struct BorgMeteredLiftClips {
     BorgBattleClip takeoff{},rise{},fall{};
     u16 takeoff_end=0,fall_end=0,fall_blend=0,tail_blend=0;
 };
+struct BorgMeteredRelaunchClips {
+    BorgBattleClip opening{};
+    u16 end=0,opening_blend=0,rise_blend=0,fall_blend=0,tail_blend=0;
+};
 struct BorgBattleAirDashDrive {
     u16 visits=0,loop_start=0;
     f32 speed=0,planar_loss=0,gravity=0;
@@ -958,6 +962,7 @@ struct BorgGameplayProfile {
     std::optional<BorgAirMeter> air_meter;
     std::optional<BorgMeteredLiftSpec> metered_lift;
     std::optional<BorgMeteredLiftClips> metered_lift_clips;
+    std::optional<BorgMeteredRelaunchClips> metered_relaunch_clips;
     std::optional<f32> air_dash_turn;
     std::optional<BorgBattleAirDashWindup> air_dash_windup;
     std::optional<BorgBattleAirDashRecovery> air_dash_recovery;
@@ -1421,6 +1426,9 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                           !p.air_dash_clip||p.air_dash_disabled||p.dash_disabled||p.cruise||p.fly_toggle||p.flight_ticks))return false;
     if(p.air_dash_windup&&(!p.air_dash_drive||!p.air_dash_windup->valid()))return false;
     if(bool(p.air_meter)!=bool(p.metered_lift)||bool(p.air_meter)!=bool(p.metered_lift_clips))return false;
+    if(const auto& r=p.metered_relaunch_clips;r&&(!p.air_meter||!clip(r->opening)||!r->end||r->end>120||
+       !r->opening_blend||r->opening_blend>60||!r->rise_blend||r->rise_blend>60||
+       r->fall_blend>60||r->tail_blend>60))return false;
     if(p.air_meter){
         const auto& c=*p.metered_lift_clips;
         if(!p.air_meter->valid()||!p.metered_lift->valid()||p.variant!="normal"||p.air_action_budget||
@@ -3006,6 +3014,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[4],1,120,&c.fall_end)||!number(a[5],0,60,&c.fall_blend)||!number(a[6],0,60,&c.tail_blend))
                 return fail("invalid or duplicate metered lift clips");
             next.metered_lift_clips=c;
+        }else if(key=="metered-relaunch-clips"){
+            std::array<std::string_view,6> a;
+            BorgMeteredRelaunchClips r;
+            if(next.metered_relaunch_clips||!split_fields(value,&a)||!clip(a[0],&r.opening)||
+               !number(a[1],1,120,&r.end)||!number(a[2],1,60,&r.opening_blend)||!number(a[3],1,60,&r.rise_blend)||
+               !number(a[4],0,60,&r.fall_blend)||!number(a[5],0,60,&r.tail_blend))
+                return fail("invalid or duplicate metered relaunch clips");
+            next.metered_relaunch_clips=r;
         }else if(key=="air-dash-turn"){
             f32 gain;
             if(next.air_dash_turn||!scalar(value,0,1,&gain))return fail("invalid or duplicate air dash turn");
