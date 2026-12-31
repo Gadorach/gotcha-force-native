@@ -1356,9 +1356,9 @@ class RosterFormatTests(unittest.TestCase):
             "move=nitoryu-2|b|19|grounded|58|1:2",
             "move=nitoryu-3|b|18|grounded|78|1:3",
             "range=nitoryu-2|1000",
-            "move-approach=opening-slash|1|20|20.8181818|150|14.0625",
-            "move-approach=nitoryu-2|1|20|20.8181818|150|14.0625",
-            "move-approach=nitoryu-3|1|20|20.8181818|150|14.0625",
+            "strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0",
+            "strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0",
+            "strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27",
             "move=x-musou|x|30|grounded|120|4:0",
             "move=x-musou-air|x|29|airborne|120|4:3",
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
@@ -1366,19 +1366,19 @@ class RosterFormatTests(unittest.TestCase):
             "origin=shinkuu-giri|1|0|50|150|fixed",
             "projectile-heading-record=shinkuu-giri|3|100",
             "launch-heading=shinkuu-giri|socket",
-            "combo-next-hit=opening-slash|nitoryu-2|19",
-            "combo-next-hit=nitoryu-2|nitoryu-3|27",
+            "combo-next=opening-slash|nitoryu-2|19",
+            "combo-next=nitoryu-2|nitoryu-3|27",
             "melee-window=nitoryu-3|38|44|185|40|60|80|30",
             "slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
             "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
             "pose-segment=x-musou|21|4:1|0",
             "pose-segment=x-musou|78|4:2|0",
-            "melee-sphere=x-musou|25|34|220|40|100|80",
+            "melee-sphere=x-musou|25|34|100|40|100|80",
             "reaction-offset=x-musou|0|64",
         ):
             self.assertIn(expected, lines)
-        self.assertIn("move-drive=x-musou|28|20|30|41.6363636|41.6363636|0.9", joined)
-        self.assertIn("move-drive-decay-share=x-musou|0.5", lines)
+        self.assertIn("rush=x-musou|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95", lines)
+        self.assertNotIn("combo-next-hit=", joined)
         with self.assertRaisesRegex(ValueError, "walk conversion operands"):
             sonic_moves.source_lines(native_walk=0.0, source_walk=11.0)
 
@@ -1397,8 +1397,25 @@ class RosterFormatTests(unittest.TestCase):
         base = (b"move=opening-slash|b|10|grounded|24|1:1\n"
                 b"melee=opening-slash|9|14|88|38|52|44|12\n")
         with (root / "files/afs_data.afs").open("rb") as stream:
-            member, _ = roster.RetailArchive(stream).member(609, 0x0703)
+            archive = roster.RetailArchive(stream)
+            member, _ = archive.member(609, 0x0703)
             bound = sonic_moves.bind(dol, member, base, clips, timing)
+            effect = archive.payload(roster.dragon_art.EFFECT_MEMBER, roster.MEMBER_LIMIT)
+            pack = roster.PzzArchive(roster.RangeFile(roster.BytesIO(effect), 0, len(effect)))
+            atlas, _ = pack.read(0, roster.dragon_art.EFFECT_BLOCKS[0][0])
+        files = {}
+        bound = roster.retail_trails.bind(dol, atlas, bound, files)
+        self.assertIn(b"trail-atlas=visual/trails.tpl|visual/trails.uv\n", bound)
+        self.assertEqual(files["visual/trails.tpl"], atlas)
+        self.assertEqual(len(files["visual/trails.uv"]), 528)
+        self.assertEqual(files["visual/trails.uv"][264:272], bytes.fromhex("00400011004f0011"))
+        with self.assertRaises(ValueError):
+            roster.retail_trails.bind(dol, atlas, bound, files)
+        with self.assertRaises(ValueError):
+            roster.retail_trails.bind(dol, atlas[:-1], bound, {})
+        self.assertEqual(bound.count(b"swing-volume="), 14)
+        self.assertIn(b"swing-volume=opening-slash|11|16|capsule|11|0|0|5|0|0|185|20\n", bound)
+        self.assertIn(b"swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|-200|0|0|0|100\n", bound)
         for row in (b"move=shinkuu-giri|b|5|grounded|62|3:0\n",
                     b"projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage\n",
                     b"projectile-speed-ramp=shinkuu-giri|4|80\n",

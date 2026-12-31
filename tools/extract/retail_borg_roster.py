@@ -36,6 +36,7 @@ from tools.analyze import retail_knight_melee as knight
 from tools.analyze import retail_samurai_melee as samurai
 from tools.analyze import retail_samurai_moves as samurai_moves
 from tools.analyze import retail_sonic_moves as sonic_moves
+from tools.analyze import retail_trails
 from tools.analyze import retail_ninja_melee as ninja
 from tools.analyze import retail_girl_melee as girl
 from tools.analyze import retail_blue_close_b as blue
@@ -1257,7 +1258,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             move_labels=(), launch_tables=None, linker=None, landing_pcm=None, origin_markers=False, action_clips=False,
              cruise_lab=False, movement_operands=False, source_pace=False, basic_shot=False, stock_guards=None,
              launch_pcm=None, projectile_sounds=None, tone_banks=None, dragon_carrier=None, dragon_impact_art=None,
-            dragon_impact_pcm=None, worm_source=None, basic_melee=False, action_pcm=None, contact_roles=None,
+             dragon_impact_pcm=None, trail_atlas=None, worm_source=None, basic_melee=False, action_pcm=None, contact_roles=None,
             contact_power_test=False,contact_ladders=None,contact_tiers=None,contact_tier_reset_test=False,
              contact_audio=None,contact_visuals=None,contact_indices=None,contact_floor=None,contact_pause=False,
                continuation_source=None,speed_ramp_source=None,ninja_bomb_source=None,contact_tail_source=None,rifle_source=None,
@@ -1531,10 +1532,11 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
             }
         elif row.model==0x0703:
             gameplay=sonic_moves.bind(dol,member,gameplay,clips,timing,pace=pace)
+            gameplay=retail_trails.bind(dol,trail_atlas,gameplay,files)
             battle_receipt["sonic_samurai_moves"] = {
                 "status":"portable declarations from verified source programs, collision rows, reaction rows, projectile tables and slash-arc rows",
                 "retail_behavior_verified":False,
-                "scope":"clips/rows recovered; native tick windows, movement scaling, type-0x58 proxy and dash-event timing authored; context dash/walk close-B routes not bound",
+                "scope":"posed sword contacts, two placed swing spheres and rush operands; native action timing, planar aim and receiver capsule; alternate close-B contexts unbound",
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"
@@ -2579,6 +2581,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                         launch_pcm=launch_pcm,projectile_sounds=projectile_sound["tables"],tone_banks=tone_banks,
                                         dragon_carrier=dragon_carriers["borgs"].get(row.id),
                                           dragon_impact_art=art_files["effects/common-single.hsd"],dragon_impact_pcm=impact_pcm,
+                                          trail_atlas=art_files["effects/common-atlas.tpl"],
                                           split_impact_art=art_files["effects/common-split.hsd"],
                                           ground_pulse_test=ground_pulse_test,
                                           target_anchor_test=target_anchor_test,

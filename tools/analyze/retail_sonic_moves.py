@@ -10,6 +10,7 @@ import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
 from tools.analyze.lane_descriptors import descriptor_lanes
+from tools.analyze.retail_swing import swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
 MODEL = 0x0703
@@ -21,6 +22,7 @@ REACTION_TABLE = 0x8034D8F0
 PROJECTILE_TYPE_A = 0x8031EA50
 PROJECTILE_TYPE_B = 0x8031E978
 SLASH_TABLE = 0x802C81F8
+PLACED_SWING = 0x803501E0
 
 DEFAULT_NATIVE_WALK = 4.58
 DEFAULT_SOURCE_WALK = 11.0
@@ -64,6 +66,19 @@ SLASH_ARCS = {
 def verify_dol(dol):
     if dol.sha256 != SOURCE_SHA256:
         raise ValueError("Sonic Samurai source DOL mismatch")
+    if (struct.unpack(">4b3fh2b", dol.read(PLACED_SWING, 20)) != (1, 7, 10, 1, 0, 0, 0, 183, 1, 0)
+            or struct.unpack(">4I", dol.read(0x80350280, 16)) != (0x8016C97C, 0x8016CA94, 0x8016CBDC, 0x8016CC04)
+            or dol.read(0x8034D518+6*4, 4) != struct.pack(">I", 0x801645BC)
+            or dol.read(0x801645C4, 8, "text") != bytes.fromhex("3880000038a00000")
+            or dol.read(0x8043AC38, 4) != bytes(4)):
+        raise ValueError("Sonic Samurai placed swing dispatch changed")
+    if (dol.read(0x8034D558, 20) != struct.pack(">I4f", 0, 150, .05, .92, .8)
+            or dol.read(0x8034D688+0x54, 4) != struct.pack(">f", 50)
+            or dol.read(0x8043A390, 4) != struct.pack(">f", 1/16)
+            or dol.read(0x8043A978, 4) != struct.pack(">f", .9)
+            or dol.read(0x8043A994, 4) != struct.pack(">f", 20)
+            or dol.read(0x8043A9A8, 28) != struct.pack(">4fdf", .95, 100, 1, 30, .5, 3)):
+        raise ValueError("Sonic Samurai strike or rush operands changed")
     # Projectile type-0x36 key 2: speed 20 -> cap 80, ramp 4, lifetime 600.
     a = dol.read(PROJECTILE_TYPE_A + 2 * 0x1c, 0x1c)
     b = dol.read(PROJECTILE_TYPE_B + 2 * 0x18, 0x18)
@@ -117,8 +132,7 @@ def verify_programs(dol, clips):
         if [struct.unpack(">h", bytes.fromhex(op["raw"])[2:])[0] for op in waits[:2]] != [5, 14]:
             raise ValueError("Sonic Samurai B-shot release/clear wait changed")
 
-    # Close-B programs 3:0..3:5: the neutral chain ended by the source
-    # state machine. Programs 3:6..3:8 are the separate context routes.
+    # Only 3:0..2 are linked from the grounded opening.
     close_expected = (
         ((1, 1), ["11000100", "11000400"], ["0a0100ff"], [(1, 1)]),
         ((1, 2), ["11000100", "11000400"], ["0a0200ff"], [(1, 2)]),
@@ -137,6 +151,16 @@ def verify_programs(dol, clips):
         groups = [op["raw"] for op in p["commands"] if op["kind"] == "actor_event_10"]
         if groups != group_rows:
             raise ValueError(f"Sonic Samurai close-B contact events changed for program {i}")
+        if i < 3:
+            ops = [bytes.fromhex(c["raw"]) for c in p["commands"]]
+            drive = [op[1] for op in ops if op[0] == 3]
+            links = [ops[j-1] for j, op in enumerate(ops) if op[0] == 2 and op[3] == 255]
+            if drive != ([40] if i < 2 else [40, 40, 0]) or links != (
+                    [struct.pack(">HH", 2, (19, 27)[i])] if i < 2 else []):
+                raise ValueError("Sonic Samurai strike drive or chain link changed")
+            if i == 2 and not any(a == bytes.fromhex("0002001b") and b[0:2] == bytes([3, 40])
+                                  for a, b in zip(ops, ops[1:])):
+                raise ValueError("Sonic Samurai second strike drive changed")
         got_descriptors = tuple(_clip_of(dol, None, p, j)
                                for j in range(sum(c["kind"] == "select_descriptor" for c in p["commands"])))
         if got_descriptors != tuple(descriptors):
@@ -153,6 +177,11 @@ def verify_programs(dol, clips):
         events = [op["raw"] for op in p["commands"] if op["kind"] == "class_event"]
         if events != event_rows:
             raise ValueError(f"Sonic Samurai X visual/object events changed for program {i}")
+        if event_rows:
+            ops = [c["raw"] for c in p["commands"]]
+            at = ops.index("11000700")
+            if ops[at-1:at+4] != ["00020004", *event_rows, "00020006", "02ff010000000000"]:
+                raise ValueError("Sonic Samurai X signal/mark timing changed")
     return programs
 
 
@@ -188,20 +217,16 @@ def verify_collision(dol, member):
         got_repeat = raw[0x16]
         if (got_power, got_sep, got_mode, got_pitch, got_repeat) != (power, sep, mode, pitch, repeat):
             raise ValueError(f"Sonic Samurai reaction row {idx} changed")
+    return block
 
 
 def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_WALK):
     if not (1.0 < native_walk < 8.0 and 4.0 < source_walk < 30.0):
         raise ValueError("Sonic Samurai walk conversion operands")
-    scale = native_walk / source_walk
-    dash_speed = 100.0 * scale
-    strike_speed = 50.0 * scale
-    def fmt(v):
-        return f"{v:.9g}"
     lines = [
         "# Sonic Samurai source routes: B Shinkuu Giri, close-B Onsoku Nitoryu chain, X Onsoku Musou Ken.",
-        "# Clips, shapes, reaction rows, stock and slash endpoints are source operands; native",
-        "# tick windows, movement conversion and repeated-hit limits are authored conversions.",
+        "# Native timing and receiver capsule are stand-ins. Melee extents are AI hints",
+        "# only when swing volumes are bound. Strike and rush speeds use world units.",
         "pose-segment=shinkuu-giri|0|3:0|0",
         "pose-segment=shinkuu-giri|20|3:11|0",
         "pose-segment=shinkuu-giri|39|3:22|0",
@@ -228,67 +253,60 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "projectile-heading-record=shinkuu-giri|3|100",
         "origin=shinkuu-giri|1|0|50|150|fixed",
         "launch-heading=shinkuu-giri|socket",
-        # Close-B neutral chain 3:0..3:2; the source plan listens for a
-        # press after a hit to chain the next Nitoryu strike.
-        "combo-next-hit=opening-slash|nitoryu-2|19",
-        "move-approach=opening-slash|1|20|" + fmt(strike_speed) + "|150|14.0625",
+        # 80148F4C: fresh B latch and signed link; no hit test.
+        # Positive drive 40 * (1/16) * .05 sets the initial distance share.
+        "combo-next=opening-slash|nitoryu-2|19",
+        "strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0",
         "slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "move=nitoryu-2|b|19|grounded|58|1:2",
         "chain-only=nitoryu-2",
         "range=nitoryu-2|1000",
-        "move-approach=nitoryu-2|1|20|" + fmt(strike_speed) + "|150|14.0625",
+        "strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0",
         "melee=nitoryu-2|17|22|185|40|60|80|30",
         "reaction-mode=nitoryu-2|4",
         "reaction-offset=nitoryu-2|0|24",
-        "combo-next-hit=nitoryu-2|nitoryu-3|27",
+        "combo-next=nitoryu-2|nitoryu-3|27",
         "slash-arc=nitoryu-2|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "move=nitoryu-3|b|18|grounded|78|1:3",
         "chain-only=nitoryu-3",
         "range=nitoryu-3|1000",
-        "move-approach=nitoryu-3|1|20|" + fmt(strike_speed) + "|150|14.0625",
+        "strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27",
         "melee=nitoryu-3|22|30|185|40|60|80|30",
         "melee-window=nitoryu-3|38|44|185|40|60|80|30",
         "reaction-mode=nitoryu-3|4",
         "reaction-offset=nitoryu-3|0|24",
         "slash-arc=nitoryu-3|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
         "slash-arc=nitoryu-3|34|42|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        # Choices 3..8 feed the separate landing/air/step close-B plans;
-        # the grounded near chain ends at choice 2.
-        # X grounded and airborne source routes. The source plan runs
-        # special_0/1/2 (or 3/4/5 airborne), fires the placed swing and
-        # trail at the frame-4 signal, then thrusts at 100 for 20 ticks
-        # before a 0.5 share / 0.9 damping rest. The placed swing is
-        # approximated with one centered group-7 sphere window during the
-        # first ten ticks and its reaction row 19.
+        # X: the direct contact volume rows are attached by bind() below.
         "move=x-musou|x|30|grounded|120|4:0",
         "pose-segment=x-musou|0|4:0|0",
         "pose-segment=x-musou|21|4:1|0",
         "pose-segment=x-musou|78|4:2|0",
-        "melee-sphere=x-musou|25|34|220|40|100|80",
+        "melee-sphere=x-musou|25|34|100|40|100|80",
         "reaction-mode=x-musou|4",
         "reaction-offset=x-musou|0|64",
-        f"move-drive=x-musou|28|20|30|{fmt(dash_speed)}|{fmt(dash_speed)}|0.9",
-        "move-drive-decay-share=x-musou|0.5",
+        "rush=x-musou|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
         "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "move=x-musou-air|x|29|airborne|120|4:3",
         "pose-segment=x-musou-air|0|4:3|0",
         "pose-segment=x-musou-air|21|4:4|0",
         "pose-segment=x-musou-air|78|4:2|0",
-        "melee-sphere=x-musou-air|25|34|220|40|100|80",
+        "melee-sphere=x-musou-air|25|34|100|40|100|80",
         "reaction-mode=x-musou-air|4",
         "reaction-offset=x-musou-air|0|64",
-        f"move-drive=x-musou-air|28|20|30|{fmt(dash_speed)}|{fmt(dash_speed)}|0.9",
-        "move-drive-decay-share=x-musou-air|0.5",
+        "rush=x-musou-air|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
         "slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
         "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
     ]
+    lines.extend("full-body-action="+name for name in (
+        "opening-slash", "nitoryu-2", "nitoryu-3", "x-musou", "x-musou-air"))
     return lines
 
 
 def verify_statistics(member):
     data, _ = member.read(0, 0x200)
-    if len(data) < 0x158:
+    if len(data) < 0x158 or struct.unpack_from(">h", data, 0xac) != (2560,):
         raise ValueError("Sonic Samurai statistics extent changed")
     for offset, expected in ((0x80, 5500.0), (0x140, 1000.0), (0x144, 1000.0),
                              (0x148, 1000.0), (0x14c, 1000.0), (0x150, 1000.0),
@@ -301,7 +319,7 @@ def verify_statistics(member):
 def bind(dol, member, gameplay, clips, timing, *, pace=None):
     verify_dol(dol)
     verify_programs(dol, clips)
-    verify_collision(dol, member)
+    block = verify_collision(dol, member)
     verify_statistics(member)
     by_clip = {(g, c): at for g, c, at in clips}
     by_offset = {t["archive_offset"]: t for t in timing}
@@ -315,6 +333,11 @@ def bind(dol, member, gameplay, clips, timing, *, pace=None):
     else:
         native_walk, source_walk = DEFAULT_NATIVE_WALK, DEFAULT_SOURCE_WALK
     lines = source_lines(native_walk=native_walk, source_walk=source_walk)
+    lines.extend(swing_rows(block, 1, "opening-slash", {1: (11, 16)}))
+    lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
+    lines.extend(swing_rows(block, 3, "nitoryu-3", {3: (22, 30), 17: (38, 44)}))
+    for move in ("x-musou", "x-musou-air"):
+        lines.extend(swing_rows(block, 7, move, {19: (25, 34)}, placed=dol.read(PLACED_SWING, 20)))
     text = gameplay.decode("ascii") if isinstance(gameplay, (bytes, bytearray)) else str(gameplay)
     rows = text.splitlines()
     out = []

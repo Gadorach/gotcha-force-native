@@ -136,6 +136,10 @@ struct BorgBattleActionState {
     u8 move=none;u16 frame=0;
     u8 cycle=0,armed=0;
     bool combo_latched=false,hit_latched=false;
+    u16 rush_hit_frame=0;
+    unsigned rush_rest(const BorgRush& r)const{
+        return rush_hit_frame?unsigned(rush_hit_frame)+r.through:r.rest();
+    }
     std::array<u16,2> hold_ticks{};
     std::array<u8,2> tap_remaining{};
     std::array<u32,kBorgBattleMoves> spin{}; // per move, so switching weapons cannot transfer spin
@@ -153,7 +157,7 @@ struct BorgBattleActionState {
             stocks[i]={s16(s.capacity),s16(s.capacity),s16(s.refill_ticks),0};
         }
     }
-    void cancel_action(){move=none;frame=0;cycle=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
+    void cancel_action(){move=none;frame=0;cycle=0;rush_hit_frame=0;combo_latched=hit_latched=false;spin={};fire_gap=release_wait=0;release_pending=false;volley={};throwing={};discard_input();}
     void discard_input(){armed=0;hold_ticks={};tap_remaining={};}
     static WeaponStockRefillMode stock_mode(const BorgBattleStockDefinition& spec){
         if(spec.add_on_debit)return WeaponStockRefillMode::AddOnDebit;
@@ -403,7 +407,15 @@ struct BorgBattleActionState {
                 }
                 return;
             }
-            if(interrupted||frame+1>=action.duration){
+            unsigned duration=action.duration;
+            if(const auto& r=action.rush;r){
+                // Contact is reported by the preceding pair pass. The rush
+                // moves once before testing the latch and changing velocity.
+                if(hit_latched&&!rush_hit_frame&&frame>=r->start&&frame<r->start+r->travel)
+                    rush_hit_frame=frame+1;
+                duration=duration-r->rest()+rush_rest(*r);
+            }
+            if(interrupted||unsigned(frame)+1>=duration){
                 if(!interrupted&&action.hold_cycles>cycle&&context_matches(action.context)&&range_matches(action)&&
                    (input.held&BorgBattleInputs::button(action.button))&&has_entry_stock(action,move)){
                     // Availability is a read-only repeat gate. The later
@@ -419,7 +431,7 @@ struct BorgBattleActionState {
                     trace(BorgBattleEventKind::RepeatStockRefused,move,frame,0,u16(stocks[release.stock].current));
                 }
                 trace(interrupted?BorgBattleEventKind::Interrupted:BorgBattleEventKind::Completed,move,frame,0,0);
-                move=none;frame=0;cycle=0;combo_latched=hit_latched=false;
+                move=none;frame=0;cycle=0;combo_latched=hit_latched=false;rush_hit_frame=0;
             }else{
                 ++frame;
                 if(action.aim_lock==frame)trace(BorgBattleEventKind::AimCommitted,move,frame,0,0);
@@ -445,6 +457,7 @@ struct BorgBattleActionState {
         }
         if(move!=none){
             const auto& chosen=p.moves[move];
+            rush_hit_frame=0;
             combo_latched=hit_latched=false;
             if(chosen.throw_aim)throwing.request(*chosen.throw_aim,target&&target->walking);
             if(const auto& v=chosen.turning_volley){

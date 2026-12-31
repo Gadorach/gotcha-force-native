@@ -52,22 +52,35 @@ range=opening-slash|1000
 melee=opening-slash|11|16|185|40|60|80|30
 reaction-mode=opening-slash|4
 reaction-offset=opening-slash|0|24
-combo-next-hit=opening-slash|nitoryu-2|19
-move-approach=opening-slash|1|20|20.8181818|150|14.0625
+combo-next=opening-slash|nitoryu-2|19
+full-body-action=opening-slash
+strike-slide=opening-slash|0.125|50|14.0625|150|0.92|0.8|0
+swing-volume=opening-slash|11|16|capsule|11|0|0|5|0|0|185|20
+swing-volume=opening-slash|11|13|sphere|0|0|60|50|0|0|0|80
+swing-volume=opening-slash|11|13|sphere|0|0|60|150|0|0|0|80
 slash-arc=opening-slash|9|18|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 move=nitoryu-2|b|19|grounded|58|1:2
 chain-only=nitoryu-2
 range=nitoryu-2|1000
-move-approach=nitoryu-2|1|20|20.8181818|150|14.0625
+full-body-action=nitoryu-2
+strike-slide=nitoryu-2|0.125|50|14.0625|150|0.92|0.8|0
+swing-volume=nitoryu-2|17|22|capsule|11|0|0|5|0|0|185|20
+swing-volume=nitoryu-2|17|20|sphere|0|0|60|60|0|0|0|80
+swing-volume=nitoryu-2|17|20|sphere|0|0|60|180|0|0|0|80
 melee=nitoryu-2|17|22|185|40|60|80|30
 reaction-mode=nitoryu-2|4
 reaction-offset=nitoryu-2|0|24
-combo-next-hit=nitoryu-2|nitoryu-3|27
+combo-next=nitoryu-2|nitoryu-3|27
 slash-arc=nitoryu-2|10|26|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0
 move=nitoryu-3|b|18|grounded|78|1:3
 chain-only=nitoryu-3
 range=nitoryu-3|1000
-move-approach=nitoryu-3|1|20|20.8181818|150|14.0625
+full-body-action=nitoryu-3
+strike-slide=nitoryu-3|0.125|50|14.0625|150|0.92|0.8|27
+swing-volume=nitoryu-3|22|30|capsule|11|0|0|5|0|0|185|20
+swing-volume=nitoryu-3|38|44|capsule|7|0|0|5|0|0|185|20
+swing-volume=nitoryu-3|22|25|sphere|0|0|100|100|0|0|0|120
+swing-volume=nitoryu-3|38|42|sphere|0|0|100|100|0|0|0|120
 melee=nitoryu-3|22|30|185|40|60|80|30
 melee-window=nitoryu-3|38|44|185|40|60|80|30
 reaction-mode=nitoryu-3|4
@@ -78,22 +91,26 @@ move=x-musou|x|30|grounded|120|4:0
 pose-segment=x-musou|0|4:0|0
 pose-segment=x-musou|21|4:1|0
 pose-segment=x-musou|78|4:2|0
-melee-sphere=x-musou|25|34|220|40|100|80
+melee-sphere=x-musou|25|34|100|40|100|80
 reaction-mode=x-musou|4
 reaction-offset=x-musou|0|64
-move-drive=x-musou|28|20|30|41.6363636|41.6363636|0.9
-move-drive-decay-share=x-musou|0.5
+full-body-action=x-musou
+rush=x-musou|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
+swing-volume=x-musou|25|34|placed-sphere|1|0|0|0|0|0|0|100
+swing-volume=x-musou|25|34|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 move=x-musou-air|x|29|airborne|120|4:3
 pose-segment=x-musou-air|0|4:3|0
 pose-segment=x-musou-air|21|4:4|0
 pose-segment=x-musou-air|78|4:2|0
-melee-sphere=x-musou-air|25|34|220|40|100|80
+melee-sphere=x-musou-air|25|34|100|40|100|80
 reaction-mode=x-musou-air|4
 reaction-offset=x-musou-air|0|64
-move-drive=x-musou-air|28|20|30|41.6363636|41.6363636|0.9
-move-drive-decay-share=x-musou-air|0.5
+full-body-action=x-musou-air
+rush=x-musou-air|28|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
+swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|0|0|0|0|100
+swing-volume=x-musou-air|25|34|placed-sphere|1|0|0|-200|0|0|0|100
 slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0
 )";
@@ -115,14 +132,14 @@ int main(){
     check(shot<7&&shot_air<7&&opening<7&&n2<7&&n3<7&&x<7&&x_air<7,
           "all move identities");
     check(p.moves[opening].combo_next&&p.moves[opening].combo_next->next==u8(n2)&&p.moves[opening].combo_next->open==19&&
-          p.moves[opening].combo_next->requires_hit&&
+          !p.moves[opening].combo_next->requires_hit&&
           p.moves[n2].combo_next&&p.moves[n2].combo_next->next==u8(n3)&&p.moves[n2].combo_next->open==27&&
-          p.moves[n2].combo_next->requires_hit&&!p.moves[n3].combo_next&&p.moves[n2].chain_only&&p.moves[n3].chain_only&&
+          !p.moves[n2].combo_next->requires_hit&&!p.moves[n3].combo_next&&p.moves[n2].chain_only&&p.moves[n3].chain_only&&
           !p.moves[opening].chain_only&&p.moves[opening].entry_range==1000&&
-          p.moves[opening].move_approach&&p.moves[n2].move_approach&&p.moves[n3].move_approach&&
-          p.moves[opening].move_approach->first==1&&p.moves[opening].move_approach->ticks==20&&
-          p.moves[opening].move_approach->stop_distance==150,
-          "three-stage close-B source chain, hit gate, near range and approach");
+          p.moves[opening].strike_slide&&p.moves[n2].strike_slide&&p.moves[n3].strike_slide&&
+          p.moves[opening].strike_slide->cap==50&&p.moves[n3].strike_slide->renew==27&&
+          p.moves[opening].strike_slide->near_distance==150&&p.moves[opening].melee->volumes.size()==3,
+          "three-stage close-B source chain, near range and driven slide");
     check(p.moves[n3].extra_melee.size()==1&&p.moves[n3].extra_melee[0].first==38&&p.moves[n3].extra_melee[0].last==44,
           "third Nitoryu keeps its second source hit window");
     check(p.moves[opening].slash_arcs.size()==1&&p.moves[opening].slash_arcs[0].joint==11&&
@@ -156,11 +173,18 @@ int main(){
           p.moves[x].slash_arcs[0].blend==BorgBattleTrailBlend::Additive&&
           !p.moves[x].slash_arcs[0].follows_unit&&!p.moves[x].slash_arcs[0].lies_across&&
           p.moves[x].slash_arcs[0].r==64&&p.moves[x].slash_arcs[0].g==64&&p.moves[x].slash_arcs[0].b==255&&
-          p.moves[x].move_drive&&p.moves[x].move_drive->first==28&&p.moves[x].move_drive->accelerate_ticks==20&&
-          p.moves[x].move_drive->decay_ticks==30&&p.moves[x].move_drive->decay==0.9f&&
-          p.moves[x].move_drive->decay_share==0.5f&&p.moves[x].duration==120,
+          p.moves[x].rush&&p.moves[x].rush->start==28&&p.moves[x].rush->travel==20&&
+          p.moves[x].rush->brake==30&&p.moves[x].rush->damping==0.9f&&
+          p.moves[x].rush->share==0.5f&&p.moves[x].duration==120&&p.moves[x].melee->volumes.size()==2&&
+          p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    const auto textured=std::string(profile_text)+"trail-atlas=visual/trails.tpl|visual/trails.uv\n";
+    check(borg_read_gameplay_profile(textured,&refused,&error)&&refused.trail_picture_count()==2,
+          "two picture keys bind one package-local atlas");
+    for(const auto* row:{"trail-atlas=../trails.tpl|visual/trails.uv\n","trail-atlas=a.tpl|a.tpl\n",
+                         "trail-atlas=a.tpl|a.uv\ntrail-atlas=b.tpl|b.uv\n"})
+        check(!borg_read_gameplay_profile(std::string(profile_text)+row,&refused,nullptr),"invalid trail assets refuse");
     std::string bad=profile_text;
     bad+="slash-arc=x-musou|74|200|11|0|0|0|0|0|0|64|64|255|15\n";
     check(!borg_read_gameplay_profile(bad,&refused,nullptr),"slash arc outside move refuses");
@@ -183,7 +207,7 @@ int main(){
     for(unsigned stage=0;stage<2;++stage){
         state.visit(p,none,true,false,emit,trace,near);
         state.visit(p,buffered,true,false,emit,trace,near);
-        state.hit_latched=true; // world melee contact is required for the source chain
+        check(!state.hit_latched,"a whiff can still chain on a negative link");
         check(state.combo_latched,"fresh B latches the next Nitoryu request");
         for(unsigned i=0;i<70&&state.move!=u8(opening+stage+1);++i)state.visit(p,none,true,false,emit,trace,near);
         check(state.move==u8(opening+stage+1)&&state.frame==0&&has(BorgBattleEventKind::Chained,u8(opening+stage+1)),
@@ -196,5 +220,20 @@ int main(){
     BorgBattleInputs xpress{};xpress.pressed=xpress.held=BorgBattleInputs::x;
     xstate.visit(p,xpress,true,false,emit,xtrace,near);
     check(xstate.move==x&&xstate.frame==0,"grounded X enters Onsoku Musou Ken");
+    for(const bool ground:{false,true})for(const unsigned hit:{0u,25u,32u,34u}){
+        xstate.reset(p);
+        xstate.visit(p,xpress,ground,false,emit,xtrace,near);
+        const auto selected=ground?x:x_air;
+        const auto& rush=*p.moves[selected].rush;
+        const unsigned change=hit?std::max(28u,hit)+1:0;
+        const unsigned rest=hit?change+60:78;
+        for(unsigned frame=0;frame<rest+42;++frame){
+            check(xstate.move==selected&&xstate.frame==frame,"rush keeps the entry context until recovery finishes");
+            if(hit&&frame==hit)xstate.hit_latched=true;
+            if(frame>=change)check(xstate.rush_rest(rush)==rest,"rest begins relative to the hit or travel limit");
+            xstate.visit(p,none,!ground,false,emit,xtrace,near);
+        }
+        check(xstate.move==255&&!xstate.rush_hit_frame&&!xstate.hit_latched,"recovery clock and hit latch retire together");
+    }
     std::printf("Sonic Samurai portable move declarations: %u checks PASS\n",checks);
 }

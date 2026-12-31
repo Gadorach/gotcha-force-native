@@ -37,11 +37,14 @@ and actions can fill the same structures directly.
   follows/ across flags, and builds the strip from natural-cubic rows instead of
   the earlier Catmull-Rom proxy. Alpha/additive/reverse-subtract render states
   are explicit (`RenderState::blend_subtract` and the GL blend equation).
-- The source picture key is preserved in the profile and renderer state, but
-  the battle view still does not bind the `efct00.tpl` picture atlas/UV rows into
-  a textured draw. Until that asset binding is loaded, the ribbon is drawn from
-  the decoded colour/opacity fields. This is a documented remaining gap, not a
-  silent claim of exact GX material parity.
+- `tools/analyze/retail_trails.py` verifies the supplied common effect atlas
+  and the first two picture pointers at `802CA018`. Sonic's package carries
+  the image and the selected 33-row tables. `TrailAtlas` decodes the TPL,
+  reverses the stored endpoint order through `source_trail_picture_decode`
+  and normalizes the pixel coordinates. The battle view advances `TrailPlaces`
+  once per tick, samples `between(1)` and clips the triangles through the
+  shared projector. Profiles without `trail-atlas` still draw plain ribbons.
+  Exact GX sampling and material parity have not been verified.
 
 ## Character collision records
 
@@ -82,7 +85,10 @@ into a portable sequence model and decoder:
 - clip mirror, start/loop frames, blend/wait/keep-previous modes, speed, scale,
   unit motion, planting/free/stiff feet and held-head flags;
 - step lengths (clip, forever, frame, frames-before-end, share, clip ticks,
-  ticks), waits from continuations, repeats-from and bounded 64-step decoding.
+  ticks), waits from continuations and repeats from completed steps. Independent
+  limits of 64 steps and 1024 operations apply. Unsupported operations,
+  invalid clip operands, overlapping instructions and jumps that loop without
+  completing a step refuse the sequence.
 
 The decoder is library support for original action scripts and a shared target
 for authored actions; no custom/retail gameplay branch or retail address is
@@ -94,6 +100,7 @@ Targeted units added/updated:
 
 - `tests/unit/source_trail.cpp`
 - `tests/unit/character_sequence.cpp`
+- `tests/unit/borg_swing.cpp`
 - `tests/unit/character_collision_bank.cpp`
 - `tests/unit/hsd_anim.cpp`
 - `tests/unit/sonic_samurai_moves.cpp` / `normal_samurai_moves.cpp`

@@ -46,6 +46,7 @@
 #include "engine/gameplay/character_fly_toggle.hpp"
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
 #include "engine/gameplay/borg_gameplay.hpp"
+#include "engine/gameplay/borg_swing.hpp"
 #include "engine/gameplay/borg_ground_walk.hpp"
 #include "engine/core/source_surface_push.hpp"
 namespace gf {
@@ -238,6 +239,8 @@ struct BattleMvpActor {
     bool package_approach_active=false;
     u16 package_approach_remaining=0;
     f32 package_approach_speed=0,package_approach_stop=0,package_approach_turn=0;
+    f32 strike_speed=0;
+    u16 rush_rest_frame=0;
     u32 package_damage_serial=0;
     u32 package_last_hit_tick=0;
     u32 package_look_reset_tick=0; // only an actual HP debit on an opted body
@@ -2625,6 +2628,13 @@ private:
             }
             const auto& modifier=walk_modifiers_[i];
             const f32 slo=definition?package_actor_slow(i):1.f;
+            const auto& active=package_actions_[i];
+            const auto* attack=definition&&!package_interrupted[i]&&active.move<definition->moves.size()?
+                &definition->moves[active.move]:nullptr;
+            const auto* slide=attack&&attack->strike_slide?&*attack->strike_slide:nullptr;
+            const auto* rush=attack&&attack->rush?&*attack->rush:nullptr;
+            const bool rushing=rush&&active.frame<active.rush_rest(*rush);
+            const bool braking=rushing&&(active.rush_hit_frame||active.frame>=rush->start+rush->travel);
             const f32 walk_scale=(modifier.ticks?f32(modifier.percent)/100.f:1.f)*slo;
             const f32 walk=definition?definition->walk*walk_scale:config_.move_speed;
             const f32 jump=definition?definition->jump:config_.jump_speed;
@@ -2727,7 +2737,7 @@ private:
             if(actor.package_fly.phase==CharacterFlyPhase::Recovery)
                 actor.vertical_speed=std::max(actor.vertical_speed,-BattleMvpActor::lab_glide_sink);
             bool ground_jump_entry=false;
-            const bool jump_press=pads[i].b&&!previous_[i].b;
+            const bool jump_press=!rush&&!slide&&pads[i].b&&!previous_[i].b;
             if(meter){
                 const auto& clips=*definition->metered_lift_clips;
                 if(lift_entry||(jump_press&&relaunch_ready)){
@@ -2780,6 +2790,7 @@ private:
             }
             const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
             const auto can_start_dash=[&]{
+                if(rush||slide)return false;
                 if(meter&&(actor.takeoff_ticks||released||active_before||package_interrupted[i]||
                    (!actor.grounded&&(!fuel.value736||!air_heading))))return false;
                 if(fly_owns_input[i]||!dash_held||previous_dash||actor.dash_ticks||actor.lab_air_windup_ticks||
@@ -2902,7 +2913,14 @@ private:
             if(!actor.lab_gliding)actor.lab_glide_entry_ticks=0;
             else if(!was_gliding)actor.lab_glide_entry_ticks=BattleMvpActor::lab_glide_entry;
             else if(actor.lab_glide_entry_ticks)--actor.lab_glide_entry_ticks;
-            if(!actor.grounded){
+            if(rushing){
+                if(active.frame<rush->start)actor.vertical_speed*=rush->glide;
+                else if(braking)actor.vertical_speed*=rush->damping;
+                else actor.vertical_speed=0;
+                actor.position[1]=std::max(ground[i],actor.position[1]+actor.vertical_speed);
+                actor.grounded=actor.position[1]<=ground[i];
+                if(actor.grounded)actor.vertical_speed=0;
+            }else if(!actor.grounded){
                 if(actor.lab_gliding)actor.vertical_speed=std::max(-BattleMvpActor::lab_glide_sink,actor.vertical_speed);
                 if(definition&&pads[i].b&&actor.package_flight_used<definition->flight_ticks&&!actor.dash_ticks){
                     actor.vertical_speed=std::max(actor.vertical_speed,definition->flight_lift);
@@ -2991,9 +3009,38 @@ private:
             // clears planar velocity, including after an arc refusal.
             const bool stationary_throw=ordinary&&actor.package_throw&&
                 (!actor.walk_aim||package_actions_[i].throwing.stationary_pending);
-            if(stationary_throw){has_input=false;direction={};}
+            if(stationary_throw||slide||rush){has_input=false;direction={};}
             const bool ground_walk=ground_drive&&has_input&&ordinary;
-            if(actor.package_approach_active){
+            if(slide||rush){
+                const auto target=package_aim_target(i);
+                const bool tracked=target!=255&&actors_[target].health&&!package_smoke_blocks_aim(i,target);
+                f32 gap=attack->entry_range;
+                if(tracked){
+                    const auto& point=actors_[target].position;
+                    const BattlePoint delta{point[0]-actor.position[0],point[2]-actor.position[2]};
+                    gap=std::hypot(delta.x,delta.z);
+                    if(slide||active.frame<rush->aim_ticks)
+                        actor.facing=native_borg_turn(actor.facing,delta,slide?slide->turn:rush->turn);
+                }
+                if(slide){
+                    if(!active.frame||(slide->renew&&active.frame==slide->renew))
+                        actor.strike_speed=std::min(slide->cap,gap*slide->gain);
+                    if(gap<slide->near_distance)actor.strike_speed*=slide->near_damping;
+                    actor.strike_speed*=slide->damping;
+                }else if(active.frame<rush->start){
+                    actor.velocity.x*=rush->glide;actor.velocity.z*=rush->glide;
+                }else if(!rushing)actor.strike_speed=0;
+                else if(!braking)actor.strike_speed=rush->speed;
+                else{
+                    if(active.frame==(active.rush_hit_frame?active.rush_hit_frame:rush->start+rush->travel))
+                        actor.strike_speed*=active.rush_hit_frame?rush->hit_share:rush->share;
+                    actor.strike_speed*=rush->damping;
+                }
+                if(slide||active.frame>=rush->start){
+                    const f32 speed=actor.strike_speed*slo;
+                    actor.velocity={actor.facing.x*speed,actor.facing.z*speed};
+                }
+            }else if(actor.package_approach_active&&!package_interrupted[i]){
                 BattlePoint desired=actor.facing;f32 distance=0;bool has_target=false;
                 const u8 approach_slot=actor_target(i);
                 if(approach_slot!=255&&approach_slot<actor_count()&&actors_[approach_slot].health){
@@ -3464,7 +3511,24 @@ private:
                 },actor.package_target_visible?std::optional{native_borg_aim_delta(actor.facing,tracking)}:std::nullopt,&volley);
             apply_turn();
             actor.package_move=action.move;actor.package_frame=action.frame;
+            actor.rush_rest_frame=0;
             if(action.move<moves.size()){
+                const auto& current=moves[action.move];
+                if(!action.frame&&(current.strike_slide||current.rush)){
+                    actor.dash_ticks=actor.dash_duration=0;actor.dash_airborne=false;
+                    actor.package_dash_frame.reset();actor.package_untimed_dash=false;
+                    actor.clear_package_air_dash();
+                    actor.package_ground_jump=false;actor.takeoff_ticks=0;
+                    actor.strike_speed=0;
+                }
+                if(const auto& r=current.rush;r){
+                    actor.rush_rest_frame=u16(action.rush_rest(*r));
+                    if(action.rush_hit_frame&&action.frame==action.rush_hit_frame){
+                        actor.vertical_speed=actor.vertical_speed*r->hit_share+r->lift;
+                        if(actor.vertical_speed>0)actor.grounded=false;
+                    }
+                    if(action.frame==actor.rush_rest_frame)actor.vertical_speed=0;
+                }
                 if(const auto& drive=moves[action.move].move_drive;
                    drive&&!actor.package_drive_active&&action.frame==drive->first){
                     const unsigned ticks=unsigned(drive->accelerate_ticks)+drive->decay_ticks;
@@ -3513,6 +3577,8 @@ private:
             }
             if(action.move!=BorgBattleActionState::none)actor.upper_body_yaw=native_borg_aim_delta(actor.facing,actor.aim_facing);
             if(actor.walk_aim||actor.package_throw)actor.upper_body_yaw=0;
+            if(action.move<moves.size()&&(moves[action.move].rush||moves[action.move].strike_slide))
+                actor.upper_body_yaw=0;
         }
         if(package){
             // Visit each mounted part once after the paying actor, before
@@ -4779,7 +4845,8 @@ private:
                              const BattleAreaAmountProposal* ordered=nullptr){
         const bool friendly=scope==DamageRoleScope::FriendlyPlacementArea;
         if(!package_hit_relation(owner,recipient,friendly))return;
-        if(scope==DamageRoleScope::DirectMove&&owner<package_actions_.size())package_actions_[owner].hit_latched=true;
+        if(scope==DamageRoleScope::DirectMove&&package_actions_[owner].move==move)
+            package_actions_[owner].hit_latched=true;
         const auto tier=package_tier_hit(owner,recipient,move,scope);
         auto& target=actors_[recipient];
         const f32 tier_factor=tier.move&&tier.move->contact_tier->scale?
@@ -4886,11 +4953,13 @@ private:
         auto& window=melee_windows_[owner];
         const auto* move=action.move==BorgBattleActionState::none?nullptr:&config_.packages[owner]->moves[action.move];
         if(!actor.health||!move||!move->melee){retire_package_melee(owner);return;}
-        if(actor_target(owner)==255){retire_package_melee(owner);return;}
+        if(actor_target(owner)==255&&move->melee->volumes.empty()){retire_package_melee(owner);return;}
         if(window.move!=action.move){retire_package_melee(owner);window.move=action.move;}
         const unsigned count=1+unsigned(move->extra_melee.size());
         if(count>kBorgBattleMeleeWindows){retire_package_melee(owner);return;}
         bool any=false;
+        CharacterWorldPose pose;
+        bool sampled=false,pose_ready=false;
         for(unsigned wi=0;wi<count;++wi){
             const auto& shape=wi?move->extra_melee[wi-1]:*move->melee;
             auto& slot=window.slots[wi];
@@ -4900,7 +4969,7 @@ private:
             }
             any=true;
             window.frame=action.frame;
-            if(action.frame==shape.first||!slot.armed){
+            if(!slot.armed){
                 if(slot.object)record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,window.frame,slot.object,0);
                 slot={};
                 if(next_id_==std::numeric_limits<u32>::max()){
@@ -4911,6 +4980,44 @@ private:
                 record_package(BorgBattleEventKind::MeleeArmed,owner,action.move,action.frame,slot.object,0);
             }
             if(!slot.object||slot.hit)continue;
+            if(!shape.volumes.empty()){
+                if(!sampled){
+                    pose_ready=terrain&&terrain->swing_contact_pose(*this,owner,&pose);
+                    sampled=true;
+                }
+                if(!pose_ready||!slot.swing.sample(shape,action.frame,pose)){
+                    record_package(BorgBattleEventKind::MeleeRefused,owner,action.move,action.frame,slot.object,0);
+                    record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,action.frame,slot.object,0);
+                    slot={};slot.armed=true;
+                    continue;
+                }
+                std::array<BorgSwingSample::Hit,kBattleMvpMaxActors> hits{};
+                const auto contact=package_body_contact(owner,actor_count()>2,[&](u8 candidate,f32* entry){
+                    const auto& other=actors_[candidate];
+                    if(!other.health||!package_hit_relation(owner,candidate,false))return false;
+                    const auto hit=slot.swing.contact(other.position,config_.actor_height,config_.actor_radius);
+                    if(!hit||!native_borg_melee_path_clear(terrain,{actor.position[0],actor.position[2]},
+                                                           {other.position[0],other.position[2]}))return false;
+                    hits[candidate]=*hit;*entry=0;return true;
+                });
+                if(!contact)continue;
+                const auto recipient=contact.recipient;
+                const auto& other=actors_[recipient];
+                const auto& hit=hits[recipient];
+                slot.hit=true;
+                const BattlePoint incoming{actor.position[0]-other.position[0],actor.position[2]-other.position[2]};
+                if(!try_package_guard(recipient,u8(owner),BorgBattleAttackKind::Melee,incoming,slot.object)){
+                    NativeBattleReactionContact reaction;
+                    reaction.body_forward=actor.facing;
+                    reaction.centres=NativeBattleReactionCentres{hit.centre,
+                        {other.position[0],other.position[1]+config_.actor_height*.5f,other.position[2]}};
+                    accept_package_hit(owner,recipient,action.move,action.frame,slot.object,
+                        move->contact_power?move->contact_power:shape.damage,hit.point,reaction,DamageRoleScope::DirectMove);
+                }
+                record_package(BorgBattleEventKind::MeleeRetired,owner,action.move,action.frame,slot.object,0);
+                slot.object=0;
+                continue;
+            }
             // Actor-bound planar capsule in the current body basis, checked
             // against the same destination body/height proxy as a projectile.
             // No aim ray, animation mesh, target lock or inventory write.
@@ -7433,7 +7540,7 @@ private:
     std::array<WalkModifier,kBattleMvpMaxActors> walk_modifiers_{};
     struct PendingPull {BattlePoint destination;u32 object=0;u16 units=0;u8 move=255,recipient=255;};
     std::array<PendingPull,kBattleMvpMaxActors> pull_requests_{};
-    struct MeleeSlotState {u32 object=0;bool armed=false,hit=false;};
+    struct MeleeSlotState {u32 object=0;bool armed=false,hit=false;BorgSwingSample swing{};};
     struct MeleeWindow {u8 move=255;u16 frame=0;std::array<MeleeSlotState,kBorgBattleMeleeWindows> slots{};};
     std::array<MeleeWindow,kBattleMvpMaxActors> melee_windows_{};
     struct GuardWindow {u8 move=BorgBattleActionState::none,remaining=0;u16 frame=0;};

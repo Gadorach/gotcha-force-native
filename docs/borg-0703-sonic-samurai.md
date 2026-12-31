@@ -14,31 +14,42 @@ tables and source trail rows before emitting portable profile declarations.
 
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
-| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0→2:1→2:2` and air copies `2:3..2:5`, clips `3:0/3:11/3:22`, release at frame 25; class event 5 spawns type-`0x36` key 2 | 62-tick pose segments at ticks 0/20/39; frame-25 marker/debit/socket launch; projectile speed 20→80 (+4 ramp), lifetime 600, turn 3° every 4 ticks, cutoff 200, record 3 from `body.hsd`; source white trail rows 29/30; damage 30, reaction mode 2 / pitch 24; stop on stage | Native guidance/collision/scene adapters remain shared stand-ins; trail picture atlas is not yet textured |
-| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | Programs `3:0..3:2`, clips `1:1/1:2/1:3`; collision groups 1–3 | 56/58/78-tick stages; near range 1000, source `strike_speed=50` converted to an approach of 20 ticks stopping at 150; fresh B after a hit chains the next stage after ticks 19/27; hit windows and reaction mode 4 / pitch 24; source white trail rows 29/30 | Melee windows remain authored conversions around source contact groups; choices `3:3..3:8` (air/landing/step routes) are not yet mapped |
-| Ground/air X `x-musou` (Onsoku Musou Ken) | Programs `4:0..4:2` and air `4:3..4:5`, clips `4:0..4:4`, type-`0x58` placed swing event at frame 4 | 120-tick route with 21-tick windup, thrust at driven speed for 20 ticks from tick 28, then 0.5 speed share and 0.9 damping for 30 ticks; blue trail rows 37/38; group-7 reaction row 19 (power 80, pitch 64) | Placed-swing type-`0x58` object is approximated by a centered group-7 sphere window 25–34; exact source state timing, through-touch branch and object lifecycle remain open |
+| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Native segments at 0/20/39; marker, debit and joint-1 launch at 25; speed 20→80 (+4), life 600, model record 3; power 30, reaction 2 / pitch 24 | Planar steering is an approximation of the 3° turn every four visits with 200 clearance. Native pose timing and receiving bodies remain stand-ins. |
+| Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; buffered fresh B and negative link after frames 19/27, including on a miss. Full-body stages 56/58/78 ticks. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Native attack clock and vertical receiver capsule. Choices `3:3..3:8` remain unbound. |
+| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | Two radius-100 spheres at joint 1 and 200 units behind it in root axes, frames 25–34. One hit for 80, reaction 4 / pitch 64. Travel begins at 28, speed 100. | Native window owns the group. Child scheduling, vertical targeting and recovery exits remain incomplete. |
+
+`80148F4C` sets the slide from the gap times `40 × 1/16 × .05`, capped
+at 50. It applies `.8` below 150 and `.92` each visit. Stage three renews
+the drive at frame 27. `80164E8C` advances the rush before checking contact.
+On a miss it travels for 20 visits, halves speed and brakes for 30 visits.
+The hit branch halves speed again, adds 3 vertically and brakes for 60
+visits. Both use `.9` damping. The native scheduler moves the final pose
+segment with that transition and currently plays a fixed 42-tick tail.
 
 The shared source decoder work pulled from Capsule is documented in
 [Source decoders aligned with Capsule](source-decoders-from-capsule.md). Sonic's
 generated rows use the extended 19-field `slash-arc` form so the white trails
 keep follows-unit history and the blue X trails remain world-anchored.
+Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Verification performed
 
 - `tests/unit/sonic_samurai_moves.cpp` passes for seven declared moves,
-  the three-stage hit-gated close-B chain, near range/approach, projectile
-  stock/debit/ramp, extended source trail fields and the X route timing.
+  the three-stage buffered close-B chain, strike slide, projectile
+  stock/debit/ramp, extended source trail fields and X recovery clocks.
 - `tools/analyze/retail_sonic_moves.py` revision tests pass with
   `GF_RETAIL_ROOT` set.
-- Host package load and a headless `gg4e08:0703` vs `gg4e08:0615` battle run
-  succeed with the generated extended trail rows.
+- Headless `test:target` at 450: opening slash hit once for 30 at frame 11.
+  The continuous mobility demo entered ground X, hit for 80 at frame 32,
+  completed at frame 134, then entered air X and missed. At 1200 ground X
+  missed and completed at frame 119. Both X routes submitted two textured
+  ribbons. These are native trace checks; no original execution or GX
+  capture has been compared.
 
 ## Remaining work before Sonic is finished
 
-- Replace the X centered-sphere approximation with the source type-`0x58`
-  placed-swing object lifecycle and state timings/touch branch.
+- Recover X child lifetime, pitch, wall/limit behavior, landing and fall
+  exits, sound 183, glow and camera requests.
 - Recover reachability/context triggers for close-B choices `3:3..3:8` rather
   than guessing them.
-- Bind the source trail picture atlas/UV rows for textured ribbons.
-- Run a dedicated scripted runtime check for the Sonic moves after the visuals
-  are finalised.
+- Verify source timing and presentation against an original execution.

@@ -2190,6 +2190,9 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         [](const auto& move){return move.button==BorgBattleButton::X&&move.guard.has_value();});
     const bool demo_emitters=std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
         [](const auto& move){return move.button==BorgBattleButton::X&&!move.emitters.empty();});
+    const bool demo_rush=options.continuous_battle_demo&&options.exercise_battle_mobility&&
+        std::any_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),
+                    [](const auto& move){return move.button==BorgBattleButton::X&&move.rush.has_value();});
     const bool demo_wire_carrier=std::any_of(config.packages[0]->projectiles.begin(),config.packages[0]->projectiles.end(),
         [](const auto& shot){return shot.rewind_hit.has_value();});
     const bool demo_anchor_projectile=std::any_of(config.packages[0]->projectiles.begin(),config.packages[0]->projectiles.end(),
@@ -2446,6 +2449,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     // their own lift so the airborne press is really airborne.
                     if(!config.packages[0]->trailing_chain)pads[0].b|=frame>=33&&frame<=37;
                 }
+            }
+            if(demo_rush){
+                // Exercise both X contexts, then buffer a pair of B edges.
+                // The scheduler still decides which actions the inputs admit.
+                pads[0]={};
+                pads[0].x=frame==6||frame==161;
+                pads[0].b=frame==155;
+                pads[0].a=frame==321||frame==332||frame==355;
             }
             if(options.exercise_neutral_chain){
                 // Two neutral presses, then simultaneous X+B. The restart
@@ -2852,6 +2863,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 if(!shot.active||!shot.from_package||shot.born_tick!=world.tick())continue;
                 const auto& moves=world.config().packages[shot.owner]->moves;
                 if(shot.package_move>=moves.size())continue;
+                const auto& projectiles=world.config().packages[shot.owner]->projectiles;
+                if(shot.package_projectile<projectiles.size()&&projectiles[shot.package_projectile].launch_bone_heading){
+                    const auto& p=shot.previous;
+                    const auto& v=shot.velocity;
+                    gf::log_info(context,"borg-launch","round=%u tick=%u actor=%u socket=%.5f,%.5f,%.5f velocity=%.5f,%.5f,%.5f",
+                        restarts,world.tick(),unsigned(shot.owner),double(p[0]),double(p[1]),double(p[2]),
+                        double(v[0]),double(v[1]),double(v[2]));
+                }
                 const auto& aim=moves[shot.package_move].throw_aim;
                 if(!aim||!aim->retain)continue;
                 const auto& owner=world.actors()[shot.owner];
@@ -2906,6 +2925,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         if(!draw(width,height))return fail("draw failed");
         if(options.trace_package_battle&&view.projectile_record_draws())
             gf::log_info(context,"projectile-record","round=%u tick=%u draws=%u",restarts,world.tick(),view.projectile_record_draws());
+        if(options.trace_package_battle&&view.textured_trail_draws())
+            gf::log_info(context,"weapon-trail","round=%u tick=%u textured=%u",restarts,world.tick(),view.textured_trail_draws());
         if(options.trace_package_battle&&view.placement_area_draws())
             gf::log_info(context,"placement-area-draw","round=%u tick=%u areas=%u",restarts,world.tick(),view.placement_area_draws());
         if(options.trace_package_battle&&view.projectile_trail_draws())

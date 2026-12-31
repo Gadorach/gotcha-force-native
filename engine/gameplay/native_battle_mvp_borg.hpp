@@ -136,7 +136,7 @@ public:
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
                std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
-                   return borg_battle_direct_melee(move)&&move.action_sound.empty()&&
+                   return borg_battle_direct_melee(move)&&move.melee->volumes.empty()&&move.slash_arcs.empty()&&move.action_sound.empty()&&
                           move.contact_impacts[0].empty()&&move.contact_impacts[1].empty()&&
                           std::none_of(move.contact_sounds.begin(),move.contact_sounds.end(),[](const auto& cue){return bool(cue);});
                });
@@ -392,6 +392,15 @@ public:
         }
         for(unsigned i=0;i<profile->moves.size();++i){
             const auto& move=profile->moves[i];
+            const auto bound=[&](const BorgBattleMelee& window){
+                for(const auto& v:window.volumes)
+                    if(!scene_.rig().binding.has_identity(v.shape.bone))return false;
+                return true;
+            };
+            if((move.melee&&!bound(*move.melee))||!std::all_of(move.extra_melee.begin(),move.extra_melee.end(),bound))
+                return fail("Borg gameplay: unbound swing bone for "+move.id);
+            for(const auto& arc:move.slash_arcs)
+                if(!scene_.rig().binding.has_identity(arc.joint))return fail("Borg gameplay: unbound trail bone for "+move.id);
             if(move.field&&move.field->socket&&move.field->socket->bone>=scene_.rig().binding.bones.size())
                 return fail("Borg gameplay: unbound field-socket bone for "+move.id);
             // An action with the authored loop bit samples one bounded
@@ -942,16 +951,21 @@ private:
             const auto& clips=package_segments_[actor.package_move];
             if(segments.size()!=clips.size())return false;
             unsigned si=0;
-            while(si+1<segments.size()&&actor.package_frame>=segments[si+1].start)++si;
+            const auto start=[&](unsigned i){
+                return move.rush&&actor.rush_rest_frame&&i+1==segments.size()?
+                    actor.rush_rest_frame:segments[i].start;
+            };
+            while(si+1<segments.size()&&actor.package_frame>=start(si+1))++si;
             const auto& segment=segments[si];
-            const auto sample_frame=u32(segment.start_frame)+u32(actor.package_frame-segment.start);
+            const auto sample_frame=u32(segment.start_frame)+u32(actor.package_frame-start(si));
             HsdBoneMotionSample sample;
             const auto& clip=clips[si];
             if(!sample_package_clip(clip,std::min(u32(clip.end_frame),sample_frame),&sample,error))return false;
             std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
             CharacterLocalPose attack;
             if(!character_pose_sample(rig,lanes,&attack,error))return false;
-            for(unsigned i=rig.cuts[0];i<rig.cuts[1];++i)local->bones[rig.order[i]]=attack.bones[rig.order[i]];
+            if(move.full_body_action)*local=std::move(attack);
+            else for(unsigned i=rig.cuts[0];i<rig.cuts[1];++i)local->bones[rig.order[i]]=attack.bones[rig.order[i]];
             apply_reaction_angles(actor,*frame);
             return true;
         }
@@ -969,7 +983,8 @@ private:
         std::array<CharacterPoseLane,4> lanes;for(auto& lane:lanes)lane.current=&sample;
         CharacterLocalPose attack;
         if(!character_pose_sample(rig,lanes,&attack,error))return false;
-        for(unsigned i=rig.cuts[0];i<rig.cuts[1];++i)local->bones[rig.order[i]]=attack.bones[rig.order[i]];
+        if(move.full_body_action)*local=std::move(attack);
+        else for(unsigned i=rig.cuts[0];i<rig.cuts[1];++i)local->bones[rig.order[i]]=attack.bones[rig.order[i]];
         apply_reaction_angles(actor,*frame);
         return true;
     }

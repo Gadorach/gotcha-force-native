@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/graphics/source_basis.hpp"
+#include "engine/graphics/projected_triangle.hpp"
 #include "engine/animation/trail_ribbon.hpp"
 #include "engine/assets/borg_practice_profile.hpp"
 #include "engine/assets/stage_package.hpp"
@@ -30,6 +31,7 @@ struct BorgBattleVisualAssets {
     ByteView model,prefix,pose,motions;
     std::array<ByteView,kBorgBattleMoves> field_texture{};
     ByteView impact_record_bank{},area_visual_split_bank{},neutral_response{};
+    ByteView trail_atlas{},trail_pictures{};
 };
 // Stand-in colours for procedural shots only. Authored looks keep their RGB.
 inline Tint battle_projectile_colour(const BattleMvpProjectile& shot,bool friendly){
@@ -501,7 +503,7 @@ private:
             return p&&NativeBattleMvpBorg::reserve_body_profile(*p)&&p->part_slots.empty()&&p->body_mounts.empty()&&
                    p->movement_fx.empty()&&!p->walk_pulse&&!p->trailing_chain;
         })&&std::all_of(assets.begin(),assets.end(),[](const auto& a){
-            return !a.impact_record_bank.size&&!a.area_visual_split_bank.size&&std::none_of(a.field_texture.begin(),a.field_texture.end(),
+            return !a.trail_atlas.size&&!a.trail_pictures.size&&!a.impact_record_bank.size&&!a.area_visual_split_bank.size&&std::none_of(a.field_texture.begin(),a.field_texture.end(),
                                                           [](ByteView bytes){return bytes.size!=0;});
         });
     }
@@ -516,6 +518,7 @@ private:
         projectile_records_={};
         impact_record_scenes_={};
         slash_views_={};
+        trail_atlases_={};slash_trails_={};
         u32 next_projectile_texture=118000;
         const auto bind_record=[&](AnimatedModelScene& scene,const HsdRecordAnimationBank& bank,u16 record,
                                    bool fade=false,bool material_zero=false,std::optional<u16> team_time={},u16 period=0){
@@ -566,6 +569,15 @@ private:
         for(unsigned i=0;i<definitions.size();++i){
             const auto& a=assets[i];
             if(!borgs_[i].load_package(definitions[i],a.model,a.prefix,a.pose,a.motions,error))return false;
+            if(!definitions[i]->trail_atlas.empty()){
+                TplImage image;
+                if(!trail_atlases_[i].decode(a.trail_atlas,a.trail_pictures,definitions[i]->trail_picture_count(),
+                                             &image,error))return false;
+                if(!render.upload_texture_shared(trail_texture(i),{image.width,image.height,image.rgba.data(),1,1,true})){
+                    if(error)*error="Borg Battle Test: trail atlas upload refused";
+                    return false;
+                }
+            }
             if(!definitions[i]->neutral_response.empty()){
                 auto bank=std::make_shared<BattleNeutralBank>();
                 if(!battle_neutral_bank_load(a.neutral_response,a.model,borgs_[i].scene_.rig(),borgs_[i].bank_,
@@ -726,17 +738,30 @@ public:
         return &borg.world_;
     }
     bool neutral_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
+        return seat<world.actor_count()&&world.config().packages[seat]&&world.config().packages[seat]->neutral_chain&&
+               current_contact_pose(world,seat,out);
+    }
+    bool swing_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
+        if(seat>=world.actor_count())return false;
+        const auto& p=world.config().packages[seat];
+        const auto move=world.actors()[seat].package_move;
+        return p&&move<p->moves.size()&&p->moves[move].melee&&!p->moves[move].melee->volumes.empty()&&
+               current_contact_pose(world,seat,out);
+    }
+private:
+    bool current_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const{
         if(!out||!ready_||!world.actor_participating(seat)||!world.owns_motion_scope(rendered_scope_)||
            !world.tick()||rendered_tick_!=world.tick()-1||reserve_body_hidden(seat))return false;
         const auto& borg=borgs_[model_slot(world,seat)];
         const auto& p=world.config().packages[seat];
         const auto& actor=world.actors()[seat];
         CharacterLocalPose local;
-        return p&&p->neutral_chain&&p==borg.package_profile_&&borg.presentation_ready_&&
+        return p&&p==borg.package_profile_&&borg.presentation_ready_&&
             !borg.source_pose_active_&&borg.last_tick_==rendered_tick_&&!world.area_retained_pose(seat)&&
             borg.sample_body_local(actor,world.tick(),borg.package_clock(actor,world.tick()),{},&local,nullptr)&&
             borg.compose_package_world(actor,world.tick(),local,out,this);
     }
+public:
     bool projectile_stage(const BattleMvpVec& start,const BattleMvpVec& end,NativeBorgStageProjectileHit* out)const override{
         if(!out||!supports_projectile_stage())return false;
         StageProjectileSegment hit;
@@ -847,6 +872,7 @@ public:
         rendered_scope_=world.presentation_scope();rendered_tick_=world.tick();publish_movement_fx(world);
         publish_fly_camera_envelopes(world);
         publish_combat_cameras(world);
+        if(new_bound_round)slash_trails_={};
         update_slash_trails(world);
         return true;
     }
@@ -863,85 +889,83 @@ public:
             const std::vector<BorgBattleSlashArc>* arcs=valid?&profile->moves[actor->package_move].slash_arcs:nullptr;
             for(unsigned i=0;i<kBorgBattleSlashArcs;++i){
                 auto& trail=slash_trails_[seat][i];
-                if(!valid||!arcs||i>=arcs->size()){trail=SlashTrail{};continue;}
+                if(!valid||!arcs||i>=arcs->size()){trail.reset();continue;}
                 const auto& arc=(*arcs)[i];
                 if(actor->package_frame<arc.first||actor->package_frame>arc.last){
-                    trail=SlashTrail{};continue;
+                    trail.reset();continue;
                 }
-                if(arc.joint>=borg.world_.matrices.size()){trail=SlashTrail{};continue;}
+                if(arc.joint>=borg.world_.matrices.size()){trail.reset();continue;}
                 const auto& joint=borg.world_.matrices[arc.joint];
                 const Mat4 base=mat4_multiply(mat4_translation(actor->position.data()),
                     mat4_rotation_y(std::atan2(actor->facing.x,actor->facing.z)));
-                const bool restart=!trail.active||trail.move!=actor->package_move||trail.arc!=i||
-                    trail.last_tick+1u!=world.tick();
-                if(restart){
-                    trail=SlashTrail{};trail.move=actor->package_move;trail.arc=u8(i);
-                    trail.has_last_origin=false;
+                if(trail&&trail->last_tick==world.tick()&&trail->move==actor->package_move)continue;
+                if(!trail||trail->move!=actor->package_move||trail->last_tick+1u!=world.tick()){
+                    trail.emplace();trail->move=actor->package_move;
                 }
-                trail.r=arc.r;trail.g=arc.g;trail.b=arc.b;trail.segments=arc.segments;
-                trail.opacity=u8(std::clamp(f32(arc.opacity)*255.0f,0.0f,255.0f));
-                trail.picture=arc.picture;trail.blend=u8(arc.blend);
-                trail.follows=arc.follows_unit;trail.lies=arc.lies_across;trail.base=base;
+                trail->base=arc.follows_unit?base:Mat4{};
                 TrailCarrier carrier;carrier.placement=joint;carrier.base=base;
-                if(trail.has_last_origin){
-                    carrier.movement={joint.at(0,3)-trail.last_origin[0],joint.at(1,3)-trail.last_origin[1],
-                                      joint.at(2,3)-trail.last_origin[2]};
-                }
+                const TrailVec3 origin{joint.at(0,3),joint.at(1,3),joint.at(2,3)};
+                if(!trail->places.empty())carrier.movement=origin-trail->last_origin;
                 TrailShape shape;
                 shape.ends={TrailVec3(arc.start.data()),TrailVec3(arc.end.data())};
                 shape.length=arc.segments;shape.follows_base=arc.follows_unit;shape.lies_across=arc.lies_across;
-                std::array<TrailVec3,2> place{};
-                if(!carrier.ends(shape,&place)){trail=SlashTrail{};continue;}
-                std::array<f32,3> first{place[0].x,place[0].y,place[0].z},second{place[1].x,place[1].y,place[1].z};
-                if(!valid_slash_point(first)||!valid_slash_point(second)){trail=SlashTrail{};continue;}
-                trail.last_origin={joint.at(0,3),joint.at(1,3),joint.at(2,3)};
-                trail.has_last_origin=true;
-                trail.first.push_back(first);trail.second.push_back(second);
-                // Source trail records store lifetime in ticks; TrailPlaces keeps length+2 places.
-                const unsigned keep=unsigned(arc.segments)+2u;
-                while(trail.first.size()>keep){trail.first.erase(trail.first.begin());trail.second.erase(trail.second.begin());}
-                trail.active=true;trail.last_tick=world.tick();
+                if(!trail->places.advance(shape,carrier)){trail.reset();continue;}
+                trail->last_origin=origin;trail->last_tick=world.tick();
             }
         }
     }
-    static bool valid_slash_point(const std::array<f32,3>& point){
-        for(f32 value:point)if(!std::isfinite(value)||std::abs(value)>1e6f)return false;
-        return true;
-    }
-    void draw_slash_trails(const NativeBattleMvp& world,const Camera& camera){
-        for(auto& bucket:slash_geometry_)bucket.clear();
-        for(unsigned seat=0;seat<world.actor_count()&&seat<kBattleMvpMaxActors;++seat)
-            for(const auto& trail:slash_trails_[seat]){
-                if(!trail.active||trail.first.size()<2)continue;
-                // Places are kept oldest-first during capture; the ribbon curve
-                // expects newest-first, matching the source trail history.
-                std::vector<std::array<TrailVec3,2>> places;
-                places.reserve(trail.first.size());
-                for(std::size_t i=trail.first.size();i-->0;)
-                    places.push_back({TrailVec3(trail.first[i].data()),TrailVec3(trail.second[i].data())});
+    bool draw_slash_trails(RenderEngine& render,const NativeBattleMvp& world,const Camera& camera,unsigned& draws){
+        Camera::Basis basis;
+        if(!camera.basis(&basis))return false;
+        for(unsigned seat=0;seat<world.actor_count();++seat){
+            const auto slot=model_slot(world,seat);
+            const auto& profile=world.config().packages[seat];
+            if(!profile)continue;
+            for(unsigned i=0;i<kBorgBattleSlashArcs;++i){
+                const auto& trail=slash_trails_[seat][i];
+                if(!trail||trail->last_tick!=world.tick()||trail->places.ticks()<2)continue;
+                if(trail->move>=profile->moves.size()||i>=profile->moves[trail->move].slash_arcs.size()||
+                   borgs_[slot].package_profile_!=profile)return false;
+                const auto& arc=profile->moves[trail->move].slash_arcs[i];
+                const bool textured=arc.picture&&!profile->trail_atlas.empty();
+                const auto& pictures=trail_atlases_[slot].pictures;
+                if(textured&&arc.picture>pictures.size())return false;
                 std::vector<std::array<TrailVec3,2>> rows;
-                Mat4 base{};
-                if(trail.follows)base=trail.base;
-                if(!trail_ribbon_rows(places,base,&rows))continue;
-                const unsigned bucket=trail.blend==u8(BorgBattleTrailBlend::Alpha)?0u:
-                    (trail.blend==u8(BorgBattleTrailBlend::Subtract)?2u:1u);
-                auto& geometry=slash_geometry_[bucket];
-                for(std::size_t i=0;i+1<rows.size();++i){
-                    const std::array<std::array<f32,3>,4> corners{{
-                        {rows[i][0].x,rows[i][0].y,rows[i][0].z},
-                        {rows[i+1][0].x,rows[i+1][0].y,rows[i+1][0].z},
-                        {rows[i+1][1].x,rows[i+1][1].y,rows[i+1][1].z},
-                        {rows[i][1].x,rows[i][1].y,rows[i][1].z}}};
-                    std::array<f32,4> x{},y{},z{};
-                    bool visible=true;
-                    for(unsigned k=0;k<4;++k)
-                        if(!camera.project(corners[k].data(),&x[k],&y[k],&z[k])){visible=false;break;}
-                    if(!visible)continue;
-                    const Tint tint{trail.r,trail.g,trail.b,trail.opacity};
-                    ScreenDraw::quad(geometry,x[0],y[0],z[0],x[1],y[1],z[1],
-                                     x[2],y[2],z[2],x[3],y[3],z[3],tint);
+                if(!trail_ribbon_rows(trail->places.between(1.f),trail->base,&rows))return false;
+                slash_geometry_.clear();
+                std::array<Vertex,2> prior{};
+                for(unsigned row=0;row<rows.size();++row){
+                    std::array<Vertex,2> pair{};
+                    for(unsigned side=0;side<2;++side){
+                        const auto& p=rows[row][side];
+                        auto& v=pair[side];
+                        v={p.x,p.y,p.z,arc.r,arc.g,arc.b,u8(arc.opacity*255.f)};
+                        if(textured){
+                            const auto& uv=pictures[arc.picture-1].rows[row];
+                            const auto& coord=side?uv.second:uv.first;
+                            v.u=coord[0];v.v=coord[1];
+                        }
+                    }
+                    if(row){
+                        const Vertex a[]{prior[0],prior[1],pair[0]},b[]{pair[0],prior[1],pair[1]};
+                        project_triangle(camera,basis,a,slash_geometry_);
+                        project_triangle(camera,basis,b,slash_geometry_);
+                    }
+                    prior=pair;
                 }
+                if(slash_geometry_.empty())continue;
+                auto& state=render.state();
+                state.texture=textured?trail_texture(slot):0;
+                state.blend_subtract=arc.blend==BorgBattleTrailBlend::Subtract;
+                state.blend_src=state.blend_subtract?2:5;
+                state.blend_dst=arc.blend==BorgBattleTrailBlend::Alpha?6:2;
+                const auto base=render.append_vertices(slash_geometry_.data(),slash_geometry_.size());
+                if(!render.draw(Primitive::Triangles,base,u32(slash_geometry_.size())))return false;
+                ++draws;
+                if(textured)++textured_trail_draws_;
             }
+        }
+        return true;
     }
     bool pose_current(const NativeBattleMvp& world)const{
         return ready_&&rendered_tick_==world.tick()&&world.owns_motion_scope(rendered_scope_);
@@ -1393,7 +1417,7 @@ public:
         const auto saved=render.viewport();
         unsigned draws=0;
         std::array<unsigned,kBattleMvpMaxActors> part_draws{},body_draws{};
-        unsigned records=0,areas=0,trails=0,impacts=0;
+        unsigned records=0,areas=0,trails=0,impacts=0,weapon_trails=0;
         const s32 top=height/2;
         for(unsigned viewer=0;viewer<2;++viewer){
             const s32 view_height=viewer?height-top:top;
@@ -1405,6 +1429,7 @@ public:
             draws+=count;
             records+=projectile_record_draws_;areas+=placement_area_draws_;
             trails+=projectile_trail_draws_;impacts+=impact_record_draws_;
+            weapon_trails+=textured_trail_draws_;
             for(unsigned i=0;i<world.actor_count();++i){
                 part_draws[i]+=package_part_draws_[i];
                 body_draws[i]+=package_body_draws_[i];
@@ -1415,6 +1440,7 @@ public:
             package_part_draws_=part_draws;package_body_draws_=body_draws;
             projectile_record_draws_=records;placement_area_draws_=areas;
             projectile_trail_draws_=trails;impact_record_draws_=impacts;
+            textured_trail_draws_=weapon_trails;
         }
         return draws;
     }
@@ -1428,6 +1454,7 @@ public:
                    bool practice_input_refused=false,unsigned viewer=0,const Camera* viewer_camera=nullptr,
                    bool shared_roster_view=false,const BattleRosterSeries* series=nullptr,const char* reserve_notice=nullptr){
         projectile_record_draws_=0;
+        textured_trail_draws_=0;
         placement_area_draws_=0;
         projectile_trail_draws_=0;
         impact_record_draws_=0;
@@ -1757,7 +1784,6 @@ public:
             std::size_t first=0,count=0;
             ScreenDraw::ring(camera,path.points[i].position.data(),14,3,12,{135,245,188,255},geometry_,&first,&count);
         }
-        draw_slash_trails(world,camera);
         draw_movement_fx(world,camera);
         for(const auto& wave:world.walk_pulses())if(wave.id){
             auto origin=wave.origin;origin[1]+=2.f;
@@ -1812,15 +1838,9 @@ public:
         if(!geometry_.empty()){const auto base=render.append_vertices(geometry_.data(),geometry_.size());draws+=render.draw(Primitive::Triangles,base,u32(geometry_.size()))?1:0;}
         {
             const auto restore=render.state();
-            static constexpr u8 source[]{5,5,2},destination[]{6,2,2};
-            for(unsigned bucket=0;bucket<slash_geometry_.size();++bucket){
-                auto& geometry=slash_geometry_[bucket];
-                if(geometry.empty())continue;
-                render.state().blend=true;render.state().blend_src=source[bucket];
-                render.state().blend_dst=destination[bucket];render.state().blend_subtract=bucket==2;
-                const auto base=render.append_vertices(geometry.data(),geometry.size());
-                draws+=render.draw(Primitive::Triangles,base,u32(geometry.size()))?1:0;
-                geometry.clear();
+            if(!draw_slash_trails(render,world,camera,draws)){
+                if(error)*error="Battle trail: ribbon projection, picture binding or draw refused";
+                render.state()=state;return 0;
             }
             render.state()=restore;
         }
@@ -2199,6 +2219,7 @@ public:
         return true;
     }
     unsigned projectile_record_draws()const{return projectile_record_draws_;}
+    unsigned textured_trail_draws()const{return textured_trail_draws_;}
     unsigned placement_area_draws()const{return placement_area_draws_;}
     unsigned package_part_draws(unsigned actor)const{return actor<package_part_draws_.size()?package_part_draws_[actor]:0;}
     unsigned package_body_draws(unsigned actor)const{return actor<package_body_draws_.size()?package_body_draws_[actor]:0;}
@@ -2678,6 +2699,7 @@ private:
         projectile_records_={};
         impact_record_scenes_={};
         slash_views_={};
+        trail_atlases_={};slash_trails_={};
         return true;
     }
     bool load_stage(ByteView stage,ByteView floor,RenderEngine& render,std::string* error){
@@ -2809,13 +2831,15 @@ private:
     std::string source_practice_start_label_;
     std::optional<StagePackageManifest> stage_manifest_;
     struct SlashTrail {
-        u8 move=BorgBattleActionState::none,arc=0,r=0,g=0,b=0,segments=0,opacity=128,blend=2;
-        u16 picture=0;bool follows=false,lies=false;
-        Mat4 base{};std::array<f32,3> last_origin{};bool has_last_origin=false;
-        std::vector<std::array<f32,3>> first,second;u32 last_tick=0;bool active=false;
+        u8 move=BorgBattleActionState::none;
+        Mat4 base{};TrailVec3 last_origin{};
+        TrailPlaces places;u32 last_tick=0;
     };
-    std::array<std::array<SlashTrail,kBorgBattleSlashArcs>,kBattleMvpMaxActors> slash_trails_{};
-    std::array<std::vector<Vertex>,3> slash_geometry_;
+    std::array<std::array<std::optional<SlashTrail>,kBorgBattleSlashArcs>,kBattleMvpMaxActors> slash_trails_{};
+    std::array<TrailAtlas,kBattleMvpMaxActors> trail_atlases_;
+    std::vector<Vertex> slash_geometry_;
+    unsigned textured_trail_draws_=0;
+    static constexpr u32 trail_texture(unsigned slot){return 30100+slot;}
     StihGrid floor_;HsdRecordAnimationBank stage_bank_;std::array<AttachmentModelScene,2> stage_;std::array<NativeBattleMvpBorg,kBattleMvpMaxActors> borgs_;std::vector<Vertex> geometry_;TextRenderer text_;
     SceneLighting stage_lighting_;
     struct StageViewObstacle {

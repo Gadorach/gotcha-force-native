@@ -113,6 +113,40 @@ int main() {
     std::vector<u8> unknown{18, 0, 0, 0, 0, 1, 0, 10};
     check(!character_sequence_decode({unknown.data(), unknown.size()}, DescriptorResolver{}, &refused, &error),
           "unknown script operation refuses");
+    auto rejects = [&](const std::vector<u8>& bytes) {
+        refused = repeated;
+        return !character_sequence_decode({bytes.data(), bytes.size()}, DescriptorResolver{}, &refused, &error) &&
+               refused.steps.empty() && !refused.repeats_from && !error.empty();
+    };
+    check(rejects({6,0,0,2}) && rejects({6,0,0xff,0xfe,6,0,0,6}) &&
+          rejects({6,0,0,0,0,1,0,0}) && rejects({6,0,0,6}), "self, cyclic, unaligned and out-of-block jumps refuse");
+    check(rejects({1,0,0,0,0,1,0,0,6,0,0,6}) &&
+          rejects({0,0,0,1,17,0,3,4,6,0,0,10}), "no jumping into operands or discarding pending calls");
+    std::vector<u8> shared{0,1,0,5,6,0,0,6};
+    check(character_sequence_decode({shared.data(), shared.size()},4,DescriptorResolver{},&refused,&error) &&
+          refused.steps.size()==1 && refused.steps.front().repeats && !refused.repeats_from,
+          "jump into an earlier shared step remains supported");
+    for (u8 op : {4,5,14,15,16}) check(rejects({op,0,0,0,0,1,0,1}), "unimplemented operation refuses");
+    check(rejects({0,7,0,1}) && rejects({0,9,255,255}) && rejects({1,0,0,5,1,0,0,0,0,1,0,1}),
+          "ambiguous wait flags, negative ticks and unsupported blending refuse");
+    std::vector<u8> many;
+    for(unsigned i=0;i<kCharacterSequenceMaxOperations;++i)many.insert(many.end(),{17,0,1,0});
+    many.insert(many.end(),{0,1,0,1});
+    check(rejects(many),"operation budget applies within a single step");
+    for(unsigned bad=0;bad<4;++bad){
+        const auto invalid=[&](u8 family,u8 variant,CharacterSequenceClipDescriptor* d){
+            if(!DescriptorResolver{}(family,variant,d))return false;
+            if(variant==4){
+                if(!bad)d->scale=NAN;
+                if(bad==1)d->loop_frame=-1;
+                if(bad==2)d->right_hand=255;
+                if(bad==3)d->flags=8;
+            }
+            return true;
+        };
+        check(!character_sequence_decode({turned.data(),turned.size()},invalid,&refused,&error),
+              "turned side descriptor operands validated");
+    }
 
     // Portable sequence data is independent of the decoder: a custom action can
     // fill the same fields directly.

@@ -6,6 +6,7 @@
 
 #include "engine/animation/trail_ribbon.hpp"
 #include "engine/assets/source_trail.hpp"
+#include "engine/assets/trail_atlas.hpp"
 
 namespace {
 unsigned checks = 0;
@@ -66,6 +67,23 @@ int main() {
           "trail picture rows decode in first/second order");
     check(!source_trail_picture_decode(0, {picture_table.bytes.data(), picture_table.bytes.size() - 1}, &picture, &error),
           "incomplete trail picture refuses");
+    Writer tpl;
+    tpl.be32(kTplMagic);tpl.be32(1);tpl.be32(12);tpl.be32(20);tpl.be32(0);
+    tpl.be16(8);tpl.be16(80);tpl.be32(0);tpl.be32(64);
+    tpl.bytes.resize(64+10*32,0);
+    const ByteView image{tpl.bytes.data(),tpl.bytes.size()};
+    const ByteView uv{picture_table.bytes.data(),picture_table.bytes.size()};
+    TrailAtlas atlas;TplImage decoded;
+    check(atlas.decode(image,uv,1,&decoded,&error)&&decoded.width==80&&decoded.height==8&&
+          near(atlas.pictures[0].rows[0].first[0],79.f/80)&&near(atlas.pictures[0].rows[0].second[1],1.f/8),
+          "atlas normalizes each endpoint against the uploaded image dimensions");
+    check(!atlas.decode(image,uv,2,&decoded,&error)&&atlas.pictures.empty()&&decoded.rgba.empty()&&
+          !atlas.decode({},uv,1,&decoded,&error)&&!atlas.decode(image,{uv.data,uv.size-1},1,&decoded,&error),
+          "missing picture, invalid image or truncated row refuses atomically");
+    picture_table.bytes[1]=81;
+    check(!atlas.decode(image,uv,1,&decoded,&error),"coordinate beyond image refuses");
+    picture_table.bytes[0]=255;
+    check(!atlas.decode(image,uv,1,&decoded,&error),"negative signed coordinate refuses");
 
     // Places: newest first; the oldest place stands for those before it and one
     // more shows where each one comes from. Matches the recovered 0x2C record

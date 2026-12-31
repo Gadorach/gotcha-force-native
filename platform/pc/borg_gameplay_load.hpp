@@ -11,6 +11,7 @@ struct BorgBattlePackageFiles {
     BorgPracticeFiles gred;
     std::array<std::string,4> body;
     std::string impact_archive,split_area_archive,neutral_response;
+    std::string trail_atlas,trail_pictures;
     std::array<std::string,kBorgBattleMoves> field_textures;
     BorgMovementSoundBank movement_sounds;
     BorgLaunchSoundBank launch_sounds;
@@ -36,6 +37,7 @@ struct BorgBattlePackageFiles {
         result.impact_record_bank=view(impact_archive);
         result.area_visual_split_bank=view(split_area_archive);
         result.neutral_response=view(neutral_response);
+        result.trail_atlas=view(trail_atlas);result.trail_pictures=view(trail_pictures);
         return result;
     }
 };
@@ -85,6 +87,10 @@ inline bool load(const std::filesystem::path& root,const BorgPackageCatalog& sca
             return fail("required battle model, rig or motion bank missing, linked or oversized");
     }
     const auto& impact_folder=layer&&layer->seat.local_impact_bank?layer->directory:folder;
+    if(!definition.trail_atlas.empty()&&
+       (!read_local(folder,definition.trail_atlas,kTrailAtlasBytes,&next.trail_atlas)||
+        !read_local(folder,definition.trail_pictures,kTrailPictureLimit*kTrailPictureBytes,&next.trail_pictures)))
+        return fail("required trail image or picture tables missing, linked or oversized");
     if(!definition.neutral_response.empty()&&!read_local(folder,definition.neutral_response,1u<<20,&next.neutral_response))
         return fail("required neutral response bank missing, linked or oversized");
     if(!definition.impact_record_bank.empty()&&!read_local(impact_folder,definition.impact_record_bank,4u<<20,&next.impact_archive))

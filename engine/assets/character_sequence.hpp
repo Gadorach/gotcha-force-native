@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,8 @@
 namespace gf {
 
 inline constexpr std::size_t kCharacterSequenceMaxSteps = 64;
+// Independent of step count: a script can issue calls or jump without waiting.
+inline constexpr std::size_t kCharacterSequenceMaxOperations = 1024;
 
 enum class CharacterSequenceMirror : u8 { Kept = 0, Plain = 1, Mirrored = 2, Switched = 3 };
 
@@ -168,8 +171,18 @@ inline CharacterSequencePlanting foot_planting(u8 way, u8 feet) {
 inline unsigned operation_size(u8 operation) {
     switch (operation) {
     case 1: case 2: case 3: case 13: return 8;
-    default: return 4;
+    case 0: case 6: case 7: case 8: case 9: case 10: case 11: case 12:
+    case 15: case 16: case 17: return 4;
+    default: return 0;
     }
+}
+
+inline bool descriptor_valid(const CharacterSequenceClipDescriptor& d) {
+    return d.declared && !(d.flags & ~7u) &&
+           std::isfinite(d.scale) && d.scale > 0 &&
+           std::isfinite(d.loop_frame) && d.loop_frame >= 0 && d.loop_frame <= 255 &&
+           std::trunc(d.loop_frame) == d.loop_frame &&
+           (!d.left_hand || *d.left_hand < 128) && (!d.right_hand || *d.right_hand < 128);
 }
 
 inline bool decode_started_clip(ByteView data, std::size_t position, u8 operation,
@@ -179,17 +192,18 @@ inline bool decode_started_clip(ByteView data, std::size_t position, u8 operatio
         if (error) *error = std::string("character sequence: ") + why;
         return false;
     };
-    if (!out || !resolver || position + 8 > data.size) return fail("clip operation/tables outside script");
+    if (!out || !resolver || !data.contains(position, 8)) return fail("clip operation/tables outside script");
     const auto field = [&](std::size_t offset) -> u8 { return data.data[position + offset]; };
     const bool is_turned = operation == 13;
+    if (!is_turned && field(3) > 4) return fail("unsupported clip mode");
     const u8 family = field(1);
     const u8 variant = is_turned ? field(3) : field(2);
     CharacterSequenceClipDescriptor descriptor;
-    if (!resolver(family, variant, &descriptor) || !descriptor.declared)
+    if (!resolver(family, variant, &descriptor) || !descriptor_valid(descriptor))
         return fail("clip descriptor not resolved");
     const auto side = [&](std::size_t field_index, CharacterSequenceClip::Place* place) {
         CharacterSequenceClipDescriptor desc;
-        if (!resolver(family, field(field_index), &desc) || !desc.declared) return false;
+        if (!resolver(family, field(field_index), &desc) || !descriptor_valid(desc)) return false;
         place->group = u8(desc.group & 0x7fu);
         place->index = desc.index;
         return true;
@@ -255,25 +269,33 @@ inline bool character_sequence_decode(ByteView data, std::size_t start,
         return false;
     };
     if (!out || !resolver) return fail("destination/resolver required");
-    if (start >= data.size) return fail("start outside script block");
+    if (!data.contains(start, 4)) return fail("start outside script block");
     CharacterSequence sequence;
     CharacterSequenceStep step;
     std::vector<std::size_t> starts{start};
     std::size_t position = start;
     bool is_looping = false;
+    std::set<std::size_t> consumed;
+    unsigned operations = 0;
+    bool pending = false;
     while (sequence.steps.size() < kCharacterSequenceMaxSteps) {
-        if (position >= data.size || data.size - position < 4) return fail("truncated script operation");
-        const auto field = [&](std::size_t offset) -> u8 {
-            if (position + offset >= data.size) return 0;
-            return data.data[position + offset];
-        };
+        if (++operations > kCharacterSequenceMaxOperations) return fail("operation budget exceeded");
+        if (!data.contains(position, 4)) return fail("truncated script operation");
+        const auto field = [&](std::size_t offset) -> u8 { return data.data[position + offset]; };
         const auto signed_field = [&](std::size_t offset) -> s8 { return signed_byte(field(offset)); };
         const u8 operation = field(0);
         const unsigned size = operation_size(operation);
-        if (!size || size > data.size - position) return fail("truncated script operation");
+        if (!size) return fail("unsupported script operation");
+        if (!data.contains(position, size)) return fail("truncated script operation");
+        for (unsigned i = 0; i < size; i += 4)
+            if (!consumed.insert(position + i).second) return fail("cyclic or overlapping operation");
+        if (operation != 6) pending = operation != 0;
         switch (operation) {
         case 0: {
+            const unsigned mode = field(1) & ~1u;
+            if (mode != 0 && mode != 2 && mode != 4 && mode != 8) return fail("unsupported wait flags");
             step.lasts = step_length(data, position);
+            if (step.lasts.value < 0) return fail("negative wait");
             if (step.clip) is_looping = step.clip->loop_frame.has_value();
             const bool is_last = (field(1) & 0x01u) != 0;
             const bool is_endless = is_looping && !is_last && step.lasts.kind == CharacterSequenceLengthKind::Clip;
@@ -323,20 +345,25 @@ inline bool character_sequence_decode(ByteView data, std::size_t start,
             break;
         }
         case 6: {
-            const s16 distance = signed_word(data.data + position + 2);
-            const std::ptrdiff_t from = std::ptrdiff_t(position) + 2;
-            const std::ptrdiff_t target = from - std::ptrdiff_t(distance);
-            if (target < 0 || std::size_t(target) >= data.size) return fail("jump target outside script block");
-            if (auto known = std::find(starts.begin(), starts.end(), std::size_t(target));
+            const int distance = signed_word(data.data + position + 2);
+            const std::size_t from = position + 2;
+            if ((distance >= 0 && std::size_t(distance) > from) ||
+                (distance < 0 && std::size_t(-distance) > data.size - from))
+                return fail("jump target outside script block");
+            const auto target = distance < 0 ? from + std::size_t(-distance) : from - std::size_t(distance);
+            if (!data.contains(target, 4) || target % 4 != start % 4) return fail("invalid jump target");
+            if (auto known = std::find(starts.begin(), starts.end(), target);
                 known != starts.end()) {
+                if (known == starts.end()-1 || pending)
+                    return fail("jump repeats an incomplete step");
                 sequence.repeats_from = std::size_t(known - starts.begin());
                 if (error) error->clear();
                 *out = std::move(sequence);
                 return true;
             }
             step.repeats = true;
-            position = std::size_t(target);
-            if (!starts.empty()) starts.back() = position;
+            position = target;
+            starts.back() = position;
             continue;
         }
         case 7: {
@@ -383,19 +410,18 @@ inline bool character_sequence_decode(ByteView data, std::size_t start,
             break;
         }
         case 15:
-            if (field(1) == 1 && field(2) == 0) step.treads = true;
+            if (field(1) != 1 || field(2) != 0) return fail("unsupported leg operation");
+            step.treads = true;
             break;
         case 16:
-            if (field(2) == 2) step.mirror = clip_mirror(field(3));
+            if (field(2) != 2 || field(3) > 3) return fail("unsupported body operation");
+            step.mirror = clip_mirror(field(3));
             break;
         case 17:
             step.calls.push_back({field(2), field(3)});
             break;
         default:
-            // Operations after 17 are not defined by the recovered table. Do
-            // not publish a partial sequence as if the rest were understood.
-            if (operation > 17) return fail("unknown script operation");
-            break;
+            return fail("unknown script operation");
         }
         position += size;
     }

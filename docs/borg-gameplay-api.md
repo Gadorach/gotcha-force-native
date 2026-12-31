@@ -1246,6 +1246,31 @@ release=arc-twin|6|arc-stock|1|arc
   windows are stockless; an optional projectile marker is a separate
   operation. This is native body-proxy contact, not recovered retail hit
   geometry, wall occlusion, or a continuous bone sweep.
+- `full-body-action=move` samples all pose lanes from an animated action.
+  It cannot be combined with walking aim, static poses or a two-lane blend.
+- `swing-volume=move|first|end|kind|bone|ax|ay|az|bx|by|bz|radius` binds
+  up to four volumes to a melee window identified by its first frame.
+  `capsule` transforms both points by the bone. `sphere` uses A and requires
+  zero B. `placed-sphere` uses the socket origin and root axes. A placed
+  group shares one socket. Spheres sweep between successive poses.
+  The latest end must equal the window end. A missing pose refuses the
+  window; the ordinary melee dimensions remain AI hints. A guard or hit
+  spends the entire group. Ordinary receiving bodies use a native capsule.
+- `strike-slide=move|gain|cap|turn degrees|near distance|damping|near damping|renew`
+  drives a grounded strike from the initial gap, renewing at the optional
+  nonzero frame. `combo-next=move|next|open` buffers a fresh press;
+  `combo-next-hit` also requires an accepted hit.
+- `rush=move|start|travel|speed|brake|miss share|through|hit share|lift|damping|aim ticks|turn degrees|glide`
+  controls a full-body melee action. The final pose segment starts at
+  `start + travel + brake` on a miss. A hit moves that transition to the
+  first responding travel visit plus `through`, preserving the tail length.
+  Both movement policies take over from walk, jump and dash input.
+- `trail-atlas=image.tpl|pictures.uv` selects one package-local image and
+  consecutive tables from picture 1 through the largest `slash-arc` key
+  (up to 16). Each table has 33 rows of four signed big-endian halfwords:
+  second U,V then first U,V, in pixels. Missing or malformed declared files
+  refuse battle loading. Picture zero and legacy profiles without the
+  declaration use plain colour. See [trail fields](source-decoders-from-capsule.md).
 - `contact-power=move|base` opts one direct melee-only or ordinary
   projectile-only move into a different positive HP base (`1..10000`).
   Projectiles capture the base at emission without altering their shared
@@ -1795,8 +1820,9 @@ An opt-in actor-contact continuation may retain the ramp, but
 guards, terrain, and expiration still retire as usual.
 
 Gain must be `0.01..20`, and the cap must exceed launch speed
-without exceeding 140. Guided, sustained, landing, gravity, and
-explicit rise combinations are refused. The existing default is
+without exceeding 140. Guidance with a ramp requires one socket-heading
+shot without spread. Sustained, landing, gravity, and explicit rise
+combinations are refused. The existing default is
 unchanged. The [original rifle replay](retail-code-atlas.md#type-2-carriers-across-the-roster)
 informs the order, not the authored units or clock. The separate
 [Machine Red Workshop ramp test](retail-roster-extraction.md#machine-red-projectile-speed-ramp-test)

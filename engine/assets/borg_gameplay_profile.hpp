@@ -13,6 +13,7 @@
 #include "engine/assets/borg_fly_toggle.hpp"
 #include "engine/assets/startup_landing.hpp"
 #include "engine/assets/battle_damage_indices.hpp"
+#include "engine/assets/trail_atlas.hpp"
 #include <optional>
 #include <span>
 #include "engine/assets/borg_catalog_profile.hpp"
@@ -356,6 +357,15 @@ struct BorgBattlePoseSegment {u16 start=0,start_frame=0;BorgBattleClip clip;};
 struct BorgBattleCombo {u8 next=255;u16 open=0;bool requires_hit=false;};
 struct BorgBattleMoveDrive {u16 first=0,accelerate_ticks=0,decay_ticks=0;f32 accel=0,cap=0,decay=0,decay_share=1;};
 struct BorgBattleMoveApproach {u16 first=0,ticks=0;f32 speed=0,stop_distance=0,turn=0;};
+struct BorgStrikeSlide {
+    f32 gain=0,cap=0,turn=0,near_distance=0,damping=0,near_damping=0;
+    u16 renew=0;
+};
+struct BorgRush {
+    u16 start=0,travel=0,brake=0,through=0,aim_ticks=0;
+    f32 speed=0,share=0,hit_share=0,lift=0,damping=0,turn=0,glide=0;
+    unsigned rest()const{return unsigned(start)+travel+brake;}
+};
 enum class BorgBattleTrailBlend:u8 {Alpha=1,Additive=2,Subtract=4};
 struct BorgBattleSlashArc {
     // Source trail records hold lifetime in ticks; `segments` is the legacy
@@ -538,10 +548,33 @@ struct BorgBattleHeldFire {
     u8 stock=255,cost=0,projectile=0;
     u16 warmup=0,slow_interval=0,fast_interval=0,cooldown=0;
 };
+// One hit token per window, even when several volumes touch on the same tick.
+// Posed volumes use their own bone. Placed volumes share a socket origin and
+// use the root axes for offsets from that origin.
+inline constexpr unsigned kBorgSwingVolumes=4;
+struct BorgSwingVolume {
+    BorgAreaReceiver shape;
+    u16 last=0;
+    bool placed=false;
+};
 struct BorgBattleMelee {
     u16 first=0,last=0,damage=0;
     f32 reach=0,radius=0,height=0,half_height=0;
     bool centered=false;
+    std::vector<BorgSwingVolume> volumes{};
+    bool valid_volumes()const{
+        if(volumes.empty())return true;
+        if(volumes.size()>kBorgSwingVolumes)return false;
+        u16 end=0;
+        for(const auto& v:volumes){
+            if(!borg_area_receiver_valid(v.shape)||v.shape.collider_root_y||v.shape.broad_padding||
+               v.last<first||v.last>last||v.placed!=volumes.front().placed||
+               (v.placed&&(v.shape.bone!=volumes.front().shape.bone||v.shape.kind!=BorgAreaReceiverKind::Sphere)))
+                return false;
+            end=std::max(end,v.last);
+        }
+        return end==last;
+    }
 };
 enum class BorgBattleAttackKind:u8 {Shot=1,Melee=2,Blast=4};
 struct BorgBattleGuard {
@@ -681,10 +714,13 @@ struct BorgBattleMove {
     bool pose_authored_loop_window=false;
     std::optional<BorgBattlePoseFollowup> pose_followup{};
     std::vector<BorgBattlePoseSegment> pose_segments;
+    bool full_body_action=false;
     std::optional<BorgBattleCombo> combo_next{};
     bool chain_only=false;
     std::optional<BorgBattleMoveDrive> move_drive{};
     std::optional<BorgBattleMoveApproach> move_approach{};
+    std::optional<BorgStrikeSlide> strike_slide{};
+    std::optional<BorgRush> rush{};
     std::vector<BorgBattleSlashArc> slash_arcs;
     std::optional<u16> aim_lock;
     std::vector<BorgBattleRelease> releases;
@@ -965,6 +1001,13 @@ struct BorgGameplayProfile {
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
     std::optional<BorgAreaReactionRecovery> area_reaction_recovery;
     std::string impact_record_bank,area_visual_split_bank;
+    std::string trail_atlas,trail_pictures;
+    unsigned trail_picture_count()const{
+        unsigned count=0;
+        for(const auto& move:moves)for(const auto& arc:move.slash_arcs)
+            count=std::max(count,unsigned(arc.picture));
+        return count;
+    }
     BorgBattleMovement movement=BorgBattleMovement::Grounded;
     std::optional<BorgBattleCameraFollow> camera_follow;
     std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
@@ -1605,6 +1648,10 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         std::any_of(p.moves.begin(),p.moves.end(),[](const auto& m){return !m.contact_impacts[0].empty()||!m.contact_impacts[1].empty();});
     if(needs_impact_bank?!borg_package_asset_path_valid(p.impact_record_bank):!p.impact_record_bank.empty())
         return false;
+    if(!p.trail_atlas.empty()||!p.trail_pictures.empty()){
+        if(!borg_package_asset_path_valid(p.trail_atlas)||!borg_package_asset_path_valid(p.trail_pictures)||
+           p.trail_atlas==p.trail_pictures||!p.trail_picture_count()||p.trail_picture_count()>kTrailPictureLimit)return false;
+    }
     if(!p.area_visual_split_bank.empty()&&
        (p.variant!="normal"||p.area_visual_split_bank==p.impact_record_bank||
         !borg_package_asset_path_valid(p.area_visual_split_bank)||
@@ -1650,6 +1697,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             return false;
         if(const auto& ramp=a.speed_ramp;ramp&&(
            a.sustained||a.rise||a.gravity||a.floor==BorgProjectileFloor::Land||
+           (a.guidance&&(ramp->spatial||!a.launch_bone_heading||!a.socket||a.count!=1||a.spread))||
            !finite(ramp->gain,.01f,20.f)||!finite(ramp->cap,1.f,ramp->spatial?160.f:140.f)||ramp->cap<=a.speed||
            (ramp->spatial&&(!a.socket||!a.socket->aim_height||!a.continue_after_actor_hit||
               a.placement_hp||a.hits_placements||a.spread||a.launch_body_heading||a.accuracy_sensitive||
@@ -2099,8 +2147,11 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                 if(e.value<lo||e.value>hi||e.value==100)return false;
             }
         }
+        if(m.full_body_action&&(m.static_pose||m.walk_aim||m.both_blend||p.movement!=BorgBattleMovement::Grounded))return false;
         if(m.melee){
             const auto& a=*m.melee;
+            if(!a.valid_volumes()||(!a.volumes.empty()&&(!m.full_body_action||!borg_battle_direct_melee(m)||
+               m.hold_cycles||p.neutral_chain||p.size_receiver)))return false;
             if(!a.first||a.last<a.first||a.last>=m.duration||!a.damage||a.damage>10000||
                !finite(a.height,-200,200))return false;
             if(a.centered){
@@ -2109,14 +2160,28 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
         }
         if(m.extra_melee.size()>=kBorgBattleMeleeWindows)return false;
         for(const auto& a:m.extra_melee){
+            if(!a.valid_volumes()||!m.melee||a.volumes.empty()!=m.melee->volumes.empty())return false;
             if(!a.first||a.last<a.first||a.last>=m.duration||!a.damage||a.damage>10000||
                !finite(a.radius,1,240)||!finite(a.height,-200,200)||!finite(a.half_height,1,240))return false;
             if(a.centered?(!finite(a.reach,1,1)):(!finite(a.reach,1,220)))return false;
         }
         if(const auto& d=m.move_drive;d&&(!d->accel||!d->cap||unsigned(d->first)+unsigned(d->accelerate_ticks)+
            unsigned(d->decay_ticks)>m.duration||(!finite(d->decay_share,.01f,.99f)&&d->decay_share!=1)))return false;
-        if(const auto& a=m.move_approach;a&&(!a->ticks||!a->speed||unsigned(a->first)+unsigned(a->ticks)>m.duration||
+        if(const auto& a=m.move_approach;a&&(!a->ticks||!finite(a->speed,.01f,140)||unsigned(a->first)+unsigned(a->ticks)>m.duration||
            !finite(a->stop_distance,0,2000)||!finite(a->turn,0,3.141593f)))return false;
+        if((m.strike_slide||m.rush)&&(!m.full_body_action||!borg_battle_direct_melee(m)||m.move_approach||
+           m.move_drive||m.charge||p.air_meter||p.cruise||p.fly_toggle||p.neutral_chain||p.flight_ticks))return false;
+        if(const auto& s=m.strike_slide;s&&(m.rush||m.context!=BorgBattleContext::Grounded||
+           !finite(s->gain,.001f,1)||!finite(s->cap,.01f,140)||!finite(s->turn,0,3.141593f)||
+           !finite(s->near_distance,0,2000)||!finite(s->damping,0,1)||!finite(s->near_damping,0,1)||
+           s->renew>=m.duration))return false;
+        if(const auto& r=m.rush;r&&(!r->start||!r->travel||!r->brake||r->through<r->brake||
+           !r->aim_ticks||r->aim_ticks>r->start||r->rest()>=m.duration||m.duration+r->through-r->brake>600||
+           !finite(r->speed,.01f,140)||!finite(r->share,0,1)||!finite(r->hit_share,0,1)||!finite(r->lift,0,50)||
+           !finite(r->damping,0,1)||!finite(r->turn,0,3.141593f)||!finite(r->glide,0,1)||
+           m.combo_next||m.hold_cycles||m.pose_segments.size()<2||m.pose_segments.back().start!=r->rest()||
+           m.pose_segments[m.pose_segments.size()-2].start>r->start||
+           m.last_marker()>=r->start+r->travel||m.last_marker()>=unsigned(r->start)+1+r->through))return false;
         if(m.combo_next&&m.combo_next->open>=m.duration)return false;
         if(m.slash_arcs.size()>kBorgBattleSlashArcs)return false;
         for(const auto& a:m.slash_arcs)
@@ -2397,6 +2462,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PoseFollowupRef> pose_followups;
     std::vector<PoseSegmentRef> pose_segments;
     std::vector<ExtraMeleeRef> extra_melees;
+    struct SwingRef {unsigned line;std::string move;u16 first;BorgSwingVolume volume;};
+    std::vector<SwingRef> swings;
+    std::vector<std::pair<unsigned,std::string>> full_body_actions;
+    std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
+    std::vector<std::tuple<unsigned,std::string,BorgRush>> rushes;
     std::vector<ComboNextRef> combo_nexts;
     std::vector<std::tuple<unsigned,std::string,f32>> move_drive_shares;
     std::vector<std::tuple<unsigned,std::string,BorgBattleMoveApproach>> move_approaches;
@@ -3898,6 +3968,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                 return fail("invalid impact sound");
             const auto lane=a[1]=="floor"?BorgImpactLane::Floor:a[1]=="stage"?BorgImpactLane::Stage:BorgImpactLane::Actor;
             impact_sounds.push_back({line,std::string(a[0]),{lane,std::string(a[2])}});
+        }else if(key=="trail-atlas"){
+            std::array<std::string_view,2> paths;
+            if(!next.trail_atlas.empty()||!split_fields(value,&paths)||!borg_package_asset_path_valid(paths[0])||
+               !borg_package_asset_path_valid(paths[1])||paths[0]==paths[1])return fail("invalid or duplicate trail atlas");
+            next.trail_atlas=paths[0];next.trail_pictures=paths[1];
         }else if(key=="impact-record-bank"){
             if(!next.impact_record_bank.empty()||!borg_package_asset_path_valid(value))return fail("invalid or duplicate impact record archive");
             next.impact_record_bank=value;
@@ -4080,6 +4155,25 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[1],0,599,&spec.start)||!clip(a[2],&spec.clip)||!number(a[3],0,600,&spec.start_frame))
                 return fail("invalid pose segment");
             pose_segments.push_back({line,std::string(a[0]),spec});
+        }else if(key=="full-body-action"){
+            if(full_body_actions.size()>=kBorgBattleMoves||!id(value))return fail("invalid full-body action");
+            full_body_actions.emplace_back(line,std::string(value));
+        }else if(key=="swing-volume"){
+            std::array<std::string_view,12> a;
+            BorgSwingVolume v;u16 bone=0,first=0;
+            if(swings.size()>=kBorgBattleMoves*kBorgBattleMeleeWindows*kBorgSwingVolumes||
+               !split_fields(value,&a)||!id(a[0])||!number(a[1],1,599,&first)||
+               !number(a[2],first,599,&v.last)||!number(a[4],0,31,&bone)||
+               !scalar(a[11],.01f,1000,&v.shape.radius))return fail("invalid swing volume");
+            v.shape.bone=u8(bone);
+            if(a[3]=="capsule")v.shape.kind=BorgAreaReceiverKind::Capsule;
+            else if(a[3]=="placed-sphere")v.placed=true;
+            else if(a[3]!="sphere")return fail("unsupported swing volume kind");
+            for(unsigned i=0;i<3;++i)
+                if(!scalar(a[5+i],-500,500,&v.shape.first[i])||!scalar(a[8+i],-500,500,&v.shape.last[i]))
+                    return fail("invalid swing coordinates");
+            if(!borg_area_receiver_valid(v.shape))return fail("invalid swing geometry");
+            swings.push_back({line,std::string(a[0]),first,v});
         }else if(key=="melee-window"){
             std::array<std::string_view,8> a;BorgBattleMelee shape;
             if(extra_melees.size()>=kBorgBattleMoves*kBorgBattleMeleeWindows||!split_fields(value,&a)||!id(a[0])||
@@ -4127,6 +4221,24 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             if(move_drive_shares.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
                !scalar(a[1],.01f,.99f,&share))return fail("invalid move-drive decay share");
             move_drive_shares.emplace_back(line,std::string(a[0]),share);
+        }else if(key=="strike-slide"){
+            std::array<std::string_view,8> a;BorgStrikeSlide s;
+            if(slides.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !scalar(a[1],.001f,1,&s.gain)||!scalar(a[2],.01f,140,&s.cap)||!scalar(a[3],0,180,&s.turn)||
+               !scalar(a[4],0,2000,&s.near_distance)||!scalar(a[5],0,1,&s.damping)||
+               !scalar(a[6],0,1,&s.near_damping)||!number(a[7],0,599,&s.renew))return fail("invalid strike-slide");
+            s.turn*=.017453292519943295f;
+            slides.emplace_back(line,std::string(a[0]),s);
+        }else if(key=="rush"){
+            std::array<std::string_view,13> a;BorgRush r;
+            if(rushes.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,599,&r.start)||!number(a[2],1,599,&r.travel)||!scalar(a[3],.01f,140,&r.speed)||
+               !number(a[4],1,599,&r.brake)||!scalar(a[5],0,1,&r.share)||!number(a[6],r.brake,599,&r.through)||
+               !scalar(a[7],0,1,&r.hit_share)||!scalar(a[8],0,50,&r.lift)||!scalar(a[9],0,1,&r.damping)||
+               !number(a[10],1,r.start,&r.aim_ticks)||!scalar(a[11],0,180,&r.turn)||!scalar(a[12],0,1,&r.glide))
+                return fail("invalid rush");
+            r.turn*=.017453292519943295f;
+            rushes.emplace_back(line,std::string(a[0]),r);
         }else if(key=="move-approach"){
             std::array<std::string_view,6> a;BorgBattleMoveApproach spec;f32 turn=0;
             if(move_approaches.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
@@ -4976,6 +5088,24 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     for(auto& move:next.moves)
         std::sort(move.extra_melee.begin(),move.extra_melee.end(),
                   [](const auto& a,const auto& b){return a.first<b.first;});
+    for(const auto& [at,id]:full_body_actions){
+        line=at;const auto mi=index(next.moves,id);
+        if(mi==next.moves.size()||next.moves[mi].full_body_action)return fail("unknown or duplicate full-body action");
+        next.moves[mi].full_body_action=true;
+    }
+    for(const auto& r:swings){
+        line=r.line;const auto mi=index(next.moves,r.move);
+        if(mi==next.moves.size()||!next.moves[mi].melee)return fail("swing needs a melee move");
+        auto& m=next.moves[mi];
+        auto* window=m.melee->first==r.first?&*m.melee:nullptr;
+        for(auto& extra:m.extra_melee)if(extra.first==r.first){
+            if(window)return fail("ambiguous swing start");
+            window=&extra;
+        }
+        if(!window||window->volumes.size()>=kBorgSwingVolumes||r.volume.last>window->last)
+            return fail("swing outside window or volume budget");
+        window->volumes.push_back(r.volume);
+    }
     for(const auto& r:pose_segments){
         line=r.line;const auto move=index(next.moves,r.move);
         if(move==next.moves.size()||next.moves[move].static_pose||
@@ -5020,8 +5150,19 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     }
     for(const auto& [at,move,share]:move_drive_shares){
         line=at;const auto mi=index(next.moves,move);
-        if(mi==next.moves.size()||!next.moves[mi].move_drive)return fail("move-drive decay share needs one declared drive");
+        if(mi==next.moves.size()||!next.moves[mi].move_drive||!next.moves[mi].move_drive->decay_ticks||
+           next.moves[mi].move_drive->decay_share!=1)return fail("move-drive decay share needs one declared decay");
         next.moves[mi].move_drive->decay_share=share;
+    }
+    for(const auto& [at,move,spec]:slides){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||next.moves[mi].strike_slide)return fail("unknown or duplicate strike-slide");
+        next.moves[mi].strike_slide=spec;
+    }
+    for(const auto& [at,move,spec]:rushes){
+        line=at;const auto mi=index(next.moves,move);
+        if(mi==next.moves.size()||next.moves[mi].rush)return fail("unknown or duplicate rush");
+        next.moves[mi].rush=spec;
     }
     for(const auto& [at,move,spec]:move_approaches){
         line=at;const auto mi=index(next.moves,move);
