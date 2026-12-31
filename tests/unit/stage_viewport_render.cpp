@@ -189,6 +189,7 @@ int main(int argc,char** argv){
     NativeBattleMvp world;NativeBattleMvpView scene;
     const auto* hud_root=std::getenv("GF_TARGET_HUD");
     const bool names=hud_root&&files.exists(std::string(hud_root)+"/badges.gfh");
+    const bool arrows=hud_root&&files.exists(std::string(hud_root)+"/arrows.gfh");
     const auto bind_hud=[&](NativeBattleMvpView& view,bool split){
         if(!hud_root)return;
         std::vector<u8> data;
@@ -196,7 +197,17 @@ int main(int argc,char** argv){
         const ByteView hud{data.data(),data.size()};
         BattleTargetHud probe;
         check(!probe.load(hud,!split,render,&error)&&!probe.load({hud.data,23},split,render,&error),"wrong layout or size refuses");
-        check(probe.load(hud,split,render,&error),"load isolated target fixture");
+        std::vector<u8> team;
+        if(arrows){
+            check(files.read(std::string(hud_root)+"/arrows.gfh",team)&&team.size()==10,"team target fixture");
+            auto duplicate=team;
+            duplicate[8]=team[6];duplicate[9]=team[7];
+            check(!probe.load(hud,split,render,&error,{},{team.data(),9})&&
+                  !probe.load(hud,split,render,&error,{},{duplicate.data(),duplicate.size()}),
+                  "truncated or duplicate arrow records refuse");
+        }
+        const ByteView arrow_bank{team.data(),team.size()};
+        check(probe.load(hud,split,render,&error,{},arrow_bank)&&probe.has_arrows()==arrows,"load isolated target fixture");
         Camera camera;camera.eye[2]=1000;camera.far_plane=3000;camera.target[2]=0;
         camera.viewport_width=640;camera.viewport_height=split?240:480;
         BattleTargetMark mark;mark.seat=1;mark.point={0,0,0};
@@ -232,12 +243,30 @@ int main(int argc,char** argv){
         check(initial[1].alpha==255&&(half[1].alpha==127||half[1].alpha==128)&&wrap[1].alpha==255&&
               initial[0].x!=half[0].x&&initial[0].x==turn[0].x&&initial[0].y==turn[0].y,
               "eight-visit spike pulse and 64-visit rotation");
+        if(arrows){
+            const auto arrow=[&](u32 tick,bool in_range,bool protected_target){
+                mark.in_range=in_range;mark.protected_target=protected_target;
+                render.begin_frame({tick,0,0,0});render.reset_arena();
+                check(probe.draw_arrows(render,camera,mark,tick,projected)==1&&render.end_frame()&&
+                      backend.marks.size()==1,"teammate draws one arrow group without status or spikes");
+                const auto& draw=backend.marks.front();
+                check(draw.colour==(protected_target?0xffea0000:0x005eff00)&&draw.alpha==255,
+                      "team arrow colour follows the target protection selector");
+                return std::pair{draw,backend.submissions.at(draw.index)[4]};
+            };
+            const auto [start,filled]=arrow(0,true,false);
+            const auto [quarter,outline]=arrow(16,false,false);
+            const auto [full,again]=arrow(64,true,true);
+            check(filled!=outline&&filled==again&&start.x==full.x&&start.y==full.y,"two arrow records and full turn");
+            check(std::abs(quarter.x-projected.x+start.y-projected.y)<.001f&&
+                  std::abs(quarter.y-projected.y-start.x+projected.x)<.001f,"clockwise quarter turn in screen space");
+        }
         std::vector<u8> labels;
         if(names){
             check(files.read(std::string(hud_root)+"/badges.gfh",labels),"name fixture");
             check(!view.bind_target_hud(hud,render,&error,{labels.data(),31}),"truncated name bank refuses");
         }
-        const auto ok=view.bind_target_hud(hud,render,&error,{labels.data(),labels.size()});
+        const auto ok=view.bind_target_hud(hud,render,&error,{labels.data(),labels.size()},arrow_bank);
         check(ok,error.c_str());
     };
     const std::array<std::shared_ptr<const BorgGameplayProfile>,2> packages{
@@ -379,12 +408,33 @@ int main(int argc,char** argv){
     if(hud_root){
         render.begin_frame({world.tick(),0,0,0});render.reset_arena();
         check(locked.draw_battle(render,world,640,481,&error,true,nullptr)&&render.end_frame(),"draw selected rivals");
-        check(backend.marks.size()==2&&!backend.marks[0].half&&backend.marks[1].half,"one reticle per camera");
-        if(names)for(const auto& mark:backend.marks){
+        check(backend.marks.size()==2u+arrows&&!backend.marks[0].half&&backend.marks[1].half,"one reticle per camera");
+        if(arrows)check(backend.marks[2].half&&backend.marks[2].colour==0x005eff00&&
+                        world.aim_target_of(2)==world.aim_target_of(1),"only P2 sees its CPU teammate's shared lock");
+        if(names)for(unsigned i=0;i<2;++i){
+            const auto& mark=backend.marks[i];
             const auto target=world.aim_target_of(mark.half);
-            check(backend.submissions.at(mark.index+3)[4]==32000u+std::min(2u,unsigned(target)),
+            check(backend.submissions.at(mark.index+3+(i&&arrows))[4]==32000u+std::min(2u,unsigned(target)),
                   "target switch selects the proper player or CPU name");
         }
+    }
+    if(arrows){
+        config.declared_actors=6;config.roster_local_players=1;config.teams={0,1,1,0,0,1};
+        config.spawn={BattlePoint{0,200},BattlePoint{0,-100},BattlePoint{-400,-100},
+                      BattlePoint{-400,200},BattlePoint{400,200},BattlePoint{400,-100}};
+        for(unsigned i=3;i<6;++i)config.packages[i]=packages[1];
+        const std::array six{packages[0],packages[1],packages[1],packages[1],packages[1],packages[1]};
+        const std::array rigs{assets[0],assets[1],assets[1],assets[1],assets[1],assets[1]};
+        NativeBattleMvpView shared;
+        check(shared.load_packages(files,root+"/arena-wall",render,six,rigs,&error),"six-seat target fixture");
+        bind_hud(shared,false);
+        check(world.start(config,&shared)&&shared.update(world,&error)&&world.aim_target_of(0)==1&&
+              world.aim_target_of(3)==2&&world.aim_target_of(4)==5,"three distinct allied targets");
+        render.begin_frame({world.tick(),0,0,0});render.reset_arena();
+        check(shared.draw_battle(render,world,640,480,&error,true,nullptr)&&render.end_frame(),"draw allied locks");
+        check(backend.marks.size()==3&&backend.marks[0].colour==0xff2c0000&&
+              backend.marks[1].colour==0x005eff00&&backend.marks[2].colour==0x005eff00&&
+              std::abs(backend.marks[1].x-backend.marks[2].x)>20,"two independent arrow groups without extra rings");
     }
     render.shutdown();
     std::puts("stage viewport render: split publication, opacity, geometry, and collision isolation PASS");

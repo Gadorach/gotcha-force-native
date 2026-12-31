@@ -88,8 +88,14 @@ def badge_bank(image, archive):
 def extract(image, archive):
     qualify(image)
     gear, distant, spikes = struct.unpack(">3H", image.read(0x802D7188, 6))
+    # 80080FF8 / 80081030 select slots 6 and 7 for a teammate's
+    # target. Both layouts use the same indices in their own bank.
+    filled, outline = struct.unpack(">2H", image.read(0x802D7188+2*6, 4))
+    if (filled, outline) != (53, 54):
+        raise ValueError("team target HUD record assignment mismatch")
     word = lambda at: int.from_bytes(image.read(at+2, 2), "big")
-    result = {"battle-hud/badges.gfh": badge_bank(image, archive)}
+    result = {"battle-hud/badges.gfh": badge_bank(image, archive),
+              "battle-hud/arrows.gfh": struct.pack(">4s3H", b"GFTA", 1, filled, outline)}
     for split, (name, index, member, digest) in enumerate(BANKS):
         data = archive.payload(index, 1 << 20)
         if archive.names[index] != member or sha256(data).hexdigest() != digest:

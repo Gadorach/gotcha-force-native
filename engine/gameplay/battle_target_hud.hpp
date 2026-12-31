@@ -31,7 +31,7 @@ inline void battle_target_mark_state(BattleTargetMark& mark,const std::array<f32
 
 class BattleTargetHud {
 public:
-    bool load(ByteView bytes,bool split,RenderEngine& render,std::string* error,ByteView badges={}){
+    bool load(ByteView bytes,bool split,RenderEngine& render,std::string* error,ByteView badges={},ByteView arrows={}){
         const auto fail=[&](const char* why){if(error)*error=std::string("battle HUD: ")+why;return false;};
         if(!bytes.contains(0,24)||bytes.size>24+(1u<<20)||bytes.be32(0)!=0x47465448||
            bytes.be16(4)!=1||bytes.be16(6)!=unsigned(split))return fail("wrong target profile or layout");
@@ -39,9 +39,13 @@ public:
         if(!spin_||spin_>8192||!pulse_||pulse_>8192||!(offset_>=0&&offset_<=160))return fail("motion or offset");
         HsdRecordAnimationBank bank;
         if(!bank.load({bytes.data+24,bytes.size-24},error,true))return false;
-        for(unsigned i=0;i<4;++i){
-            const u16 record=bytes.be16(8+2*i);
-            for(unsigned j=0;j<i;++j)if(record==bytes.be16(8+2*j))return fail("duplicate record");
+        has_arrows_=false;
+        if(arrows.size&&(arrows.size!=10||arrows.be32(0)!=0x47465441||arrows.be16(4)!=1))
+            return fail("invalid team target profile");
+        const auto record_at=[&](unsigned i){return i<4?bytes.be16(8+2*i):arrows.be16(6+2*(i-4));};
+        for(unsigned i=0;i<(arrows.size?6u:4u);++i){
+            const u16 record=record_at(i);
+            for(unsigned j=0;j<i;++j)if(record==record_at(j))return fail("duplicate record");
             HsdRecordAnimationBinding binding;
             HsdRecordAnimationTables tables;
             const bool bar=i==3;
@@ -90,6 +94,7 @@ public:
                 if(!bar&&model.upload_textures_shared(render,31000)!=1)return fail("texture upload");
             }
         }
+        has_arrows_=arrows.size!=0;
         has_badges_=false;
         if(!badges.size)return true;
         if(!badges.contains(0,32)||badges.size>65536||badges.be32(0)!=0x47464e42||badges.be16(4)!=1)
@@ -129,6 +134,7 @@ public:
         return std::min(camera.viewport_width/640.f,camera.viewport_height/(split?240.f:480.f));
     }
     struct Projection {f32 x=0,y=0,unit=0;};
+    bool has_arrows()const{return has_arrows_;}
     bool project(const Camera& camera,const BattleTargetMark& mark,Projection* out)const{
         f32 x=0,y=0;
         if(!out||mark.seat==255||!camera.project(mark.point.data(),&x,&y,nullptr))return false;
@@ -156,6 +162,15 @@ public:
         }
         return draws;
     }
+    unsigned draw_arrows(RenderEngine& render,const Camera& camera,const BattleTargetMark& mark,u32 tick,
+                         Projection projection)const{
+        if(!has_arrows_)return 0;
+        // 80080C1C: a teammate's target uses 65536 - the owner's spin.
+        const s16 angle=s16(u16(0u-spin_*tick));
+        const auto [x,y,unit]=projection;
+        return models_[mark.in_range?4:5][mark.protected_target].draw_screen_model(
+            render,camera,x,y,source_angle_cos(angle),source_angle_sin(angle),unit,unit);
+    }
     unsigned draw_status(RenderEngine& render,const Camera& camera,const BattleTargetMark& mark,
                          Projection projection,unsigned humans,TextRenderer& text)const{
         const auto [x,y,unit]=projection;
@@ -175,9 +190,9 @@ public:
         return draws;
     }
 private:
-    std::array<std::array<MenuScene,2>,4> models_;
+    std::array<std::array<MenuScene,2>,6> models_;
     std::array<MenuScene,3> names_;
-    bool split_=false,has_badges_=false;
+    bool split_=false,has_badges_=false,has_arrows_=false;
     f32 name_x_=0,name_y_=0,name_scale_=0;
     u16 spin_=0,pulse_=0;
     f32 offset_=0;

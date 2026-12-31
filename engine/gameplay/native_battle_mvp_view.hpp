@@ -363,11 +363,15 @@ public:
 private:
     void publish_target_marks(const NativeBattleMvp& world){
         if(!target_hud_)return;
-        for(unsigned local=0;local<marks_.size();++local){
-            auto& mark=marks_[local];
-            const auto target=world.aim_target_of(local);
-            if((local&&!world.config().local_aim_cycle)||local>=world.config().roster_local_players||
-               !world.actor_participating(target)||world.result()!=BattleMvpResult::Fighting){
+        const auto humans=world.config().human_seats();
+        for(unsigned owner=0;owner<world.actor_count();++owner){
+            auto& mark=marks_[owner];
+            const bool local=owner<humans&&(!owner||world.config().local_aim_cycle);
+            const bool teammate=owner>=humans&&target_hud_->has_arrows()&&
+                (world.actors()[owner].team==world.actors()[0].team||
+                 (split_battle_&&humans==2&&world.actors()[owner].team==world.actors()[1].team));
+            const auto target=world.aim_target_of(owner);
+            if((!local&&!teammate)||!world.actor_participating(target)||world.result()!=BattleMvpResult::Fighting){
                 mark={};continue;
             }
             const auto& actor=world.actors()[target];
@@ -382,12 +386,12 @@ private:
                 next.point=actor.position;
                 next.point[1]+=world.config().actor_height*.5f;
             }
-            const auto& profile=*world.config().packages[local];
-            const auto scale=world.recipient_size(local).value_or(BattleMvpSizeSample{}).applied;
+            const auto& profile=*world.config().packages[owner];
+            const auto scale=world.recipient_size(owner).value_or(BattleMvpSizeSample{}).applied;
             // A package without cockpit thresholds keeps the plain gear.
             const auto ranges=profile.target_ranges.value_or(std::array<f32,2>{std::numeric_limits<f32>::max(),0});
-            battle_target_mark_state(next,world.actors()[local].position,ranges,scale,actor.invulnerability720,
-                                     actor.status272,ranges[1]>0&&world.primary_melee(local,target));
+            battle_target_mark_state(next,world.actors()[owner].position,ranges,scale,actor.invulnerability720,
+                                     actor.status272,local&&ranges[1]>0&&world.primary_melee(owner,target));
             next.health=std::min(1.f,f32(actor.health)/std::max(1u,unsigned(world.maximum_health(target))));
             // 800812A8 resets phase on a change of the melee bit only.
             next.pulse_start=mark.melee==next.melee?mark.pulse_start:world.tick();
@@ -1058,10 +1062,10 @@ public:
         target_hud_.reset();
         camera_round_.reset();
     }
-    bool bind_target_hud(ByteView bytes,RenderEngine& render,std::string* error,ByteView badges={}){
+    bool bind_target_hud(ByteView bytes,RenderEngine& render,std::string* error,ByteView badges={},ByteView arrows={}){
         if(!ready_||target_hud_)return false;
         auto hud=std::make_unique<BattleTargetHud>();
-        if(!hud->load(bytes,split_battle_,render,error,badges))return false;
+        if(!hud->load(bytes,split_battle_,render,error,badges,arrows))return false;
         target_hud_=std::move(hud);marks_={};
         return true;
     }
@@ -1507,14 +1511,30 @@ public:
         if(target_hud_&&world.package_battle()&&round_result==BattleMvpResult::Fighting&&pose_current(world)){
             const unsigned humans=world.config().human_seats();
             std::array<BattleTargetHud::Projection,2> projections{};
+            const auto current=[&](unsigned owner){
+                const auto& mark=marks_[owner];
+                return world.actor_participating(mark.seat)&&mark.seat==world.aim_target_of(owner)&&
+                       mark.generation==world.actor_generation(mark.seat);
+            };
             for(unsigned local=0;local<humans;++local){
                 if(split_view&&local!=viewer)continue;
                 const auto& mark=marks_[local];
-                if(!world.actor_participating(mark.seat)||mark.seat!=world.aim_target_of(local)||
-                   mark.generation!=world.actor_generation(mark.seat))continue;
+                if(!current(local))continue;
                 if(!split_view&&local&&marks_[0].seat==mark.seat)continue;
                 if(target_hud_->project(camera,mark,&projections[local]))
                     draws+=target_hud_->draw_ring(render,camera,mark,world.tick(),projections[local]);
+            }
+            // 80080AE0 / 80080B08 / 80080C14: another teammate's opponent.
+            // Each teammate can mark a different opponent, or share our lock.
+            if(target_hud_->has_arrows()&&world.actor_participating(viewer)){
+                for(unsigned owner=0;owner<world.actor_count();++owner){
+                    if(owner==viewer||(!split_view&&owner<humans)||
+                       world.actors()[owner].team!=world.actors()[viewer].team||!current(owner)||
+                       world.actors()[marks_[owner].seat].team==world.actors()[viewer].team)continue;
+                    BattleTargetHud::Projection projected;
+                    if(target_hud_->project(camera,marks_[owner],&projected))
+                        draws+=target_hud_->draw_arrows(render,camera,marks_[owner],world.tick(),projected);
+                }
             }
             for(unsigned local=0;local<humans;++local)if(projections[local].unit){
                 const auto& mark=marks_[local];
@@ -2360,7 +2380,7 @@ private:
     struct CombatCamera {u32 generation=0,tick=0;BattleCameraFollowState follow;Camera camera;};
     bool split_battle_=false;
     std::unique_ptr<BattleTargetHud> target_hud_;
-    std::array<BattleTargetMark,2> marks_{};
+    std::array<BattleTargetMark,kBattleMvpMaxActors> marks_{};
     std::array<CombatCamera,2> combat_cameras_{};
     std::weak_ptr<const NativeBorgMotionScope> camera_round_;
     bool provisional_walk_view_=false,provisional_jump_view_=false,provisional_dash_view_=false,provisional_air_dash_view_=false,

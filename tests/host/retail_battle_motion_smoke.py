@@ -182,15 +182,53 @@ def split_hud(native, root):
     assert not matches(480, 630, 140, 42, (137, 205, 246))
 
 
+def target_combinations(native, root, roster, hud):
+    # Both selectors use the same target. Only the viewer's outer range
+    # and the teammate's distance to it change across these four captures.
+    copytree(hud, root / "battle-hud")
+    for model in ("090b", "0109"):
+        copytree(roster / f"gg4e08-{model}", root / "borgs" / model)
+    for viewer, gear in (("090b", False), ("000a", True)):
+        for spawn, filled in (("west-outer", False), ("dash", True)):
+            name = f"{viewer}-{spawn}"
+            (root / f"{name}.roster").write_text(
+                "GFROSTER 1\nlocals=1\nstage=example:workshop\n"
+                f"fighter=0|gg4e08:{viewer}|normal|standby\nfighter=1|gg4e08:0000|normal|target\n"
+                f"fighter=0|gg4e08:0109|normal|{spawn}\n", encoding="ascii")
+            result = run([native, "--battle-roster", f"{name}.roster", "--size", "960", "720",
+                          "--no-audio", "--frames", "1", "--demo-package-battle", "--continuous-battle-demo",
+                          "--benchmark-battle", "--capture-frame", "0", "--screenshot", f"{name}.ppm"],
+                         cwd=root, capture_output=True, text=True, timeout=30)
+            assert not result.returncode, result.stderr[-2000:]
+            header, _, pixels = (root / f"{name}.ppm").read_bytes().partition(b"\n255\n")
+            assert header == b"P6\n960 720" and len(pixels) == 960 * 720 * 3
+            blue = [(x, y) for y in range(50, 670) for x in range(960)
+                    if pixels[3*(960*y+x):3*(960*y+x+1)] == b"\x00\x5e\xff"]
+            assert len(blue) > 60, (name, "missing arrows")
+            cx, cy = ((min(axis)+max(axis))//2 for axis in zip(*blue))
+            assert 65 <= cx < 895 and 65 <= cy < 655, (name, cx, cy)
+            # At tick 1 the tooth and arrow have rotated in opposite directions.
+            for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                def sample(x, y):
+                    i = 3*(960*(cy+x*dy+y*dx)+cx+x*dx-y*dy)
+                    return pixels[i:i+3]
+                assert (sample(62, -6) == b"\xff,\x00") == gear, (name, dx, dy, "gear")
+                assert (sample(30, -25) == b"\x00\x5e\xff") == filled, (name, dx, dy, "arrow")
+    print("Workshop: both player reticles combined independently with filled and outline teammate arrows")
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("air_points_roster", type=Path)
     parser.add_argument("--opengl", action="store_true")
+    parser.add_argument("--target-hud", type=Path, help="installed battle-hud directory with arrows.gfh")
     parser.add_argument("--cpu-pursuit", action="store_true",
                         help="also check a roster extracted with the scan, pursuit and basic melee options")
     parser.add_argument("--sweep", action="store_true", help="run 150 headless ticks per scan-enabled profile")
     args = parser.parse_args()
+    if args.target_hud and not (args.opengl and args.cpu_pursuit):
+        parser.error("--target-hud requires --opengl and --cpu-pursuit")
     native = args.native.resolve(strict=True)
     with TemporaryDirectory(prefix="gf-motion-") as temp:
         # Keep one executable revision throughout the multi-process sweep.
@@ -245,6 +283,8 @@ def main():
                 assert team_match(native, root, True) == match
                 split_hud(native, root)
             print("Four converted fighters: 1027 ticks, 61 hits, two KOs and team result passed")
+            if args.target_hud:
+                target_combinations(native, root, args.air_points_roster, args.target_hud)
 
 
 if __name__ == "__main__":

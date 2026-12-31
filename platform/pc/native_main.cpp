@@ -1970,13 +1970,16 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     const bool split_battle=options.split_battle;
     view.set_split_battle(split_battle);
     if(!hosted&&context.files().exists("battle-hud")){
-        std::string hud,badges;
+        std::string hud,badges,arrows;
         const auto path=split_battle?"battle-hud/split.gfh":"battle-hud/single.gfh";
         const auto names="battle-hud/badges.gfh";
+        const auto team="battle-hud/arrows.gfh";
         if(!gf::pc::borg_package_scan_detail::read_local(".",path,(1u<<20)+24,&hud)||
            (context.files().exists(names)&&!gf::pc::borg_package_scan_detail::read_local(".",names,65536,&badges))||
+           (context.files().exists(team)&&(!gf::pc::borg_package_scan_detail::read_local(".",team,10,&arrows)||arrows.size()!=10))||
            !view.bind_target_hud({reinterpret_cast<const gf::u8*>(hud.data()),hud.size()},render,&error,
-                                 {reinterpret_cast<const gf::u8*>(badges.data()),badges.size()}))
+                                 {reinterpret_cast<const gf::u8*>(badges.data()),badges.size()},
+                                 {reinterpret_cast<const gf::u8*>(arrows.data()),arrows.size()}))
             return fail("battle HUD binding refused");
     }
     const bool trace_roster=explicit_roster&&options.trace_package_battle;

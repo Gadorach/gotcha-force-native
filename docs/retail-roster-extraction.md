@@ -1354,10 +1354,55 @@ The installer checks the complete files. Local package battles select
 the bank for their layout. Older installations can omit the banks.
 
 Each local camera projects its own target after the scene and ink.
-All rings precede the name strips, target HP and main HUD. `80080990`
-advances one turn in 64 active visits. `80080F88` selects records
-48/49 and adds pulsing record 50 in melee range. `8006AE60` compares
-XYZ distance. All 198 ordinary profiles have a common reach across
+All markers precede the name strips, target HP and main HUD. `80080990`
+advances one turn in 64 active visits. `8006AE60` compares the targeting
+shape's XYZ distance against the **selecting Borg's** thresholds.
+`80081018–80081034` keeps the first record in each pair if either range
+bit is set. The distant record requires both bits clear. This check
+doesn't simulate projectile reach, stock, or walls.
+
+| Cockpit records | Within either range | Outside both |
+| --- | --- | --- |
+| 48 / 49, viewer targeting an opponent | Four outward teeth | Broken circle |
+| 51 / 52, viewer targeting an ally with `+589` set | Two inward teeth | Smaller broken circle |
+| 53 / 54, teammate targeting an opponent | Four filled blue arrows | Four outlined blue arrows |
+
+The viewer's gear gains pulsing spikes (50) between the teeth when
+close B is melee. The native HUD also checks the playable move's entry
+conditions, since some converted profiles still have only a ranged B.
+`80080AE0` requires the marker owner to be on the viewer's team.
+`80080B08–80080B2C` hides another player's selection of a friendly target.
+`80080C14–80080C58` selects a different slot's arrows and reverses the
+rotation. Each teammate can mark a separate opponent or share the
+viewer's target. Only the viewer's own selection adds target status.
+`arrows.gfh` is optional: `GFTA` followed by three big-endian u16s
+(version 1, filled record, outline record) referring to the current
+layout's archive. Protected targets use the yellow selector on both layers.
+
+Ally selection is still outside native gameplay. `800563E8–800563F8`
+copies the selecting actor's record byte `+B6` to `+589`. For a same-team
+target `800811E8–80081204` adds six to slots 3/4 when that byte is nonzero,
+giving slots 9/10 at `802D7188` (records 51/52). The other branch selects
+55 in both distance bands. Slots 3/4 use the identity transform
+(`80080D1C`) and fixed material selector (`80081290`); slots 9/10
+rotate with the viewer's lock. Thirteen of the 198 ordinary profiles
+have that byte set. This appearance flag alone doesn't authorize a
+friendly target or hit.
+
+The ordinary human input path is separate. `800686A4–800686B8`
+uses row `802D3958` (fresh processed pad mask `0x10`) to request
+`+5D4 & 0x10`. `8005A298` checks the two opponent cycle requests first
+and can write `+73C=5` for an ally. While the low two bits of `+7D2`
+equal 1, releasing that pad bit (`+5B4`) requests `+73C=4`.
+`8006B450` saves the opponent and shape at `+6E0/+6E4`, uses a separate
+ally cursor `+73E`, and filters the registered target shapes by flag
+`0x200`, team, owner state, self and linked actor. On release it can
+restore the saved actor through `+502=2`; `8006BBA4` resolves the
+current shape via `+530`. A stale saved shape must never be rebound
+directly. Native opponent cycling lacks this registry and linked-actor
+handling. Keep it separate from ally abilities and damage permission.
+
+All 198 ordinary profiles have a common close reach across
 the three source states; 52 have zero reach. The native view uses
 the body bounds centre as a stand-in for the selected target shape.
 The original protected selector is yellow with a black outline.
@@ -1369,6 +1414,11 @@ remain absent.
 Set `GF_TARGET_HUD` to the installed `battle-hud` directory when
 running `stage_viewport_render` to exercise both layouts, both colour
 selectors, the eight-visit pulse, camera clipping and the name bank.
+With `arrows.gfh`, the test also covers opposite rotation, a shared lock
+in one half of split-screen and two separate allied locks in a six-Borg round.
+Pass `--cpu-pursuit --opengl --target-hud "$GF_TARGET_HUD"` to
+`tests/host/retail_battle_motion_smoke.py` to check the four combinations
+of near/distant player and teammate selections against a shared opponent.
 
 #### Interactive Ninja comparison
 
