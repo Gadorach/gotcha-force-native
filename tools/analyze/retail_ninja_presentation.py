@@ -31,6 +31,87 @@ STAR_ART = {
 }
 
 
+def bind_neutral_chain(image, model, actor, files, receipt, clips, timing):
+    """GFNC1: preserve two source pose requests; keep allocations outside the motion VM."""
+    from tools.analyze.gred_animation_controller import decode_program
+    from tools.analyze.retail_action_tables import action_candidates
+    from tools.extract.native_bundle import fnv32
+
+    body = files["visual/body.hsd"]
+    if (image.sha256 != SOURCE_SHA256 or sha256(body).hexdigest() != BODY[model] or
+            sha256(files["visual/body.motions"]).hexdigest() != MOTION_SHA256 or
+            files["visual/body.pose"][32:72] != ORDER + MIRROR or
+            not receipt["star_flight"].get("retained_target") or not receipt.get("ground_pulses") or
+            b"target-anchor=7|3|0|1|0\n" not in files["gameplay.txt"]):
+        raise ValueError("neutral chain needs the qualified ordinary rig, throw, anchor and effects")
+    if [row for row in clips if row[:2] in ((1, 1), (1, 2))] != [(1, 1, 84480), (1, 2, 95744)]:
+        raise ValueError("neutral chain clip map")
+    for offset, end in ((84480, 59), (95744, 46)):
+        records = [row for row in timing if row["archive_offset"] == offset]
+        if (len(records) != 1 or records[0]["authored_end_frames"] != [end] or
+                records[0]["animated_joint_count"] != 20 or records[0]["public_joint_count"] != 20 or
+                records[0]["aobj_flags"] != [0] or records[0].get("strict_metadata_refusals")):
+            raise ValueError("neutral chain clip timing")
+    profiles = action_candidates(image, 0x8006F4F8, model)["profiles"]
+    if sorted(p["config"] for p in profiles) != [f"{a:08X}" for a in CONFIGS]:
+        raise ValueError("neutral chain configurations")
+    for profile in profiles:
+        rows = [r for g in profile["groups"] if g["group"] == "B-close" for r in g["rows"]
+                if (0, 0) in map(tuple, r["contexts"])]
+        if (profile["program_and_descriptor_roots"] != [f"{a:08X}" for a in POSE_BANKS] or len(rows) != 1 or
+                [rows[0][k] for k in ("state", "substate", "selector", "handler_pair")] != [1, 0, 44, [61, 0]]):
+            raise ValueError("unsupported neutral close selector")
+    approach = image.read(0x802D3BFC, 24)
+    epsilon = image.read(0x804375EC, 4)
+    dimensions = image.read(CONFIGS[0]+0x44, 20)
+    turn, ranges = actor[0xac:0xae], actor[0x140:0x14c]
+    if (approach != struct.pack(">IfI3f", 1, 150, 20, .95, .95, .8) or
+            epsilon != struct.pack(">f", .0001) or turn != struct.pack(">h", 2560) or
+            dimensions != image.read(CONFIGS[1]+0x44, 20) or dimensions[-4:] != struct.pack(">f", 40) or
+            ranges != struct.pack(">3f", 800, 800, 800)):
+        raise ValueError("unsupported approach or movement operands")
+    data = bytearray(b"GFNC\x01\x03"+turn+struct.pack(">I", fnv32(body))+approach[10:12]+b"\x01\x02"+
+                     approach[4:8]+dimensions[-4:]+approach[12:]+epsilon+dimensions+ranges)
+    linker = ActionLinker(image, {}, ())
+    keys = []
+    for i, waits in enumerate(((3, 6, 13, 17, 27), (3, 9, 11, 20))):
+        address = linker.table_choice(POSE_BANKS[0], 3, i+1)
+        program = decode_program(linker.data, address, max_commands=32, max_span=128)
+        commands = [bytes.fromhex(c["raw"]) for c in program["commands"]]
+        descriptor = image.read(linker.table_choice(POSE_BANKS[2], 3, i), 20)
+        if (program["status"] != "terminal_wait" or commands[0] != bytes((10, 2+i, 127*i, 255)) or
+                commands[1][:5] != bytes((1, 3, i, i+1, 4)) or
+                descriptor[4:7] != descriptor[12:15] or descriptor[4:7] != bytes((1, i+1, 1))):
+            raise ValueError("neutral chain allocation, program or descriptor")
+        motion, events, thresholds = bytearray(), [], []
+        for raw in commands[1:]:
+            if raw[0] == 17 and not raw[1] and thresholds:
+                events.append((thresholds[-1][0], thresholds[-1][1], raw[2:]))
+            elif raw[0] in (0, 1, 2, 3):
+                if raw[:2] == b"\0\2":
+                    thresholds.append((int.from_bytes(raw[2:], "big"), len(motion)))
+                motion.extend(raw)
+            else:
+                raise ValueError("unsupported neutral chain operation")
+        if (tuple(t for t, _ in thresholds) != waits or [(t, e) for t, _, e in events] !=
+                [(3, b"\2\0"), (waits[-2], bytes((1, i))), (waits[-1], b"\3\0")]):
+            raise ValueError("neutral chain event order")
+        key = image.read(0x80437700 + 3*i + (2 if model else 0), 1)[0]
+        row = image.read(0x802F3DD8 + 60*key, 60)
+        if row != struct.pack(">BBhhh8fhHIIIhH", 15, 16, 0, 4, 15, 0, 100, 50, 30, -2, .25, .25, .25,
+                              -8192*i, 1, 0, 0, 0, -1, 0):
+            raise ValueError("unsupported projected slash")
+        keys.append(key)
+        data += descriptor + commands[0][1:] + bytes([len(motion)])
+        data += b"".join(struct.pack(">H", offset)+e for _, offset, e in events) + row[:44] + motion
+    rules = files["gameplay.txt"] + b"neutral-chain-preview=" + data.hex().encode("ascii") + b"\n"
+    if len(data)>512 or len(rules)>16 << 10:
+        raise ValueError("neutral chain byte budget")
+    files["gameplay.txt"] = rules
+    receipt["neutral_chain_preview"] = dict(choices=[1, 2], slash_keys=keys, retail_behavior_verified=False,
+        scope="unit rank; native body contact; motion and effect preview without melee damage")
+
+
 def bind_star(image, model, actor, binding, gameplay, receipt, body, *, retain=False):
     """Qualify the primary type-14 launch, excluding the optional clone."""
     key = THROW_KEYS[model]

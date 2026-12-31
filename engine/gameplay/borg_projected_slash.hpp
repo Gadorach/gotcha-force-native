@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include <span>
+#include "engine/assets/borg_neutral_chain.hpp"
 #include "engine/core/source_heading.hpp"
 #include "engine/gameplay/projectile_proximity.hpp"
 #include "engine/gameplay/stage_projectile_segment.hpp"
@@ -9,16 +10,6 @@ namespace gf {
 // Type 10, zero launch offset angle, ordinary (flags=1) rows only.
 // The owner of the child pool supplies the joint at the event, then one
 // visit per scheduled callback. No allegiance or target selection here.
-struct BorgSlashSpec {
-    u8 record=0,fade_record=0;
-    s16 joint=0,contact_group=0,lifetime=0;
-    std::array<f32,3> offset{};
-    f32 speed=0,delta=0;
-    std::array<f32,3> scale{};
-    s16 roll=0;
-    u16 flags=0;
-    s16 sound=-1;
-};
 struct BorgSlashSource {
     s16 model=0,heading=0;
     u8 team=0;

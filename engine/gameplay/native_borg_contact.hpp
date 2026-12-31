@@ -8,6 +8,9 @@
 #include "engine/gameplay/character_support_step.hpp"
 namespace gf {
 class NativeBattleMvp;
+class CharacterMotionDriver;
+struct CharacterMovementStaticGround;
+struct StageProjectileBounds;
 struct NativeBorgStaticSurface {
     f32 height=0;std::array<f32,3> normal{0,1,0};u32 triangle=0;
     bool operator==(const NativeBorgStaticSurface&)const=default;
@@ -25,6 +28,8 @@ public:
     //Height-only providers deliberately cannot authorize selected-plane pushes.
     virtual bool static_surface(f32,f32,f32,NativeBorgStaticSurface*)const{return false;}
     virtual bool supports_projectile_stage()const{return false;}
+    virtual bool neutral_chain_stage(CharacterMovementStaticGround*,StageProjectileBounds*)const{return false;}
+    virtual bool neutral_chain_entry(const NativeBattleMvp&,unsigned,CharacterMotionDriver*)const{return false;}
     // A stateful authored look round advances only with its own completed view.
     virtual bool look_publication_current(const NativeBattleMvp&)const{return false;}
     // Only the completed, matching round's body publication may supply an

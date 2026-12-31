@@ -176,6 +176,7 @@ public:
     }
     bool load_package(std::shared_ptr<const BorgGameplayProfile> profile,ByteView hsd,ByteView prefix,ByteView pose,
                       ByteView motions,std::string* error){
+        chain_driver_={};
         package_profile_.reset();provisional_walk_=provisional_jump_=provisional_dash_=provisional_air_dash_=provisional_glide_=provisional_cruise_=false;part_records_.clear();animated_parts_.clear();static_parts_.clear();active_parts_={};mount_turns_={};
         auto fail=[&](std::string why){ready_=false;if(error)*error=std::move(why);return false;};
         if(!profile||!borg_gameplay_profile_valid(*profile))return fail("Borg gameplay: missing or invalid definition");
@@ -203,6 +204,25 @@ public:
             if(profile->static_body()){
                 if(motions.size)return fail("Borg gameplay: static body cannot bind a motion bank");
             }else if(!character_motion_bank_load(motions,&bank_,error))return false;
+            if(const auto& chain=profile->neutral_chain;chain){
+                std::array<CharacterMotionClipBinding,2> clips;
+                for(unsigned i=0;i<2;++i){
+                    const auto& descriptor=chain->motion.descriptors[i].bytes;
+                    auto& clip=clips[i];clip.group=descriptor[4];clip.index=descriptor[5];
+                    if(!load_package_clip({clip.group,clip.index},&clip.clip,error)||
+                       unsigned(chain->slashes[i].joint)>=scene_.rig().binding.bones.size()||
+                       clip.clip.public_bone_count!=scene_.rig().binding.bones.size())
+                        return fail("neutral chain: exact full pose and slash joint required");
+                    for(const auto& event:chain->sequence.steps[i].events)
+                        if(load_be16(chain->motion.programs[i].bytes.data()+event.wait+2)>clip.clip.end_frame)
+                            return fail("neutral chain: event outside clip");
+                }
+                CharacterLocalPose initial;
+                BorgMeleeChain probe;
+                if(!character_pose_initial_local(scene_.rig(),&initial,error)||
+                   !chain_driver_.load_frozen_target_transitions(hsd,scene_.rig(),chain->motion,clips,initial,error)||
+                   !probe.bind(chain->sequence,chain->motion,chain_driver_,0,{},error))return false;
+            }
             if(profile->cruise_entry&&!load_package_clip(*profile->cruise_entry,&package_locomotion_[2],error))return false;
             for(unsigned i=0;i<((profile->static_body()||profile->cruise_entry)?0u:
                               movement==BorgBattleMovement::Stationary?1u:profile->dash_disabled?3u:4u);++i)
@@ -981,6 +1001,8 @@ private:
     bool sample_body_local(const BattleMvpActor& actor,u32 tick,u32 clock,
                             const std::optional<BattleAreaPoseLease>& retention,CharacterLocalPose* out,
                             std::string* error)const{
+        if(actor.neutral_chain)
+            return package_profile_->neutral_chain&&!retention&&actor.neutral_chain->action.chain().pose(out,error);
         if(const auto sample=actor.package_recovery_sample;sample)
             return !retention&&sample_recovery_local(*sample,out,error);
         if(!retention||retention->born==tick)return sample_package_local(actor,clock,out,error);
@@ -1301,6 +1323,7 @@ private:
     std::optional<BorgPoseLookPublication> prepared_look_,published_look_;
     f32 ground_inlet_=0,ground_velocity_=0;
     std::shared_ptr<const BorgGameplayProfile> package_profile_;
+    CharacterMotionDriver chain_driver_;
     std::array<HsdBoneMotionClip,14> package_locomotion_;
     HsdBoneMotionClip package_brake_;
     std::array<HsdBoneMotionClip,3> package_recovery_clips_;

@@ -714,6 +714,27 @@ release=arc-twin|6|arc-stock|1|arc
   return if the lower transition has more time left. `turn` is 1–16384
   binary angle units per visit; `limit` is 16384–32767. Beyond that
   limit the pose-only binding uses its ordinary clip.
+- `neutral-chain-preview=hex` opts a normal two-lane package into a
+  **non-damaging** idle grounded B preview. It needs a retained B throw,
+  a separate X, a preferred target, matching close range and ground pulse
+  height, and both effect archives. Targets without a prepared point
+  keep ranged selection. X has priority. The preview uses the prior
+  completed pose, the shared ground step, native flat body clipping and
+  a fresh-B continuation during the swing. The terminal pose is published
+  before the native locomotion scheduler resumes.
+
+  GFNC1 is at most 512 bytes, lowercase hex, big endian. Header: `GFNC`,
+  byte version 1 and local group, signed 16-bit turn step, 32-bit model
+  hash, 16-bit approach time, two byte choices. Fourteen floats follow:
+  proximity, cap, three damping factors, movement epsilon, five dimensions
+  and three ranges. Each of the two steps carries a 20-byte descriptor,
+  three allocation bytes, one motion byte count, three `(u16 wait offset,
+  u8 selector, u8 argument)` events, a 44-byte slash row and the motion
+  stream. The slash row contains two record bytes, signed joint, group
+  and lifetime halfwords, XYZ offset, speed, delta and XYZ scale floats,
+  signed roll and unsigned flags halfwords. No sound or extra rotation.
+  Only selectors 2, 1 and 3 in that order are admitted; 1 requests the
+  projected child. GFMP readers retain their existing opcode restrictions.
 - `throw-aim=move|signed X|half angle|stationary turn|aim budget[|retain]` adds
   a grounded action handler to `pose-walk-aim`. The axis is `-x` or `+x`
   of the release joint, the angle is 1–180 degrees, the turn is 1–32767

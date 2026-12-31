@@ -72,6 +72,12 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
     } floor;
     BattleMvpConfig config;config.packages[0]=config.packages[1]=profile;
     NativeBattleMvp world;
+    auto movement=std::make_shared<BorgGameplayProfile>(*profile);
+    if(profile->neutral_chain){
+        check(!world.start(config,&floor),"a height stub cannot authorize a close-chain stage");
+        movement->neutral_chain.reset();
+        config.packages[0]=config.packages[1]=movement;
+    }
     check(world.start(config,&floor),"pulse world starts");
     std::array<GamePadState,2> pads{};
     const auto live=[&]{return std::count_if(world.ground_pulses().begin(),world.ground_pulses().end(),
@@ -86,7 +92,7 @@ void ninja_pulses(const std::shared_ptr<gf::BorgGameplayProfile>& profile,const 
                   "Ninja dash skips both travel calls with configuration bit 2 clear");
         }
         // Exercise the bit-set path with a separate authored declaration.
-        auto authored=std::make_shared<BorgGameplayProfile>(*profile);
+        auto authored=std::make_shared<BorgGameplayProfile>(*movement);
         authored->ground_pulse->trail->dash=true;
         config.packages[0]=config.packages[1]=authored;
         check(world.start(config,&floor),"authored dash-trail control");
@@ -176,6 +182,30 @@ void ninja_walk_poses(const std::string& root){
             return body.load_package(p,view(model),view(prefix),view(pose),view(motions),&error);
         };
         auto bad=std::make_shared<BorgGameplayProfile>(*profile);
+        if(profile->neutral_chain){
+            const std::string text(rules.begin(),rules.end());
+            const std::string tag="neutral-chain-preview=";
+            const auto at=text.find(tag)+tag.size();
+            const auto hex=text.substr(at,text.find('\n',at)-at);
+            BorgNeutralChain candidate;
+            check(borg_neutral_chain_read(hex,&candidate)&&candidate.valid(),"portable two-step chain");
+            for(unsigned cut=0;cut<hex.size();++cut)
+                check(!borg_neutral_chain_read(hex.substr(0,cut),&candidate),"truncated neutral chain");
+            for(const auto& row:{hex+"00",hex+"g0",hex+"0",hex.substr(2),std::string(1026,'a')})
+                check(!borg_neutral_chain_read(row,&candidate),"malformed neutral chain");
+            for(const auto& [offset,bytes]:std::array<std::pair<unsigned,std::string>,7>{{
+                {4,"02"},{12,"0000"},{72+20,"00"},{72+24,"0019"},{72+26,"04"},
+                {72+36+42,"0000"},{72+80,"0a"}}}){
+                auto broken=hex;broken.replace(offset*2,bytes.size(),bytes);
+                check(!borg_neutral_chain_read(broken,&candidate),"version, timing, allocation, event, slash and opcode gates");
+            }
+            BorgGameplayProfile duplicate;
+            check(!borg_read_gameplay_profile(text+tag+hex+"\n",&duplicate,&error),"duplicate preview refuses");
+            auto copy=std::make_shared<BorgNeutralChain>(candidate);
+            ++copy->motion.model_hash;copy->movement.model_hash=copy->motion.model_hash;bad->neutral_chain=copy;
+            check(borg_gameplay_profile_valid(*bad)&&!load(throwing,bad),"chain must match model");
+            bad->neutral_chain=profile->neutral_chain;
+        }
         bad->moves[0].walk_aim->clips[1]={0,1};
         check(!load(throwing,bad),"direction clips need matching clocks");
         check(load(throwing,profile)&&load(walking,profile),"both throw banks load");

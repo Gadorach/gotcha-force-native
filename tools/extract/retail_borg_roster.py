@@ -1211,7 +1211,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                    conditional_cruise_boost_source=None,ground_drop_source=None,
                    ko_force_source=None,time_bomber_reserve_source=None,
                   bomber_placements=None,cpu_scan_radius=None,cpu_pursuit=None,remote_bomber_battle_test=False,
-                  split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False):
+                  split_impact_art=None,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
+                  neutral_chain_preview=False):
     cruise_pilot = basic_shot and cruise_lab and (row.model==VIOLET_SHOT["model"] or any(row.model in cohort for cohort in (
         STATIC_CRUISE_SHOTS, STATIC_CRUISE_PHASE_SHOTS, CRUISE_CHARGE_SHOTS, ANIMATED_CRUISE_SHOTS)))
     clocked_pilot = basic_shot and row.model in CLOCKED_GROUND_SHOTS
@@ -1832,6 +1833,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 if b"\ntarget-anchor=" in rules or len(rules)+len(anchor[0]) > 16 << 10:
                     raise ValueError("target anchor conflict or gameplay byte budget")
                 files["gameplay.txt"] += anchor[0]
+    if neutral_chain_preview and ninja_bomb_pilot:
+        retail_ninja_presentation.bind_neutral_chain(dol, row.model, actor, files, battle_receipt, clips, timing)
     files["catalog.txt"] = catalog.encode("ascii")
     summary = {
         "id": row.id, "variant": 0, "member": member_index, "member_sha256": member_digest,
@@ -1982,7 +1985,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                    ground_drop_short_ledge_test=False,
                   ko_force_cost_test=False,time_bomber_reserve_test=False,time_bomber_placement_test=False,
                   remote_bomber_placement_test=False,remote_bomber_x_close_test=False,cpu_scan_test=False,cpu_pursuit_test=False,
-                  remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False):
+                  remote_bomber_battle_test=False,ground_pulse_test=False,target_anchor_test=False,retained_throw_test=False,
+                  neutral_chain_preview=False):
     output = Path(output)
     repo = Path(__file__).resolve().parents[2]
     destination = output.resolve()
@@ -2032,6 +2036,8 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
         raise ValueError("--target-anchor-test requires normal-only --basic-shot-test and --source-pace")
     if retained_throw_test and not target_anchor_test:
         raise ValueError("--retained-throw-test requires --target-anchor-test")
+    if neutral_chain_preview and not (retained_throw_test and ninja_bomb_test):
+        raise ValueError("--neutral-chain-preview requires --retained-throw-test and --ninja-bomb-test")
     if basic_melee and not (source_pace and action_clips):
         raise ValueError("--basic-melee-test requires --source-pace and --action-clips")
     if ko_force_cost_test and not basic_melee:
@@ -2380,6 +2386,7 @@ def convert(catalog, dol_path, afs_path, output, *, preview_extras=False, role_c
                                           ground_pulse_test=ground_pulse_test,
                                           target_anchor_test=target_anchor_test,
                                           retained_throw_test=retained_throw_test,
+                                          neutral_chain_preview=neutral_chain_preview,
                                          worm_source=worm_shots.get(row.model),basic_melee=basic_melee,
                                           action_pcm=action_pcm,contact_roles=contact_roles,
                                           contact_power_test=contact_power_test,contact_ladders=contact_ladders,
@@ -2634,6 +2641,8 @@ def main():
                         help="bind the unique preferred body target on animated normal packages")
     parser.add_argument("--retained-throw-test", action="store_true",
                         help="retain the selected shape through grounded Ninja throws; requires --target-anchor-test")
+    parser.add_argument("--neutral-chain-preview", action="store_true",
+                        help="grounded neutral Ninja B motion and effects only; disables close-range throw damage")
     parser.add_argument("--basic-melee-test", action="store_true",
                          help="add a normal-only authored close-B Battle Test to the qualified melee cohort")
     parser.add_argument("--ko-force-cost-test", action="store_true",
@@ -2693,6 +2702,7 @@ def main():
                                              ground_pulse_test=args.ground_pulse_test,
                                              target_anchor_test=args.target_anchor_test,
                                              retained_throw_test=args.retained_throw_test,
+                                             neutral_chain_preview=args.neutral_chain_preview,
                                               projectile_contact_tail_test=args.projectile_contact_tail_test,
                                                sasuke_air_points_test=args.sasuke_air_points_test,
                                                cpu_scan_test=args.cpu_scan_test,

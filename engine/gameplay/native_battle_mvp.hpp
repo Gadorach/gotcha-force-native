@@ -19,6 +19,8 @@
 #include "engine/gameplay/battle_swept_circle.hpp"
 #include "engine/gameplay/battle_pair_targeting.hpp"
 #include "engine/gameplay/battle_target_anchor.hpp"
+#include "engine/gameplay/borg_melee_ground.hpp"
+#include "engine/gameplay/borg_projected_slash.hpp"
 #include "engine/gameplay/native_borg_movement.hpp"
 #include "engine/gameplay/native_borg_contact.hpp"
 #include "engine/gameplay/native_battle_reaction.hpp"
@@ -133,6 +135,17 @@ struct BattleMvpAirDashRecovery {
     unsigned frame=0;
     bool falling=false;
 };
+struct BattleMvpNeutralChain {
+    BorgGroundMelee action;
+    BorgGroundMeleeResult result;
+    u32 born=0;
+};
+struct BattleMvpSlash {
+    BorgProjectedSlash effect;
+    u32 generation=0;
+    u8 owner=0;
+    bool stage_impact=false;
+};
 struct BattleMvpActor {
     bool package_ground_walk=false;
     std::optional<BorgGroundWalkState> walk;
@@ -182,6 +195,7 @@ struct BattleMvpActor {
     u8 volley_target=255,volley_members=0;
     u32 volley_generation=0;
     u32 throw_shape=0; // one-based descriptor, zero for a legacy target
+    std::shared_ptr<const BattleMvpNeutralChain> neutral_chain;
     unsigned takeoff_ticks=0,dash_ticks=0,dash_duration=0,dash_cooldown=0,air_dashes_used=0;
     unsigned lab_air_windup_ticks=0,lab_air_recovery_ticks=0;
     unsigned lab_glide_entry_ticks=0;
@@ -925,6 +939,10 @@ public:
             return p&&p->target_anchor.has_value();
         });
         if(has_targets&&!terrain)return false;
+        for(const auto& p:config.packages)if(p&&p->neutral_chain){
+            CharacterMovementStaticGround ground;StageProjectileBounds bounds;
+            if(!terrain||!terrain->neutral_chain_stage(&ground,&bounds))return false;
+        }
         const bool has_area_reaction=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&std::any_of(p->projectiles.begin(),p->projectiles.end(),[](const auto& shot){
                 return shot.placement_terminal_area&&shot.placement_terminal_area->reaction_flight;
@@ -2340,6 +2358,28 @@ private:
                         recipient_size(i).value_or(BattleMvpSizeSample{}).applied};
             }
         }
+        std::array<std::optional<BattleMvpNeutralChain>,kBattleMvpMaxActors> entries{};
+        if(package)for(unsigned i=0;i<actor_count();++i){
+            const auto& p=*config_.packages[i];
+            const auto pressed=package_input[i].pressed;
+            if(!p.neutral_chain||!(pressed&BorgBattleInputs::b)||!actor_participating(i)||
+               pads[i].b||pads[i].l||pads[i].trigger_l_pressed)continue;
+            const auto request=neutral_request(i,aim_target_of(i));
+            if(!request)continue;
+            if(pressed&BorgBattleInputs::x){
+                auto probe=package_actions_[i];
+                probe.visit(p,{BorgBattleInputs::x,BorgBattleInputs::x,0},true,false,
+                    [](const auto&,u8,u8){return 0u;},[](auto...){});
+                if(probe.move!=BorgBattleActionState::none)continue;
+            }
+            CharacterMotionDriver driver;
+            auto members=neutral_members();
+            const auto heading=area_heading_word(actors_[i].facing);
+            auto& entry=entries[i].emplace();entry.born=tick_+1;
+            if(!heading||!terrain->neutral_chain_entry(*this,i,&driver)||
+               !entry.action.begin(*request,p.neutral_chain->sequence,p.neutral_chain->motion,driver,
+                                   *heading,{},&members,nullptr,&*p.ground_pulse))return false;
+        }
         ++tick_;
         package_event_count_=0;
         const auto area_amount_mirrors=capture_area_amount_mirrors();
@@ -2381,6 +2421,9 @@ private:
         for(unsigned i=0;i<actor_count();++i){
             auto& actor=actors_[i];
             actor.package_recovery_sample.reset();
+            if(actor.neutral_chain&&(actor.neutral_chain->result.requests.finish||package_interrupted[i]||
+               pulled[i]||!actor.health||area_reactions_[i]||area_recoveries_[i]||!actor.grounded))
+                stop_neutral_chain(i);
             // Only the ordinary grounded branch can carry this request forward.
             auto prior_walk=std::exchange(actor.walk,std::nullopt);
             auto prior_idle=std::exchange(actor.walk_idle,std::nullopt);
@@ -2461,6 +2504,17 @@ private:
             if(step_package_area_recovery(i,terrain,ground[i],origins)||step_package_area_reaction(i,terrain,ground[i],origins)){
                 package_interrupted[i]=true;
                 fly_visit(true);
+                continue;
+            }
+            if(entries[i]||actor.neutral_chain){
+                const bool entering=entries[i].has_value();
+                auto next=entering?std::move(*entries[i]):*actor.neutral_chain;
+                if(!step_neutral_chain(i,std::move(next),entering,package_input[i],terrain)){
+                    // The preview cannot take over a missing/recycled shape or
+                    // unsupported floor. Discard the candidate and its requests.
+                    stop_neutral_chain(i);package_interrupted[i]=true;
+                    actor.velocity={};actor.movement_speed=0;actor.action=BattleMvpAction::Idle;
+                }
                 continue;
             }
             if(definition&&definition->movement==BorgBattleMovement::Stationary)continue;
@@ -2902,6 +2956,18 @@ private:
                 cues|=u8(BorgMovementCue::AirJump);
             actor.package_movement_cues=cues;
             const auto& pulse=config_.packages[i]->ground_pulse;
+            if(actor.neutral_chain){
+                const auto& result=actor.neutral_chain->result;
+                if(result.requests.start_effect)
+                    ground_pulses_.request(u8(i),*pulse,actor.position,ground[i],1,actor.neutral_chain->action.chain().heading());
+                if(result.trail_yaw)
+                    ground_pulses_.request_trail(u8(i),*pulse,actor.position,1,*result.trail_yaw,cosmetic_stream_,
+                        [&](const BattleMvpVec& point)->std::optional<f32>{
+                            f32 y=0;
+                            if(!floor(terrain,point[0],point[2],point[1],&y))return {};
+                            return y;
+                        });
+            }
             if(pulse&&actor.grounded&&(ground_dash_entry[i]||landing_entry[i])){
                 // 800B2708 snapshots the parent after actor travel. The native
                 // dash command stands in for 80065EB0's +5AE steering result.
@@ -3013,7 +3079,7 @@ private:
             auto apply_turn=[&]{
                 if(volley.body!=old_heading)actor.facing=opening_heading(u16(volley.body));
             };
-             action.visit(*config_.packages[i],fly_owns_input[i]?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
+             action.visit(*config_.packages[i],fly_owns_input[i]||actor.neutral_chain?BorgBattleInputs{}:package_input[i],actor.grounded,package_interrupted[i],
                 [&](const auto& shot,u8 move,u8 return_stock){
                     apply_turn();return emit_package(i,move,shot,return_stock,origins);
                 },
@@ -3130,6 +3196,7 @@ private:
         }
         if(package)for(unsigned i=0;i<actor_count();++i)visit_package_anchor_markers(i);
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_guard(i);
+        if(package&&!step_projected_slashes(terrain)){ready_=false;return false;}
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_melee(i,terrain);
         if(package)step_package_fences(before);
         if(package){step_package_walk_pulses(walk_distance);step_package_field_cores();}
@@ -3222,6 +3289,7 @@ private:
         if(!solo){
             for(unsigned i=0;i<actor_count();++i)if(auto& actor=actors_[i];!actor.health){
                 actor.action=BattleMvpAction::Defeated;
+                if(actor.neutral_chain)stop_neutral_chain(i);
                 actor.walk_aim.reset();actor.walk_return.reset();
                 walk_modifiers_[i]={};
                 for(auto& field:fields_)if(field.id&&field.spec.follow&&field.owner==i)field={};
@@ -3354,6 +3422,8 @@ public:
         if(actor.hit_flash||area_reactions_[owner]||area_recoveries_[owner]||
            actor.package_fly.phase!=CharacterFlyPhase::Idle)return false;
         const auto& profile=*config_.packages[owner];
+        if(actor.neutral_chain&&!actor.neutral_chain->result.requests.finish)return true;
+        if(profile.neutral_chain&&neutral_request(owner,target))return true;
         const auto& other=actors_[target];
         const auto distance=std::hypot(other.position[0]-actor.position[0],other.position[2]-actor.position[2]);
         auto probe=package_actions_[owner];
@@ -3406,6 +3476,7 @@ public:
     u8 last_attacker()const{return last_attacker_;}u8 last_receiver()const{return last_receiver_;}
     const auto& impact_records()const{return impact_records_;}
     const auto& ground_pulses()const{return ground_pulses_.slots;}
+    const auto& projected_slashes()const{return projected_slashes_;}
     const auto& walk_pulses()const{return walk_pulses_;}
     const auto& smoke_clouds()const{return smoke_clouds_;}
     const auto& fields()const{return fields_;}
@@ -4831,6 +4902,104 @@ private:
             reached();
         }
         finish_package_rewind(owner);return false;
+    }
+    std::optional<BorgNeutralB> neutral_request(unsigned owner,u8 target)const{
+        const auto& a=actors_[owner];
+        const auto& spec=config_.packages[owner]->neutral_chain;
+        if(!spec||(a.neutral_chain&&!a.neutral_chain->result.requests.finish)||!a.grounded||a.dash_ticks||a.landing_ticks||a.takeoff_ticks||
+           a.hit_flash||a.walk||a.walk_brake||a.package_landing_pending||a.package_floor_offset||
+           area_reactions_[owner]||area_recoveries_[owner]||package_actor_slow(owner)!=1||
+           package_actions_[owner].move!=BorgBattleActionState::none)return {};
+        const auto selected=selected_target(owner);
+        if(!selected||selected->target.id.seat!=target||selected->scale!=1||
+           !aim_eligible(owner,target)||package_smoke_blocks_aim(owner,target))return {};
+        BorgNeutralB b;
+        b.requests5d4=0x60;b.attacker3e5=u8(1u<<owner);b.scale=selected->scale;
+        b.root=selected->root;b.selected=selected->target;b.ranges=spec->ranges;b.reach=spec->ranges[0];
+        BorgNeutralProbe probe;
+        if(!borg_neutral_b_probe(b,&probe)||probe.route!=BorgNeutralRoute::Close)return {};
+        return b;
+    }
+    BorgMeleeMembers neutral_members()const{
+        BorgMeleeMembers members{};
+        for(unsigned i=0;i<actor_count();++i)members[i]=actors_[i].volley_members;
+        return members;
+    }
+    void stop_neutral_chain(unsigned i){
+        actors_[i].neutral_chain.reset();refresh_volley_target(i,255);
+    }
+    bool step_neutral_chain(unsigned i,BattleMvpNeutralChain next,bool entering,BorgBattleInputs buttons,
+                            const IBattleMvpTerrain* terrain){
+        auto& actor=actors_[i];
+        const auto& spec=*config_.packages[i]->neutral_chain;
+        BorgGroundMeleeVisit input;
+        input.root=actor.position;input.scale=1;input.members=neutral_members();
+        input.pressed=buttons.pressed&BorgBattleInputs::b;
+        if(const auto& id=next.action.target();id){
+            input.retained=retained_target(presentation_scope(),*id);
+            if(!input.retained)return false;
+            if(entering)input.members[id->seat]|=u8(1u<<i);
+        }
+        CharacterMovementStaticGround ground;StageProjectileBounds bounds;
+        if(!terrain->neutral_chain_stage(&ground,&bounds)||package_actor_slow(i)!=1)return false;
+        ground.actor.fields_declared=true;ground.actor.current24=ground.actor.previous30=actor.position[1];
+        ground.query_height668=spec.movement.dimensions[2];ground.step674=spec.movement.dimensions[4];
+        // Native solid-peer and arena clipping stand in for downstream
+        // body resolution. The recovered travel step sees its own candidate.
+        NativeBorgContactResult body;
+        const auto accept=[&](const BattleMvpVec& start,const BattleMvpVec& end){
+            const auto peer=actor_target(i);
+            return start[1]==end[1]&&resolve_native_body_motion(i,peer==255?(i?0:1):peer,
+                {end[0]-start[0],end[2]-start[2]},true,terrain,&body)&&body.grounded&&body.position[1]==start[1];
+        };
+        if(!next.action.visit(input,spec.movement,ground,accept,&next.result,nullptr))return false;
+        actor.velocity={};
+        if(next.result.requests.move){actor.position=body.position;actor.velocity=body.actual_delta;}
+        actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);
+        actor.travel_distance+=actor.movement_speed;
+        actor.move_forward=actor.move_right=actor.upper_body_yaw=0;
+        actor.walk_return.reset();actor.walk_aim.reset();actor.package_ground_walk=false;
+        actor.facing=opening_heading(u16(next.action.chain().heading()));
+        actor.action=BattleMvpAction::Attack;
+        if(actor.dash_cooldown)--actor.dash_cooldown;
+        if(entering||!next.action.target())refresh_volley_target(i,next.action.target()?next.action.target()->seat:255);
+        actor.neutral_chain=std::make_shared<const BattleMvpNeutralChain>(std::move(next));
+        return true;
+    }
+    bool step_projected_slashes(const IBattleMvpTerrain* terrain){
+        for(unsigned i=0;i<actor_count();++i){
+            const auto& a=actors_[i];
+            if(!a.neutral_chain)continue;
+            const auto& event=a.neutral_chain->result.requests.event;
+            if(!event||event->selector!=1)continue;
+            auto free=std::find_if(projected_slashes_.begin(),projected_slashes_.end(),
+                [](const auto& slot){return slot.effect.phase()==BorgSlashPhase::Free;});
+            if(free==projected_slashes_.end())continue;
+            const auto& chain=a.neutral_chain->action.chain();
+            const auto& spec=config_.packages[i]->neutral_chain->slashes[event->argument];
+            CharacterLocalPose pose;CharacterPoseFrame frame;CharacterWorldPose world;
+            const auto root=mat4_multiply(mat4_translation(a.position.data()),mat4_rotation_y(std::atan2(a.facing.x,a.facing.z)));
+            if(!chain.pose(&pose,nullptr)||!character_pose_initial_frame(*chain.rig(),root,&frame,nullptr)||
+               !character_pose_direct_world(*chain.rig(),pose,frame,&world,nullptr)||
+               !free->effect.spawn(spec,{s16(a.model),chain.heading(),a.team,1,1},world.matrices))return false;
+            free->generation=actor_generation(i);free->owner=u8(i);
+        }
+        // Preview scheduling: visit new children after their parent's two
+        // lanes. No type-7 obstacles. Each slot reserves one contact request;
+        // no damaging pair is submitted by this presentation preview.
+        for(auto& slot:projected_slashes_)if(slot.effect.phase()!=BorgSlashPhase::Free){
+            BorgSlashVisit in;CharacterMovementStaticGround ground;
+            if(!terrain->neutral_chain_stage(&ground,&in.bounds))return false;
+            in.grids=ground.grids;in.declared=in.slots.declared=true;
+            in.owner_model=s16(actors_[slot.owner].model);
+            in.owner_phase=actor_participating(slot.owner)&&actor_generation(slot.owner)==slot.generation?1:2;
+            if(slot.effect.needs_contact(in))in.allocation=BorgSlashAllocation::Bound;
+            BorgSlashRequests result;
+            if(!slot.effect.visit(in,&result,nullptr))return false;
+            slot.stage_impact=result.stage_impact;
+            if(result.release)slot={};
+        }
+        return true;
     }
     void refresh_volley_target(unsigned owner,u8 target){
         // 8006A104 / 8006BF80, ordinary roster recipients. Native seat
@@ -6557,6 +6726,7 @@ private:
     std::array<BattleMvpImpact,16> impacts_{};std::array<GamePadState,kBattleMvpMaxActors> previous_{};unsigned impact_cursor_=0;u32 tick_=0,next_id_=0,shots_=0,hits_=0;
     std::array<BattleMvpImpactRecord,16> impact_records_{};
     BattleGroundPulses ground_pulses_{};
+    std::array<BattleMvpSlash,2*kBattleMvpMaxActors> projected_slashes_{};
     SourceByteRngState cosmetic_stream_{};
     std::array<ImpactPattern<BorgImpactTrail>,8> impact_trails_{};
     std::array<ImpactPattern<BorgImpactHazard>,8> hazard_patterns_{};

@@ -2408,6 +2408,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     if(!config.packages[0]->trailing_chain)pads[0].b|=frame>=33&&frame<=37;
                 }
             }
+            if(options.continuous_battle_demo&&!options.exercise_battle_mobility&&config.packages[0]->neutral_chain){
+                pads[0]={};
+                pads[0].a=frame==6||frame==18||frame==93;
+                pads[0].x=frame==93;
+            }
             if(options.exercise_gred_touchdown){
                 pads={};
                 if(!source_movement){error="touchdown smoke needs the source-movement package";return fail("script refused");}
@@ -2700,6 +2705,18 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     movement_audio_frames+=movement_pcm.size()/2;
             }
             for(unsigned i=0;i<world.actor_count();++i){
+                if(options.trace_package_battle)if(const auto& live=world.actors()[i].neutral_chain){
+                    const auto& chain=live->action.chain();
+                    const auto& requests=live->result.requests;
+                    const auto& p=world.actors()[i].position;
+                    gf::log_info(context,"borg-close","round=%u tick=%u actor=%u visit=%u phase=%u program=%u "
+                        "hand=%u event=%u burst=%u trail=%u retained=%u xz=%.4f,%.4f",
+                        restarts,world.tick(),i,world.tick()-live->born,unsigned(chain.phase()),
+                        unsigned(chain.animation().lanes[0].program),unsigned(requests.contact_group),
+                        unsigned(requests.event?requests.event->selector:0),unsigned(requests.start_effect),
+                        unsigned(live->result.trail_yaw.has_value()),unsigned(world.actors()[i].volley_target),
+                        double(p[0]),double(p[2]));
+                }
                 if(options.trace_package_battle)if(const auto selected=world.selected_target(i)){
                     const auto& shape=selected->target;
                     std::optional<BattleMvpVec> current;
@@ -2725,6 +2742,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                     (!world.config().packages[i]->movement_fx.empty()||world.config().packages[i]->air_jump_points))
                     gf::log_info(context,"borg-fx","round=%u tick=%u actor=%u cues=%u",restarts,world.tick(),i,unsigned(cues));
                 previous_cues[i]=cues;
+            }
+            if(options.trace_package_battle)for(const auto& slot:world.projected_slashes()){
+                const auto& s=slot.effect;
+                if(s.visible()||slot.stage_impact)
+                    gf::log_info(context,"borg-slash","round=%u tick=%u actor=%u record=%u remaining=%d "
+                        "stage=%u alpha=%.2f position=%.4f,%.4f,%.4f",restarts,world.tick(),unsigned(slot.owner),
+                        unsigned(s.record()),int(s.remaining()),unsigned(slot.stage_impact),double(s.alpha()),
+                        double(s.position()[0]),double(s.position()[1]),double(s.position()[2]));
             }
             if(options.trace_package_battle)for(const auto& shot:world.projectiles()){
                 if(!shot.active||!shot.from_package||shot.born_tick!=world.tick())continue;

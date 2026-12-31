@@ -220,6 +220,14 @@ public:
     u32 model_hash()const{return library_?library_->profile.model_hash:0;}
     const CharacterPoseRig* rig()const{return library_?&library_->rig:nullptr;}
     const CharacterLocalPose* initial_local_pose()const{return library_&&library_->transitions?&library_->initial_pose:nullptr;}
+    // Start an independent local action from the last composed body. Never
+    // change the library identity or seed of an already published snapshot.
+    bool with_frozen_entry(const CharacterLocalPose& pose,CharacterMotionDriver* out)const{
+        if(!out||!library_||!library_->frozen_target||library_->directional||library_->common_scale||
+           !character_pose_detail::local(library_->rig,pose))return false;
+        auto copy=std::make_shared<character_motion_driver_detail::Library>(*library_);
+        copy->initial_pose=pose;out->library_=std::move(copy);return true;
+    }
     std::array<s8,2> model_bones()const{return library_?library_->model_bones:std::array<s8,2>{-1,-1};}
     bool directional_transitions_mode()const{return library_&&library_->directional_transitions;}
     bool matches_program(const CharacterProgramAsset& p)const{

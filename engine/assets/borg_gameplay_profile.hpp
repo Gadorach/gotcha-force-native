@@ -2,6 +2,8 @@
 #include "engine/assets/battle_ko_force.hpp"
 #include "engine/assets/borg_trailing_chain.hpp"
 #include "engine/assets/borg_ground_pose.hpp"
+#include "engine/assets/borg_neutral_chain.hpp"
+#include <memory>
 #include "engine/assets/borg_size_profile.hpp"
 #include "engine/assets/battle_look_tail.hpp"
 #include "engine/assets/borg_reflection_policy.hpp"
@@ -813,6 +815,7 @@ struct BorgGameplayProfile {
     std::optional<BorgBattleCameraFollow> camera_follow;
     std::optional<std::array<f32,2>> target_ranges; // opponent ring variant, melee overlay (presentation only)
     std::optional<BorgTargetAnchor> target_anchor;
+    std::shared_ptr<const BorgNeutralChain> neutral_chain;
     std::optional<f32> cpu_scan_radius;
     std::optional<BorgBattleCpuPursuit> cpu_pursuit;
     std::optional<BorgBattleGroundDrive> ground_drive;
@@ -1222,6 +1225,20 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.target_ranges)for(f32 range:*p.target_ranges)if(!(range>=0&&range<=40000))return false;
     if(p.target_anchor&&(!p.target_anchor->valid()||p.variant!="normal"||p.static_body()||
        p.movement!=BorgBattleMovement::Grounded||p.cruise||!p.record_zero_body))return false;
+    if(const auto& c=p.neutral_chain;c){
+        if(!c->valid()||!p.target_anchor||!p.target_ranges||(*p.target_ranges)[1]!=c->ranges[0]||
+           !p.ground_pulse||p.ground_pulse->height!=c->movement.dimensions[2]||p.area_visual_split_bank.empty()||
+           p.ground_pose||p.pose_look||p.damage_kind||p.fly_toggle||p.flight_ticks||
+           p.animated_translation_percent!=100||p.moves.size()!=2)return false;
+        unsigned buttons=0;
+        for(const auto& m:p.moves){
+            if(m.activation!=BorgBattleActivation::Press||m.melee||m.hold_cycles||m.held_fire||
+               m.turning_volley||m.placement_cooldown||m.entry_range)return false;
+            if(m.button==BorgBattleButton::B&&m.throw_aim&&m.throw_aim->retain)buttons|=1;
+            if(m.button==BorgBattleButton::X&&!m.throw_aim)buttons|=2;
+        }
+        if(buttons!=3)return false;
+    }
     if(p.ground_drive&&(!p.ground_drive->valid()||p.movement!=BorgBattleMovement::Grounded||
                         p.cruise||p.fly_toggle||p.dash_disabled))return false;
     if(const auto& w=p.ground_walk;w&&(!w->valid()||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
@@ -2550,6 +2567,10 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !number(a[3],40,127,&pursuit.amplitude))return fail("invalid or duplicate CPU pursuit");
             pursuit.planar=a[0]=="xz";
             next.cpu_pursuit=pursuit;
+        }else if(key=="neutral-chain-preview"){
+            auto chain=std::make_shared<BorgNeutralChain>();
+            if(next.neutral_chain||!borg_neutral_chain_read(value,chain.get()))return fail("invalid neutral chain preview");
+            next.neutral_chain=std::move(chain);
         }else if(key=="target-anchor"){
             std::array<std::string_view,5> fields;
             BorgTargetAnchor anchor;u16 descriptor=0,bone=0;

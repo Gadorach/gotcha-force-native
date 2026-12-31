@@ -10,7 +10,7 @@ class BorgProjectedSlashView {
 public:
     static constexpr u8 queue_mask=36; // 9A6A8
     bool load(const HsdRecordAnimationBank& bank,const BorgSlashSpec& spec,RenderEngine& render,
-              u32 first_texture,u32 texture_limit,std::string* error){
+              u32 first_texture,u32 texture_limit,std::string* error,u32* next_texture=nullptr){
         ready_=false;
         if(spec.record==spec.fade_record||!first_texture||first_texture>texture_limit)return false;
         records_={spec.record,spec.fade_record};
@@ -24,6 +24,7 @@ public:
             scene.set_untextured_billboards(true);
             scene.set_enabled(true);
         }
+        if(next_texture)*next_texture=first_texture;
         ready_=true;return true;
     }
     AnimatedModelScene* prepare(const BorgProjectedSlash& child,u8 viewer_team,std::string* error){

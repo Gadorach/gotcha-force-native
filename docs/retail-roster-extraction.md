@@ -1453,6 +1453,21 @@ and their evidence. In the four-fighter Workshop trial, the second and
 third KOs move from 749/1033 to 836/1217; the first remains at 492.
 These are native regression timings, not original battle timings.
 
+`--neutral-chain-preview` additionally requires `--ninja-bomb-test`
+and `--retained-throw-test`. It changes idle grounded B for Normal Ninja
+and Sasuke. Keep a separate output directory: close B replaces an
+otherwise damaging shot with a motion and effects preview. Press B once
+at close range, then again during the first swing. The conversion binds
+both exact clips, the class events and the solo/split projected slash
+records. No melee HP or reaction writes are enabled. Unit rank, native
+solid actors, flat static support, the lab ceiling, empty type-7 slots
+and same-visit child scheduling are preview assumptions.
+
+```sh
+PYTHONPATH=. python3 -B tests/host/retail_neutral_chain_smoke.py \
+  build/battle-accuracy-cmake/gf_native local/walk-picker-source-v25/borgs --opengl
+```
+
 The original protected selector is yellow with a black outline.
 Hit flash and hit stop do not establish protection. The roster still
 needs the original spawn, stun and knockback state producers. Team

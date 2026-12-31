@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include "engine/assets/borg_neutral_chain.hpp"
 #include "engine/core/source_heading.hpp"
 #include "engine/gameplay/character_motion_driver.hpp"
 
@@ -8,19 +9,6 @@ namespace gf {
 // action admission, retained targets, floor motion, allocation and cleanup.
 // The VM owns motion and waits. Contact and class requests are separate data
 // so neither opcode is silently accepted by a motion-only GFMP reader.
-struct BorgMeleeStep {
-    u8 choice=0,contact_group=0;
-    s8 secondary=0,parameter=0;
-    struct Event {u32 wait=0;u8 selector=0,argument=0;}; // preceding upper wait offset
-    std::vector<Event> events;
-};
-struct BorgMeleeSequence {
-    u8 group=0;
-    s16 turn_step=0;
-    u16 approach_time=0;
-    f32 proximity=0,speed_cap=0,approach_factor=0,swing_factor=0,near_factor=0;
-    std::vector<BorgMeleeStep> steps;
-};
 struct BorgMeleeSecondary {
     s8 state43d=0,selector6f8=0,parameter6f9=0;
     // 4C6B4: the contact allocator's return value does not gate these writes.
@@ -113,6 +101,7 @@ public:
     u16 remaining()const{return timer_;}
     const BorgMeleeSecondary& secondary()const{return secondary_;}
     const CharacterProgramState& animation()const{return vm_.state();}
+    const CharacterPoseRig* rig()const{return driver_.rig();}
     bool pose(CharacterLocalPose* out,std::string* error)const{
         const auto& lanes=animation().lanes;
         return spec_&&driver_.compose_local_pose({lanes[0].motion,lanes[1].motion},out,error);

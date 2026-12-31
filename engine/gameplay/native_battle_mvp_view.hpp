@@ -11,6 +11,7 @@
 #include "engine/gameplay/battle_roster_series.hpp"
 #include "engine/gameplay/borg_mobility_hud.hpp"
 #include "engine/gameplay/borg_stock_hud.hpp"
+#include "engine/gameplay/borg_projected_slash_view.hpp"
 #include "engine/gameplay/model_pass_queue.hpp"
 #include "engine/gameplay/stage_inclined_ledge.hpp"
 #include "engine/gameplay/native_battle_mvp_borg.hpp"
@@ -513,6 +514,7 @@ private:
         package_body_texture_receipts_={};
         projectile_records_={};
         impact_record_scenes_={};
+        slash_views_={};
         u32 next_projectile_texture=118000;
         const auto bind_record=[&](AnimatedModelScene& scene,const HsdRecordAnimationBank& bank,u16 record,
                                    bool fade=false,bool material_zero=false,std::optional<u16> team_time={},u16 period=0){
@@ -585,6 +587,12 @@ private:
                     const bool fade=std::any_of(e.alpha.begin(),e.alpha.end(),[](const auto& key){return key.value[0]!=1;});
                     if(!bind_layer(impact_record_scenes_[i][pulse_binding+k],e.record,fade,false))return false;
                 }
+            }
+            if(const auto& chain=definitions[i]->neutral_chain;chain){
+                auto& views=slash_views_[i].emplace();
+                for(unsigned split=0;split<2;++split)
+                    if(!views[split].load(split?split_area_bank:impact_bank,chain->slashes[0],render,
+                                         next_projectile_texture,120048,error,&next_projectile_texture))return false;
             }
             const auto bind_impact=[&](u16 slot,u16 record,u16 scale,u16 ticks,u16 end_scale){
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
@@ -668,6 +676,23 @@ private:
     }
 public:
     bool supports_projectile_stage()const override{return (ready_||stage_manifest_)&&projectile_stage_ready_;}
+    bool neutral_chain_stage(CharacterMovementStaticGround* ground,StageProjectileBounds* bounds)const override{
+        if(!ground||!bounds||!supports_projectile_stage())return false;
+        ground->grids={&floor_,&projectile_grids_[0],&projectile_grids_[1]};
+        // Same declared static lab bounds as the ground-motion demo. Retail
+        // stage top, moving supports and type-7 slots are outside the preview.
+        ground->parameters={-100000,100000,500,0,-.5f,20000,-20000,true};
+        *bounds={projectile_bounds_,ground->parameters.high34,true};
+        return true;
+    }
+    bool neutral_chain_entry(const NativeBattleMvp& world,unsigned seat,CharacterMotionDriver* out)const override{
+        if(!pose_current(world)||!world.actor_participating(seat))return false;
+        const auto& borg=borgs_[model_slot(world,seat)];
+        const auto& profile=world.config().packages[seat];
+        return profile&&profile->neutral_chain&&profile==borg.package_profile_&&!borg.source_pose_active_&&
+            borg.presentation_ready_&&borg.last_tick_==world.tick()&&!borg.package_pose_held_&&
+            borg.chain_driver_.with_frozen_entry(borg.displayed_,out);
+    }
     bool projectile_stage(const BattleMvpVec& start,const BattleMvpVec& end,NativeBorgStageProjectileHit* out)const override{
         if(!out||!supports_projectile_stage())return false;
         StageProjectileSegment hit;
@@ -1307,9 +1332,9 @@ public:
         // Each viewport collects fresh wrapper identities. Register stage
         // first, then each live body and its visible slots. The queue walks
         // newest first; the renderer sorts deferred draws within each queue.
-        enum class Kind {Stage,Obstacle,Body,Part,Pulse};
+        enum class Kind {Stage,Obstacle,Body,Part,Pulse,Slash};
         struct Instance {Kind kind;unsigned owner,slot;};
-        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(1+kBorgBattlePartSlots)+BattleGroundPulses::capacity> instances;
+        std::array<Instance,2+kStageViewFadeObstacles+kBattleMvpMaxActors*(3+kBorgBattlePartSlots)+BattleGroundPulses::capacity> instances;
         std::array<AnimatedModelScene*,BattleGroundPulses::capacity> pulses{};
         unsigned count=0;
         ModelPassQueue queue;
@@ -1318,6 +1343,7 @@ public:
             if(count>=instances.size())return false;
             instances[count++]={kind,owner,slot};
             if(kind==Kind::Pulse)return queue.register_model(count,BattleGroundPulses::queue_mask,true);
+            if(kind==Kind::Slash)return queue.register_model(count,BorgProjectedSlashView::queue_mask,true);
             const bool actor=kind==Kind::Body||kind==Kind::Part;
             const bool mounted=kind==Kind::Part&&borgs_[model_slot(world,owner)].package_profile_->part_slots[slot].placement;
             return queue.register_model(count,mounted?1:actor?0x47:0x0f,true);
@@ -1330,6 +1356,10 @@ public:
             if(!enqueue(Kind::Body,i))return 0;
             for(unsigned j=0;j<borg.active_parts_.size();++j)
                 if(borg.active_parts_[j].record&&!borg.active_parts_[j].hidden&&!enqueue(Kind::Part,i,j))return 0;
+        }
+        for(unsigned j=0;j<world.projected_slashes().size();++j){
+            const auto& slash=world.projected_slashes()[j];
+            if(slash.effect.visible()&&!enqueue(Kind::Slash,slash.owner,j))return 0;
         }
         for(unsigned j=0;j<world.ground_pulses().size();++j){
             const auto& pulse=world.ground_pulses()[j];
@@ -1358,6 +1388,12 @@ public:
                     auto& obstacle=stage_fades_[i];
                     if(obstacle.views[viewer].alpha<1)draws+=obstacle.faded.draw(render,camera);
                     else draws+=(obstacle.profile.normal==2?stage_[1]:obstacle.normal).draw(render,camera);
+                }else if(instance.kind==Kind::Slash){
+                    auto& views=slash_views_[i];
+                    const auto& child=world.projected_slashes()[instance.slot].effect;
+                    auto* scene=views?(*views)[split_view].prepare(child,world.actors()[viewer].team,error):nullptr;
+                    if(!scene){render.end_model_pass();return 0;}
+                    draws+=scene->draw(render,camera);
                 }else if(instance.kind==Kind::Pulse){
                     auto& scene=*pulses[instance.slot];
                     const auto& pulse=world.ground_pulses()[instance.slot].state;
@@ -2426,6 +2462,7 @@ private:
         stage_fades_.clear();
         projectile_records_={};
         impact_record_scenes_={};
+        slash_views_={};
         return true;
     }
     bool load_stage(ByteView stage,ByteView floor,RenderEngine& render,std::string* error){
@@ -2492,6 +2529,7 @@ private:
         BorgAreaVisualLayer layer{};u8 layer_count=0;
     };
     std::array<std::map<u16,ImpactRecordDraw>,kBattleMvpMaxActors> impact_record_scenes_;
+    std::array<std::optional<std::array<BorgProjectedSlashView,2>>,kBattleMvpMaxActors> slash_views_;
     unsigned projectile_record_draws_=0;
     unsigned placement_area_draws_=0;
     unsigned projectile_trail_draws_=0;
