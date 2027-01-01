@@ -5,6 +5,7 @@
 #include <iostream>
 #include <limits>
 #include "engine/gameplay/character_carrier_aim.hpp"
+#include "engine/gameplay/character_carrier_warning.hpp"
 
 namespace {
 using namespace gf;
@@ -52,6 +53,27 @@ void source(){
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--source"){source();return 0;}
     check(argc==1,"expected no arguments or a source comparison");
+    for(int angle=-32768;angle<=32767;++angle){
+        const auto side=carrier_warning_sector(s16(angle),false);
+        const auto flipped=carrier_warning_sector(s16(angle),true);
+        const auto magnitude=std::abs(angle);
+        check(side==(magnitude<=10240?1:magnitude>22528?4:angle>0?2:8)&&
+              flipped==(side==2?8:side==8?2:side),"inclusive sector thresholds and reversed sides");
+    }
+    const CarrierVec forward{0,0,1},back{0,0,-1};
+    check(character_carrier_warning(back,{},back,{0,0,100},32767,false)==1,
+          "post-turn displacement takes priority over fallback velocity");
+    check(character_carrier_warning({},{},forward,{0,0,100},0,false)==4&&
+          character_carrier_warning({},{},{},{0,0,100},0,false)==0,
+          "a tiny step uses velocity only if it has a direction");
+    check(character_carrier_warning(back,{},forward,{0,0,100},16384,false)==2&&
+          character_carrier_warning(back,{},forward,{0,0,100},-16384,false)==8,
+          "heading wraps relative to the recipient camera");
+    check(character_carrier_warning(back,{},forward,{0,57,100},0,false)==4&&
+          character_carrier_warning(back,{},forward,{0,58,100},0,false)==0&&
+          character_carrier_warning({0,0,-100},{},forward,{0,0,-10},0,false)==0,
+          "3D cone uses the advanced root and rejects an overshoot");
+    check(!character_carrier_warning(back,{},forward,{0,NAN,1},0,false),"invalid warning geometry");
     const CarrierVec root{};
     CarrierSphereAimLock sphere{{71,0,0},20,true,true,true,false};
     auto plan=character_carrier_sphere_aim_visit(sphere,root,50,1,2);

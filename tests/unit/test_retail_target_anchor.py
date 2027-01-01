@@ -10,6 +10,22 @@ from tools.extract.source_image import DolImage
 
 
 class TargetAnchorTest(unittest.TestCase):
+    def test_sphere_clearance_is_explicit_and_independent_of_the_local_point(self):
+        hit = bytearray(7840)
+        hit[:2] = bytes((7, 255))
+        joints = [dict(index=i) for i in range(4)]
+        at = 32+80*7
+        struct.pack_into(">BBHHhhH4f", hit, at, 0, 3, 0x606, 0, 0, -1, 0, 0, 3, 0, 30)
+        self.assertEqual(preferred_anchor(hit, joints)[0], b"target-anchor=7|3|0|3|0\n")
+        row, receipt = preferred_anchor(hit, joints, sphere_radius=True)
+        self.assertEqual(row, b"target-anchor=7|3|0|3|0|30\n")
+        self.assertEqual(receipt["sphere_radius"], 30)
+        for kind, radius in ((1, 30), (2, 30), (0, 0), (0, 1001), (0, float("nan"))):
+            hit[at] = kind
+            struct.pack_into(">f", hit, at+0x18, radius)
+            with self.assertRaises(ValueError):
+                preferred_anchor(hit, joints, sphere_radius=True)
+
     def test_persistent_preferred_record(self):
         hit = bytearray(7840)
         hit[:5] = bytes((2, 1, 2, 7, 255))

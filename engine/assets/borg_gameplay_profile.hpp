@@ -47,8 +47,10 @@ struct BorgBattleSocket {u8 bone=0;std::array<f32,3> local{};bool aim_height=fal
 struct BorgTargetAnchor {
     u8 descriptor=0,bone=0;
     std::array<f32,3> local{};
+    std::optional<f32> sphere_radius{};
     bool valid()const{
-        return descriptor<32&&bone<32&&std::all_of(local.begin(),local.end(),
+        return descriptor<32&&bone<32&&(!sphere_radius||(*sphere_radius>=.01f&&*sphere_radius<=1000))&&
+            std::all_of(local.begin(),local.end(),
             [](f32 v){return std::isfinite(v)&&std::abs(v)<=4000;});
     }
 };
@@ -155,7 +157,11 @@ inline bool borg_projectile_uses_stage(BorgProjectileFloor floor){
 enum class BorgBlastTrigger:u8 {Actor,Floor,Impact,Expiry,Remote,Stage};
 enum class BorgProjectileReturn:u8 {None,Actor,Floor,Expiry,Remote,Stage,ExpiryOrProximity};
 enum class BorgGuidanceTarget:u8 {Snapshot,Tracking};
-struct BorgSocketGuidance {f32 degrees=0,clearance=0,lock_range=0;u8 period=0,return_visits=0;};
+struct BorgSocketGuidance {
+    f32 degrees=0,clearance=0,lock_range=0;
+    u8 period=0,return_visits=0;
+    bool warn=false;
+};
 struct BorgBattleGuidance {
     BorgGuidanceTarget target=BorgGuidanceTarget::Snapshot;
     f32 turn=0;u16 ticks=0;
@@ -1594,7 +1600,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     if(p.camera_body&&(!p.camera_body->valid()||p.damage_kind||!p.target_anchor))return false;
     if(p.target_ranges)for(f32 range:*p.target_ranges)if(!(range>=0&&range<=40000))return false;
     if(p.target_anchor&&(!p.target_anchor->valid()||p.variant!="normal"||p.static_body()||
-       p.movement!=BorgBattleMovement::Grounded||p.cruise||!p.record_zero_body))return false;
+       p.movement!=BorgBattleMovement::Grounded||p.cruise||!p.record_zero_body||
+       (p.target_anchor->sphere_radius&&(p.size_receiver||p.damage_kind))))return false;
     if(const auto& c=p.neutral_chain;c){
         if(!c->valid()||!p.target_anchor||!p.target_ranges||(*p.target_ranges)[1]!=c->ranges[0]||
            !p.ground_pulse||p.ground_pulse->height!=c->movement.dimensions[2]||p.area_visual_split_bank.empty()||
@@ -3335,7 +3342,14 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="target-anchor"){
             std::array<std::string_view,5> fields;
             BorgTargetAnchor anchor;u16 descriptor=0,bone=0;
-            if(next.target_anchor||!split_fields(value,&fields)||!number(fields[0],0,31,&descriptor)||
+            auto point=value;
+            if(std::count(value.begin(),value.end(),'|')==5){
+                const auto at=value.rfind('|');
+                if(!scalar(value.substr(at+1),.01f,1000,&anchor.sphere_radius.emplace()))
+                    return fail("invalid target sphere radius");
+                point=value.substr(0,at);
+            }
+            if(next.target_anchor||!split_fields(point,&fields)||!number(fields[0],0,31,&descriptor)||
                !number(fields[1],0,31,&bone))return fail("invalid or duplicate target anchor");
             anchor.descriptor=u8(descriptor);anchor.bone=u8(bone);
             for(unsigned k=0;k<3;++k)
@@ -3953,7 +3967,9 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         }else if(key=="socket-guidance"){
             std::array<std::string_view,5> a;BorgBattleGuidance spec;
             auto& s=spec.socket.emplace();u16 period=0;
-            if(guidance.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+            auto fields=value;
+            if(fields.ends_with("|warn")){fields.remove_suffix(5);s.warn=true;}
+            if(guidance.size()>=kBorgBattleAttacks||!split_fields(fields,&a)||!id(a[0])||
                !scalar(a[1],.01f,180,&s.degrees)||!number(a[2],1,127,&period)||!scalar(a[3],0,10000,&s.clearance)||
                !scalar(a[4],1,40000,&s.lock_range))
                 return fail("invalid socket guidance");

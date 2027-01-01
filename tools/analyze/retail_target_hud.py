@@ -75,7 +75,7 @@ def qualify_anchor(image):
         raise ValueError("target anchor dispatch or matrix threshold mismatch")
 
 
-def preferred_anchor(hit, joints):
+def preferred_anchor(hit, joints, *, sphere_radius=False):
     # 8A2BC includes flag 400 in the target list. 6B850 prefers flag 200
     # within the winning owner. 6BA60 retains a preferred selection.
     if len(hit) != 7840:
@@ -100,9 +100,19 @@ def preferred_anchor(hit, joints):
     if not all(-4000 <= value <= 4000 for value in point):
         raise ValueError("target anchor point outside portable range")
     row = f"target-anchor={index}|{joint}|" + "|".join(f"{value:.9g}" for value in point)
-    return (row+"\n").encode("ascii"), dict(descriptor=index, joint=joint, shape=shape, flags=flags,
-                                             local=point, collision_sha256=sha256(hit).hexdigest(),
-                                             native_owner_selection=True)
+    receipt = dict(descriptor=index, joint=joint, shape=shape, flags=flags, local=point,
+                   collision_sha256=sha256(hit).hexdigest(), native_owner_selection=True)
+    if sphere_radius:
+        # Capsule BattleUnit::aimable and GG4E08 8003A4B8/8003A5E4:
+        # +88 is the sphere core, independently of broad-phase padding.
+        if shape != 0:
+            raise ValueError("target clearance requires a sphere")
+        radius, = struct.unpack_from(">f", hit, 32+80*index+0x18)
+        if not .01 <= radius <= 1000:
+            raise ValueError("target sphere radius outside portable range")
+        row += f"|{radius:.9g}"
+        receipt["sphere_radius"] = radius
+    return (row+"\n").encode("ascii"), receipt
 
 
 def badge_bank(image, archive):

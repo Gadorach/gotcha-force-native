@@ -30,7 +30,7 @@ stock=shot-stock|5|300
 stock-clock=shot-stock|add-on-debit
 projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage
 projectile-speed-ramp=shinkuu-giri|4|80
-socket-guidance=shinkuu-giri|3|4|200|5500
+socket-guidance=shinkuu-giri|3|4|200|5500|warn
 socket-retirement=shinkuu-giri|2
 flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20
 flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20
@@ -258,7 +258,7 @@ int main(){
           shinkuu.speed_ramp->cap==80&&shinkuu.guidance&&shinkuu.launch_bone_heading&&
           shinkuu.guidance->socket&&shinkuu.guidance->socket->degrees==3&&
           shinkuu.guidance->socket->period==4&&shinkuu.guidance->socket->clearance==200&&
-          shinkuu.guidance->socket->lock_range==5500&&shinkuu.socket_return_visits()==2&&
+          shinkuu.guidance->socket->lock_range==5500&&shinkuu.guidance->socket->warn&&shinkuu.socket_return_visits()==2&&
           shinkuu.flight_capsules.size()==2&&shinkuu.flight_capsules[1].last[0]==-100&&
           !shinkuu.launch_body_heading&&shinkuu.record_look&&shinkuu.record_look->record==3&&
           shinkuu.record_look->velocity_basis&&shinkuu.record_look->scale_percent==100&&
@@ -371,13 +371,13 @@ int main(){
         check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid clip clock or visit budget refuses");
     }
     const auto camera_base=std::string(profile_text)+
-        "body-record=0\ntarget-anchor=7|3|0|3|0\ncamera-follow=165|430|500|0.02|0.045|0.02|0.045\n";
+        "body-record=0\ntarget-anchor=7|3|0|3|0|30\ncamera-follow=165|430|500|0.02|0.045|0.02|0.045\n";
     const std::string camera="rush-hit-camera=x-musou|600|10|-2048|12288|12288|-12288|-12288\n";
     const auto with_camera=camera_base+"camera-body=175|67\n"+camera+
         "rush-hit-camera=x-musou-air|600|10|-2048|12288|12288|-12288|-12288\n";
     BorgGameplayProfile camera_profile;
     check(borg_read_gameplay_profile(with_camera,&camera_profile,&error)&&camera_profile.camera_body&&
-          camera_profile.camera_body->width==67&&camera_profile.moves[x].rush->hit_camera&&
+          camera_profile.target_anchor->sphere_radius==30&&camera_profile.camera_body->width==67&&camera_profile.moves[x].rush->hit_camera&&
           camera_profile.moves[x_air].rush->hit_camera->pitch==-2048,"duel camera on both qualified rushes");
     check(!borg_read_gameplay_profile(camera_base+camera,&refused,nullptr)&&
           !borg_read_gameplay_profile(with_camera+camera,&refused,nullptr),"unbound and duplicate cameras refuse");

@@ -284,10 +284,34 @@ counts down to `8006C440`. The native `socket-guidance` binding uses
 the shared carrier step for that part of flight. The opponent range bit
 (`8006B0D4..8006B0F8`) compares the pre-movement 3D distance with 5500.
 `8006A104` / `8006BDA8` retain that permission at action entry. Native
-visibility stands in for additional status gates. Collision group 0 has
+visibility stands in for additional status gates. With `--target-anchor-test`,
+descriptor 7 publishes a 30-unit core radius. `8003A4B8` and `8003A5E4`
+take it from `+18` times the collider scale. `80083874` subtracts the
+retained sphere's `+88` before comparing clearance to 200. Older anchors
+still use the native radius. Collision group 0 has
 two radius-20 capsules with half axes `(100,60,0)` and `(-100,60,0)`.
 They use the same velocity frame as the model; the next visit takes its
 up hint from the last frame's Y column.
+
+### Incoming wave direction
+
+On every fourth powered visit with a retained lock, `80083AD4` calls
+`8006C440` to turn and advance the wave, then `800833A4` to notify
+the ordinary recipient. `8006D228` mode 1 compares the displacement
+with the vector from the advanced wave to the recipient root. The
+PowerPC branches at `8006D2E0` and `8006D320` substitute velocity only
+when displacement is tiny. A cosine below cos(30°) skips the write.
+An overshoot can therefore retain its lock without warning the target.
+
+The first `800452A0` result, from the recipient to the wave, is used
+at `8006D404` before the second, eye-relative call. The reference yaw
+is `+72` in the recipient's preceding camera row. The signed difference
+selects one of four bits, with inclusive boundaries at `±0x2800` and
+`±0x5800`. The result is ORed into `+58D`, cleared by `8006AE60`
+on the next visit. The native adapter reads only a matching round,
+seat, generation and previous follow-camera tick. It skips missing
+views, substitute targets and nonordinary owners. The linked-recipient
+path and live `+6B8` reversal are outside the ordinary duel binding.
 
 ### Wave lifetime and drawing
 
@@ -309,7 +333,7 @@ selects phase 2 **before** dispatch, consuming that visit immediately.
 The native binding uses owner participation and generation for that
 check. It shares the engine's projectile slots and delayed return counter.
 Actual pool capacity, shape exhaustion, other object classes, cross-object
-ordering, the post-turn callback and stage impact artwork remain open.
+ordering and stage impact artwork remain open.
 
 `800FBFAC` requests record 3 using the owner's team byte. The first
 material clip selects the blue/white wave at time 0 and the opposing
@@ -553,6 +577,12 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Verification performed
 
+- The 33 headless duels produced 30 incoming warnings and preserved
+  the preceding battle and shot events. At 1200 in the Sonic mirror,
+  the ground wave warned on ticks 34, 38, 42 and 46, released the lock
+  at 47 and hit at 48. At 1160 the 30-unit target radius delayed lock
+  release from 46 to 47 while preserving the hit at 48. The unanchored
+  training target received no warning. These are native trace results.
 - Posed separation changed two of 33 battle event streams. In the Sonic
   mirror at 450, step B hit at 13, 14, 19 and 20, and airborne close B
   hit at 179. Grounded chain and X hits stayed unchanged. The mixed
@@ -681,5 +711,5 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 - Verify special airborne conditions, approach pose
   timing and movement handoffs.
 - Verify generic and special airborne movement inputs, moving supports,
-  projectile post-turn behavior, pool pressure and cross-object ordering.
+  linked recipients, pool pressure and cross-object ordering.
 - Verify source timing and presentation against an original execution.

@@ -424,8 +424,11 @@ int main(int argc,char** argv){
     const std::array<BorgBattleInputs,3> actions{};
     for(unsigned tick=0;tick<16;++tick){
         check(world.step_roster(neutral,actions,false,&locked,{},nullptr,nullptr,nullptr,{},
-                                {nullptr,u8(tick==0),{}})&&!locked.combat_camera(world,0,640,240)&&
+                                 {nullptr,u8(tick==0),{}})&&!locked.combat_camera(world,0,640,240)&&
+              locked.previous_follow_yaw(world,0)&&locked.previous_follow_yaw(world,1)&&
+              !locked.previous_follow_yaw(world,2)&&!scene.previous_follow_yaw(world,0)&&
               locked.update(world,&error),"lock-on publishes only the current simulation tick");
+        check(!locked.previous_follow_yaw(world,1),"current camera cannot masquerade as the preceding visit");
     }
     const auto a=locked.combat_camera(world,0,640,240),b=locked.combat_camera(world,1,640,241);
     check(world.target_of(0)==1&&world.aim_target_of(0)==2&&a&&b&&

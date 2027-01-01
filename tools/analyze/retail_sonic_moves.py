@@ -332,6 +332,15 @@ def verify_dol(dol):
             (0x8008A65C, 0x3E4, "92fa6953e7aea5fe06460450ea539bf738406dc0632251b89ccba4c973b3adf4"),
             (0x8008AFF0, 0x20, "8ea8cac06c446278fad05cfae1dbe3ee6b3a321f4bfd1168269ce88283bef951"),
             (0x80083244, 0x80, "0d12380007430d1784fc3a5d0183bdd2c9b40b58252868175125d47bbd3e48c4"),
+            (0x80083874, 0x260, "c23840ec87ffac5a9781bf853f48d6d127c56575e5556a3a140a72e20ca5b47e"),
+            (0x80083AD4, 0xD0, "15edc0cf80125dea119cd052c77b612f22bbd0f8371d90c86159d023a7da5b23"),
+            (0x8006C440, 0x58, "3536755d13e7dad05c4305b47c4e69e018fd32ba433fd70452e48518be9d203e"),
+            (0x8006C1C8, 0x16C, "bf69f1a5b623461d2dfbe73d170ecfb084db4a11c2a0d8a72443bff2372c1b93"),
+            (0x800833A4, 0x48, "85f28ca7cb862de86bb86951ef8894919c7b38b6cb22c7daa1e41fe9330a7cca"),
+            (0x8006D228, 0x2F8, "8f327445889bf98aeea156e4537c74762dcbb654690ed62b1bb2d19eb1b87130"),
+            (0x80089898, 0xE4, "126a25b8262b9ec16da7e6121fd72318cce3c39faab481f718d2a559307c1299"),
+            (0x800101C8, 0x34C, "6b31792975c21d8c783a12814e0e68f17b796ca18686af875e75841a61248c82"),
+            (0x800452A0, 0x44, "cda6ef97281052cb1f03422007ce4b07056ec9232342bd6e0c2fd6c07fdd38b8"),
             (0x80088E50, 0x148, "c747b919f60eaad0d8b255db2b1fdc9ecb0bd22cea33c4930d1085dcdf34d3f4"),
             (0x80089D28, 0x18C, "e54aa8c702fe6c4f5d979f078766e3dc158bfe2009b24b036df7c39fb963e45e"),
             (0x8008A010, 0x98, "9e3c48b217073c790b5df5740d4fcd7b829c922cdc1bdd15dbfd406b171a34f1"),
@@ -342,6 +351,10 @@ def verify_dol(dol):
             (0x8006ED8C, 0x50, "20e4768ce6e7575769348491cb39b43c99f49cf015f958a4e5c8a3ace170bbe3")):
         if sha256(dol.read(at, size, "text")).hexdigest() != digest:
             raise ValueError(f"Sonic Samurai battle handler changed at {at:08X}")
+    # Mode 1 accepts incoming travel within 30 degrees. Tiny movement
+    # falls back to velocity before the same angle test.
+    if dol.read(0x804376B4, 12) != bytes.fromhex("2edbe6fe3fe0c15240000000"):
+        raise ValueError("Sonic Samurai projectile warning gate changed")
     # Projectile type-0x36 key 2: speed 20 -> cap 80, ramp 4, lifetime 600.
     # 800FBDC0 dispatches once per visit. Phase 2 only advances to 3;
     # phase 3 returns the carrier. 80083244 tests the incoming root.
@@ -412,7 +425,10 @@ def verify_dol(dol):
                          (0x800FC0E4, 0x80083874), (0x800FC0F8, 0x80083AD4),
                          (0x800FC050, 0x80083244), (0x800FC140, 0x80084170),
                          (0x800FC188, 0x8008AFF0), (0x800FC1B4, 0x80088E50),
-                         (0x80083B50, 0x8006C440)):
+                         (0x80083B50, 0x8006C440), (0x8006C454, 0x8006C1C8),
+                         (0x80083B58, 0x800833A4), (0x800833D8, 0x8006D228),
+                         (0x8006D328, 0x8023C480), (0x8006D3E8, 0x800452A0), (0x8006D410, 0x800452A0),
+                         (0x8002945C, 0x8006AE60), (0x80029530, 0x8000BDA4)):
         if dol.read(site, 4, "text") != struct.pack(">I", 0x48000001 | ((target-site) & 0x03fffffc)):
             raise ValueError("Sonic Samurai emission or guided flight call changed")
     a = dol.read(PROJECTILE_TYPE_A + 2 * 0x1c, 0x1c)
@@ -723,7 +739,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "stock-clock=shot-stock|add-on-debit",
         "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
         "projectile-speed-ramp=shinkuu-giri|4|80",
-        "socket-guidance=shinkuu-giri|3|4|200|5500",
+        "socket-guidance=shinkuu-giri|3|4|200|5500|warn",
         "socket-retirement=shinkuu-giri|2",
         "projectile-heading-record=shinkuu-giri|3|100",
         "projectile-team-material=shinkuu-giri|0|1",

@@ -39,6 +39,7 @@
 #include "engine/gameplay/native_battle_area_receiver.hpp"
 #include "engine/gameplay/borg_size_lease.hpp"
 #include "engine/gameplay/character_carrier_sweep.hpp"
+#include "engine/gameplay/character_carrier_warning.hpp"
 #include "engine/gameplay/character_recipient_effect.hpp"
 #include "engine/gameplay/native_placement_flight.hpp"
 #include "engine/gameplay/native_placement_shape.hpp"
@@ -255,6 +256,7 @@ struct BattleMvpActor {
     BorgMeleeTargetId touching_target{};
     StageBodyContact stage_contact{};
     u8 solid_floor_hold=0;
+    u8 incoming_sectors=0;
     bool was_touching(BorgMeleeTargetId target)const{
         return target.generation&&target.seat==touching_target.seat&&target.generation==touching_target.generation;
     }
@@ -2521,6 +2523,8 @@ private:
         }
         ++tick_;
         package_event_count_=0;
+        // 8006AE60 clears +58D before the new carrier visits.
+        for(unsigned i=0;i<actor_count();++i)actors_[i].incoming_sectors=0;
         const auto area_amount_mirrors=capture_area_amount_mirrors();
         if(neutral_duel_)for(unsigned i=0;i<2;++i){
             auto& a=actors_[i];a.reaction_refused=false;
@@ -7922,8 +7926,8 @@ private:
         else if(!shot.life)retire_package_shot(shot,PackageRetirement::Expired);
     }
     // Socket-launched flight shares the recovered clearance gate, refresh
-    // countdown and 3-D turn. The native aim sphere and owner eligibility
-    // stand in for the source shape pointer and owner status bits.
+    // countdown and 3-D turn. Capsule BattleUnit::aimable supplies the
+    // preferred part's radius. Legacy anchors use the native body proxy.
     bool step_socket_flight(BattleMvpProjectile& shot,const BorgBattleProjectileDefinition& definition){
         const auto& spec=*definition.guidance->socket;
         const auto& ramp=*definition.speed_ramp;
@@ -7942,13 +7946,27 @@ private:
             aim=CarrierAimPublication{*current.shape_lock,{}};
             if(aim_eligible(shot.owner,id.seat)&&actor_generation(id.seat)==id.generation){
                 if(id.shape){
-                    if(const auto ref=retained_target(presentation_scope(),id))
-                        aim->sphere={ref->center64,config_.actor_radius,true,true,false,false};
+                    if(const auto ref=retained_target(presentation_scope(),id)){
+                        const auto& target=*config_.packages[id.seat];
+                        if(!target.target_anchor)return false;
+                        aim->sphere={ref->center64,target.target_anchor->sphere_radius.value_or(config_.actor_radius),
+                                     true,true,!target.damage_kind,false};
+                    }
                 }else aim->sphere={package_aim_point(id.seat),config_.actor_radius,true,true,false,false};
             }
         }
         const auto step=character_authored_carrier_step(flight,current,aim);
         if(!step)return false;
+        // 80083AD4 -> 800833A4: after the turn and displacement, before
+        // fields and stage tests. Missing view data cannot change flight.
+        if(spec.warn&&step->aim.ordinary_owner_callback&&target_terrain_){
+            if(const auto yaw=target_terrain_->previous_follow_yaw(*this,id.seat)){
+                auto& recipient=actors_[id.seat];
+                const auto sector=character_carrier_warning(current.root,step->next.root,step->next.velocity,
+                                                            recipient.position,*yaw,false);
+                if(sector)recipient.incoming_sectors|=*sector;
+            }
+        }
         shot.velocity=step->next.velocity;
         shot.package_flight_speed=step->next.speed;
         shot.package_guide_countdown=step->next.countdown;

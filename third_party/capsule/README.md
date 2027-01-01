@@ -39,6 +39,10 @@ Adapted source at that revision:
   wall and lifetime handling in
   `crates/capsule_simulation/src/battle/projectile/projectile_state/flight.rs`.
   The US dispatch supplies the order and carrier return phases.
+  `tools/analyze/retail_target_hud.py` and the socket flight adapter
+  use the target part's radius from `battle/battle_unit/outline.rs`
+  and the surface release rule in `flight.rs`, with the period and
+  delay from `crates/capsule_content/src/import/layout/draft.rs`.
 * `engine/gameplay/borg_step_dash.hpp`, `native_battle_mvp.hpp` and
   `tests/unit/borg_gameplay.cpp`: `crates/capsule_simulation/src/input/stick_push.rs`,
   `content/definitions/rules/battle.toml` and

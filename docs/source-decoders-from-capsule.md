@@ -43,6 +43,15 @@ paired-single arithmetic remain outside the port.
 
 ## Samurai shots
 
+Capsule's `Draft` uses the homing period for both the first turn and
+subsequent turns. `BattleUnit::aimable` publishes the radius of the
+targeted part. `Projectile::follow` checks surface clearance every
+visit. The Sonic binding now supplies the preferred sphere's radius
+through `retail_target_hud.preferred_anchor`. GG4E08 adds a directional
+notification after a turn: `character_carrier_warning.hpp` handles
+the ordinary mode-1 branch. The shared carrier gate already reports
+when that callback is due. Its result never changes steering.
+
 `tools/analyze/capsule_strikes.py` checks the digest of the
 [shared Samurai shot plan](../third_party/capsule/samurai_shot.toml) and
 resolves `shot`, `shot_moving`, `shot_in_step` and `shot_in_air`. The

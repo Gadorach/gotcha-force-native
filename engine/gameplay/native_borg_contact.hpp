@@ -40,6 +40,7 @@ public:
     virtual bool push_contact_pose(const NativeBattleMvp&,unsigned,CharacterWorldPose*)const{return false;}
     virtual std::shared_ptr<const BattleNeutralBank> neutral_response_bank(unsigned,const BorgGameplayProfile&)const{return {};}
     virtual const CharacterWorldPose* previous_reaction_pose(const NativeBattleMvp&,unsigned)const{return nullptr;}
+    virtual std::optional<s16> previous_follow_yaw(const NativeBattleMvp&,unsigned)const{return {};}
     // A stateful authored look round advances only with its own completed view.
     virtual bool look_publication_current(const NativeBattleMvp&)const{return false;}
     // Only the completed, matching round's body publication may supply an

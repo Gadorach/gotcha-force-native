@@ -211,6 +211,8 @@ void ground_walk(){
               "preferred anchor uses a logical body joint");
         check(!borg_read_gameplay_profile(rules+"target-anchor=7|3|0|1|0\n",&refused,nullptr),"duplicate anchor");
         for(auto bad:{"target-anchor=32|3|0|1|0","target-anchor=1|32|0|1|0",
+                      "target-anchor=7|3|0|1|0|0","target-anchor=7|3|0|1|0|1001",
+                      "target-anchor=7|3|0|1|0|nan","target-anchor=7|3|0|1|0|30|30",
                       "target-anchor=1|0|0|4001|0","target-anchor=7|3|0|nan|0"})
             check(!borg_read_gameplay_profile(base+"body-record=0\n"+bad,&refused,nullptr),"invalid anchor");
         check(!borg_read_gameplay_profile(base+"target-anchor=7|3|0|1|0\n",&refused,nullptr),
@@ -1056,6 +1058,8 @@ void projectile_speed_ramp_cases(){
                           base+rule+socket_rows+steering+"guidance=shot|tracking|0.1|10\n",
                           base+rule+socket_rows+"socket-guidance=shot|3|0|200|1100\n",
                           base+rule+socket_rows+"socket-guidance=shot|3|4|-1|1100\n",
+                          base+rule+socket_rows+"socket-guidance=shot|3|4|200|1100|warn|warn\n",
+                          base+rule+socket_rows+"socket-guidance=shot|3|4|200|1100|unknown\n",
                           base+rule+socket_rows+"socket-guidance=shot|3|4|200|0\n",base+wing,
                           base+rule+socket_rows+steering+"flight-capsule=shot|0|0|0|0|0|0|20\n"})
         check(!borg_read_gameplay_profile(text,&rejected,nullptr),"incomplete or competing socket flight refuses");
@@ -1069,6 +1073,69 @@ void projectile_speed_ramp_cases(){
             ++reads;*point={0,180,0};*z={0,0,1};*y={0,1,0};return true;
         }
     } basis;
+    {
+        struct TargetStage:WallGround {
+            bool registered=true;
+            std::optional<s16> yaw=32767;
+            mutable unsigned reads=0;
+            bool target_anchor_point(const NativeBattleMvp& world,unsigned seat,
+                                     std::optional<BattleMvpVec>* out)const override{
+                if(seat!=1)return false;
+                out->reset();
+                if(registered)*out=BattleMvpVec{0,180,world.actors()[1].position[2]};
+                return true;
+            }
+            std::optional<s16> previous_follow_yaw(const NativeBattleMvp&,unsigned seat)const override{
+                check(seat==1,"the warning belongs to the retained recipient");
+                ++reads;
+                return yaw;
+            }
+        } stage;
+        const auto source=parse(base+rule+socket_rows+"socket-guidance=shot|3|4|200|1100|warn\n");
+        const auto sphere=parse(base+"body-record=0\ntarget-anchor=7|3|0|0|0|30\n");
+        const auto proxy=parse(base+"body-record=0\ntarget-anchor=7|3|0|0|0\n");
+        NativeBattleMvp world;BattleMvpConfig config;
+        const auto& wave=world.projectiles()[0];
+        const auto& recipient=world.actors()[1];
+        auto tick=[&](bool press=false){
+            check(world.step({},false,&stage,nullptr,nullptr,nullptr,
+                  {BorgBattleInputs{u8(press?BorgBattleInputs::b:0),0,0},{}},&basis),"guided wave visit");
+        };
+        auto launch=[&](const auto& weapon,const auto& rival,f32 range){
+            config.packages={weapon,rival};config.spawn={BattlePoint{},BattlePoint{0,range}};
+            stage.reads=0;stage.registered=true;stage.yaw=32767;
+            check(world.start(config,&stage),"anchored wave fixture");
+            tick(true);tick();tick();
+            check(wave.active&&wave.package_guide_ticks&&wave.package_guide_shape.shape==8&&
+                  !recipient.incoming_sectors&&!stage.reads,"launch holds the preferred part without a warning");
+        };
+        launch(source,sphere,230);tick();
+        check(wave.active&&!wave.package_guide_ticks,"clearance equality releases only the lock");
+        launch(source,sphere,231);tick();
+        check(wave.package_guide_ticks&&wave.package_guide_countdown==3,"one unit beyond the sphere retains guidance");
+        launch(source,proxy,231);tick();
+        check(!wave.package_guide_ticks,"an older anchor keeps the native 42-unit proxy");
+        launch(source,sphere,1000);
+        tick();tick();tick();
+        check(!stage.reads&&!recipient.incoming_sectors,"locked straight flight cannot warn");
+        tick();
+        check(stage.reads==1&&recipient.incoming_sectors==1&&!world.actors()[0].incoming_sectors&&
+              wave.package_guide_countdown==4,"the first refresh publishes the recipient sector");
+        const auto endpoint=wave.position;
+        tick();check(!recipient.incoming_sectors,"the next preparation clears the preceding warning");
+        stage.yaw=16384;tick();tick();tick();
+        check(stage.reads==2&&recipient.incoming_sectors==2,"the next turn uses the new camera heading");
+        launch(source,sphere,1000);stage.yaw.reset();
+        tick();tick();tick();tick();
+        check(stage.reads==1&&!recipient.incoming_sectors&&wave.position==endpoint&&wave.package_guide_ticks,
+              "missing camera data leaves flight unchanged");
+        launch(socket_shot,sphere,1000);tick();tick();tick();tick();
+        check(!stage.reads&&!recipient.incoming_sectors&&wave.position==endpoint,"legacy guidance has no warning");
+        launch(source,sphere,1000);tick();tick();tick();stage.registered=false;tick();
+        stage.registered=true;tick();
+        check(!stage.reads&&!recipient.incoming_sectors&&!wave.package_guide_ticks&&wave.active,
+              "lost shape on refresh cannot notify or reacquire");
+    }
     {
         using Exit=BattleMvpProjectile::Exit;
         using Event=BorgBattleEventKind;

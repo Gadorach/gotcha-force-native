@@ -1457,7 +1457,7 @@ class RosterFormatTests(unittest.TestCase):
             "move=x-musou-air|x|29|airborne|121|4:3",
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
             "projectile-speed-ramp=shinkuu-giri|4|80",
-            "socket-guidance=shinkuu-giri|3|4|200|5500",
+            "socket-guidance=shinkuu-giri|3|4|200|5500|warn",
             "socket-retirement=shinkuu-giri|2",
             "projectile-team-material=shinkuu-giri|0|1",
             "shot-aim=shinkuu-giri|1|3072|0.9",
@@ -1733,6 +1733,13 @@ class RosterFormatTests(unittest.TestCase):
                 sonic_moves.verify_dol(Changed(address))
         for address in (0x80437034, 0x80437038, 0x80436FF8, 0x80436F70):
             with self.assertRaisesRegex(ValueError, "stage body limits"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x804376B4, 0x804376B8):
+            with self.assertRaisesRegex(ValueError, "warning gate"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x80083874, 0x80083B58, 0x8006C454, 0x8006C2C0, 0x800833D8, 0x8006D404,
+                        0x8006D4EC, 0x80089898, 0x8001029C, 0x800452A0):
+            with self.assertRaisesRegex(ValueError, "battle handler changed"):
                 sonic_moves.verify_dol(Changed(address))
         for address in (0x8002E268, 0x8003618C, 0x8003676C, 0x80036C5C, 0x8003EF1C,
                         0x8002BE08, 0x8002BEB8, 0x8003D744, 0x8003F320, 0x8003FA68):

@@ -1523,6 +1523,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "shot_plan":"Capsule bd0c600 shared/samurai_shot.toml (MIT, Umihara Data Architects)",
                 "rush_glide":"GG4E08 80164C74: last accepted root displacement; native movement history and support",
                 "wave_retirement":"GG4E08 800FBDC0/800FC00C: incoming stage bounds, prior contact, two return visits; native owner generation and contact",
+                "wave_warning":"GG4E08 800833A4 -> 8006D228 mode 1; ordinary target and preceding follow camera",
                 "source_battle_pools":sonic_moves.battle_pool_layout(dol),
                 "shared_pool_pressure_verified":False,
                 "push_body":{"weight":110,"descriptors":[4,5,6,7,9],
@@ -1906,7 +1907,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
         if (b"\nbody-record=0\n" in rules and b"\nmovement=grounded-v1|" in rules and
                 b"\nbody-motion=" not in rules and b"\ncruise-boost=" not in rules and
                 b"\ntarget-ranges=" in rules and joints):
-            anchor = preferred_anchor(member.read(2, reaction_emit.HIT_BYTES)[0], joints)
+            anchor = preferred_anchor(member.read(2, reaction_emit.HIT_BYTES)[0], joints,
+                                      sphere_radius=bool(battle_receipt and "sonic_samurai_moves" in battle_receipt))
             if anchor:
                 if b"\ntarget-anchor=" in rules or len(rules)+len(anchor[0]) > 16 << 10:
                     raise ValueError("target anchor conflict or gameplay byte budget")

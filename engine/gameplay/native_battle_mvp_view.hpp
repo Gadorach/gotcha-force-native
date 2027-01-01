@@ -790,6 +790,14 @@ public:
            borg.package_profile_!=world.config().packages[seat])return nullptr;
         return &borg.world_;
     }
+    std::optional<s16> previous_follow_yaw(const NativeBattleMvp& world,unsigned seat)const override{
+        if(!ready_||!world.tick()||!world.owns_motion_scope(camera_round_)||
+           seat>=combat_cameras_.size()||!world.actor_participating(seat))return {};
+        const auto& published=combat_cameras_[seat];
+        if(published.generation!=world.actor_generation(seat)||!published.generation||
+           published.tick!=world.tick()-1)return {};
+        return published.follow.angles70[1];
+    }
     bool neutral_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
         return seat<world.actor_count()&&world.config().packages[seat]&&world.config().packages[seat]->neutral_chain&&
                current_contact_pose(world,seat,out);

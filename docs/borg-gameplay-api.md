@@ -1023,6 +1023,11 @@ release=arc-twin|6|arc-stock|1|arc
   no anchor. The HUD projects the current point, while the previous
   point and the entering owner's root and scale determine range.
   Older profiles without a declaration retain the body-bounds proxy.
+  A sixth field, `target-anchor=descriptor|joint|x|y|z|sphere-radius`,
+  supplies the preferred sphere's core radius (0.01–1000 world units)
+  for socket guidance on an ordinary unit-scale body. Size receivers
+  and special damage kinds cannot use this extension. It has no effect
+  on the HUD range, melee admission or receiving geometry.
 - `target-ranges=outer|melee` supplies two inclusive XYZ thresholds
   (0–40000 world units) for the optional opponent HUD. Melee uses the
   owner's current scale, with one quarter of the excess above 1. The
@@ -2482,7 +2487,8 @@ and `projectile-speed-ramp`. It excludes ordinary `guidance`. The emission
 visit captures the socket point and basis. Each subsequent visit applies
 the capped gain to spatial speed **before** travel. A retained lock turns
 at most the specified degrees every `period` visits (1–127). Clearance
-is centre distance minus the native aim radius. At or below the threshold
+is centre distance minus the retained anchor's sphere radius, falling
+back to the native actor radius when absent. At or below the threshold
 the projectile continues straight without reacquiring.
 
 The host retains the selected anchor and generation at action entry, or a native
@@ -2492,6 +2498,14 @@ the lock to another actor. The lock range checks the pre-movement 3D
 distance at entry. A field breaking guidance leaves the speed
 ramp active; a shot pull takes over velocity. Stage and damage checks
 remain in the ordinary projectile pass.
+
+Append `|warn` to `socket-guidance` to notify an ordinary target on
+steering refreshes. This needs a retained descriptor and the preceding
+follow camera for that seat and generation. A shot still heading within
+30 degrees of the target's root after movement contributes a sector bit:
+1 forward, 2 positive yaw, 4 behind, 8 negative yaw. Bits accumulate
+for one visit. Missing camera data suppresses the notification alone.
+`--trace-package-battle` reports the recipient and mask as `borg-incoming`.
 
 `flight-capsule=projectile|ax|ay|az|bx|by|bz|radius` attaches up to four
 capsules in the projectile velocity frame to a `socket-guidance` shot.
