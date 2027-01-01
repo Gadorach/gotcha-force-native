@@ -483,6 +483,9 @@ struct BattleMvpPlacementShape {
     std::array<BattleMvpVec,2> endpoints{};
 };
 struct BattleMvpProjectile {
+    enum class Exit:u16 {None,Actor,Floor,UnknownFloor,Expired,Outside,Remote,Guard,Stage,UnknownStage,
+                         OwnerEnded,Proximity,UnlandedFuse,ShapeRefused,PlacementContact,PlacementDestroyed,
+                         PlacementAreaDestroyed};
     bool active=false;u32 id=0;u8 owner=0;BattleMvpWeapon weapon=BattleMvpWeapon::Bullet;
     BattleMvpVec position{},previous{},velocity{};unsigned life=0;bool landed=false;
     // Optional API-authored payload used by the same battle object pool.
@@ -526,6 +529,9 @@ struct BattleMvpProjectile {
     bool package_impact_shape=false;
     BattleMvpBallisticFlight ballistic{};
     u8 package_contact_return_left=0;
+    Exit package_return_reason=Exit::Actor;
+    u32 socket_owner_generation=0;
+    u8 socket_contact=255;
     BattlePlacementPhase placement=BattlePlacementPhase::None;
     u16 placement_hp=0,placement_exit=0;
     u32 placement_closed_tick=0;
@@ -979,6 +985,7 @@ public:
 };
 class NativeBattleMvp {
     friend class BattleReservePreparation;
+    using PackageRetirement=BattleMvpProjectile::Exit;
 public:
     static constexpr unsigned tick_rate=kBattleTicksPerSecond,max_projectiles=128;
     bool start(const BattleMvpConfig& config={},const IBattleMvpTerrain* terrain=nullptr){
@@ -1014,7 +1021,8 @@ public:
             return p&&std::any_of(p->moves.begin(),p->moves.end(),[](const auto& m){return bool(m.attached_swing);});
         });
         const bool needs_motion_bounds=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
-            return p&&std::any_of(p->moves.begin(),p->moves.end(),[](const auto& m){return m.air_strike||m.shot_travel();});
+            return p&&(std::any_of(p->moves.begin(),p->moves.end(),[](const auto& m){return m.air_strike||m.shot_travel();})||
+                       std::any_of(p->projectiles.begin(),p->projectiles.end(),[](const auto& a){return a.socket_return_visits();}));
         });
         if(has_attached){
             // 8002E544: only ordinary bodies set strike bit 0x10. Other
@@ -4081,7 +4089,7 @@ private:
             }
             if(shot.package_contact_return_left){
                 if(!--shot.package_contact_return_left)
-                    record_package(BorgBattleEventKind::Retired,shot.owner,shot.package_move,0,shot.id,u16(PackageRetirement::Actor));
+                    record_package(BorgBattleEventKind::Retired,shot.owner,shot.package_move,0,shot.id,u16(shot.package_return_reason));
                 continue;
             }
             shot.previous=shot.position;
@@ -6782,6 +6790,7 @@ private:
                 shot.package_guide_target=target;shot.package_guide_ticks=definition.guidance->ticks;
             }
             if(socket_flight){
+                if(definition.socket_return_visits())shot.socket_owner_generation=actor_generation(owner);
                 // The launch basis supplies velocity even when a target is held.
                 // Only the original entry target can supply a steering lock.
                 shot.package_flight_speed=definition.speed;
@@ -6857,9 +6866,6 @@ private:
                 owner,move,frame,first?first:slot.id,first?attack.count:0);
         }
     }
-    enum class PackageRetirement:u16 {None,Actor,Floor,UnknownFloor,Expired,Outside,Remote,Guard,Stage,UnknownStage,
-                                       OwnerEnded,Proximity,UnlandedFuse,ShapeRefused,PlacementContact,PlacementDestroyed,
-                                       PlacementAreaDestroyed};
     bool package_smoke_blocks_aim(unsigned owner,u8 smoke_target)const{
         const auto& start=actors_[owner].position;const auto& end=actors_[smoke_target].position;
         const BattleMvpVec delta{end[0]-start[0],end[1]-start[1],end[2]-start[2]};
@@ -7383,6 +7389,18 @@ private:
             defer_package_impact_shape(shot.id,reason==PackageRetirement::Floor||reason==PackageRetirement::Stage);
         shot.active=false;
         shot.package_rewind_path={};
+        if(const auto visits=definition.socket_return_visits()){
+            // 800FC16C closes the shape and draw queue. Phase 2 advances
+            // to 3 on the next visit, then 800FC1A8 releases the cell.
+            // 800FBDC0 instead dispatches phase 2 immediately on owner loss.
+            shot.package_return_reason=reason;
+            shot.package_contact_return_left=u8(visits-(reason==PackageRetirement::OwnerEnded));
+            if(reason==PackageRetirement::Actor)
+                record_package(BorgBattleEventKind::ProjectileContactClosed,shot.owner,shot.package_move,0,
+                               shot.id,shot.package_contact_return_left,shot.socket_contact);
+            shot.socket_contact=255;
+            if(shot.package_contact_return_left)return;
+        }
         record_package(BorgBattleEventKind::Retired,shot.owner,shot.package_move,0,shot.id,u16(reason));
         const auto channel=std::exchange(shot.package_return_stock,u8(255));
         if(channel==255||!actors_[shot.owner].health)return;
@@ -7798,7 +7816,24 @@ private:
         const auto& ramp=definition.speed_ramp;
         const bool spatial=ramp&&ramp->spatial;
         const bool socket_flight=definition.guidance&&definition.guidance->socket;
+        const bool staged_return=definition.socket_return_visits()!=0;
+        if(staged_return&&(!actor_participating(shot.owner)||actor_generation(shot.owner)!=shot.socket_owner_generation)){
+            retire_package_shot(shot,PackageRetirement::OwnerEnded);return;
+        }
         if(socket_flight&&shot.born_tick==tick_)return;
+        if(staged_return){
+            // Capsule projectile_state/flight.rs: owner, flight, and wall
+            // outcomes. US 800FC00C consumes the last pair pass before
+            // checking the *previous* endpoint and the signed lifetime.
+            if(shot.socket_contact!=255){retire_package_shot(shot,PackageRetirement::Actor);return;}
+            CharacterMovementStaticGround ground;StageProjectileBounds bounds;bool outside=false;
+            if(!terrain||!terrain->neutral_chain_stage(&ground,&bounds)||
+               !stage_projectile_outside(bounds,shot.position,&outside)){
+                retire_package_shot(shot,PackageRetirement::UnknownStage);return;
+            }
+            if(outside){retire_package_shot(shot,PackageRetirement::Outside);return;}
+            if(!shot.life){retire_package_shot(shot,PackageRetirement::Expired);return;}
+        }
         const bool opening=spatial&&shot.born_tick==tick_;
         // The commanded placement tests the contact latch and HP before
         // the countdown, then expires at its previous root before moving.
@@ -7896,6 +7931,7 @@ private:
             step={shot.velocity[0]*travel,rise*travel,shot.velocity[2]*travel};
             if(spatial&&!shot.package_ramp_deflected)
                 shot.package_flight_speed=std::min(ramp->cap,shot.package_flight_speed+ramp->gain);
+            if(staged_return)--shot.life; // zero still tests the stage and participates in this pair pass
         }
         const auto& profile=*config_.packages[shot.owner];
         const auto size_steps=definition.size_contact_steps;
@@ -8026,8 +8062,13 @@ private:
             }
             if(shot.package_pull_units)queue_package_pull(shot,recipient,actor.position);
             if(shot.package_rewind_path.count)queue_package_recipient_rewind(shot,recipient);
-            // Resume on the next visit from the accepted contact point,
-            // not from the untested remainder of this step.
+            if(staged_return){
+                // +1D9 is written after the flight visit. The wave remains
+                // drawable for this sample; the next visit cannot move it.
+                shot.socket_contact=recipient;
+                return;
+            }
+            // A continuing shot resumes at the accepted contact point.
             if(continuing)shot.package_hit_recipients|=u8(1u<<recipient);
             else if(shot.package_direct_release&&definition.actor_contact_return_visits){
                 // Stop collision and presentation now. Only custody of the
@@ -8056,7 +8097,7 @@ private:
                 }
             }else impact(shot.position,false);
         }
-        if(retire==PackageRetirement::None&&!command_fuse){
+        if(retire==PackageRetirement::None&&!command_fuse&&!staged_return){
             if(outside_package_arena(shot.position))
                 retire=PackageRetirement::Outside;
             else if(!opening&&(!shot.placement_published()||shot.born_tick!=tick_)&&!--shot.life){

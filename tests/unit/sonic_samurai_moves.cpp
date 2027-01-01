@@ -30,6 +30,7 @@ stock-clock=shot-stock|add-on-debit
 projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage
 projectile-speed-ramp=shinkuu-giri|4|80
 socket-guidance=shinkuu-giri|3|4|200|5500
+socket-retirement=shinkuu-giri|2
 flight-capsule=shinkuu-giri|-100|-60|0|100|60|0|20
 flight-capsule=shinkuu-giri|100|-60|0|-100|60|0|20
 projectile-heading-record=shinkuu-giri|3|100
@@ -256,7 +257,7 @@ int main(){
           shinkuu.speed_ramp->cap==80&&shinkuu.guidance&&shinkuu.launch_bone_heading&&
           shinkuu.guidance->socket&&shinkuu.guidance->socket->degrees==3&&
           shinkuu.guidance->socket->period==4&&shinkuu.guidance->socket->clearance==200&&
-          shinkuu.guidance->socket->lock_range==5500&&
+          shinkuu.guidance->socket->lock_range==5500&&shinkuu.socket_return_visits()==2&&
           shinkuu.flight_capsules.size()==2&&shinkuu.flight_capsules[1].last[0]==-100&&
           !shinkuu.launch_body_heading&&shinkuu.record_look&&shinkuu.record_look->record==3&&
           shinkuu.record_look->velocity_basis&&shinkuu.record_look->scale_percent==100&&

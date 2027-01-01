@@ -255,13 +255,23 @@ def verify_dol(dol):
             (0x8008A2BC, 0x314, "2c811080af75624f6664c00f6e11b229fdb83bea44b41482b53b2ed14d2f0528"),
             (0x8008A65C, 0x3E4, "92fa6953e7aea5fe06460450ea539bf738406dc0632251b89ccba4c973b3adf4"),
             (0x8008AFF0, 0x20, "8ea8cac06c446278fad05cfae1dbe3ee6b3a321f4bfd1168269ce88283bef951"),
+            (0x80083244, 0x80, "0d12380007430d1784fc3a5d0183bdd2c9b40b58252868175125d47bbd3e48c4"),
+            (0x80088E50, 0x148, "c747b919f60eaad0d8b255db2b1fdc9ecb0bd22cea33c4930d1085dcdf34d3f4"),
+            (0x80089D28, 0x18C, "e54aa8c702fe6c4f5d979f078766e3dc158bfe2009b24b036df7c39fb963e45e"),
+            (0x8008A010, 0x98, "9e3c48b217073c790b5df5740d4fcd7b829c922cdc1bdd15dbfd406b171a34f1"),
+            (0x800FBC64, 0x564, "51a07a3e7f57240b75e2cab2456a5913b7a06067ec5311f693c8e13b47a43696"),
+            (0x800FC1C8, 0x40, "2213638b5d56b61c12ca1fd6cf846166d5dd7437f786786e4030ada78b90acbd"),
             (0x800F036C, 0x54, "ef81b5c3d2e79825e2191621107327329cabc6651c9828613801b9f25230712f"),
-            (0x800FBFBC, 0x40, "953c7e50cef22ad78d94c21cc1813591dbe7107a2b17f08ab5b8d62b82c72baa"),
             (0x8006E1D0, 0x1CC, "1055acf4fe6ad9da444e3457fd877cb32f91bf4cacaf07f5ba28f39664a796ae"),
             (0x8006ED8C, 0x50, "20e4768ce6e7575769348491cb39b43c99f49cf015f958a4e5c8a3ace170bbe3")):
         if sha256(dol.read(at, size, "text")).hexdigest() != digest:
             raise ValueError(f"Sonic Samurai battle handler changed at {at:08X}")
     # Projectile type-0x36 key 2: speed 20 -> cap 80, ramp 4, lifetime 600.
+    # 800FBDC0 dispatches once per visit. Phase 2 only advances to 3;
+    # phase 3 returns the carrier. 80083244 tests the incoming root.
+    if (dol.read(0x8031EB4C, 20) != struct.pack(">5I", 0x800FBE58, 0x800FC00C, 0x800FC19C, 0x800FC1A8, 0) or
+            dol.read(0x80437AEC, 8) != struct.pack(">2f", 750, -1000)):
+        raise ValueError("Sonic Samurai wave retirement or stage margins changed")
     if (dol.read(0x801645A0, 4, "text") != struct.pack(">I", 0x38800002) or
             dol.read(0x800FBFF0, 4, "text") != struct.pack(">I", 0x38800000 | WAVE_SOUND) or
             dol.read(0x8006B0D8, 12, "text") != bytes.fromhex("5463103ac01e075838030814") or
@@ -314,6 +324,8 @@ def verify_dol(dol):
                          (0x801489A8, 0x8006E1AC), (0x801489B4, 0x8006D144),
                          (0x8006E1BC, 0x8006E1D0), (0x8006E298, 0x800452A0),
                          (0x800FC0E4, 0x80083874), (0x800FC0F8, 0x80083AD4),
+                         (0x800FC050, 0x80083244), (0x800FC140, 0x80084170),
+                         (0x800FC188, 0x8008AFF0), (0x800FC1B4, 0x80088E50),
                          (0x80083B50, 0x8006C440)):
         if dol.read(site, 4, "text") != struct.pack(">I", 0x48000001 | ((target-site) & 0x03fffffc)):
             raise ValueError("Sonic Samurai emission or guided flight call changed")
@@ -598,6 +610,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
         "projectile-speed-ramp=shinkuu-giri|4|80",
         "socket-guidance=shinkuu-giri|3|4|200|5500",
+        "socket-retirement=shinkuu-giri|2",
         "projectile-heading-record=shinkuu-giri|3|100",
         "projectile-team-material=shinkuu-giri|0|1",
         "origin=shinkuu-giri|1|0|50|150|fixed",

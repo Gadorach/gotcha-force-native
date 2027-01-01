@@ -1450,6 +1450,7 @@ class RosterFormatTests(unittest.TestCase):
             "projectile=shinkuu-giri|shuriken|1|20|0|0|0|20|600|30|stop-on-stage",
             "projectile-speed-ramp=shinkuu-giri|4|80",
             "socket-guidance=shinkuu-giri|3|4|200|5500",
+            "socket-retirement=shinkuu-giri|2",
             "projectile-team-material=shinkuu-giri|0|1",
             "shot-aim=shinkuu-giri|1|3072|0.9",
             "shot-aim=shinkuu-giri-air|1|3072|0.9",
@@ -1664,6 +1665,12 @@ class RosterFormatTests(unittest.TestCase):
             sonic_moves.verify_dol(Changed(0x80148A90))
         for address in (0x8005F3A0, 0x8005F578, 0x800677B0, 0x80069EA4, 0x800B22F4, 0x800B2924):
             with self.assertRaisesRegex(ValueError, f"battle handler changed at {address:08X}"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x8031EB54, 0x8031EB58, 0x80437AEC, 0x80437AF0):
+            with self.assertRaisesRegex(ValueError, "wave retirement or stage margins"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x800FBDE0, 0x800FC02C, 0x800FC108, 0x800FC188, 0x800FC19C, 0x800FC1B4):
+            with self.assertRaisesRegex(ValueError, "battle handler changed at 800FBC64"):
                 sonic_moves.verify_dol(Changed(address))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 80148D74"):
             sonic_moves.verify_dol(Changed(0x80148F78))

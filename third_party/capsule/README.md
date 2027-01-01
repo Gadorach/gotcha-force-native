@@ -27,6 +27,11 @@ Adapted source at that revision:
   `content/definitions/actions/{planned_shot,planned_strike}.toml` and
   `content/definitions/rules/battle.toml`. The US checks qualify the
   movement and effect order for the native integration.
+* `engine/gameplay/native_battle_mvp.hpp` and `tools/analyze/retail_sonic_moves.py`:
+  the `blade_wave` layout in `content/import.toml` and projectile owner,
+  wall and lifetime handling in
+  `crates/capsule_simulation/src/battle/projectile/projectile_state/flight.rs`.
+  The US dispatch supplies the order and carrier return phases.
 * `engine/gameplay/borg_step_dash.hpp`, `native_battle_mvp.hpp` and
   `tests/unit/borg_gameplay.cpp`: `crates/capsule_simulation/src/input/stick_push.rs`,
   `content/definitions/rules/battle.toml` and

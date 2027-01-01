@@ -28,6 +28,13 @@ updates. The native world supplies the incoming movement state, stage
 and contact providers. See [the US timing notes](borg-0703-sonic-samurai.md#ranged-b)
 for the verified branch order and the remaining movement stand-ins.
 
+Capsule's `blade_wave` layout supplies the two record strides and field
+meanings. `pl0703.toml` selects volley `[2]`. `ProjectileState` in
+`projectile_state/flight.rs` separates owner loss, wall, limits and time.
+The US handler checks bounds and time on the incoming root, before
+the next flight step. The converter verifies the dispatch, stage margins,
+visibility and release callbacks before enabling `socket-retirement`.
+
 ## Samurai strike plans, landing and stepping
 
 `tools/analyze/capsule_strikes.py` reads the [shared plan](../third_party/capsule/samurai_strikes.toml)

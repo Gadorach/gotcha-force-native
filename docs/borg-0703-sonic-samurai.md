@@ -243,9 +243,29 @@ the shared carrier step for that part of flight. The opponent range bit
 visibility stands in for additional status gates. Collision group 0 has
 two radius-20 capsules with half axes `(100,60,0)` and `(-100,60,0)`.
 They use the same velocity frame as the model; the next visit takes its
-up hint from the last frame's Y column. The native recipient capsule,
-contact ordering, post-turn callback and pool return schedule remain
-incomplete.
+up hint from the last frame's Y column.
+
+### Wave lifetime and drawing
+
+The class-3, group-8 carrier from `800FBC64` uses `800FBDC0` and
+dispatch table `8031EB4C`. `800FBE58` initializes the socket, axes and
+600-visit lifetime. On each later flight visit `800FC00C` checks the
+previous contact byte `+1D9`, then the incoming root against `80083244`,
+then the lifetime. The stage margins are 750 on X/Z and above the top,
+with a fixed lower Y of −1000. It decrements life after powered travel.
+Zero still permits the stage query and the following pair pass.
+
+`80084170` can end flight on the crossing visit. An ordinary body hit
+instead sets a latch for the next visit. The draw selector `+82` stays
+set for the hit sample (`80089D28`, `8008A010`, `800FC1C8`). `800FC16C`
+clears it, retires the shape through `8008AFF0` and selects phase 2.
+`800FC19C` advances to phase 3 one visit later. `800FC1A8` then returns
+the carrier through `80088E50`. If the owner ends first, the wrapper
+selects phase 2 **before** dispatch, consuming that visit immediately.
+The native binding uses owner participation and generation for that
+check. It shares the engine's projectile slots and delayed return counter.
+Actual pool capacity, shape exhaustion, other object classes, cross-object
+ordering, the post-turn callback and stage impact artwork remain open.
 
 `800FBFAC` requests record 3 using the owner's team byte. The first
 material clip selects the blue/white wave at time 0 and the opposing
@@ -451,6 +471,13 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   continuous B/X runs retained their battle events. `borg_swing` also
   checks lateral travel during yaw changes, blocked movement, the strict
   dust threshold, floor snap, fall, interruption and legacy shots.
+- With `socket-retirement`, all 15 wave hits across 33 targeted duels
+  closed one tick after damage and freed their slots three ticks after
+  damage. Movement and other battle events matched the previous checkpoint.
+  The running shot against G-Red at 1600 drew both wave pieces on hit
+  tick 62, closed on 63 and returned on 65. `borg_gameplay` tests wall
+  priority, life zero, incoming bounds, missing stage queries, owner loss
+  and another launch on the exact return visit.
 - `--demo-package-battle --exercise-step-strike --frames 150` follows
   Capsule's `AttackStart::Stepping`. Against Sonic, G-Red and `test:target`
   at 450 the first push started the dash, B started on tick 2, and a single
@@ -522,5 +549,5 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 - Verify step wall response, special airborne conditions, the
   solid-contact latch, approach pose timing and movement handoffs.
 - Verify generic and special airborne movement inputs, stage contacts,
-  projectile cleanup and pool timing.
+  projectile post-turn behavior, pool pressure and cross-object ordering.
 - Verify source timing and presentation against an original execution.

@@ -2438,6 +2438,20 @@ the current axes at the end of each flight visit, shares one contact
 across all capsules, and respects earlier stage crossings. The receiving
 body is the same vertical capsule stand-in used for posed melee.
 
+`socket-retirement=projectile|return visits` opts a direct socket-guided
+shot with `flight-capsule` and `stop-on-stage` into delayed pool release.
+The stage must supply both a segment query and a bounds box. On each
+flight visit the engine checks owner identity, the previous body contact,
+the incoming position against stage limits, then remaining life. The last
+step can still hit. A stage crossing closes immediately; an actor hit
+keeps its final draw sample and closes on the next visit. A closed shot
+occupies its slot for `return visits` (1–8) without moving, drawing or
+dealing damage. Owner loss consumes the first return visit immediately.
+The `retire` event reports the original cause when the slot becomes free.
+This rule excludes paired releases, followups, stock returns, impact
+payloads, anchors and on-hit motion modifiers. Other socket shots keep
+their existing lifetime and immediate return behavior.
+
 `guidance=projectile|snapshot|turn radians per tick|ticks` steers toward the
 opponent's X/Z captured when the shot was allocated. `tracking` instead
 reads the same live opponent's X/Z each update and stops if that actor is

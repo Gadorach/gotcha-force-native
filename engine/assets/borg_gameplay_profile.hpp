@@ -155,7 +155,7 @@ inline bool borg_projectile_uses_stage(BorgProjectileFloor floor){
 enum class BorgBlastTrigger:u8 {Actor,Floor,Impact,Expiry,Remote,Stage};
 enum class BorgProjectileReturn:u8 {None,Actor,Floor,Expiry,Remote,Stage,ExpiryOrProximity};
 enum class BorgGuidanceTarget:u8 {Snapshot,Tracking};
-struct BorgSocketGuidance {f32 degrees=0,clearance=0,lock_range=0;u8 period=0;};
+struct BorgSocketGuidance {f32 degrees=0,clearance=0,lock_range=0;u8 period=0,return_visits=0;};
 struct BorgBattleGuidance {
     BorgGuidanceTarget target=BorgGuidanceTarget::Snapshot;
     f32 turn=0;u16 ticks=0;
@@ -509,6 +509,9 @@ struct BorgBattleProjectileDefinition {
     u8 actor_contact_return_visits=0; // closed to contact while its carrier slot is still occupied
     std::optional<BorgProjectileSpeedRamp> speed_ramp;
     std::vector<BorgAreaReceiver> flight_capsules;
+    u8 socket_return_visits()const{
+        return guidance&&guidance->socket?guidance->socket->return_visits:0;
+    }
     std::optional<BorgProjectileBallisticAim> ballistic_aim;
     u16 placement_hp=0; // opt-in dual-role placement and paid refusal lifecycle
     bool hits_placements=false; // explicit direct-shot permission, not general object collision
@@ -1836,6 +1839,10 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                !s.period||s.period>127||
                !a.speed_ramp||!a.socket||a.socket->aim_height||!a.launch_bone_heading||a.launch_body_heading||
                a.ignore_actors||a.placement_launch||a.rewind_hit||a.flight_children||a.impact_children)return false;
+            if(s.return_visits&&(s.return_visits>kBorgActorContactReturnLimit||a.flight_capsules.empty()||
+               a.floor!=BorgProjectileFloor::StageRetire||a.stock_return!=BorgProjectileReturn::None||
+               a.blast||a.impact_area||a.impact_hazard||a.impact_trail||a.impact_record||a.impact_sound||
+               a.plant_on_stage!=255||a.walk_ticks||a.pull_units))return false;
         }
         if((a.placement_hp||a.hits_placements)&&(!borg_plain_placement_projectile(a)||p.variant!="normal"||
            p.movement!=BorgBattleMovement::Grounded||p.cruise||a.placement_hp>kBorgPlacementHpMax||
@@ -2503,6 +2510,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             if(r.frame<=prior||r.frame>=m.duration||!borg_battle_release_valid(p,r))return false;
             const auto& primary=p.projectiles[r.projectile];
             if(primary.speed_ramp&&primary.speed_ramp->spatial&&!m.turning_volley)return false;
+            if(primary.socket_return_visits()&&(r.count||r.return_pair||!borg_battle_direct_releases(p,m)))return false;
             // Two ordinary direct shots may share a paid marker, but each
             // must opt into its own contact history. This is not a return
             // pair and does not widen the stop-and-hold policy.
@@ -2540,7 +2548,7 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                 const auto extra=r.followups[i];
                 if(!borg_battle_emission_valid(p,255,0,extra)||p.projectiles[extra].rewind_hit||p.projectiles[extra].sustained||
                      (borg_has_scoped_actor_contact(p.projectiles[extra])&&!continuing_pair)||p.projectiles[extra].size_contact_steps||
-                     p.projectiles[extra].placement_hp||
+                     p.projectiles[extra].placement_hp||p.projectiles[extra].socket_return_visits()||
                     p.projectiles[extra].hits_placements)
                     return false;
                 if(continuing_pair)scoped_contact_released[extra]=true;
@@ -2854,6 +2862,7 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<PartBoneRef> part_bones;
     std::vector<GuidanceRef> guidance;
     std::vector<std::tuple<unsigned,std::string,BorgAreaReceiver>> flight_capsules;
+    std::vector<std::tuple<unsigned,std::string,u8>> socket_returns;
     BorgGameplayProfile next;bool has_movement=false;
     unsigned locomotion=0;
     const auto field_scope=[](std::string_view text,BorgFieldScope* out){
@@ -3908,6 +3917,11 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                     return fail("invalid flight capsule coordinates");
             if(!borg_area_receiver_valid(shape))return fail("invalid flight capsule axis");
             flight_capsules.emplace_back(line,std::string(a[0]),shape);
+        }else if(key=="socket-retirement"){
+            std::array<std::string_view,2> a;u16 visits=0;
+            if(socket_returns.size()>=kBorgBattleAttacks||!split_fields(value,&a)||!id(a[0])||
+               !number(a[1],1,kBorgActorContactReturnLimit,&visits))return fail("invalid socket retirement");
+            socket_returns.emplace_back(line,std::string(a[0]),u8(visits));
         }else if(key=="socket-guidance"){
             std::array<std::string_view,5> a;BorgBattleGuidance spec;
             auto& s=spec.socket.emplace();u16 period=0;
@@ -5317,6 +5331,12 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         if(r.spec.ticks>shot.lifetime)return fail("guidance window exceeds projectile lifetime");
         shot.guidance=r.spec;
         if(r.spec.socket)shot.guidance->ticks=shot.lifetime;
+    }
+    for(const auto& [at,projectile,visits]:socket_returns){
+        line=at;const auto pi=index(next.projectiles,projectile);
+        if(pi==next.projectiles.size()||!next.projectiles[pi].guidance||!next.projectiles[pi].guidance->socket||
+           next.projectiles[pi].socket_return_visits())return fail("socket retirement requires unique socket guidance");
+        next.projectiles[pi].guidance->socket->return_visits=visits;
     }
     for(const auto& r:walk_aims){
         line=r.line;const auto mi=index(next.moves,r.move);

@@ -1069,6 +1069,98 @@ void projectile_speed_ramp_cases(){
             ++reads;*point={0,180,0};*z={0,0,1};*y={0,1,0};return true;
         }
     } basis;
+    {
+        using Exit=BattleMvpProjectile::Exit;
+        using Event=BorgBattleEventKind;
+        struct WaveStage:WallGround {
+            StageProjectileBounds bounds{{-1800,1800,-1800,1800,500,true},1000,true};
+            bool neutral_chain_stage(CharacterMovementStaticGround*,StageProjectileBounds* out)const override{
+                *out=bounds;return true;
+            }
+        } stage;
+        std::string signed_life=base;
+        signed_life.replace(signed_life.find("30|19|ignore-floor"),std::string_view("30|19|ignore-floor").size(),
+                            "2|19|stop-on-stage");
+        const auto guided=signed_life+rule+socket_rows+steering;
+        const std::string close="socket-retirement=shot|2\n";
+        const auto rules=guided+wing+close;
+        const auto wave=parse(rules);
+        for(const auto& invalid:{rules+close,guided+close,base+rule+socket_rows+steering+wing+close,
+                guided+wing+"socket-retirement=shot|0\n",guided+wing+"socket-retirement=shot|9\n",
+                guided+wing+"socket-retirement=twin|2\n",rules+"return-stock=shot|actor\n"})
+            check(!borg_read_gameplay_profile(invalid,&rejected,nullptr),"unsupported socket retirement refuses");
+        NativeBattleMvp world;BattleMvpConfig config;
+        config.packages={wave,parse(target)};config.spawn={BattlePoint{},BattlePoint{0,140}};
+        WallGround no_bounds;
+        check(!world.start(config,&no_bounds),"wave retirement needs stage bounds in addition to a segment query");
+        const auto& shot=world.projectiles()[0];
+        auto tick=[&](bool press=false){
+            check(world.step({},false,&stage,nullptr,nullptr,nullptr,
+                             {BorgBattleInputs{u8(press?BorgBattleInputs::b:0),0,0},{}},&basis),"wave visit");
+        };
+        auto launch=[&](float gap,float wall){
+            config.spawn[1].z=gap;stage.plane=wall;stage.queries=0;
+            check(world.start(config,&stage),"wave start");
+            tick(true);tick();tick();
+            check(shot.active&&shot.life==2&&!stage.queries&&shot.socket_owner_generation==world.actor_generation(0),
+                  "emission binds the owner without a flight step");
+        };
+        auto returned=[&](Exit reason){
+            const auto object=shot.id;
+            const auto root=shot.position;
+            const auto probes=stage.queries;
+            check(!shot.active&&!shot.slot_free()&&shot.package_contact_return_left==2&&
+                  shot.package_return_reason==reason,"closed wave retains the carrier");
+            tick();check(!shot.slot_free()&&shot.package_contact_return_left==1,"phase two only advances the selector");
+            tick();check(shot.slot_free()&&stage.queries==probes&&shot.position==root&&
+                std::count_if(world.package_events().begin(),world.package_events().end(),[&](const auto& event){
+                    return event.kind==Event::Retired&&event.object==object&&event.value==u16(reason);
+                })==1,"phase three returns one cell without moving or contacting again");
+        };
+        launch(140,1000);tick();tick();
+        check(shot.active&&!shot.life&&shot.socket_contact==1&&world.actors()[1].health==481,
+              "final flight visit can hit and retains the draw sample");
+        tick();
+        check(stage.queries==2&&std::any_of(world.package_events().begin(),world.package_events().end(),[](const auto& e){
+            return e.kind==Event::ProjectileContactClosed&&e.recipient==1&&e.value==2;
+        }),"prior hit precedes expiry and prevents another stage probe");
+        returned(Exit::Actor);
+        check(world.actors()[1].health==481,"contact was spent once");
+        launch(140,1000);tick();tick();
+        const auto initial=shot.id;
+        tick(true);tick();tick();
+        check(shot.slot_free()&&shot.id==initial&&world.projectiles()[1].active&&
+              world.projectiles()[1].id!=initial&&world.projectiles()[1].life==2,
+              "a new marker on the return visit cannot borrow the old cell before the projectile pass");
+        launch(140,120);tick();tick();
+        check(shot.position[2]==120&&!shot.life&&!world.hits(),"wall beats the final pair pass");
+        returned(Exit::Stage);
+        launch(800,1000);tick();tick();
+        check(shot.active&&!shot.life&&shot.position[2]==141,"zero survives its final displacement");
+        tick();returned(Exit::Expired);
+        launch(800,1000);tick();tick();
+        stage.bounds.horizontal.max_z=-610; // +750 leaves the old endpoint one unit outside
+        tick();returned(Exit::Outside);
+        stage.bounds.horizontal.max_z=1800;
+        launch(800,1000);stage.available=false;tick();returned(Exit::UnknownStage);stage.available=true;
+
+        // A third fighter keeps the round running when the owner falls.
+        config.declared_actors=3;config.teams_declared=true;config.teams={0,1,0};
+        config.spawn[1]={0,140};config.spawn[2]={800,0};
+        config.packages[1]=parse(base+"move=finish|b|30|grounded|8|0:4\nmelee=finish|3|4|220|40|60|50|250\n");
+        config.packages[2]=parse(target);
+        check(world.start(config,&stage),"owner loss fixture");
+        for(int visit=0;visit<4;++visit){
+            std::array<BorgBattleInputs,3> inputs{};
+            if(!visit)inputs[0].pressed=inputs[1].pressed=BorgBattleInputs::b;
+            check(world.step_roster(std::array<GamePadState,3>{},inputs,false,&stage,{},nullptr,nullptr,&basis),
+                  "owner loss visit");
+        }
+        check(!world.actors()[0].health&&!shot.active&&shot.package_return_reason==Exit::OwnerEnded&&
+              shot.package_contact_return_left==1,"owner loss dispatches the closing phase immediately");
+        check(world.step_roster(std::array<GamePadState,3>{},std::array<BorgBattleInputs,3>{},false,&stage)&&
+              shot.slot_free(),"abandoned wave releases on the following visit");
+    }
     for(const auto& profile:{socket_shot,wing_shot}){
         NativeBattleMvp world;BattleMvpConfig config;
         config.packages={profile,parse(target)};config.spawn={BattlePoint{},BattlePoint{0,140}};
