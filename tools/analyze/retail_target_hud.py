@@ -153,46 +153,81 @@ def badge_bank(image, archive):
             +image.read(0x80437A90, 4)+model)
 
 
-def incoming_profile(image):
-    """80015BF0/15CC8/15EF0: single-view, projectile warning layers only."""
-    for at, size, digest in (
-        (0x80015BF0, 0xB8, "a5d74c9e44892cc29516d70b160a0a203bf43df23d9be43bb968865da9eef288"),
+def incoming_profile(image, *, split=False):
+    """Single or top/bottom cockpit, projectile warning layers only."""
+    if split:
+        setup = (
+            (0x800A98A4, 0xA2C, "5597a184f13bc916a4ac9ac37d65e0acd59575acd3ba4ef0e8591ff3f370523a"),
+            (0x800AB6A0, 0x20, "74fa7e65d0426bf980eddf8961214b2de71fed35b6bd4c8e6e4ee9a50612629e"),
+            (0x800ACC1C, 0x3E0, "107d4a4b032c025b40904189a243396508b52a2c24555b491e0702bf338bdbde"),
+            (0x800A97B4, 0x68, "a769a05fe8c267de1ae10b1986064e1db392d6c214bcbf904932b2f26dd2a136"),
+            (0x802F96BC, 192, "56859eb9ee7275a5d875d8c0cc4385f497357b420800cff565401dd24a736deb"),
+        )
+        # 800A98A4 case 8 takes the physical owner from +C0[+173].
+        # 800ACC1C indexes two consecutive 0x60-byte placement rows.
+        if image.read(0x802F9F90+8*4, 4) != struct.pack(">I", 0x800A9DDC):
+            raise ValueError("split incoming HUD dispatch changed")
+        table, names, points, scales, angles = 0x802F95DC, 0x802F92E8, 0x802F96BC, 0x802F977C, 0x802F97AC
+        zero, one, depth_at, radians, step_at = 0x8043815C, 0x80438178, 0x80438180, 0x804381F8, 0x800A9E46
+    else:
+        setup = (
+            (0x80015BF0, 0xB8, "a5d74c9e44892cc29516d70b160a0a203bf43df23d9be43bb968865da9eef288"),
+            (0x80015EF0, 0x3C0, "df92ace69e9f572a1c2d1939fa18ef8e00abe2d7f25fb211bba2a64df3c67510"),
+            (0x80011CE0, 0x68, "f257db63cb2a003d1a1943c0c43360a12eacad33df6b9642cf6273f09d8cceb8"),
+            (0x802C4428, 96, "de0546f0e221d107110229f0c917529dc13f4ca37a5c9d9396ab239b6630936d"),
+        )
+        table, names, points, scales, angles = 0x802C43A8, 0x802C3990, 0x802C4428, 0x802C44B8, 0x802C44E8
+        zero, one, depth_at, radians, step_at = 0x80436BC4, 0x80436BCC, 0x80436CC0, 0x80436C30, 0x80015C32
+    for at, size, digest in (*setup,
         (0x80015CC8, 0x228, "5c02d08abddc8cf6c39a53c1dfded045bf55e3ffc4016927a8d777d38b5b8e0a"),
-        (0x80015EF0, 0x3C0, "df92ace69e9f572a1c2d1939fa18ef8e00abe2d7f25fb211bba2a64df3c67510"),
         (0x80010514, 0xA0, "0064cd5dc8e78221bbe059631e699e5d62ce30994743b870fbf0f4ade60803da"),
-        (0x80011CE0, 0x68, "f257db63cb2a003d1a1943c0c43360a12eacad33df6b9642cf6273f09d8cceb8"),
+        (0x8008CEC8, 0x58, "8716dea8c8a61f8069308bc5e0cdf4cdb99dac91deb063db1eecf4354f017d4b"),
+        (0x8008C9D4, 0x190, "c394662a41cb91aa751f0f71692819cc43262bf5440e6722a376b9f19c826b06"),
+        (0x80009C4C, 0x70, "e73c69923118242d90b3367f3c7ade6c211722a6e672c0b595c54c1068caf12b"),
+        (0x80005668, 0xDC, "4fbe69002bb020e6d270108d371d2119870aa6f05a653052257eb2a6ded705a9"),
+        (0x800058D0, 0xB4, "6a806f5497cdc22eebee4d6a9b4da5534220e890d8afdc52e0bdfed168927f09"),
+        (0x80009CBC, 0xF0, "0df177eb17ea1a4ef921f3ab5f472149c51b3f1bdc2e75defdf3d75463c90eb1"),
+        (0x80009974, 0xA0, "3d3ca340bb60b32c25936a197515e03fbe27bd5663cebab3f2d73b25367d3e1a"),
         (0x80008B90, 0xB0, "0356d7c6e7448fbfd21ef584534f488631794505f2e418733f70b1151295e8c1"),
         (0x80007E74, 0xC4, "db5a8f1e3b7addd72554e747cb3d91bb75f48669ad6d1087c02738503c70cc28"),
         (0x80007DB0, 0xC4, "737cdab1b7e631e5ac9c3b13d97047dc00bcad9b36c5d12bf30b29026b6807e4"),
         (0x80047AA4, 0x194, "d1034c09b0f68dabce25aa8dc2fd55eb99b31ee2e017cf379fad8fa7c23eb779"),
         (0x802C3938, 40, "7464e12255e4f6c2c50b0cd2d2545500fe0a00ac82237ee4343c83dcb572ba11"),
-        (0x802C43A8, 32, "011a48c64ea60f625337c3cb30bc559a418853e73931e34185c38188bcbaf678"),
-        (0x802C4428, 96, "de0546f0e221d107110229f0c917529dc13f4ca37a5c9d9396ab239b6630936d"),
-        (0x802C44B8, 32, "fa5b3b68745e50075e5f9a6b577398f893884a3ad5cb02b521e658e15888f925"),
-        (0x802C44E8, 32, "afd9b80b8ed41660c45ec48fd565a36159151990cf55d1b34e9a0d255bcba276"),
+        (table, 32, "011a48c64ea60f625337c3cb30bc559a418853e73931e34185c38188bcbaf678"),
+        (scales, 32, "fa5b3b68745e50075e5f9a6b577398f893884a3ad5cb02b521e658e15888f925"),
+        (angles, 32, "afd9b80b8ed41660c45ec48fd565a36159151990cf55d1b34e9a0d255bcba276"),
     ):
         if sha256(image.read(at, size)).hexdigest() != digest:
             raise ValueError(f"incoming HUD source mismatch at {at:08X}")
-    if (image.read(0x80436BC4, 4) != bytes(4) or image.read(0x80436BCC, 4) != struct.pack(">f", 1) or
-            image.read(0x80436C30, 4) != bytes.fromhex("38c90fdb") or
-            image.read(0x80436CC0, 24) != bytes.fromhex("c4226000000000003ff0ccccc00000003fa999999999999a")):
+    if (image.read(zero, 4) != bytes(4) or image.read(one, 4) != struct.pack(">f", 1) or
+            image.read(radians, 4) != bytes.fromhex("38c90fdb") or image.read(depth_at, 4) != struct.pack(">f", -649.5) or
+            image.read(0x80436CC8, 16) != bytes.fromhex("3ff0ccccc00000003fa999999999999a")):
         raise ValueError("incoming HUD pulse or plane changed")
-    plane, = struct.unpack(">f", image.read(0x80436CC0, 4))
+    # 8008CEC8 calls 8008C9D4(3, 0) for both cockpit passes. Both
+    # video tables use the same lens and the camera looks down -Z.
+    lens = image.read(0x802C3180+3*16, 16)
+    if (image.read(0x804335A0, 8) != struct.pack(">2I", 0x802C3180, 0x802C3230) or
+            lens != struct.pack(">4f", 30, 4/3, 10, 40000) or image.read(0x802C3230+3*16, 16) != lens or
+            image.read(0x802C32E0, 24) != struct.pack(">6f", 0, 0, 640, 448, 0, 1) or
+            image.read(0x802B0C84, 36) != struct.pack(">9f", 0, 0, 0, 0, 0, -10, 0, 1, 0)):
+        raise ValueError("incoming HUD projection changed")
+    plane, = struct.unpack(">f", image.read(depth_at, 4))
     base, amplitude = struct.unpack(">dd", image.read(0x80436CC8, 16))
     hold, = struct.unpack(">H", image.read(0x80015DCA, 2))
-    step, = struct.unpack(">H", image.read(0x80015C32, 2))
-    data = struct.pack(">4s6Hfd", b"GFIW", 1, 0, hold, step, 1, 0, base, amplitude)
-    records = struct.unpack(">16H", image.read(0x802C43A8, 32))
-    for i in range(8):
-        record = records[4*(i//2)+2+i%2]
-        name, = struct.unpack(">I", image.read(0x802C3990+4*record, 4))
-        if image.read(name+13, 1) != b"B":
-            raise ValueError("incoming HUD needs cockpit light group B")
-        x, y, z = struct.unpack(">3f", image.read(0x802C4428+12*i, 12))
-        ry, = struct.unpack(">h", image.read(0x802C44E8+2*i, 2))
-        rz, = struct.unpack(">h", image.read(0x802C44F8+2*i, 2))
-        depth, = struct.unpack(">f", image.read(0x802C44B8+4*i, 4))
-        data += struct.pack(">Hhhh3f", record, ry, rz, int(depth), x, y, plane+z)
+    step, = struct.unpack(">H", image.read(step_at, 2))
+    data = struct.pack(">4s6Hfd", b"GFIW", 2, int(split), hold, step, 1, 0, base, amplitude) + lens
+    records = struct.unpack(">16H", image.read(table, 32))
+    for viewer in range(2 if split else 1):
+        for i in range(8):
+            record = records[4*(i//2)+2+i%2]
+            name, = struct.unpack(">I", image.read(names+4*record, 4))
+            if image.read(name+13, 1) != b"B":
+                raise ValueError("incoming HUD needs cockpit light group B")
+            x, y, z = struct.unpack(">3f", image.read(points+96*viewer+12*i, 12))
+            ry, = struct.unpack(">h", image.read(angles+2*i, 2))
+            rz, = struct.unpack(">h", image.read(angles+16+2*i, 2))
+            depth, = struct.unpack(">f", image.read(scales+4*i, 4))
+            data += struct.pack(">Hhhh3f", record, ry, rz, int(depth), x, y, plane+z)
     return data
 
 
@@ -207,6 +242,7 @@ def extract(image, archive):
     word = lambda at: int.from_bytes(image.read(at+2, 2), "big")
     result = {"battle-hud/badges.gfh": badge_bank(image, archive),
               "battle-hud/incoming.gfh": incoming_profile(image),
+              "battle-hud/incoming-split.gfh": incoming_profile(image, split=True),
               "battle-hud/arrows.gfh": struct.pack(">4s3H", b"GFTA", 1, filled, outline)}
     for split, (name, index, member, digest) in enumerate(BANKS):
         data = archive.payload(index, 1 << 20)

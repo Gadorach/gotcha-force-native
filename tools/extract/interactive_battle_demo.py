@@ -257,13 +257,18 @@ def prepare(roster, executable, stage, output, *, practice=None, source_ground_a
         if (hud/"arrows.gfh").exists() or (hud/"arrows.gfh").is_symlink():
             expected["arrows"] = "0507db1836ab09ec350632cb1d9270d66eeb72bc01c34d7ae9ae071181164957"
         if (hud/"incoming.gfh").exists() or (hud/"incoming.gfh").is_symlink():
-            expected["incoming"] = "2b76ee206e9c91e79aba633d715858aa955d5cebb0790e51acb5c0e75c2101ed"
+            expected["incoming"] = "800608b8727bb4a833c273a25ac369e60dc6a8b23b65dbf4e7f0896150c8b099"
+        if (hud/"incoming-split.gfh").exists() or (hud/"incoming-split.gfh").is_symlink():
+            expected["incoming-split"] = "208f1c8866dec29428418657e44366b212087ef0a7c6fb5d5483d04b97c37143"
         for name, digest in expected.items():
             path = hud/(name+".gfh")
             if path.is_symlink() or not path.is_file():
                 raise ValueError("missing or linked cockpit bank")
             data = read_bounded(path, (1 << 20)+24)
-            if sha256(data).hexdigest() != digest:
+            actual = sha256(data).hexdigest()
+            if name == "incoming" and actual == "2b76ee206e9c91e79aba633d715858aa955d5cebb0790e51acb5c0e75c2101ed":
+                expected[name] = actual  # keep the same verified v1 input through the copy
+            elif actual != digest:
                 raise ValueError("unexpected cockpit bank")
             files.append((path, path.relative_to(bank), len(data), None))
     generate_sticks(output)

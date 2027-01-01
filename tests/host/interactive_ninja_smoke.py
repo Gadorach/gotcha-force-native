@@ -1,6 +1,6 @@
 """Check both installed Ninja profiles, picker handoff and ST42 projectile inputs."""
 from argparse import ArgumentParser
-from math import cos, hypot, radians, sin
+from math import ceil, cos, hypot, radians, sin
 import os
 from pathlib import Path
 import re
@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 
 
 def check_hud(root):
+    warnings = root/"battle-hud/incoming.gfh"
+    projected = warnings.exists() and warnings.read_bytes()[:6] == b"GFIW\0\2"
     with TemporaryDirectory() as directory:
         for width in (320, 512, 640, 1024):
             capture = Path(directory)/f"hud-{width}.ppm"
@@ -16,7 +18,8 @@ def check_hud(root):
                    "--capture-frame", "0", "--screenshot", str(capture)], "gg4e08:000a", True)
             header, _, pixels = capture.read_bytes().partition(b"\n255\n")
             assert header == f"P6\n{width} 352".encode() and len(pixels) == width*352*3
-            span = min(286, (width-64)//2)
+            gap = max(16, ceil(96*min(width/640, 352/480))) if projected else 16
+            span = min(286, (width-48-gap)//2)
             row = pixels[width*3*32:width*3*33]
             for x, rgb in ((24, (255, 100, 70)), (width-24-span, (100, 170, 255))):
                 assert row[3*x:3*(x+span)] == bytes(rgb)*span, (width, x)

@@ -313,10 +313,12 @@ seat, generation and previous follow-camera tick. It skips missing
 views, substitute targets and nonordinary owners. The linked-recipient
 path and live `+6B8` reversal are outside the ordinary duel binding.
 
-The ordinary single-view cockpit uses [two layers for each active
+The single and top/bottom cockpits use [two layers for each active
 direction](retail-roster-extraction.md#incoming-projectile-indicators).
-A warning can remain on screen after the wave releases its lock. The
-display clock is independent of damage, steering and slot retirement.
+Each viewer has a separate placement row and clock. The 30° cockpit
+projection is independent of the battle camera. A warning can remain
+on screen after the wave releases its lock. Display timing is
+independent of damage, steering and slot retirement.
 
 ### Wave lifetime and drawing
 
@@ -594,6 +596,12 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   exclamation mark and its red burst at 34, 35, 46 and 63. It was absent
   at 33, 64 and 65. The hit occurred at 48. The test used a temporary
   input script; ordinary demo controls are unchanged.
+- In a 640×481 top/bottom mirror with staggered B inputs, OpenGL
+  captures showed only P2's warning at tick 34, both at 40 and 63,
+  only P1's at 64 and 69, and neither at 70. Reversing the sole
+  shooter also moved the warning to the upper half. These checks
+  exercise native viewport ownership and expiry with the recovered
+  projection. A retail GX capture is still needed for pixel comparison.
 - Posed separation changed two of 33 battle event streams. In the Sonic
   mirror at 450, step B hit at 13, 14, 19 and 20, and airborne close B
   hit at 179. Grounded chain and X hits stayed unchanged. The mixed

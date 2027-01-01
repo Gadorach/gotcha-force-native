@@ -66,7 +66,7 @@ public:
         if(!count)return;
         const auto first=vertices_.begin()+start,last=first+count;
         const auto alpha=first->a;
-        if(!call.texture&&!call.depth_test&&(count==60||count==351))
+        if(!call.texture&&!call.depth_test&&(count==60||count==351||count==354))
             warning_points.push_back({first->x,first->y});
         if(call.texture>=31000&&call.texture<32000){
             check(call.blend&&call.texture_colour_lerp&&!call.depth_test&&!call.depth_write,"foreground target material");
@@ -313,40 +313,73 @@ int main(int argc,char** argv){
                   std::abs(quarter.y-projected.y-start.x+projected.x)<.001f,"clockwise quarter turn in screen space");
         }
         std::vector<u8> incoming;
-        if(files.exists(std::string(hud_root)+"/incoming.gfh")){
-            check(files.read(std::string(hud_root)+"/incoming.gfh",incoming)&&incoming.size()==BattleIncomingHud::bytes,
-                  "incoming HUD fixture");
+        const auto path=std::string(hud_root)+(split?"/incoming-split.gfh":"/incoming.gfh");
+        if(files.exists(path)){
+            check(files.read(path,incoming),"incoming HUD fixture");
             const ByteView warning{incoming.data(),incoming.size()};
-            if(split){
-                check(!probe.load(hud,true,render,&error,{},arrow_bank,warning),"single-view warning refuses split");
-                incoming.clear();
-            }else{
-                check(!probe.load(hud,false,render,&error,{},arrow_bank,{warning.data,warning.size-1}),
-                      "truncated incoming HUD");
-                for(const auto& [offset,value]:{std::pair{9,0},std::pair{13,3},std::pair{29,39},
-                                               std::pair{35,0},std::pair{36,0x7f},std::pair{49,32}}){
-                    auto bad=incoming;bad[offset]=u8(value);
-                    check(!probe.load(hud,false,render,&error,{},arrow_bank,{bad.data(),bad.size()}),
-                          "bad clock, lights, channel or geometry refuses");
+            const bool legacy=!split&&incoming.size()==BattleIncomingHud::legacy_bytes;
+            check(legacy||incoming.size()==BattleIncomingHud::bytes(split),"warning profile extent");
+            const int layer=legacy?28:44;
+            const auto refuses=[&](int offset,u8 value){
+                auto bad=incoming;bad[offset]=value;
+                check(!probe.load(hud,split,render,&error,{},arrow_bank,{bad.data(),bad.size()}),
+                      "bad layout, clock, lens, lights, channel or placement refuses");
+            };
+            check(!probe.load(hud,split,render,&error,{},arrow_bank,{warning.data,warning.size-1}),
+                  "truncated incoming HUD");
+            refuses(5,3);refuses(7,!split);refuses(9,0);refuses(13,3);
+            refuses(layer+1,39);refuses(layer+7,0);refuses(layer+8,0x7f);refuses(layer+21,32);
+            if(!legacy){
+                refuses(28,0);refuses(32,0);refuses(36,0x7f);refuses(40,0);
+                if(split)refuses(layer+160+12,incoming[layer+12]); // bottom row in top viewport
+                if(!split){
+                    auto v1=incoming;v1[5]=1;
+                    v1.erase(v1.begin()+28,v1.begin()+44);
+                    check(probe.load(hud,false,render,&error,{},arrow_bank,{v1.data(),v1.size()}),
+                          "legacy single-view profile remains supported");
                 }
-                check(probe.load(hud,false,render,&error,{},arrow_bank,warning)&&probe.incoming(),
-                      "single-view projectile indicator loads");
+            }
+            check(probe.load(hud,split,render,&error,{},arrow_bank,warning)&&probe.incoming(),
+                  "projectile indicator loads");
+            f32 first_y=0;
+            for(unsigned viewer=0;viewer<(split?2u:1u);++viewer){
                 BattleIncomingClock clock;
                 probe.incoming()->visit(clock,1,1,15);
                 for(unsigned repeat=0;repeat<2;++repeat){
                     render.begin_frame({1,0,0,0});render.reset_arena();
-                    check(probe.incoming()->draw(render,camera,clock,1)==8&&render.end_frame()&&
+                    if(split)check(render.set_viewport({0,viewer*240,640,240+viewer,640,481}),"odd split viewport");
+                    camera.viewport_height=split?240+viewer:480;
+                    check(!probe.incoming()->draw(render,camera,clock,1,split?2:1)&&
+                          probe.incoming()->draw(render,camera,clock,1,viewer)==8&&
+                          render.set_viewport({})&&render.end_frame()&&
                           backend.submissions.size()==8,"four static two-layer warnings");
                     for(unsigned sector=0;sector<4;++sector){
                         const auto& glow=backend.submissions[sector*2];
                         const auto& symbol=backend.submissions[sector*2+1];
-                        check(glow[0]==351&&glow[1]&&!glow[2]&&!glow[3]&&glow[5]>glow[6]&&glow[6]>glow[7]&&
+                        const bool white=split&&sector; // split record 36 starts on the white border
+                        check(glow[0]==(white?354u:351u)&&glow[1]&&!glow[2]&&!glow[3]&&
+                              glow[5]==239&&glow[6]==(white?239u:56u)&&glow[7]==(white?239u:0u)&&glow[8]==255&&
                               symbol[0]==60&&!symbol[1]&&!symbol[2]&&!symbol[3]&&
-                              symbol[5]==255&&symbol[6]==255&&!symbol[7],"lit glow under yellow symbol");
+                              symbol[5]==255&&symbol[6]==255&&!symbol[7]&&symbol[8]==255,"lit glow under yellow symbol");
                     }
                     const auto& points=backend.warning_points;
-                    check(points.size()==8&&points[0][1]<140&&points[1][1]<140&&
-                          points[4][1]>310&&points[5][1]>310,"front and rear layers stay together");
+                    check(points.size()==8,"one vertex sample per warning layer");
+                    if(legacy){
+                        check(points[0][1]<140&&points[1][1]<140&&points[4][1]>310&&points[5][1]>310,
+                              "legacy screen offsets");
+                    }else if(split){
+                        check(std::abs(points[0][1]-(viewer?7.3869f:8.9773f))<.01f&&
+                              std::abs(points[1][1]-(viewer?29.1502f:30.5575f))<.01f&&
+                              std::abs(points[4][1]-(viewer?202.9579f:210.2808f))<.01f&&
+                              std::abs(points[5][1]-(viewer?187.1887f:194.3327f))<.01f,"split cockpit projection");
+                        check(backend.split_draws[viewer]==8&&!backend.split_draws[1-viewer],"only the active half draws");
+                        if(!viewer)first_y=points[1][1];
+                        else check(std::abs(points[1][1]-first_y+1.4073f)<.01f,"distinct lower placement and odd-height centre");
+                    }else{
+                        check(std::abs(points[0][1]-23.8272f)<.01f&&std::abs(points[1][1]-59.0446f)<.01f&&
+                              std::abs(points[4][1]-351.7450f)<.01f&&std::abs(points[5][1]-402.4509f)<.01f,
+                              "single cockpit projects both layers at their own depth");
+                    }
                     for(unsigned i:{2u,3u})
                         check(points[i][0]<200&&std::abs(points[i][0]+points[i+4][0]-640)<.01f&&
                               points[i][1]==points[i+4][1],"right sector reflects both left layers");

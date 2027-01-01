@@ -462,9 +462,11 @@ private:
         if(!world.package_battle()||world.actor_count()<2)return;
         publish_target_marks(world);
         if(target_hud_&&target_hud_->incoming()){
-            const bool live=world.actor_participating(0)&&world.result()==BattleMvpResult::Fighting;
-            target_hud_->incoming()->visit(incoming_,world.tick(),live?world.actor_generation(0):0,
-                                           world.actors()[0].incoming_sectors);
+            for(unsigned viewer=0;viewer<(split_battle_?2u:1u);++viewer){
+                const bool live=world.actor_participating(viewer)&&world.result()==BattleMvpResult::Fighting;
+                target_hud_->incoming()->visit(incoming_[viewer],world.tick(),live?world.actor_generation(viewer):0,
+                                               world.actors()[viewer].incoming_sectors);
+            }
         }
         for(unsigned viewer=0;viewer<combat_cameras_.size();++viewer){
             const auto& profile=world.config().packages[viewer];
@@ -1968,10 +1970,11 @@ public:
         }
         if(target_hud_&&world.package_battle()&&round_result==BattleMvpResult::Fighting&&pose_current(world)){
             const unsigned humans=world.config().human_seats();
-            if(!viewer&&!viewer_camera&&!roster_view&&target_hud_->incoming()&&world.actor_participating(0)&&
-               incoming_.generation==world.actor_generation(0)&&incoming_.tick==world.tick()&&
-               combat_camera(world,0,width,height)&&!duel_camera(world))
-                draws+=target_hud_->incoming()->draw(render,camera,incoming_,BattleTargetHud::pixel_scale(camera,false));
+            if(const auto* indicators=target_hud_->incoming();indicators&&viewer<incoming_.size()&&
+               (split_view||(!split_battle_&&!viewer&&!viewer_camera&&!roster_view&&!duel_camera(world)))&&
+               incoming_[viewer].generation==world.actor_generation(viewer)&&incoming_[viewer].tick==world.tick()&&
+               combat_camera(world,viewer,width,height))
+                draws+=indicators->draw(render,camera,incoming_[viewer],BattleTargetHud::pixel_scale(camera,split_view),viewer);
             std::array<BattleTargetHud::Projection,2> projections{};
             const auto current=[&](unsigned owner){
                 const auto& mark=marks_[owner];
@@ -2003,7 +2006,12 @@ public:
                 draws+=target_hud_->draw_status(render,camera,mark,projections[local],humans,text_);
             }
         }
-        const s32 bar_width=std::clamp((width-64)/2,0,286);
+        // Keep the stand-in HP gauges clear of the projected front warning
+        // throughout its pulse, including frames when it is hidden.
+        const auto* warnings=target_hud_?target_hud_->incoming():nullptr;
+        const s32 gap=warnings&&warnings->projected()&&!split_battle_
+            ?std::max(16,s32(std::ceil(96*BattleTargetHud::pixel_scale(camera,false)))):16;
+        const s32 bar_width=std::clamp((width-48-gap)/2,0,286);
         const auto bar_x=[&](unsigned i){return i?width-24-bar_width:24;};
         if(!roster_view&&bar_width)for(unsigned i=0;i<2;++i){
             const f32 x=f32(bar_x(i));
@@ -2857,7 +2865,7 @@ private:
     bool split_battle_=false;
     std::unique_ptr<BattleTargetHud> target_hud_;
     std::array<BattleTargetMark,kBattleMvpMaxActors> marks_{};
-    BattleIncomingClock incoming_{};
+    std::array<BattleIncomingClock,2> incoming_{};
     std::array<CombatCamera,2> combat_cameras_{};
     BattleDuelCamera duel_camera_;
     SourceByteRngState duel_rng_{};

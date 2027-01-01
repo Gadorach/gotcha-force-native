@@ -26,28 +26,42 @@ struct BattleIncomingClock {
     }
 };
 
-// Single-screen projectile indicator. The two static layers use the
-// existing cockpit archive and MenuScene's flat screen-mesh path.
+// Both layouts place their indicators in one full-screen cockpit.
+// Convert to local viewport coordinates once, when binding the bank.
 class BattleIncomingHud {
     struct Layer {
         MenuScene model;
-        f32 x=0,y=0;
+        f32 x=0,y=0,scale=1;
         s16 rotation=0;
     };
-    std::array<Layer,8> layers_;
+    static constexpr unsigned layers_per_view=8;
+    std::vector<Layer> layers_;
+    bool projected_=false;
     u16 hold_=0,step_=0;
     f32 base_=0;
     f64 amplitude_=0;
 public:
-    static constexpr unsigned bytes=188;
-    bool load(ByteView data,const HsdRecordAnimationBank& bank,std::string* error){
+    static constexpr unsigned legacy_bytes=188;
+    static constexpr unsigned bytes(bool split){return 44+20*layers_per_view*(split?2:1);}
+    bool projected()const{return projected_;}
+    bool load(ByteView data,bool split,const HsdRecordAnimationBank& bank,std::string* error){
         const auto fail=[&](const char* why){if(error)*error=std::string("incoming HUD: ")+why;return false;};
-        if(!data.data||data.size!=bytes||data.be32(0)!=0x47464957||data.be16(4)!=1||
-           data.be16(6)||data.be16(12)>=4||data.be16(14))return fail("profile or layout");
+        const bool legacy=!split&&data.size==legacy_bytes;
+        if(!data.data||(!legacy&&data.size!=bytes(split))||data.be32(0)!=0x47464957||
+           data.be16(4)!=(legacy?1:2)||data.be16(6)!=unsigned(split)||data.be16(12)>=4||data.be16(14))
+            return fail("profile or layout");
         hold_=data.be16(8);step_=data.be16(10);base_=data.bef32(16);
         amplitude_=std::bit_cast<f64>((u64(data.be32(20))<<32)|data.be32(24));
         if(!hold_||hold_>600||!step_||step_>16384||!(base_>0&&base_<=4)||
            !(amplitude_>=0&&amplitude_<base_))return fail("pulse domain");
+        Camera cockpit;
+        if(!legacy){
+            // 8008CEC8 -> 8008C9D4(3,0). Use the HUD's 640x480 logical
+            // canvas, independently of the fighters' world cameras.
+            cockpit.fov_y_degrees=data.bef32(28);cockpit.projection_aspect=data.bef32(32);
+            cockpit.near_plane=data.bef32(36);cockpit.far_plane=data.bef32(40);
+            if(cockpit.projection_aspect!=4.f/3||!cockpit.basis(nullptr))return fail("cockpit lens");
+        }
 
         // 08B90 builds independent ambient + selected groups. Use only
         // the requested chain. An unrelated point light never enters it.
@@ -63,8 +77,10 @@ public:
         for(const auto& node:group.nodes)rig.lights.push_back(node.light);
         if(!menu_light_rig_supported(rig))return fail("unsupported selected light group");
         f32 front=0;
+        layers_.clear();
+        layers_.resize(layers_per_view*(split?2:1));
         for(unsigned i=0;i<layers_.size();++i){
-            const auto at=28+20*i;
+            const auto at=(legacy?28:44)+20*i;
             const auto record=data.be16(at);
             const s16 yaw=std::bit_cast<s16>(data.be16(at+2)),depth=std::bit_cast<s16>(data.be16(at+6));
             auto& layer=layers_[i];
@@ -111,13 +127,24 @@ public:
             if(glow)mesh.render_mode&=~4u; // diffuse is now in the vertex colours
             scene.lighting={};
             if(!layer.model.load_scene(std::move(scene),error))return false;
+            if(!legacy){
+                f32 x,y,perspective;
+                if(!cockpit.project(origin,&x,&y,&perspective))return fail("layer outside cockpit depth");
+                layer.scale=cockpit.size_scale(1,perspective);
+                const auto centre=split?(i<layers_per_view?120.f:360.f):240.f;
+                layer.x=x-320;layer.y=centre-y;
+                if(!(std::abs(layer.x)<=320&&std::abs(layer.y)<=(split?120:240)&&
+                     layer.scale>0&&layer.scale<=8))return fail("layer outside its viewport");
+            }
         }
+        projected_=!legacy;
         return true;
     }
     void visit(BattleIncomingClock& clock,u32 tick,u32 generation,u8 mask)const{
         clock.visit(tick,generation,mask,hold_,step_);
     }
-    unsigned draw(RenderEngine& render,const Camera& camera,const BattleIncomingClock& clock,f32 unit)const{
+    unsigned draw(RenderEngine& render,const Camera& camera,const BattleIncomingClock& clock,f32 unit,unsigned viewer)const{
+        if(viewer>=layers_.size()/layers_per_view)return 0;
         unsigned count=0;
         for(unsigned i=0;i<clock.sectors.size();++i){
             const auto& sector=clock.sectors[i];
@@ -127,10 +154,11 @@ public:
             // The screen pass has no depth buffer: submit the rear glow
             // before its opaque foreground symbol.
             for(unsigned j:{1u,0u}){
-                const auto& layer=layers_[2*i+j];
+                const auto& layer=layers_[viewer*layers_per_view+2*i+j];
+                const auto size=scale*layer.scale;
                 count+=layer.model.draw_screen_model(render,camera,camera.viewport_width*.5f+layer.x*unit,
                     camera.viewport_height*.5f-layer.y*unit,source_angle_cos(layer.rotation),
-                    source_angle_sin(layer.rotation),scale,scale);
+                    source_angle_sin(layer.rotation),size,size);
             }
         }
         return count;

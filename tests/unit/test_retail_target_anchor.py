@@ -52,16 +52,29 @@ class TargetAnchorTest(unittest.TestCase):
             preferred_anchor(hit[:-1], joints)
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
-    def test_incoming_single_view_layout_and_refusals(self):
+    def test_incoming_cockpit_projection_layouts_and_refusals(self):
         dol = DolImage((Path(os.environ["GF_RETAIL_ROOT"])/"sys/main.dol").read_bytes(), SOURCE_SHA256)
         data = incoming_profile(dol)
-        self.assertEqual(len(data), 188)
-        self.assertEqual(sha256(data).hexdigest(), "2b76ee206e9c91e79aba633d715858aa955d5cebb0790e51acb5c0e75c2101ed")
-        self.assertEqual(struct.unpack_from(">4s6H", data), (b"GFIW", 1, 0, 30, 4096, 1, 0))
-        layers = list(struct.iter_unpack(">Hhhh3f", data[28:]))
+        self.assertEqual(len(data), 204)
+        self.assertEqual(sha256(data).hexdigest(), "800608b8727bb4a833c273a25ac369e60dc6a8b23b65dbf4e7f0896150c8b099")
+        self.assertEqual(struct.unpack_from(">4s6H", data), (b"GFIW", 2, 0, 30, 4096, 1, 0))
+        self.assertEqual(data[28:44], struct.pack(">4f", 30, 4/3, 10, 40000))
+        layers = list(struct.iter_unpack(">Hhhh3f", data[44:]))
         self.assertEqual([layer[0] for layer in layers], [32, 33, 34, 36, 35, 36, 34, 36])
         self.assertEqual(layers[5][2], 16384)
         self.assertEqual(layers[-1], (36, -32768, 0, -1, 219.5, 9.5, -650))
+        legacy = data[:4]+b"\0\1"+data[6:28]+data[44:]
+        self.assertEqual(sha256(legacy).hexdigest(), "2b76ee206e9c91e79aba633d715858aa955d5cebb0790e51acb5c0e75c2101ed")
+        split = incoming_profile(dol, split=True)
+        self.assertEqual(len(split), 364)
+        self.assertEqual(sha256(split).hexdigest(), "208f1c8866dec29428418657e44366b212087ef0a7c6fb5d5483d04b97c37143")
+        self.assertEqual(split[:44], data[:6]+b"\0\1"+data[8:44])
+        halves = list(struct.iter_unpack(">Hhhh3f", split[44:]))
+        self.assertEqual([layer[:4] for layer in halves], [layer[:4] for layer in layers]*2)
+        self.assertTrue(all(0 < layer[5] < 160 for layer in halves[:8]))
+        self.assertTrue(all(-160 < layer[5] < 0 for layer in halves[8:]))
+        self.assertEqual(halves[10][4:], (-220, -84, -649.5))
+        self.assertNotEqual(halves[0][5], -halves[12][5])
 
         class Changed:
             def read(self, address, length):
@@ -75,6 +88,14 @@ class TargetAnchorTest(unittest.TestCase):
                      0x802C4428, 0x802C44B8, 0x802C44F8, 0x802B0438+13, 0x80436CD0):
             with self.subTest(site=hex(site)), self.assertRaises(ValueError):
                 incoming_profile(Changed())
+        for site in (0x800A9E44, 0x800AB6AC, 0x800ACCD0, 0x800A97C4, 0x802F9FB0, 0x802F95DC,
+                     0x802F96BC, 0x802F971C, 0x802F977C, 0x802F97AC, 0x802B1748+13, 0x80438180):
+            with self.subTest(site=hex(site)), self.assertRaises(ValueError):
+                incoming_profile(Changed(), split=True)
+        for site in (0x8008CEF0, 0x8008C9D4, 0x804335A0, 0x802C31B0, 0x802C3260, 0x802C32E0, 0x802B0C84):
+            for layout in (False, True):
+                with self.subTest(site=hex(site), split=layout), self.assertRaises(ValueError):
+                    incoming_profile(Changed(), split=layout)
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_dispatch_and_registration(self):

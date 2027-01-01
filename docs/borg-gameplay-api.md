@@ -2507,8 +2507,10 @@ follow camera for that seat and generation. A shot still heading within
 for one visit. Missing camera data suppresses the notification alone.
 `--trace-package-battle` reports the recipient and mask as `borg-incoming`.
 An optional [incoming HUD profile](retail-roster-extraction.md#incoming-projectile-indicators)
-displays those sectors in the local single-player follow view. The
-profile references the cockpit bank; it does not change guidance.
+displays those sectors in ordinary single or top/bottom follow views.
+Each viewer uses its own actor generation, sector clocks and placement
+row. The cockpit projection and optional artwork have no effect on
+guidance, hit timing or carrier retirement.
 
 `flight-capsule=projectile|ax|ay|az|bx|by|bz|radius` attaches up to four
 capsules in the projectile velocity frame to a `socket-guidance` shot.

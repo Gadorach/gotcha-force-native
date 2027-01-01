@@ -44,9 +44,8 @@ public:
         HsdRecordAnimationBank bank;
         if(!bank.load({bytes.data+24,bytes.size-24},error,true))return false;
         if(incoming.size){
-            if(split)return fail("incoming indicators require the single-view cockpit");
             auto hud=std::make_unique<BattleIncomingHud>();
-            if(!hud->load(incoming,bank,error))return false;
+            if(!hud->load(incoming,split,bank,error))return false;
             incoming_=std::move(hud);
         }
         has_arrows_=false;

@@ -1645,33 +1645,57 @@ layout's archive. Protected targets use the yellow selector on both layers.
 
 #### Incoming projectile indicators
 
-`battle-hud/incoming.gfh` is an optional single-view profile. It references
-the existing `single.gfh` archive. `80015BF0` reads four record IDs per
+`battle-hud/incoming.gfh` and `battle-hud/incoming-split.gfh` are optional
+profiles for `single.gfh` and `split.gfh`, respectively. The host loads
+only the selected layout. `80015BF0` reads four record IDs per
 sector from `802C43A8`. `80015EF0` uses the last two for projectile
 warnings: 32/33 above, 34/36 left, 35/36 below and 34/36 reflected on the
 right. `802C4428`, `802C44B8`, `802C44E8` and `802C44F8` provide the
-positions, depth scales and rotations. The three-dimensional cockpit
-coordinates use the existing native 640×480 screen convention.
+positions, depth scales and rotations.
 
-`80011CE0` selects cockpit light group B from the record names. The
+For top/bottom play, `800A98A4` case 8 binds the physical owner.
+`800AB6A0` calls the same update as single view. `800ACC1C` uses the
+same record pairs at `802F95DC` with separate placement rows at
+`802F96BC` and `802F971C`, depth scales at `802F977C` and rotations at
+`802F97AC` and `802F97BC`. The lower row has its own vertical offsets.
+
+`8008CEC8` calls `8008C9D4(3,0)` for both cockpit passes after the
+world views. Both video tables supply a 30° vertical field of view,
+4:3 aspect and depth range 10–40000. At load time the shared camera
+projects each flat layer at its own depth. The native HUD maps the
+640×448 source viewport to its logical 640×480 canvas, then measures
+offsets from the centre of the relevant viewport. Each half draws
+with its own clipping rectangle and uniform HUD scale. The stand-in
+single-view HP gauges reserve 96 logical pixels at the centre for the
+front pulse. This spacing is a native layout choice.
+
+`80011CE0` and `800A97B4` select cockpit light group B from the record names. The
 loader uses `08B90`'s separate ambient and infinite light inputs. It
 evaluates diffuse colour once on the flat, front-facing glow mesh and
 draws it behind the opaque symbol through `MenuScene`. The fourth
-group's point light remains unsupported. The single-view bank is
-188 bytes, big-endian: `GFIW`, six u16s (version 1, layout 0, hold,
-angle step, light group, reserved zero), float32 base scale and float64
-amplitude. Each of eight layers then supplies a u16 record, signed
-16-bit Y and Z rotations and depth sign, and float32 XYZ.
+group's point light remains unsupported.
 
-Each sector has its own clock. `80015CC8` gives `+58D` priority over
+The big-endian `GFIW` version 2 header is 44 bytes: the magic,
+six u16s (version, layout 0 single or 1 split, hold,
+angle step, light group, reserved zero), float32 base scale and float64
+amplitude, then four float32 values for field of view, aspect, near
+and far. Each viewer has eight layers, each with a u16 record, signed
+16-bit Y and Z rotations and depth sign, and float32 XYZ. Single
+profiles occupy 204 bytes and split profiles 364 bytes, top row first.
+The installer and host still accept the 188-byte single-view version 1
+profile, which omits the lens and uses direct screen offsets. Missing
+profiles disable their indicators. Malformed profiles fail binding.
+
+Each viewer and sector has its own clock. `80015CC8` gives `+58D` priority over
 the separate targeting bits at `+58C`. The first projectile request
 sets a 30-visit hold, advances phase by 4096 and decrements the hold.
 Further requests keep the sector visible without restarting the hold.
 When hidden, its phase waits until the next activation. The native
 view advances the clock on simulation publication and discards stale
-rounds, generations and skipped publications. Only the ordinary local
-follow view draws it. The separate targeting animation and voice cue,
-split layout and original object allocation order remain unqualified.
+rounds, generations and skipped publications. Ordinary follow views
+draw only their own warnings. The separate targeting animation, voice
+cue, linked recipients and original object allocation order remain
+unqualified.
 
 Ally selection is still outside native gameplay. `800563E8–800563F8`
 copies the selecting actor's record byte `+B6` to `+589`. For a same-team
@@ -1825,8 +1849,9 @@ running `stage_viewport_render` to exercise both layouts, both colour
 selectors, the eight-visit pulse, camera clipping and the name bank.
 With `arrows.gfh`, the test also covers opposite rotation, a shared lock
 in one half of split-screen and two separate allied locks in a six-Borg round.
-With `incoming.gfh` it checks all four projectile indicators, layer
-ordering, redraw stability and refusal of unsupported profiles and lights.
+With the incoming profiles it checks all four projectile indicators,
+projected positions, layer ordering, redraw stability, odd-height split
+viewports and refusal of unsupported profiles and lights.
 Pass `--cpu-pursuit --opengl --target-hud "$GF_TARGET_HUD"` to
 `tests/host/retail_battle_motion_smoke.py` to check the four combinations
 of near/distant player and teammate selections against a shared opponent.

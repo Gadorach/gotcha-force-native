@@ -2017,12 +2017,12 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
         const auto path=split_battle?"battle-hud/split.gfh":"battle-hud/single.gfh";
         const auto names="battle-hud/badges.gfh";
         const auto team="battle-hud/arrows.gfh";
-        const auto warnings="battle-hud/incoming.gfh";
-        constexpr auto warning_bytes=gf::BattleIncomingHud::bytes;
-        if(!split_battle&&context.files().exists(warnings)&&
+        const auto warnings=split_battle?"battle-hud/incoming-split.gfh":"battle-hud/incoming.gfh";
+        const auto warning_bytes=gf::BattleIncomingHud::bytes(split_battle);
+        if(context.files().exists(warnings)&&
            (!gf::pc::borg_package_scan_detail::read_local(".",warnings,warning_bytes,&incoming)||
-            incoming.size()!=warning_bytes)){
-            error="expected a local "+std::to_string(warning_bytes)+"-byte incoming.gfh";
+            (incoming.size()!=warning_bytes&&(split_battle||incoming.size()!=gf::BattleIncomingHud::legacy_bytes)))){
+            error=std::string("invalid local indicator profile: ")+warnings;
             return fail("battle HUD binding refused");
         }
         if(!gf::pc::borg_package_scan_detail::read_local(".",path,(1u<<20)+24,&hud)||
