@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 import struct
 import unittest
+from hashlib import sha256
 
-from tools.analyze.retail_target_hud import preferred_anchor, qualify_anchor
+from tools.analyze.retail_target_hud import incoming_profile, preferred_anchor, qualify_anchor
 from tools.extract.battle_initial_target import SOURCE_SHA256
 from tools.extract.source_image import DolImage
 
@@ -49,6 +50,31 @@ class TargetAnchorTest(unittest.TestCase):
             bind()
         with self.assertRaises(ValueError):
             preferred_anchor(hit[:-1], joints)
+
+    @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
+    def test_incoming_single_view_layout_and_refusals(self):
+        dol = DolImage((Path(os.environ["GF_RETAIL_ROOT"])/"sys/main.dol").read_bytes(), SOURCE_SHA256)
+        data = incoming_profile(dol)
+        self.assertEqual(len(data), 188)
+        self.assertEqual(sha256(data).hexdigest(), "2b76ee206e9c91e79aba633d715858aa955d5cebb0790e51acb5c0e75c2101ed")
+        self.assertEqual(struct.unpack_from(">4s6H", data), (b"GFIW", 1, 0, 30, 4096, 1, 0))
+        layers = list(struct.iter_unpack(">Hhhh3f", data[28:]))
+        self.assertEqual([layer[0] for layer in layers], [32, 33, 34, 36, 35, 36, 34, 36])
+        self.assertEqual(layers[5][2], 16384)
+        self.assertEqual(layers[-1], (36, -32768, 0, -1, 219.5, 9.5, -650))
+
+        class Changed:
+            def read(self, address, length):
+                raw = dol.read(address, length)
+                if address <= site < address+length:
+                    at = site-address
+                    return raw[:at]+bytes([raw[at]^1])+raw[at+1:]
+                return raw
+
+        for site in (0x80015C30, 0x80015DCA, 0x80015EF0, 0x80010514, 0x802C3938, 0x802C43A8,
+                     0x802C4428, 0x802C44B8, 0x802C44F8, 0x802B0438+13, 0x80436CD0):
+            with self.subTest(site=hex(site)), self.assertRaises(ValueError):
+                incoming_profile(Changed())
 
     @unittest.skipUnless(os.getenv("GF_RETAIL_ROOT"), "requires local GG4E08 image")
     def test_dispatch_and_registration(self):

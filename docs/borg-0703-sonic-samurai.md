@@ -313,6 +313,11 @@ seat, generation and previous follow-camera tick. It skips missing
 views, substitute targets and nonordinary owners. The linked-recipient
 path and live `+6B8` reversal are outside the ordinary duel binding.
 
+The ordinary single-view cockpit uses [two layers for each active
+direction](retail-roster-extraction.md#incoming-projectile-indicators).
+A warning can remain on screen after the wave releases its lock. The
+display clock is independent of damage, steering and slot retirement.
+
 ### Wave lifetime and drawing
 
 The class-3, group-8 carrier from `800FBC64` uses `800FBDC0` and
@@ -583,6 +588,12 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   at 47 and hit at 48. At 1160 the 30-unit target radius delayed lock
   release from 46 to 47 while preserving the hit at 48. The unanchored
   training target received no warning. These are native trace results.
+- With only the opposing Sonic pressing B in a local 1200-unit mirror,
+  the player received front-sector warnings on ticks 34, 38, 42 and 46.
+  Offscreen OpenGL captures at 640×480 showed the yellow double
+  exclamation mark and its red burst at 34, 35, 46 and 63. It was absent
+  at 33, 64 and 65. The hit occurred at 48. The test used a temporary
+  input script; ordinary demo controls are unchanged.
 - Posed separation changed two of 33 battle event streams. In the Sonic
   mirror at 450, step B hit at 13, 14, 19 and 20, and airborne close B
   hit at 179. Grounded chain and X hits stayed unchanged. The mixed

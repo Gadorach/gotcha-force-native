@@ -456,10 +456,16 @@ private:
             // simulation stream or depend on the number of draw passes.
             duel_rng_=world.config().cosmetic_seed;
             marks_={};
+            incoming_={};
             for(auto& obstacle:stage_fades_)obstacle.views={};
         }
         if(!world.package_battle()||world.actor_count()<2)return;
         publish_target_marks(world);
+        if(target_hud_&&target_hud_->incoming()){
+            const bool live=world.actor_participating(0)&&world.result()==BattleMvpResult::Fighting;
+            target_hud_->incoming()->visit(incoming_,world.tick(),live?world.actor_generation(0):0,
+                                           world.actors()[0].incoming_sectors);
+        }
         for(unsigned viewer=0;viewer<combat_cameras_.size();++viewer){
             const auto& profile=world.config().packages[viewer];
             if(!profile||(!profile->camera_follow&&!split_battle_)||!world.actor_participating(viewer))continue;
@@ -1389,11 +1395,12 @@ public:
         target_hud_.reset();
         camera_round_.reset();
     }
-    bool bind_target_hud(ByteView bytes,RenderEngine& render,std::string* error,ByteView badges={},ByteView arrows={}){
+    bool bind_target_hud(ByteView bytes,RenderEngine& render,std::string* error,ByteView badges={},ByteView arrows={},
+                         ByteView incoming={}){
         if(!ready_||target_hud_)return false;
         auto hud=std::make_unique<BattleTargetHud>();
-        if(!hud->load(bytes,split_battle_,render,error,badges,arrows))return false;
-        target_hud_=std::move(hud);marks_={};
+        if(!hud->load(bytes,split_battle_,render,error,badges,arrows,incoming))return false;
+        target_hud_=std::move(hud);marks_={};incoming_={};
         return true;
     }
     std::optional<Camera> combat_camera(const NativeBattleMvp& world,unsigned viewer,s32 width,s32 height)const{
@@ -1961,6 +1968,10 @@ public:
         }
         if(target_hud_&&world.package_battle()&&round_result==BattleMvpResult::Fighting&&pose_current(world)){
             const unsigned humans=world.config().human_seats();
+            if(!viewer&&!viewer_camera&&!roster_view&&target_hud_->incoming()&&world.actor_participating(0)&&
+               incoming_.generation==world.actor_generation(0)&&incoming_.tick==world.tick()&&
+               combat_camera(world,0,width,height)&&!duel_camera(world))
+                draws+=target_hud_->incoming()->draw(render,camera,incoming_,BattleTargetHud::pixel_scale(camera,false));
             std::array<BattleTargetHud::Projection,2> projections{};
             const auto current=[&](unsigned owner){
                 const auto& mark=marks_[owner];
@@ -2846,6 +2857,7 @@ private:
     bool split_battle_=false;
     std::unique_ptr<BattleTargetHud> target_hud_;
     std::array<BattleTargetMark,kBattleMvpMaxActors> marks_{};
+    BattleIncomingClock incoming_{};
     std::array<CombatCamera,2> combat_cameras_{};
     BattleDuelCamera duel_camera_;
     SourceByteRngState duel_rng_{};

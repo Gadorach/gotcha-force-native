@@ -153,6 +153,49 @@ def badge_bank(image, archive):
             +image.read(0x80437A90, 4)+model)
 
 
+def incoming_profile(image):
+    """80015BF0/15CC8/15EF0: single-view, projectile warning layers only."""
+    for at, size, digest in (
+        (0x80015BF0, 0xB8, "a5d74c9e44892cc29516d70b160a0a203bf43df23d9be43bb968865da9eef288"),
+        (0x80015CC8, 0x228, "5c02d08abddc8cf6c39a53c1dfded045bf55e3ffc4016927a8d777d38b5b8e0a"),
+        (0x80015EF0, 0x3C0, "df92ace69e9f572a1c2d1939fa18ef8e00abe2d7f25fb211bba2a64df3c67510"),
+        (0x80010514, 0xA0, "0064cd5dc8e78221bbe059631e699e5d62ce30994743b870fbf0f4ade60803da"),
+        (0x80011CE0, 0x68, "f257db63cb2a003d1a1943c0c43360a12eacad33df6b9642cf6273f09d8cceb8"),
+        (0x80008B90, 0xB0, "0356d7c6e7448fbfd21ef584534f488631794505f2e418733f70b1151295e8c1"),
+        (0x80007E74, 0xC4, "db5a8f1e3b7addd72554e747cb3d91bb75f48669ad6d1087c02738503c70cc28"),
+        (0x80007DB0, 0xC4, "737cdab1b7e631e5ac9c3b13d97047dc00bcad9b36c5d12bf30b29026b6807e4"),
+        (0x80047AA4, 0x194, "d1034c09b0f68dabce25aa8dc2fd55eb99b31ee2e017cf379fad8fa7c23eb779"),
+        (0x802C3938, 40, "7464e12255e4f6c2c50b0cd2d2545500fe0a00ac82237ee4343c83dcb572ba11"),
+        (0x802C43A8, 32, "011a48c64ea60f625337c3cb30bc559a418853e73931e34185c38188bcbaf678"),
+        (0x802C4428, 96, "de0546f0e221d107110229f0c917529dc13f4ca37a5c9d9396ab239b6630936d"),
+        (0x802C44B8, 32, "fa5b3b68745e50075e5f9a6b577398f893884a3ad5cb02b521e658e15888f925"),
+        (0x802C44E8, 32, "afd9b80b8ed41660c45ec48fd565a36159151990cf55d1b34e9a0d255bcba276"),
+    ):
+        if sha256(image.read(at, size)).hexdigest() != digest:
+            raise ValueError(f"incoming HUD source mismatch at {at:08X}")
+    if (image.read(0x80436BC4, 4) != bytes(4) or image.read(0x80436BCC, 4) != struct.pack(">f", 1) or
+            image.read(0x80436C30, 4) != bytes.fromhex("38c90fdb") or
+            image.read(0x80436CC0, 24) != bytes.fromhex("c4226000000000003ff0ccccc00000003fa999999999999a")):
+        raise ValueError("incoming HUD pulse or plane changed")
+    plane, = struct.unpack(">f", image.read(0x80436CC0, 4))
+    base, amplitude = struct.unpack(">dd", image.read(0x80436CC8, 16))
+    hold, = struct.unpack(">H", image.read(0x80015DCA, 2))
+    step, = struct.unpack(">H", image.read(0x80015C32, 2))
+    data = struct.pack(">4s6Hfd", b"GFIW", 1, 0, hold, step, 1, 0, base, amplitude)
+    records = struct.unpack(">16H", image.read(0x802C43A8, 32))
+    for i in range(8):
+        record = records[4*(i//2)+2+i%2]
+        name, = struct.unpack(">I", image.read(0x802C3990+4*record, 4))
+        if image.read(name+13, 1) != b"B":
+            raise ValueError("incoming HUD needs cockpit light group B")
+        x, y, z = struct.unpack(">3f", image.read(0x802C4428+12*i, 12))
+        ry, = struct.unpack(">h", image.read(0x802C44E8+2*i, 2))
+        rz, = struct.unpack(">h", image.read(0x802C44F8+2*i, 2))
+        depth, = struct.unpack(">f", image.read(0x802C44B8+4*i, 4))
+        data += struct.pack(">Hhhh3f", record, ry, rz, int(depth), x, y, plane+z)
+    return data
+
+
 def extract(image, archive):
     qualify(image)
     gear, distant, spikes = struct.unpack(">3H", image.read(0x802D7188, 6))
@@ -163,6 +206,7 @@ def extract(image, archive):
         raise ValueError("team target HUD record assignment mismatch")
     word = lambda at: int.from_bytes(image.read(at+2, 2), "big")
     result = {"battle-hud/badges.gfh": badge_bank(image, archive),
+              "battle-hud/incoming.gfh": incoming_profile(image),
               "battle-hud/arrows.gfh": struct.pack(">4s3H", b"GFTA", 1, filled, outline)}
     for split, (name, index, member, digest) in enumerate(BANKS):
         data = archive.payload(index, 1 << 20)

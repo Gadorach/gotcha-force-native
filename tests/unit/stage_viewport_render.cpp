@@ -38,6 +38,7 @@ public:
     std::array<unsigned,2> split_draws{};
     struct MarkDraw {unsigned half;u32 colour;f32 x,y;u8 alpha;std::size_t index;};
     std::vector<MarkDraw> marks;
+    std::vector<std::array<f32,2>> warning_points;
     std::array<std::vector<unsigned>,2> opaque_owners{};
     std::vector<std::array<unsigned,9>> submissions;
     bool initialize(const RenderConfig&,IWindowBackend*,std::string*) override{return true;}
@@ -52,7 +53,7 @@ public:
         return true;
     }
     bool upload_matrix(u32,const f32*) override{return true;}
-    void begin_frame(const FrameDesc&) override{normal_wall=faded_wall=normal_rock=faded_rock=ink_draws=0;opacity=rock_opacity=ink_alpha=0;submissions.clear();split_draws={};opaque_owners={};marks.clear();}
+    void begin_frame(const FrameDesc&) override{normal_wall=faded_wall=normal_rock=faded_rock=ink_draws=0;opacity=rock_opacity=ink_alpha=0;submissions.clear();split_draws={};opaque_owners={};marks.clear();warning_points.clear();}
     void submit(const DrawCall& call) override{
         if(call.viewport!=RenderViewport{}){
             const unsigned half=call.viewport.y!=0;
@@ -65,6 +66,8 @@ public:
         if(!count)return;
         const auto first=vertices_.begin()+start,last=first+count;
         const auto alpha=first->a;
+        if(!call.texture&&!call.depth_test&&(count==60||count==351))
+            warning_points.push_back({first->x,first->y});
         if(call.texture>=31000&&call.texture<32000){
             check(call.blend&&call.texture_colour_lerp&&!call.depth_test&&!call.depth_write,"foreground target material");
             marks.push_back({unsigned(call.viewport.y!=0),call.texture_high_colour,first->x,first->y,alpha,submissions.size()});
@@ -114,6 +117,27 @@ private:
 };
 }
 int main(int argc,char** argv){
+    {
+        BattleIncomingClock clock;
+        auto visit=[&](u32 tick,u8 mask,u32 owner=1){clock.visit(tick,owner,mask,30,4096);};
+        visit(1,1);
+        check(clock.sectors[0].left==29&&clock.sectors[0].phase==4096&&clock.sectors[0].visible,
+              "first warning includes the first pulse and decrements the hold");
+        visit(1,1);
+        check(clock.sectors[0].left==29&&clock.sectors[0].phase==4096,"same publication is idempotent");
+        for(unsigned t=2;t<=30;++t)visit(t,t==5?3:0);
+        check(clock.sectors[0].visible&&!clock.sectors[0].left&&clock.sectors[1].left==4,
+              "refresh does not restart the timer; sectors have independent ages");
+        visit(31,1);visit(32,0);
+        check(!clock.sectors[0].visible&&clock.sectors[1].visible,"a live request can outlast the hold");
+        visit(33,1);
+        check(clock.sectors[0].phase==0&&clock.sectors[0].left==29,"phase resumes across hidden visits");
+        visit(34,8,2);
+        check(!clock.sectors[0].visible&&!clock.sectors[1].visible&&clock.sectors[3].visible,
+              "seat replacement clears the previous owner's indicators");
+        visit(36,0,2);
+        check(!clock.sectors[3].visible,"missing publication cannot retain a warning");
+    }
     {
         BattleTargetMark mark;mark.point={300,400,0};
         const auto sample=[&](f32 range,f32 scale,f32 timer,u16 flags,bool melee=true){
@@ -288,12 +312,55 @@ int main(int argc,char** argv){
             check(std::abs(quarter.x-projected.x+start.y-projected.y)<.001f&&
                   std::abs(quarter.y-projected.y-start.x+projected.x)<.001f,"clockwise quarter turn in screen space");
         }
+        std::vector<u8> incoming;
+        if(files.exists(std::string(hud_root)+"/incoming.gfh")){
+            check(files.read(std::string(hud_root)+"/incoming.gfh",incoming)&&incoming.size()==BattleIncomingHud::bytes,
+                  "incoming HUD fixture");
+            const ByteView warning{incoming.data(),incoming.size()};
+            if(split){
+                check(!probe.load(hud,true,render,&error,{},arrow_bank,warning),"single-view warning refuses split");
+                incoming.clear();
+            }else{
+                check(!probe.load(hud,false,render,&error,{},arrow_bank,{warning.data,warning.size-1}),
+                      "truncated incoming HUD");
+                for(const auto& [offset,value]:{std::pair{9,0},std::pair{13,3},std::pair{29,39},
+                                               std::pair{35,0},std::pair{36,0x7f},std::pair{49,32}}){
+                    auto bad=incoming;bad[offset]=u8(value);
+                    check(!probe.load(hud,false,render,&error,{},arrow_bank,{bad.data(),bad.size()}),
+                          "bad clock, lights, channel or geometry refuses");
+                }
+                check(probe.load(hud,false,render,&error,{},arrow_bank,warning)&&probe.incoming(),
+                      "single-view projectile indicator loads");
+                BattleIncomingClock clock;
+                probe.incoming()->visit(clock,1,1,15);
+                for(unsigned repeat=0;repeat<2;++repeat){
+                    render.begin_frame({1,0,0,0});render.reset_arena();
+                    check(probe.incoming()->draw(render,camera,clock,1)==8&&render.end_frame()&&
+                          backend.submissions.size()==8,"four static two-layer warnings");
+                    for(unsigned sector=0;sector<4;++sector){
+                        const auto& glow=backend.submissions[sector*2];
+                        const auto& symbol=backend.submissions[sector*2+1];
+                        check(glow[0]==351&&glow[1]&&!glow[2]&&!glow[3]&&glow[5]>glow[6]&&glow[6]>glow[7]&&
+                              symbol[0]==60&&!symbol[1]&&!symbol[2]&&!symbol[3]&&
+                              symbol[5]==255&&symbol[6]==255&&!symbol[7],"lit glow under yellow symbol");
+                    }
+                    const auto& points=backend.warning_points;
+                    check(points.size()==8&&points[0][1]<140&&points[1][1]<140&&
+                          points[4][1]>310&&points[5][1]>310,"front and rear layers stay together");
+                    for(unsigned i:{2u,3u})
+                        check(points[i][0]<200&&std::abs(points[i][0]+points[i+4][0]-640)<.01f&&
+                              points[i][1]==points[i+4][1],"right sector reflects both left layers");
+                    check(clock.sectors[0].left==29,"redrawing leaves the pulse alone");
+                }
+            }
+        }
         std::vector<u8> labels;
         if(names){
             check(files.read(std::string(hud_root)+"/badges.gfh",labels),"name fixture");
             check(!view.bind_target_hud(hud,render,&error,{labels.data(),31}),"truncated name bank refuses");
         }
-        const auto ok=view.bind_target_hud(hud,render,&error,{labels.data(),labels.size()},arrow_bank);
+        const auto ok=view.bind_target_hud(hud,render,&error,{labels.data(),labels.size()},arrow_bank,
+                                           {incoming.data(),incoming.size()});
         check(ok,error.c_str());
     };
     const std::array<std::shared_ptr<const BorgGameplayProfile>,2> packages{

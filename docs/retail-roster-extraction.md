@@ -1643,6 +1643,36 @@ viewer's target. Only the viewer's own selection adds target status.
 (version 1, filled record, outline record) referring to the current
 layout's archive. Protected targets use the yellow selector on both layers.
 
+#### Incoming projectile indicators
+
+`battle-hud/incoming.gfh` is an optional single-view profile. It references
+the existing `single.gfh` archive. `80015BF0` reads four record IDs per
+sector from `802C43A8`. `80015EF0` uses the last two for projectile
+warnings: 32/33 above, 34/36 left, 35/36 below and 34/36 reflected on the
+right. `802C4428`, `802C44B8`, `802C44E8` and `802C44F8` provide the
+positions, depth scales and rotations. The three-dimensional cockpit
+coordinates use the existing native 640×480 screen convention.
+
+`80011CE0` selects cockpit light group B from the record names. The
+loader uses `08B90`'s separate ambient and infinite light inputs. It
+evaluates diffuse colour once on the flat, front-facing glow mesh and
+draws it behind the opaque symbol through `MenuScene`. The fourth
+group's point light remains unsupported. The single-view bank is
+188 bytes, big-endian: `GFIW`, six u16s (version 1, layout 0, hold,
+angle step, light group, reserved zero), float32 base scale and float64
+amplitude. Each of eight layers then supplies a u16 record, signed
+16-bit Y and Z rotations and depth sign, and float32 XYZ.
+
+Each sector has its own clock. `80015CC8` gives `+58D` priority over
+the separate targeting bits at `+58C`. The first projectile request
+sets a 30-visit hold, advances phase by 4096 and decrements the hold.
+Further requests keep the sector visible without restarting the hold.
+When hidden, its phase waits until the next activation. The native
+view advances the clock on simulation publication and discards stale
+rounds, generations and skipped publications. Only the ordinary local
+follow view draws it. The separate targeting animation and voice cue,
+split layout and original object allocation order remain unqualified.
+
 Ally selection is still outside native gameplay. `800563E8–800563F8`
 copies the selecting actor's record byte `+B6` to `+589`. For a same-team
 target `800811E8–80081204` adds six to slots 3/4 when that byte is nonzero,
@@ -1674,6 +1704,10 @@ the unique preferred point on each qualifying animated record-zero rig.
 The combined picker binds 179 targets (165 spheres, 10 capsules, four
 boxes). The 17 static profiles and two without the record-zero binding
 retain the body-bounds proxy.
+
+Sonic Samurai also publishes the radius of descriptor 7 in the anchor
+row. Socket-guided shots use its 30-unit radius for surface clearance.
+Other converted rigs retain the native aim radius pending qualification.
 
 Anchored ordinary bodies also receive `camera-body` when every candidate
 configuration agrees on height and width. Sonic Samurai's X hit camera
@@ -1791,6 +1825,8 @@ running `stage_viewport_render` to exercise both layouts, both colour
 selectors, the eight-visit pulse, camera clipping and the name bank.
 With `arrows.gfh`, the test also covers opposite rotation, a shared lock
 in one half of split-screen and two separate allied locks in a six-Borg round.
+With `incoming.gfh` it checks all four projectile indicators, layer
+ordering, redraw stability and refusal of unsupported profiles and lights.
 Pass `--cpu-pursuit --opengl --target-hud "$GF_TARGET_HUD"` to
 `tests/host/retail_battle_motion_smoke.py` to check the four combinations
 of near/distant player and teammate selections against a shared opponent.

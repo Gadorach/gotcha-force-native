@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/gameplay/battle_protection.hpp"
+#include "engine/gameplay/battle_incoming_hud.hpp"
 #include "engine/gameplay/battle_target_anchor.hpp"
 #include "engine/gameplay/hsd_record_animation.hpp"
 #include "engine/gameplay/menu_scene.hpp"
@@ -32,7 +33,9 @@ inline void battle_target_mark_state(BattleTargetMark& mark,const std::array<f32
 
 class BattleTargetHud {
 public:
-    bool load(ByteView bytes,bool split,RenderEngine& render,std::string* error,ByteView badges={},ByteView arrows={}){
+    bool load(ByteView bytes,bool split,RenderEngine& render,std::string* error,ByteView badges={},ByteView arrows={},
+              ByteView incoming={}){
+        incoming_.reset();
         const auto fail=[&](const char* why){if(error)*error=std::string("battle HUD: ")+why;return false;};
         if(!bytes.contains(0,24)||bytes.size>24+(1u<<20)||bytes.be32(0)!=0x47465448||
            bytes.be16(4)!=1||bytes.be16(6)!=unsigned(split))return fail("wrong target profile or layout");
@@ -40,6 +43,12 @@ public:
         if(!spin_||spin_>8192||!pulse_||pulse_>8192||!(offset_>=0&&offset_<=160))return fail("motion or offset");
         HsdRecordAnimationBank bank;
         if(!bank.load({bytes.data+24,bytes.size-24},error,true))return false;
+        if(incoming.size){
+            if(split)return fail("incoming indicators require the single-view cockpit");
+            auto hud=std::make_unique<BattleIncomingHud>();
+            if(!hud->load(incoming,bank,error))return false;
+            incoming_=std::move(hud);
+        }
         has_arrows_=false;
         if(arrows.size&&(arrows.size!=10||arrows.be32(0)!=0x47465441||arrows.be16(4)!=1))
             return fail("invalid team target profile");
@@ -136,6 +145,7 @@ public:
     }
     struct Projection {f32 x=0,y=0,unit=0;};
     bool has_arrows()const{return has_arrows_;}
+    const BattleIncomingHud* incoming()const{return incoming_.get();}
     bool project(const Camera& camera,const BattleTargetMark& mark,Projection* out)const{
         f32 x=0,y=0;
         if(!out||mark.seat==255||!camera.project(mark.point.data(),&x,&y,nullptr))return false;
@@ -191,6 +201,7 @@ public:
         return draws;
     }
 private:
+    std::unique_ptr<BattleIncomingHud> incoming_;
     std::array<std::array<MenuScene,2>,6> models_;
     std::array<MenuScene,3> names_;
     bool split_=false,has_badges_=false,has_arrows_=false;

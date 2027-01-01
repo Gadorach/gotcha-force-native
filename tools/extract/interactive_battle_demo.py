@@ -256,6 +256,8 @@ def prepare(roster, executable, stage, output, *, practice=None, source_ground_a
             expected["badges"] = "55ea99d5f9f8293fe07bc6f06d5986a1e667b3d9a48ea852fa7d0d9bc9f4c595"
         if (hud/"arrows.gfh").exists() or (hud/"arrows.gfh").is_symlink():
             expected["arrows"] = "0507db1836ab09ec350632cb1d9270d66eeb72bc01c34d7ae9ae071181164957"
+        if (hud/"incoming.gfh").exists() or (hud/"incoming.gfh").is_symlink():
+            expected["incoming"] = "2b76ee206e9c91e79aba633d715858aa955d5cebb0790e51acb5c0e75c2101ed"
         for name, digest in expected.items():
             path = hud/(name+".gfh")
             if path.is_symlink() or not path.is_file():
