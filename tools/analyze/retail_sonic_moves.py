@@ -8,8 +8,8 @@ No original actor or VM is executed.
 from hashlib import sha256
 import struct
 
-from tools.analyze.gred_animation_controller import decode_program, signed_table
-from tools.analyze.capsule_strikes import SamuraiStrikes, driven_steps, samurai_shot
+from tools.analyze.gred_animation_controller import HELD_BLEND_HANDLERS, decode_program, signed_table
+from tools.analyze.capsule_strikes import SamuraiStrikes, air_steps, driven_steps, samurai_shot
 from tools.analyze.capsule_effects import placed_ring
 from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_camera_shots import duel_group
@@ -49,6 +49,11 @@ CHAIN_STRIKES = (
      "0002000a", "11000100", "0002001b", "032801000000ffff", "11000400", "00020022",
      "11000200", "0002002b", "02ffff0000000000", "030000000000ffff", "11000400", "0001ffff"),
 )
+AIR_STRIKE = (
+    "0a0400ff", "0103030105000000", "0200000000000000", "0300010000000040",
+    "00020002", "02ff010000000000", "00020008", "11000200", "00020011", "11000400",
+    "00020015", "031001000000ffff", "00020016", "11000100", "00020022", "03ff00000000ffff",
+    "11000400", "0000ffff", "01000e010f000000", "02ffff0000000000", "0001000f")
 LANDING_STRIKE = (
     "0a0500ff", "0103040000000000", "0200000000000000", "0328010000000000",
     "00020006", "11000200", "0002000c", "030000000000ffff", "00020011",
@@ -185,6 +190,9 @@ def verify_dol(dol):
             dol.read(0x8043A988, 32) != struct.pack(">8f", 60, -1, 0, 20, 500, 40, .15, .98)):
         raise ValueError("Sonic Samurai step strike dispatch or operands changed")
     if (dol.read(0x8033ED2C, 16) != struct.pack(">4I", 0x801491C8, 0x80149318, 0x80149484, 0x801495BC) or
+            dol.read(0x802D0D84+4, 4) != struct.pack(">I", 0x8004A00C) or
+            any(dol.read(0x802D0DA0+4*op, 4) != struct.pack(">I", handler) for op, handler in
+                ((1, 0x8004C298), (2, 0x8004C424), (3, 0x8004C488), (10, 0x8004C6B4), (17, 0x8004CCCC))) or
             dol.read(0x8005639C, 12, "text") != bytes.fromhex("807f04acc0030144d01f0878") or
             dol.read(0x80055E48, 12, "text") != bytes.fromhex("808304acc004007cd0030680") or
             dol.read(0x80055DEC, 20, "text") != bytes.fromhex("808304b0c02300b4c004004cec000072d0030668") or
@@ -277,7 +285,12 @@ def verify_dol(dol):
             (0x800061A8, 0x90, "f1a0941aa2ce27962b30db6375917ea93462b874ba38df979c2d67d4cbbce865"),
             (0x80006284, 0x250, "0a500f1d0852bb5e754b1f1f742e1e4db3fba8d7162831e4c45d11882b52d429"),
             (0x801487C4, 0x5B0, "19539b8d03a8d0ccade359dc0ed2b06e5a3e02931c6c8a154c82b6c68b4999e3"),
-            (0x8004CD24, 0x2D0, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
+            *HELD_BLEND_HANDLERS,
+            (0x8004C050, 0x248, "1161d002aab162ea3506cd8a088d941fb362861f51cfae3f35ac6b57547d3ab0"),
+            (0x8004C424, 0x64, "be8ac95c75902d94a0afcbb214ac797ca8f501e0676336d015a424da509cc839"),
+            (0x8004C488, 0x54, "f0408efcd1b500c334e09862a1a4f0209c4aab0205b2184750565a043cbe6eb3"),
+            (0x8004C6B4, 0xA8, "1d5f88373d984b7b7afb6a80147ec28f2e39ae3061fce32f4b0a47cd47f5a4a3"),
+            (0x8004CCCC, 0x58, "6ed967fd7d7449d37ebbd4ea457d5f99b9e4237ddd6be4dd5014d2d201f5f1b8"),
             (0x8006D144, 0x64, "9192553250e34d5b4747df230f7eea747fbdeaa373bdf5436c086e45021c8707"),
             (0x800669D0, 0x60, "69f451585b1f653484e6dc9b7daa50eac754d1b0af9c07fb7bbd3e46cb3d63f1"),
             (0x80066A30, 0x90, "04067a35ffbcd87ad1127ca2d980b63d26e9c05ffb80941604d1a31ddb44a68f"),
@@ -528,11 +541,7 @@ def verify_programs(dol, clips):
                     dol.read(signed_table(dol.read, table)[i], 20) != pair):
                 raise ValueError("Sonic Samurai grounded strike sequence or lanes changed")
         if i == 3:
-            if [op["raw"] for op in p["commands"]] != [
-                    "0a0400ff", "0103030105000000", "0200000000000000", "0300010000000040",
-                    "00020002", "02ff010000000000", "00020008", "11000200", "00020011", "11000400",
-                    "00020015", "031001000000ffff", "00020016", "11000100", "00020022", "03ff00000000ffff",
-                    "11000400", "0000ffff", "01000e010f000000", "02ffff0000000000", "0001000f"]:
+            if tuple(op["raw"] for op in p["commands"]) != AIR_STRIKE:
                 raise ValueError("Sonic Samurai air strike blend, marks or terminal wait changed")
             for group, choice, raw in ((3, 3, "ff000000010601000affff0001060100ff000500"),
                                        (0, 14, "ff00000000180100ffffff0000180100ff030500")):
@@ -655,19 +664,52 @@ def verify_collision(dol, member):
     return block
 
 
+def trail_rows(name, signals):
+    trails = {1: "11|-22.6|0|264.2|6.3|0|24.232", 2: "7|22.6|0|264.2|-6.3|0|24.232"}
+    for (first, key), (stop, clear) in zip(signals[::2], signals[1::2], strict=True):
+        if clear != 4 or key not in trails or not 0 < first < stop:
+            raise ValueError("Sonic Samurai trail signals changed")
+        yield f"slash-arc={name}|{first}|{stop-1}|{trails[key]}|240|240|240|8|0.5|1|additive|1|0"
+
+
 def chain_rows(strikes):
     names = ("opening-slash", "nitoryu-2", "nitoryu-3")
-    trails = {1: "11|-22.6|0|264.2|6.3|0|24.232", 2: "7|22.6|0|264.2|-6.3|0|24.232"}
     rows = []
     for i, (name, program) in enumerate(zip(names, CHAIN_STRIKES, strict=True)):
         successor = names[i+1] if i+1 < len(names) else None
         stage, signals = strikes.chain_strike(name, i, program, successor)
         rows.extend(stage)
-        for (first, key), (stop, clear) in zip(signals[::2], signals[1::2], strict=True):
-            if clear != 4 or key not in trails or not 0 < first < stop:
-                raise ValueError("Sonic Samurai chain trail signals changed")
-            rows.append(f"slash-arc={name}|{first}|{stop-1}|{trails[key]}|240|240|240|8|0.5|1|additive|1|0")
+        rows.extend(trail_rows(name, signals))
     return rows
+
+
+def air_windows(clock):
+    # Group 4 tests the current sample. A shorter sphere shares its
+    # reaction's start, but keeps its own end in swing_rows().
+    windows = {}
+    for _, start, end, reaction in EXPECTED_GROUPS[4][2]:
+        first, last = clock.blend + start, clock.blend + end
+        previous, longest = windows.get(reaction, (first, last))
+        if previous != first or not clock.hold < first <= last < clock.tail:
+            raise ValueError("Sonic Samurai airborne swing crosses a held pose")
+        windows[reaction] = first, max(last, longest)
+    return windows
+
+
+def air_rows(strikes, clock):
+    first, second = sorted(air_windows(clock).values())
+    return [
+        f"move=nitoryu-air|b|17|airborne|{clock.duration}|1:6",
+        "range=nitoryu-air|1000",
+        f"pose-segment=nitoryu-air|0|1:6|0|hold|{clock.blend}",
+        f"pose-segment=nitoryu-air|{clock.tail}|0:24|0|hold|{clock.tail_blend}",
+        strikes.air_strike("nitoryu-air", clock, joint=3, gravity=.8, limit=40, height=175),
+        f"melee=nitoryu-air|{first[0]}|{first[1]}|185|40|60|80|30",
+        f"melee-window=nitoryu-air|{second[0]}|{second[1]}|185|40|60|80|30",
+        "reaction-mode=nitoryu-air|4",
+        "reaction-offset=nitoryu-air|0|24",
+        *trail_rows("nitoryu-air", clock.signals),
+    ]
 
 
 def special_rows(strikes, *, airborne):
@@ -698,7 +740,7 @@ def special_rows(strikes, *, airborne):
     ]
 
 
-def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_WALK):
+def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_WALK, air_clock=None):
     if not (1.0 < native_walk < 8.0 and 4.0 < source_walk < 30.0):
         raise ValueError("Sonic Samurai walk conversion operands")
     strikes = SamuraiStrikes.sonic(turn=2560)
@@ -759,19 +801,7 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "melee-window=nitoryu-3|38|44|185|40|60|80|30",
         "reaction-mode=nitoryu-3|4",
         "reaction-offset=nitoryu-3|0|24",
-        # 3:3: +5 for contact clock, +6 for old-frame waits. Selecting
-        # 0:24 resets elapsed; the terminal test sees 15 on visit 16.
-        "move=nitoryu-air|b|17|airborne|67|1:6",
-        "range=nitoryu-air|1000",
-        "pose-segment=nitoryu-air|0|1:6|0|hold|5",
-        "pose-segment=nitoryu-air|51|0:24|0|hold|15",
-        strikes.air_strike("nitoryu-air", joint=3, hold=8, renew=27, fall=40, gravity=.8, limit=40, height=175),
-        "melee=nitoryu-air|17|20|185|40|60|80|30",
-        "melee-window=nitoryu-air|29|33|185|40|60|80|30",
-        "reaction-mode=nitoryu-air|4",
-        "reaction-offset=nitoryu-air|0|24",
-        "slash-arc=nitoryu-air|14|22|7|22.6|0|264.2|-6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
-        "slash-arc=nitoryu-air|28|39|11|-22.6|0|264.2|6.3|0|24.232|240|240|240|8|0.5|1|additive|1|0",
+        *air_rows(strikes, air_clock or air_steps(AIR_STRIKE, EXPECTED_CLIPS[1, 6])),
         # Capsule near_landing -> near_4. SequenceState checks the previous
         # clip frame for steps; SwingClock uses the resulting frame.
         "landing-clip=0:9",
@@ -960,7 +990,8 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
         source_walk = pace.get("source_value", 0)
     else:
         native_walk, source_walk = DEFAULT_NATIVE_WALK, DEFAULT_SOURCE_WALK
-    lines = source_lines(native_walk=native_walk, source_walk=source_walk)
+    air_clock = air_steps(AIR_STRIKE, by_offset[by_clip[1, 6]]["authored_end_frames"][0])
+    lines = source_lines(native_walk=native_walk, source_walk=source_walk, air_clock=air_clock)
     lines.extend(push_rows(block, struct.unpack_from(">f", data, 0x98)[0]))
     lines.extend(stage_body_rows(block, struct.unpack(">f", dol.read(0x80437038, 4))[0],
                                 struct.unpack(">f", dol.read(0x8034D688+0x4C, 4))[0]))
@@ -968,7 +999,7 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
     lines.extend(swing_rows(block, 1, "opening-slash", {1: (11, 16)}))
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
     lines.extend(swing_rows(block, 3, "nitoryu-3", {3: (22, 30), 17: (38, 44)}))
-    lines.extend(swing_rows(block, 4, "nitoryu-air", {8: (17, 20), 18: (29, 33)}, held_blend=5))
+    lines.extend(swing_rows(block, 4, "nitoryu-air", air_windows(air_clock), held_blend=air_clock.blend))
     lines.extend(swing_rows(block, 5, "nitoryu-land", {4: (12, 14)}))
     # The window stays open across restarts. Only 3:7 advances past 20.
     for hit in step_swing(dol, block):

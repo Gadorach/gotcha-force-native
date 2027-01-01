@@ -2,7 +2,7 @@
 from hashlib import sha256
 
 from tools.analyze import retail_air_dash, retail_sasuke_air_point_policy
-from tools.analyze.gred_animation_controller import decode_program
+from tools.analyze.gred_animation_controller import HELD_BLEND_HANDLERS, decode_program
 from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_ground_walk import local_choices, requests
 from tools.analyze.retail_movement_operands import ACTOR_BYTES
@@ -70,15 +70,9 @@ def bind_clip(image, model, profiles, binding, clips, timing, files):
 
 
 def verify_blends(image):
-    # Program request, operand overrides, held frame, completion re-request
-    # and the old-motion wait test. The final two handlers select fall 0:13.
+    # The final two handlers select fall 0:13.
     for at, size, pin in (
-            (0x8004BEB8, 0x168, "af8c9bb8f3fa6387ee864411f266f0757d936550f2ac0cfa50bfc3b2e35390a2"),
-            (0x8004C298, 0x18c, "42c560d248bf6cdff40bb3e0f93a73b6ce65af55eaef0fd4874a521daa6a2188"),
-            (0x800487EC, 0x140, "89ff3f5e42d9fb00cbb2b9cd09864c30a2de70f0539ca93245827a290548571d"),
-            (0x80049E58, 0xb8, "373e73e020a9bdcb8900885a993e6efdf782aa8f79cb9b3a3a3bb02406f25b76"),
-            (0x8004A00C, 0xd4, "943a91557593db9ea74d25db6555ccde8ada24fa808aa1dbb944ec4522be2f3f"),
-            (0x8004CD24, 0x2d0, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
+            *HELD_BLEND_HANDLERS,
             (0x8005FE04, 0xc8, "f2d6aeefb15a3af9a436d899ffa87def37c2d970a70e1f2cd565aa4b0483ec3d"),
             (0x8005FECC, 0x304, "32a4f703f32fac7eae3625b95009e0d9cabddbc9241e68c7d8eee1eb174220ff")):
         if sha256(image.read(at, size)).hexdigest() != pin:

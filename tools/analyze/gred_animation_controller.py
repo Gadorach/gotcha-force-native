@@ -26,6 +26,17 @@ COMMAND_SIZES = {0: 4, 1: 8, 2: 8, 3: 8, 4: 4, 5: 4, 6: 4, 7: 4,
                  8: 4, 9: 4, 10: 4, 11: 4, 12: 4, 13: 8, 14: 4, 15: 4,
                  16: 4, 17: 4}
 
+# Shared GG4E08 request, descriptor selection, held blend, lane update,
+# mode-one completion and previous-sample wait handlers.
+HELD_BLEND_HANDLERS = (
+    (0x8004BEB8, 0x168, "af8c9bb8f3fa6387ee864411f266f0757d936550f2ac0cfa50bfc3b2e35390a2"),
+    (0x8004C298, 0x18C, "42c560d248bf6cdff40bb3e0f93a73b6ce65af55eaef0fd4874a521daa6a2188"),
+    (0x800487EC, 0x140, "89ff3f5e42d9fb00cbb2b9cd09864c30a2de70f0539ca93245827a290548571d"),
+    (0x80049E58, 0xB8, "373e73e020a9bdcb8900885a993e6efdf782aa8f79cb9b3a3a3bb02406f25b76"),
+    (0x8004A00C, 0xD4, "943a91557593db9ea74d25db6555ccde8ada24fa808aa1dbb944ec4522be2f3f"),
+    (0x8004CD24, 0x2D0, "0d8fdecb40f550e2003f0a28a40d4399178851ca4f1901ba73d9039701267c80"),
+)
+
 
 def signed_table(read, address, maximum=128):
     """Source signed-s16 relative table, terminated by -1; preserve aliases."""

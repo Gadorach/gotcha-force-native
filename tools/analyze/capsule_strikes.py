@@ -6,6 +6,7 @@ MIT; see third_party/capsule/LICENSE. Only the reviewed plans are accepted.
 from hashlib import sha256
 from pathlib import Path
 import struct
+from typing import NamedTuple
 
 
 PLAN = Path(__file__).resolve().parents[2] / "third_party/capsule/samurai_strikes.toml"
@@ -13,6 +14,7 @@ PLAN_SHA256 = "5b44714b09fe0b132c407954fd73e3a3c935ccbb01ad20e3a5c55cdf2e2fd10d"
 SONIC_SHA256 = "725a7ce3f34220704c3d003542b56cda4f2b8e74e195ce49b2816f4f944d002e"
 SHOT_SHA256 = "2b09b72472701b43382fc8594b53dbb030357939b1cc514e214b60a68c0854a8"
 DRIVE_UNIT = 1 / 16  # capsule_content/src/import/clip_writer.rs
+STRIKE_COMMAND_BYTES = {0: 4, 1: 8, 2: 8, 3: 8, 10: 4, 17: 4}
 
 
 def _reviewed(path, digest):
@@ -81,7 +83,7 @@ def _sequence(commands):
         if len(command) not in (8, 16):
             raise ValueError("invalid driven strike operation")
         op = bytes.fromhex(command)
-        if len(op) != {0: 4, 1: 8, 2: 8, 3: 8, 10: 4, 17: 4}.get(op[0]):
+        if not op or len(op) != STRIKE_COMMAND_BYTES.get(op[0]):
             raise ValueError("unsupported driven strike operation")
         if op[0] == 0:
             threshold = struct.unpack_from(">h", op, 2)[0]
@@ -115,6 +117,71 @@ def driven_steps(commands):
             not 0 < signals[0][0] < signals[1][0]):
         raise ValueError("unsupported driven strike sequence")
     return controls, signals
+
+
+class AirStrikeClock(NamedTuple):
+    blend: int
+    hold: int
+    renew: int
+    fall: int
+    tail: int
+    tail_blend: int
+    duration: int
+    signals: tuple[tuple[int, int], ...]
+
+
+def air_steps(commands, clip_end):
+    """ScriptTable::step_length, ClipWriter::step and SequenceState::follow.
+
+    Two held clips at unit rate. Count only animation visits: the plan
+    can spend several movement visits on the same mark.
+    """
+    if (not 9 <= len(commands) <= 40 or any(len(c) not in (8, 16) for c in commands) or
+            not 0 < clip_end < 600 or int(clip_end) != clip_end):
+        raise ValueError("air strike program or clip extent")
+    ops = [bytes.fromhex(c) for c in commands]
+    if (any(not op or len(op) != STRIKE_COMMAND_BYTES.get(op[0]) for op in ops) or
+            ops[0][0] != 10 or ops[0][2:] != b"\0\xff" or ops[2] != bytes.fromhex("0200000000000000") or
+            ops[3] != bytes.fromhex("0300010000000040") or ops[-4] != bytes.fromhex("0000ffff") or
+            ops[-2] != bytes.fromhex("02ffff0000000000") or ops[-1][:2] != b"\0\1"):
+        raise ValueError("unsupported air strike entry or landing")
+    for select in (ops[1], ops[-3]):
+        if select[0] != 1 or select[3] != 1 or not select[4] or any(select[5:]):
+            raise ValueError("air strike requires two held blends from sample zero")
+    blend, tail_blend = ops[1][4], ops[-3][4]
+    elapsed, = struct.unpack_from(">h", ops[-1], 2)
+    tail = blend + int(clip_end) + 1
+    duration = tail + elapsed + 1
+    if elapsed != tail_blend or duration > 600:
+        raise ValueError("air strike terminal wait differs from the recovery blend")
+
+    frame = hold = renew = fall = 0
+    signals = []
+    for op in ops[4:-4]:
+        if op[:2] == b"\0\2":
+            threshold, = struct.unpack_from(">h", op, 2)
+            # 8004CD24 checks the preceding clip sample before advancing.
+            visit = blend + threshold + 1
+            if threshold <= 0 or not frame < visit < tail:
+                raise ValueError("unreachable air strike frame wait")
+            frame = visit
+        elif op == bytes.fromhex("02ff010000000000") and not hold and frame:
+            hold = frame
+        elif op[0] == 3 and op[3:] == bytes.fromhex("000000ffff"):
+            drive = struct.unpack_from(">b", op, 1)[0] * DRIVE_UNIT
+            if drive > 0 and op[2] == 1 and hold and not renew:
+                renew = frame
+            elif drive < 0 and op[2] == 0 and renew and not fall:
+                fall = frame
+            else:
+                raise ValueError("unsupported air strike drive")
+        elif op[0] == 17 and not op[1] and not op[3]:
+            signals.append((frame, op[2]))
+        else:
+            raise ValueError("unsupported air strike operation")
+    if not blend < hold < renew < fall < tail or any(at <= hold for at, _ in signals):
+        raise ValueError("air strike mark or drive order")
+    return AirStrikeClock(blend, hold, renew, fall, tail, tail_blend, duration, tuple(signals))
 
 
 class SamuraiStrikes:
@@ -219,12 +286,17 @@ class SamuraiStrikes:
                     slide["near_reach"], slide["damping"], slide["near_damping"], controls[1][0], controls[2][0],
                     slow["start"]["acceleration_share"])
 
-    def air_strike(self, name, *, joint, hold, renew, fall, gravity, limit, height):
+    def air_strike(self, name, clock, *, joint, gravity, limit, height):
         aim, fly, strike, thrust, drop = self.air
-        if (thrust["start"]["thrust"] != fly["flight"]["speed"] or
+        if (aim["sequence"] != "near_3" or aim["pace"] != {"blended": 0} or
+                fly["pace"] != {"marked": 0, "after_blending": True} or
+                strike["exits"] != [{"drive": "positive", "moves_at_once": True}] or
+                thrust["exits"] != [{"drive": "negative", "moves_at_once": True}] or
+                not drop["start"]["falls"] or drop["exits"][0]["mark"] != "negative" or
+                thrust["start"]["thrust"] != fly["flight"]["speed"] or
                 not strike["damping"] == thrust["damping"] == drop["damping"]):
-            raise ValueError("unsupported change in flight thrust or damping")
+            raise ValueError("unsupported air strike pace, drive or recovery")
         return _row("air-strike", name, joint, self.turn, aim["exits"][1]["ticks"], fly["exits"][0]["ticks"],
                     self.extra[fly["flight"]["speed"]], fly["exits"][1]["gap"], strike["start"]["speed_share"],
-                    strike["damping"], aim["glide"], hold, renew, fall, gravity, limit, height,
+                    strike["damping"], aim["glide"], clock.hold, clock.renew, clock.fall, gravity, limit, height,
                     drop["exits"][0]["recovery"])

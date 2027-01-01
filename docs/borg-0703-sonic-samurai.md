@@ -556,7 +556,14 @@ queue. Its eight-slot budget, unit-rate clock and random sequence are
 native assumptions. The original frame of pose publication and pool
 pressure have not been compared with a retail execution.
 
-Action frames count animation updates, excluding stalled visits:
+The converter checks program `3:3` against the US instruction stream
+and derives the following action frames from the verified commands,
+clip length and group 4 descriptors. `80049E58` selects `8004A00C`
+for blend mode 1. It advances elapsed time while holding sample zero,
+then clears the blend byte at completion. During approach `80149484`
+skips the animation update only when the upper mark is set and blending
+has finished. Steering and movement still run. Stalled visits therefore
+do not count toward these frames:
 
 | Frame | Program effect |
 | --- | --- |
@@ -727,8 +734,8 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X scale changes, pool pressure, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Verify special airborne conditions, approach pose
-  timing and movement handoffs.
+- Verify special airborne conditions, pose publication relative to the
+  approach effect and movement handoffs in an original execution.
 - Verify generic and special airborne movement inputs, moving supports,
   linked recipients, pool pressure and cross-object ordering.
 - Verify source timing and presentation against an original execution.

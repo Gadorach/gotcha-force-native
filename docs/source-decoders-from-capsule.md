@@ -119,6 +119,17 @@ existing owners. GG4E08 sets the braking change **before** this tick's
 damping at `801490BC`; Capsule assigns acceleration after updating speed.
 The US handler also tests the planar distance before requesting dash dust.
 
+`air_steps` adapts Capsule's `ScriptTable::step_length`, `ClipWriter::step`
+and `SequenceState::follow` for `near_in_air`. It accepts two held clips,
+strictly increasing positive frame waits, a clip-end transition and a
+terminal elapsed wait matching the recovery blend. `planned_strike.toml`
+holds the opening after blending, then holds the marked approach while
+flight continues. The compiler checks both pace rules and the immediate
+positive and negative drive transitions. It derives trail intervals from
+the callbacks and offsets the verified contact windows by the opening
+blend. Unsupported waits and contacts on the held approach pose refuse
+conversion. The emitted `air-strike` format is unchanged.
+
 `BorgStickPush` and `BorgStepState` adapt the stick thresholds, view-relative
 heading, direction hold and circling logic. `dash`, `dash_hold`, `dash_end`
 and `dash_rest` use the existing timed dash and sampled root tracks.

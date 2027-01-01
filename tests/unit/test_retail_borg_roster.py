@@ -1417,6 +1417,46 @@ class RosterFormatTests(unittest.TestCase):
         with patch.object(capsule, "SHOT_SHA256", "0"*64), self.assertRaisesRegex(ValueError, "unreviewed"):
             capsule.samurai_shot("other", **shot)
 
+    def test_capsule_air_strike_uses_separate_wait_and_contact_clocks(self):
+        from tools.analyze.capsule_strikes import SamuraiStrikes, air_steps
+        program = sonic_moves.AIR_STRIKE
+        clock = air_steps(program, 45)
+        self.assertEqual((clock.blend, clock.hold, clock.renew, clock.fall), (5, 8, 27, 40))
+        self.assertEqual((clock.tail, clock.tail_blend, clock.duration), (51, 15, 67))
+        self.assertEqual(clock.signals, ((14, 2), (23, 4), (28, 1), (40, 4)))
+        self.assertEqual(sonic_moves.air_windows(clock), {8: (17, 20), 18: (29, 33)})
+
+        # Exercise the compiler independently of the exact US program gate.
+        # Change both blends, one drive wait and the first clip's end.
+        changed = list(program)
+        changed[1], changed[10] = "0103030107000000", "00020014"
+        changed[-3], changed[-1] = "01000e0109000000", "00010009"
+        other = air_steps(changed, 48)
+        plan = SamuraiStrikes(turn=1024, strike_speed=35)
+        self.assertEqual(plan.air_strike("custom", other, joint=2, gravity=.5, limit=20, height=100),
+                         "air-strike=custom|2|1024|60|20|35|150|0.25|0.92|0.95|10|28|42|0.5|20|100|1")
+        self.assertEqual((other.tail, other.tail_blend, other.duration), (56, 9, 66))
+        self.assertEqual(other.signals, ((16, 2), (25, 4), (30, 1), (42, 4)))
+        self.assertEqual(sonic_moves.air_windows(other), {8: (19, 22), 18: (31, 35)})
+        with self.assertRaisesRegex(ValueError, "held pose"):
+            sonic_moves.air_windows(clock._replace(hold=17))
+        plan.air[1]["pace"]["after_blending"] = False
+        with self.assertRaisesRegex(ValueError, "pace"):
+            plan.air_strike("custom", clock, joint=2, gravity=.5, limit=20, height=100)
+
+        for index, op in ((1, "0103030205000000"), (1, "0103030100000000"), (4, "0002ffff"), (4, "00020000"),
+                          (5, "02ff000000000000"), (6, "00020002"), (7, "11010200"), (8, "06000011"),
+                          (11, "03ff01000000ffff"), (14, "0002002d"), (15, "030000000000ffff"),
+                          (-4, "0001ffff"), (-3, "01000e010f000001"), (-2, "02ff010000000000"),
+                          (-1, "0001000e"), (-1, "0002000f")):
+            changed = list(program)
+            changed[index] = op
+            with self.subTest(index=index, op=op), self.assertRaises(ValueError):
+                air_steps(changed, 45)
+        for end in (0, 34, 45.5, 599):
+            with self.subTest(end=end), self.assertRaises(ValueError):
+                air_steps(program, end)
+
     def test_sonic_samurai_verified_move_rows_keep_source_operands(self):
         lines = sonic_moves.source_lines(native_walk=4.58, source_walk=11.0)
         joined = "\n".join(lines)
@@ -1749,6 +1789,13 @@ class RosterFormatTests(unittest.TestCase):
             sonic_moves.verify_dol(Changed(0x80148F78))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 8004871C"):
             sonic_moves.verify_dol(Changed(0x800487A4))
+        for address in (0x800487EC, 0x80049E58, 0x8004A00C, 0x8004BEB8, 0x8004C050, 0x8004C298,
+                        0x8004C424, 0x8004C488, 0x8004C6B4, 0x8004CCCC, 0x8004CD24, 0x801494B0):
+            with self.subTest(address=hex(address)), self.assertRaisesRegex(ValueError, "battle handler changed"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x802D0D88, 0x802D0DA4, 0x802D0DA8, 0x802D0DAC, 0x802D0DC8, 0x802D0DE4):
+            with self.subTest(address=hex(address)), self.assertRaisesRegex(ValueError, "air strike dispatch"):
+                sonic_moves.verify_dol(Changed(address))
         for group, choice, offset, why in ((0, 8, 22, "lower movement"), (0, 27, 27, "lower movement"),
                                            (3, 0, 31, "grounded strike"), (3, 1, 43, "grounded strike"),
                                            (3, 2, 41, "grounded strike"),
