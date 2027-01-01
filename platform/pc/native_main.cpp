@@ -2765,6 +2765,10 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             moved|=before!=world.actors()[0].position;airborne|=!world.actors()[0].grounded;
             if(options.trace_package_battle)for(unsigned i=0;i<world.actor_count();++i){
                 const auto& actor=world.actors()[i];
+                if(const auto& contact=actor.touching_target;contact.generation)
+                    log_info(context,"borg-push","tick=%u actor=%u target=%u generation=%u position=%.5f,%.5f,%.5f",
+                        world.tick(),i,unsigned(contact.seat),contact.generation,
+                        actor.position[0],actor.position[1],actor.position[2]);
                 if(const auto& shot=actor.shot_motion;shot)
                     log_info(context,"borg-shot-travel","tick=%u actor=%u frame=%u heading=%d speed=%.5f vertical=%.5f "
                         "gravity=%.5f delta=%.5f,%.5f y=%.5f trail=%.0f",

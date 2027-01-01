@@ -1535,6 +1535,23 @@ class RosterFormatTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sequence_hits(block, 0, 5, row)
 
+    def test_capsule_push_volume_order_and_refusals(self):
+        from tools.analyze.retail_swing import push_rows
+        bank = bytearray(7840)
+        bank[:4] = bytes((2, 0, 1, 255))
+        struct.pack_into(">BBHHhhH4f", bank, 32, 0, 1, 8, 0, 0, -1, 0, 0, 0, 0, 60)
+        struct.pack_into(">BBHHhhH7f", bank, 112, 2, 7, 6, 0, 0, -1, 0, 1, 2, 3, 0, 4, 0, 8)
+        struct.pack_into(">BBHHhhH4f", bank, 192, 0, 3, 0x606, 0, 0, -1, 0, 0, 3, 0, 30)
+        self.assertEqual(push_rows(bank, 90), ["push-weight=90", "push-sphere=3|0|3|0|30",
+                                               "push-capsule=7|1|-2|3|1|6|3|8"])
+        for offset, value in ((0, 33), (112, 1), (113, 128), (114, 8), (119, 1), (121, 0), (216, 0)):
+            bad = bytearray(bank)
+            bad[offset] = value
+            with self.assertRaises(ValueError):
+                push_rows(bad, 90)
+        with self.assertRaises(ValueError):
+            push_rows(bank, float("nan"))
+
     def test_socket_swing_duration_counts_the_opening_visit(self):
         import struct
         from tools.analyze.retail_swing import swing_rows
@@ -1691,6 +1708,12 @@ class RosterFormatTests(unittest.TestCase):
         for address in (0x80088E24, 0x80047F84, 0x800480D8, 0x80089590, 0x8008ACF0, 0x8003A634):
             with self.assertRaisesRegex(ValueError, "battle handler changed"):
                 sonic_moves.verify_dol(Changed(address))
+        for address in (0x80056454, 0x802CFF0C, 0x802CFEDC, 0x80436FF0):
+            with self.assertRaisesRegex(ValueError, "solid pair dispatch"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x8002CDD0, 0x8002D530, 0x8002D548, 0x80035CA4, 0x80033494, 0x80034C44):
+            with self.assertRaisesRegex(ValueError, "battle handler changed"):
+                sonic_moves.verify_dol(Changed(address))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 80148D74"):
             sonic_moves.verify_dol(Changed(0x80148F78))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 8004871C"):
@@ -1712,6 +1735,11 @@ class RosterFormatTests(unittest.TestCase):
             clips = roster.bank_clips(motion)
             timing = roster.clip_timing(motion, clips)
             bound = sonic_moves.bind(dol, member, base, clips, timing, body=body)
+            self.assertEqual([line for line in bound.splitlines() if line.startswith(b"push-")], [
+                b"push-weight=110", b"push-capsule=15|0|-43|2|0|5|-4|14", b"push-capsule=18|0|-43|2|0|5|-4|14",
+                b"push-sphere=12|0|7|2|23", b"push-sphere=3|0|3|0|30", b"push-sphere=2|0|-25|0|30"])
+            with self.assertRaisesRegex(ValueError, "push volumes already bound"):
+                sonic_moves.bind(dol, member, base+b"push-weight=80\n", clips, timing, body=body)
             hits = sonic_moves.step_swing(dol, sonic_moves.verify_collision(dol, member))
             self.assertEqual([h["geometry"] for h in hits], ["10|0|0|10|0|220|30"]*2+["0|0|0|0|0|0|90"])
             self.assertIn(b"move=nitoryu-step|b|22|grounded|74|1:18\n", bound)

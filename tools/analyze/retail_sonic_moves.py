@@ -16,7 +16,7 @@ from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dash import root_speeds
 from tools.analyze.retail_dragon_art import EFFECT_BLOCKS, record_receipts
 from tools.analyze.retail_projectile_sfx import tone_candidate
-from tools.analyze.retail_swing import flight_rows, sequence_hits, swing_rows
+from tools.analyze.retail_swing import flight_rows, push_rows, sequence_hits, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
 MODEL = 0x0703
@@ -141,6 +141,17 @@ def battle_pool_layout(dol):
 def verify_dol(dol):
     if dol.sha256 != SOURCE_SHA256:
         raise ValueError("Sonic Samurai source DOL mismatch")
+    # Push role: 0/0, 0/2, reversed 2/0 and 2/2. The high bit of
+    # +1DD is published only for a successful pair with +CC's owner.
+    if (dol.read(0x80056450, 16, "text") != bytes.fromhex("809f04acc0040098d01f0208d01f0204") or
+            dol.read(0x802CFEFC, 19) != bytes.fromhex("000102030409ffff81ff05ffffffffff828506") or
+            dol.read(0x802CFED4, 28) != struct.pack(">7I", 0x80032F3C, 0x80032FF8, 0x80033494, 0x80033624,
+                                                    0x80033C9C, 0x8003412C, 0x80034C44) or
+            dol.read(0x802CFF98, 12) != struct.pack(">3I", 0x8003A0C8, 0x8003A0CC, 0x8003A260) or
+            dol.read(0x80437004, 4) != struct.pack(">f", .1) or dol.read(0x80436FE0, 8) != struct.pack(">d", .001) or
+            dol.read(0x80436FF0, 8) != struct.pack(">ff", .002, -.002) or
+            dol.read(0x80436F90, 4) != struct.pack(">f", 50000)):
+        raise ValueError("Sonic Samurai solid pair dispatch or weights changed")
     # Capsule land.toml: non-sliding entry and the two landing lanes.
     # Choice 7 dispatches before the lower program writes its new stance.
     if (dol.read(0x8034D688+8, 4) != struct.pack(">I", 4) or
@@ -270,6 +281,21 @@ def verify_dol(dol):
             (0x8016C7EC, 0x438, "97c4ee1e2e18297d8fe96708a2dd0b0a5ba7893d649b39e24b2417a7bc0f14bf"),
             (0x8002E53C, 0xDC, "e4f8cb4a559f5ded5c9a513ec65ef60ed33ecf15540d0cc231946fce1ee58409"),
             (0x8002D35C, 0x230, "00140178bfbc1b8045e667ea10990ca28bee61ff1f64a27caac64fd0960242c0"),
+            (0x8002CDA4, 0xA0, "2dcecd916811217d411f21faca6a1ca97774fa3c65c5f3756bf92d230096a693"),
+            (0x80030348, 0x68, "f62cba36d6df88ce783e1e82fd2628e345b770b4ac2d5920804dc90ee53eecb1"),
+            (0x80030420, 0x70, "0b3b1b648904f004144f6b2033d7c2dcdf31cea5eb79c457d76d70caf500ad31"),
+            (0x80032F3C, 0xBC, "c913c79d4c4abb19b72ccfbc43c9764e6dbb6bb9da81e5c07ad9897ed03b6673"),
+            (0x80033494, 0x190, "b374712e1f2adb59750285a01e1271b8e24acac458f573e5fe4c0a313d8acd9b"),
+            (0x80034C44, 0x98, "8c7964f84cbe3e02271b5022bc98091a70d17442ffd021859a2396ea713e4a57"),
+            (0x800358F4, 0x248, "1a6fad5cf55f604a4765a0567567890a16618df3a82dc5e6895829cb6ebc112a"),
+            (0x80035CA4, 0x1B4, "eb751ef6a9fc320545b707c87bef69b1e814c6a581ee69033bd92e8b66815461"),
+            (0x80038C00, 0x964, "d6806504398834dff05cb8b2febd87579743762e1deb808220dd548fb918c0ed"),
+            (0x80039F6C, 0xF0, "ea15e86d0428a669821b13e9d6131da6e5c4947d84970604cea6527186912e23"),
+            (0x8003A05C, 0x6C, "556c958bf405c202365a70c5b23b0b6cd24f833ec35514703b8db5bc55ee3a69"),
+            (0x8003A260, 0x58, "6f8cf252f6237e52b78b40e508797ccfc2ff65215783cbdf8b67f59154eb0ef0"),
+            (0x8003B304, 0xA84, "06a06236e9e610b581fa099742287697a9b2dbae47168ef0a3f5ac1e13f44edc"),
+            (0x8008AB30, 0x150, "9af045cf898354aadd281a64834e3cdde963848553ea25260df7d4f3de9b439b"),
+            (0x8008AA40, 0xF0, "48b0c49de83b28a396e02f233ec8298596003ab69f3746744c69ab3acb14d682"),
             (0x80084000, 0xB8, "bd6cd7c06f97c3beecc085fc63a52bb16cd991f35c49f0cca34b562a382a5138"),
             (0x8008997C, 0x118, "3d628d2b7b32b3cd2c7e0816370547898bb863673bd68351246c797720e57eab"),
             (0x80088398, 0x1A4, "d2c90c0a1a2d870ba45ec8f68a55443114dc51e5414310c5f00c7523a253b213"),
@@ -345,6 +371,8 @@ def verify_dol(dol):
                          (0x8002850C, 0x80088398), (0x8008851C, 0x8008853C), (0x80088F78, 0x80089814),
                          (0x8016C9D4, 0x80089100), (0x8016CA38, 0x8008AC80), (0x8003A634, 0x8020B7A8),
                          (0x8002BD9C, 0x8002D35C), (0x8002D510, 0x80030420),
+                         (0x8002BBE4, 0x8002CDA4), (0x8002D4C8, 0x80039F6C), (0x8002D4EC, 0x80030348),
+                         (0x80149550, 0x800668CC), (0x801649D0, 0x80066838), (0x80164C14, 0x80066838),
                          (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
                          (0x80164E60, 0x800B2190), (0x80164E74, 0x800061A8),
                          (0x80164F78, 0x800107A0),
@@ -830,6 +858,8 @@ def verify_statistics(member):
         raise ValueError("Sonic Samurai rush fall acceleration changed")
     if data[0x7c:0x80] != struct.pack(">f", -40):
         raise ValueError("Sonic Samurai falling speed limit changed")
+    if data[0x98:0x9c] != struct.pack(">f", 110):
+        raise ValueError("Sonic Samurai body weight changed")
     for offset, expected in ((0x80, 5500.0), (0x140, 1000.0), (0x144, 1000.0),
                              (0x148, 1000.0), (0x14c, 1000.0), (0x150, 1000.0),
                              (0x154, 1000.0)):
@@ -892,6 +922,7 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
     else:
         native_walk, source_walk = DEFAULT_NATIVE_WALK, DEFAULT_SOURCE_WALK
     lines = source_lines(native_walk=native_walk, source_walk=source_walk)
+    lines.extend(push_rows(block, struct.unpack_from(">f", data, 0x98)[0]))
     lines.extend(flight_rows(block, 0, "shinkuu-giri", 0))
     lines.extend(swing_rows(block, 1, "opening-slash", {1: (11, 16)}))
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
@@ -906,6 +937,8 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
         lines.extend(swing_rows(block, 7, move, {19: (25, 35)}, placed=dol.read(PLACED_SWING, 20)))
     text = gameplay.decode("ascii") if isinstance(gameplay, (bytes, bytearray)) else str(gameplay)
     rows = text.splitlines()
+    if any(r.startswith(("push-weight=", "push-sphere=", "push-capsule=")) for r in rows):
+        raise ValueError("Sonic Samurai push volumes already bound")
     lines.extend(dash_rows(data, motion, by_clip, rows))
     if any(row.startswith(("landing-clip=", "landing-sequence=")) for row in rows):
         raise ValueError("Sonic Samurai landing sequence already bound")

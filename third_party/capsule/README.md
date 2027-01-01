@@ -54,6 +54,12 @@ Adapted source at that revision:
   and covered units of a repeating swing.
 * `tools/analyze/retail_swing.py`: sequence-relative spans and signed repeat
   intervals from `crates/capsule_content/src/import/collider/collider_record.rs`
-  and `crates/capsule_content/src/import/strike_table.rs`.
+  and `crates/capsule_content/src/import/strike_table.rs`. Body push
+  volumes follow `collider/{collider_file,collider_record}.rs`.
+* `engine/gameplay/borg_push_body.hpp`, `native_battle_mvp.hpp` and
+  `borg_planned_strike.hpp`: body separation and previous target contact
+  from `crates/capsule_simulation/src/battle/{crowd,battle_state,battle_unit/contacts}.rs`
+  and `content/definitions/actions/planned_strike.toml`. The native
+  geometry tests follow GG4E08's sphere and capsule dispatch.
 
 See `docs/source-decoders-from-capsule.md` for the scope and regional checks.

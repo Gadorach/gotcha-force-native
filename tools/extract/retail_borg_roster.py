@@ -1524,6 +1524,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "wave_retirement":"GG4E08 800FBDC0/800FC00C: incoming stage bounds, prior contact, two return visits; native owner generation and contact",
                 "source_battle_pools":sonic_moves.battle_pool_layout(dol),
                 "shared_pool_pressure_verified":False,
+                "push_body":{"weight":110,"descriptors":[4,5,6,7,9],
+                             "scope":"unit-scale posed pairs; mixed pairs and support use native contact"},
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"

@@ -794,6 +794,11 @@ public:
         return seat<world.actor_count()&&world.config().packages[seat]&&world.config().packages[seat]->neutral_chain&&
                current_contact_pose(world,seat,out);
     }
+    bool supports_push_pose()const override{return true;}
+    bool push_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
+        return seat<world.actor_count()&&world.config().packages[seat]&&
+               world.config().packages[seat]->push_weight&&current_contact_pose(world,seat,out);
+    }
     bool swing_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
         if(seat>=world.actor_count())return false;
         const auto& p=world.config().packages[seat];

@@ -412,6 +412,35 @@ already-decremented timer. Logical frame 73 samples
 clip end 72. The relative order of movement and contact here is verified
 in the native simulation only.
 
+### Body separation and approach contact
+
+Capsule's `ColliderFile::push_volumes` selects flag `0x04`. Sonic's
+body queue supplies capsules 4/5 on joints 15/18 and spheres 6/7/9 on
+joints 12/3/2. Statistics `+98` supplies weight 110 (`80056450`).
+At unit scale, pairs with two declared bodies now use these five parts
+in place of the planar peer proxy. The order follows `Crowd::separate`
+and the reversed body queues in `80089AEC`. The native stage and
+unconverted peers still constrain the accepted displacement.
+
+`8002D35C` tests the registered solids. `80030420` dispatches spheres,
+sphere/capsule in either order, and two capsules to `80032F3C`,
+`80033494` and `80034C44`. These compare distance strictly below the
+sum of radii. `800358F4` splits the displacement by weight and
+`80035CA4` accumulates corrections before later tests. For unlinked
+ordinary bodies even a successful pair with zero displacement counts.
+`8002D51C..548` compares each actor's `+CC` to the other physical
+owner before setting `+1DD & 0x80`. The next movement visit can read
+this bit before `8002CDA4` resets it. A blocked wall or unrelated
+solid cannot substitute for it. The native latch requires the same
+target seat and generation, including through manual aim changes.
+
+`80066838` tests the latch before horizontal distance and `800668CC`
+before 3D distance, both after checking target presence. This matches
+`was_touching_target` in Capsule's `planned_strike.toml`. The separate
+initial close-attack selector continues to require the prepared range.
+Linked platforms, scene freezes, non-unit scale, per-joint mask changes
+and exact paired-single rounding are outside this port.
+
 ### Ordinary airborne close B
 
 Capsule's `samurai_strikes.toml` describes the approach and two drives.
@@ -434,8 +463,8 @@ one quarter of both speed components. `801495BC` moves along the last
 turned heading, with `.92` damping. `80067310` integrates velocity before
 applying acceleration and the ordinary downward limit (40, statistics
 `+7C` via `80055E48`). The shared `80068030` ceiling test uses the scaled
-height of 175 from configuration `+4C`. Native solid collisions do not set the unverified
-`+1DD & 0x80` early-exit latch.
+height of 175 from configuration `+4C`. Prior posed contact with the
+retained target can end approach after travel even beyond 150.
 
 With the common effect banks (`--ground-pulse-test`), the transition
 from alignment to approach requests Capsule's placed `boost_ring`.
@@ -579,8 +608,8 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 - Verify X scale changes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Verify step wall response, special airborne conditions, the
-  solid-contact latch, approach pose timing and movement handoffs.
+- Verify step wall response, special airborne conditions, approach pose
+  timing and movement handoffs.
 - Verify generic and special airborne movement inputs, stage contacts,
   projectile post-turn behavior, pool pressure and cross-object ordering.
 - Verify source timing and presentation against an original execution.

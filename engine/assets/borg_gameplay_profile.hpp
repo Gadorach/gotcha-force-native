@@ -1138,6 +1138,10 @@ struct BorgGameplayProfile {
     bool damage_target_mask_declared=false;
     std::vector<u16> damage_immunity; // at most 48 keys
     std::vector<BorgAreaReceiver> area_receivers;
+    // Ordinary physical body, in descriptor order. The damage and target
+    // roles have separate bindings even when they share a joint.
+    std::optional<f32> push_weight;
+    std::vector<BorgAreaReceiver> push_volumes;
     std::optional<BorgSizeProfile> size_receiver;
     std::optional<BorgAreaReactionHeading> area_reaction_heading;
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
@@ -1681,6 +1685,13 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     }
     if(p.air_dash_floor_offset&&(!p.air_dash_recovery||!(*p.air_dash_floor_offset>=0&&*p.air_dash_floor_offset<=100)))return false;
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
+    if(bool(p.push_weight)!=!p.push_volumes.empty())return false;
+    if(p.push_weight&&(p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
+       p.damage_kind||p.cruise||p.size_receiver||p.neutral_chain||p.area_reaction_landing||
+       !finite(*p.push_weight,0,1e7f)||p.push_volumes.size()>kBorgAreaReceivers||
+       std::any_of(p.push_volumes.begin(),p.push_volumes.end(),[](const auto& shape){
+           return !borg_area_receiver_valid(shape)||shape.collider_root_y||shape.broad_padding||shape.radius<=.1f;
+       })))return false;
     if(p.area_receivers.size()>kBorgAreaReceivers||(!p.area_receivers.empty()&&
        (p.variant!="normal"||p.movement==BorgBattleMovement::NormalGRed||
          !std::all_of(p.area_receivers.begin(),p.area_receivers.end(),borg_area_receiver_valid))))return false;
@@ -4044,6 +4055,25 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                a[1]!="retained-local-v1"||!number(a[2],1,kBorgAreaRetainedPoseMax,&ticks))
                 return fail("invalid placement-terminal-area-reaction-pose binding");
             placement_area_reaction_poses.push_back({line,std::string(a[0]),u8(ticks)});
+        }else if(key=="push-weight"){
+            if(next.push_weight||!scalar(value,0,1e7f,&next.push_weight.emplace()))return fail("invalid or duplicate push weight");
+        }else if(key=="push-sphere"||key=="push-capsule"){
+            std::array<std::string_view,5> sphere;
+            std::array<std::string_view,8> capsule;
+            const bool segment=key=="push-capsule";
+            if(next.push_volumes.size()>=kBorgAreaReceivers||
+               !(segment?split_fields(value,&capsule):split_fields(value,&sphere)))return fail("invalid push volume extent");
+            const auto* a=segment?capsule.data():sphere.data();
+            BorgAreaReceiver shape;u16 bone=0;
+            if(!number(a[0],0,31,&bone))return fail("invalid push volume bone");
+            shape.bone=u8(bone);
+            for(unsigned i=0;i<3;++i)
+                if(!scalar(a[i+1],-500,500,&shape.first[i])||
+                   (segment&&!scalar(a[i+4],-500,500,&shape.last[i])))return fail("invalid push volume point");
+            if(segment)shape.kind=BorgAreaReceiverKind::Capsule;
+            if(!scalar(a[segment?7:4],.1f,1000,&shape.radius)||shape.radius<=.1f||
+               !borg_area_receiver_valid(shape))return fail("invalid push volume geometry");
+            next.push_volumes.push_back(shape);
         }else if(key=="area-receiver-sphere"||key=="area-receiver-capsule"||key=="area-receiver-root-sphere"){
             std::array<std::string_view,6> sphere;
             std::array<std::string_view,9> capsule;

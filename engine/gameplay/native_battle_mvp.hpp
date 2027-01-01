@@ -49,6 +49,7 @@
 #include "engine/gameplay/borgs/normal_gred_movement.hpp"
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/gameplay/borg_swing.hpp"
+#include "engine/gameplay/borg_push_body.hpp"
 #include "engine/gameplay/borg_shot_aim.hpp"
 #include "engine/gameplay/borg_shot_travel.hpp"
 #include "engine/gameplay/borg_ground_walk.hpp"
@@ -250,6 +251,10 @@ struct BattleMvpActor {
     std::optional<u16> package_opening_idle_frame{};
     u32 package_action_born=0;
     BorgMeleeTargetId socket_target{};
+    BorgMeleeTargetId touching_target{};
+    bool was_touching(BorgMeleeTargetId target)const{
+        return target.generation&&target.seat==touching_target.seat&&target.generation==touching_target.generation;
+    }
     f32 socket_target_distance=0;
     std::optional<BorgJointAimState> joint_aim;
     std::optional<BorgShotMotion> shot_motion;
@@ -1017,6 +1022,10 @@ public:
             return p&&p->target_anchor.has_value();
         });
         if(has_targets&&!terrain)return false;
+        const bool has_push_pairs=std::count_if(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&p->push_weight;
+        })>=2;
+        if(has_push_pairs&&(!terrain||!terrain->supports_push_pose()))return false;
         const bool has_attached=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&std::any_of(p->moves.begin(),p->moves.end(),[](const auto& m){return bool(m.attached_swing);});
         });
@@ -1127,6 +1136,7 @@ public:
         next.ground_drop_terrain_=has_ground_drop?terrain:nullptr;
         next.pose_look_terrain_=has_pose_look?terrain:nullptr;
         next.target_terrain_=has_targets?terrain:nullptr;
+        next.push_terrain_=has_push_pairs?terrain:nullptr;
         next.area_reaction_terrain_=has_area_reaction?terrain:nullptr;
         next.area_pose_retention_=has_area_reaction&&std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&borg_package_retains_area_pose(*p);
@@ -1269,7 +1279,7 @@ private:
                           BattleMvpLocalRosterInput local_input){
         if(!ready_||active_placement_query_||active_area_receiver_query_||!bound_pose_publishable()||
            tick_==std::numeric_limits<u32>::max())return false;
-        if((target_terrain_&&terrain!=target_terrain_)||
+        if((target_terrain_&&terrain!=target_terrain_)||(push_terrain_&&terrain!=push_terrain_)||
            (ground_pose_terrain_&&terrain!=ground_pose_terrain_)||(ground_drop_terrain_&&terrain!=ground_drop_terrain_)||
            (area_reaction_terrain_&&terrain!=area_reaction_terrain_))return false;
         if(pose_look_terrain_&&(terrain!=pose_look_terrain_||!terrain->look_publication_current(*this)))return false;
@@ -1329,7 +1339,7 @@ private:
         if(human.y&&!previous_[0].y){const auto config=config_;if(!start(config,terrain))return false;previous_[0]=human;return true;}
         if(human.start&&!previous_[0].start){set_paused(!paused_);remember_pads(pads);return true;}
         if(paused_||result_!=BattleMvpResult::Fighting){remember_pads(pads);return true;}
-        if(target_terrain_)bound_pose_visiting_=true;
+        if(target_terrain_||push_terrain_)bound_pose_visiting_=true;
         for(unsigned i=0;i<actor_count();++i)
             if(!offered(i)&&(actors_[i].source_ground_motion||config_.solo_model==0x0615||
                 (package&&config_.packages[i]->movement==BorgBattleMovement::NormalGRed)))return false; //no legacy fallback
@@ -3917,7 +3927,8 @@ private:
                     if(!move_strike(facing,travel,dust)){ready_=false;return false;}
                     if(current.step_strike&&strike_point&&spin.stage==BorgStepStrikeState::Stage::Approach){
                         const auto delta=source_intersection_detail::sub(*strike_point,actor.position);
-                        action.step_strike.after_travel(*current.step_strike,std::hypot(delta[0],delta[2])/volley.strike_scale);
+                        action.step_strike.after_travel(*current.step_strike,std::hypot(delta[0],delta[2])/volley.strike_scale,
+                                                        actor.was_touching(actor.socket_target));
                     }
                 }
                 if(const auto& r=current.rush;r){
@@ -3993,6 +4004,7 @@ private:
                 actor.upper_body_yaw=0;
             actor.previous_root=before[i];
         }
+        if(push_terrain_&&!step_push_bodies(terrain)){ready_=false;return false;}
         // The post-aim shot trail and driven strikes also allocate before
         // group 24 retires its old slots. New effects stay at sample zero.
         for(unsigned j=0;j<prior_pulses.size();++j)if(prior_pulses[j]){
@@ -4448,11 +4460,14 @@ private:
                                     std::optional<f32> vertical_end={},std::optional<f32> verified_airborne_floor={},
                                     std::optional<f32> ground_drop_limit={})const{
         const auto& actor=actors_[owner];const auto& other=actors_[legacy_peer];
-        const auto solid=[&](const BattleMvpActor& peer){
-            return peer.health&&!actor.rush_pass_bodies&&!peer.rush_pass_bodies;
+        const auto solid=[&](unsigned index){
+            const auto& peer=actors_[index];
+            // Posed pairs separate once, after both actors have moved.
+            return peer.health&&!actor.rush_pass_bodies&&!peer.rush_pass_bodies&&
+                !(push_terrain_&&config_.packages[owner]->push_weight&&config_.packages[index]->push_weight);
         };
         NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
-             config_.actor_height,config_.step_height,grounded,solid(other),vertical_end,verified_airborne_floor,ground_drop_limit};
+             config_.actor_height,config_.step_height,grounded,solid(legacy_peer),vertical_end,verified_airborne_floor,ground_drop_limit};
         // Native contact uses collider heights. Keep the unshifted root for
         // pose publication, without rounding it through a second subtraction.
         const f32 offset=grounded||vertical_end?0:actor.package_floor_offset;
@@ -4469,11 +4484,61 @@ private:
         static_assert(kBattleMvpMaxActors-1<=kNativeBorgContactPeerLimit);
         std::array<BattleMvpVec,kBattleMvpMaxActors-1> bodies;
         unsigned count=0;
-        for(unsigned i=0;i<actor_count();++i)if(i!=owner&&solid(actors_[i])){
+        for(unsigned i=0;i<actor_count();++i)if(i!=owner&&solid(i)){
             bodies[count]=actors_[i].position;
             bodies[count++][1]+=actors_[i].package_floor_offset;
         }
         return finish(native_borg_resolve_contact(request,{bodies.data(),count},terrain,out));
+    }
+    bool step_push_bodies(const IBattleMvpTerrain* terrain){
+        // Capsule Crowd::separate, before attacks. No wall, guard or
+        // native radius proxy can publish the target contact bit.
+        BorgPushPass pass;
+        static_assert(kBattleMvpMaxActors<=pass.bodies.size());
+        std::array<BorgMeleeTargetId,kBattleMvpMaxActors> targets{};
+        for(unsigned i=0;i<actor_count();++i){
+            auto& actor=actors_[i];
+            actor.touching_target={}; // 8002CDA4: the previous visit has been consumed
+            if(!actor_participating(i)||actor.rush_pass_bodies)continue;
+            const auto& p=*config_.packages[i];
+            if(!p.push_weight)continue;
+            CharacterWorldPose pose;
+            if(!terrain->push_contact_pose(*this,i,&pose)||
+               !pass.sample(i,p,actor.position,pose,actor.status272,actor.invulnerability720))return false;
+            const auto move=actor.package_move;
+            if(move<p.moves.size()&&(p.moves[move].ground_strike()||p.moves[move].air_strike||
+                                    p.moves[move].rush||p.moves[move].uses_socket_guidance(p.projectiles))){
+                targets[i]=actor.socket_target;
+            }else if(actor.package_target_visible){
+                const auto peer=package_aim_target(i);
+                if(const auto selected=selected_target(i);selected&&selected->target.id.seat==peer)
+                    targets[i]=selected->target.id;
+                else if(peer<actor_count()&&!config_.packages[peer]->target_anchor)
+                    targets[i]={peer,actor_generation(peer),0};
+            }
+        }
+        if(!pass.separate())return false;
+        for(unsigned i=0;i<actor_count();++i){
+            auto& actor=actors_[i];
+            const auto& target=targets[i];
+            if(target.seat<actor_count()&&actor_generation(target.seat)==target.generation&&
+               (pass.bodies[i].contacts&(1u<<target.seat)))actor.touching_target=target;
+            const auto& pushed=pass.motion.slots[i];
+            if(!pushed.moved1dd)continue;
+            // Stage acceptance remains native. Body displacement does not
+            // change the attack's scalar speed or count as a fresh landing.
+            const auto& by=pushed.accumulated1cc;
+            NativeBorgContactResult contact;
+            if(!resolve_native_body_motion(i,i?0:1,{by[0],by[2]},actor.grounded,terrain,&contact,
+                                           pushed.position[1]))return false;
+            f32 support=0;
+            if(!floor(terrain,contact.position[0],contact.position[2],pushed.position[1]+actor.package_floor_offset,
+                      &support))return false;
+            actor.position=contact.position;
+            actor.position[1]=std::max(pushed.position[1],support-actor.package_floor_offset);
+            actor.grounded=contact.grounded;
+        }
+        return true;
     }
     struct LiveAreaReaction {
         BattleAirborneReaction flight;
@@ -6344,7 +6409,7 @@ private:
         if(aiming){
             point=socket_target_point(seat,before);
             // 80066838: ordinary status, horizontal distance, entry only.
-            if(point&&entry_range){
+            if(point&&entry_range&&!actor.was_touching(actor.socket_target)){
                 const auto scale=recipient_size(seat).value_or(BattleMvpSizeSample{}).applied;
                 if(std::hypot((*point)[0]-actor.position[0],(*point)[2]-actor.position[2])>entry_range*scale)
                     point.reset();
@@ -6485,8 +6550,7 @@ private:
         const auto delta=source_intersection_detail::sub(*proposed,actor.position);
         const auto peer=actor_target(seat);
         NativeBorgContactResult contact;
-        // Native solid bodies, walls and floor remain stand-ins. In
-        // particular a blocked native delta does not synthesize +1DD.
+        // Walls and legacy peer proxies cannot publish target contact.
         if(!resolve_native_body_motion(seat,peer==255?(seat?0:1):peer,{delta[0],delta[2]},false,
                                       terrain,&contact,(*proposed)[1]))return false;
         actor.position=contact.position;
@@ -6494,7 +6558,8 @@ private:
         if(!floor(terrain,actor.position[0],actor.position[2],before[seat][1],&height))return false;
         actor.position[1]=std::max(height,(*proposed)[1]);
         if(glide_first&&!steer())return false;
-        state.near=point&&borg_melee_distance(actor.position,*point)<=spec.gap*scale;
+        state.near=point&&(actor.was_touching(actor.socket_target)||
+                          borg_melee_distance(actor.position,*point)<=spec.gap*scale);
         actor.velocity=contact.actual_delta;actor.vertical_speed=state.vertical;
         actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);
         actor.travel_distance+=actor.movement_speed;
@@ -8433,6 +8498,7 @@ private:
     const IBattleMvpTerrain* ground_drop_terrain_=nullptr; // identity only; never dereferenced
     const IBattleMvpTerrain* pose_look_terrain_=nullptr;
     const IBattleMvpTerrain* target_terrain_=nullptr;
+    const IBattleMvpTerrain* push_terrain_=nullptr;
     std::array<std::optional<BorgMeleeTarget>,kBattleMvpMaxActors> target_shapes_{};
     std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> selected_targets_{};
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;

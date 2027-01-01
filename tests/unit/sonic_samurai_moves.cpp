@@ -514,6 +514,13 @@ int main(){
         check(course.stage==Stage::Spin&&frame==20,"timer expiry alone cannot exit");
         frame=course.tick(*move.step_strike,{},1000,frame,21);
         check(course.stage==Stage::Exit&&frame==21,"first repeat after expiry requests the exit");
+        BorgStepStrikeState contact;
+        contact.stage=Stage::Approach;
+        contact.after_travel(*move.step_strike,700,true);
+        check(!contact.reached,"step approach must travel before it can consume a target touch");
+        contact.stage_ticks=1;
+        contact.after_travel(*move.step_strike,700,true);
+        check(contact.reached,"target touch short-circuits the post-travel planar test");
         course.stage=Stage::Spin;course.stage_ticks=19;
         check(course.tick(*move.step_strike,{},1000,20,21)==21&&course.stage==Stage::Exit,
               "repeat on the twentieth movement visit sees the debited timer");

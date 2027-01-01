@@ -15,7 +15,7 @@ def _group(block, group):
         yield at, struct.unpack_from(">BBHHhhH", block, at)
 
 
-def _geometry(block, at, kind):
+def _geometry(block, at, kind, *, push=False):
     centre = struct.unpack_from(">3f", block, at+12)
     if kind == 2:
         half = struct.unpack_from(">3f", block, at+24)
@@ -24,12 +24,14 @@ def _geometry(block, at, kind):
         if a == b:
             raise ValueError("degenerate swing capsule")
     elif kind == 0:
-        a, b = centre, (0, 0, 0)
+        a, b = centre, () if push else (0, 0, 0)
     else:
         raise ValueError("unsupported contact geometry")
     radius, = struct.unpack_from(">f", block, at+(36 if kind else 24))
     if not .01 <= radius <= 1000 or any(not math.isfinite(v) or abs(v) > 500 for v in (*a, *b)):
         raise ValueError("swing coordinates or radius")
+    if push and radius <= .1:
+        raise ValueError("inactive push volume")
     return "|".join(f"{v:.9g}" for v in (*a, *b, radius))
 
 
@@ -42,6 +44,33 @@ def flight_rows(block, group, projectile, reaction):
         rows.append(f"flight-capsule={projectile}|{_geometry(block, at, 2)}")
     if not rows:
         raise ValueError("empty flight group")
+    return rows
+
+
+def push_rows(block, weight):
+    """Capsule bd0c600 ColliderFile::push_volumes / ColliderRecord::volume.
+
+    Copyright (c) 2026 Umihara Data Architects, MIT: third_party/capsule/LICENSE.
+    Only ordinary, permanently registered joint spheres and capsules.
+    """
+    if len(block) != 7840 or not 0 <= weight <= 1e7:
+        raise ValueError("invalid push volume bank or weight")
+    rows = [f"push-weight={weight:.9g}"]
+    for index in block[:32]:
+        if index == 0xff:
+            break
+        if index >= 32:
+            raise ValueError("invalid body volume index")
+        at = 32 + 80*index
+        kind, joint, flags, _, start, end, aux = struct.unpack_from(">BBHHhhH", block, at)
+        if not flags & 4:
+            continue
+        if (flags & ~0x606 or joint >= 32 or kind not in (0, 2) or (start, end, aux) != (0, -1, 0)
+                or len(rows) > 12):
+            raise ValueError("unsupported push volume")
+        rows.append(f"push-{'capsule' if kind else 'sphere'}={joint}|{_geometry(block, at, kind, push=True)}")
+    if len(rows) == 1:
+        raise ValueError("empty push group")
     return rows
 
 

@@ -43,8 +43,8 @@ struct BorgStepStrikeState {
 
     // 80164968 checks the retained point AFTER 800670DC. The caller
     // supplies the accepted root, including any native solid correction.
-    void after_travel(const BorgStepStrike& plan,f32 distance){
-        if(stage==Stage::Approach&&stage_ticks&&distance<=plan.reach)reached=true;
+    void after_travel(const BorgStepStrike& plan,f32 distance,bool touched_target=false){
+        if(stage==Stage::Approach&&stage_ticks&&(touched_target||distance<=plan.reach))reached=true;
     }
 
     u16 tick(const BorgStepStrike& plan,const BorgStrikeAim& target,f32 range,u16 frame,u16 exit){

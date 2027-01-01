@@ -50,6 +50,11 @@ struct Fixture:IBattleMvpTerrain {
         return prior.matrices.empty()?nullptr:&prior;
     }
     bool height(f32,f32,f32,f32* out)const override{*out=0;return true;}
+    bool supports_push_pose()const override{return true;}
+    bool push_contact_pose(const NativeBattleMvp& w,unsigned seat,CharacterWorldPose* out)const override{
+        out->matrices.assign(1,mat4_translation(w.actors()[seat].position.data()));
+        return true;
+    }
     bool swing_contact_pose(const NativeBattleMvp& w,unsigned seat,CharacterWorldPose* out)const override{
         ++samples;
         if(!valid)return false;
@@ -515,6 +520,26 @@ int main(){
           "two posed windows have distinct contact tokens");
     check(w.package_action(0).move==255&&w.actors()[0].socket_target.seat==255&&w.actors()[0].grounded&&
           w.package_action(0).recovery_left==2,"floor waits for negative upper mark and clears retention");
+    {
+        using Phase=BorgAirStrikeState::Phase;
+        auto leading=std::make_shared<BorgGameplayProfile>(),peer=std::make_shared<BorgGameplayProfile>();
+        check(borg_read_gameplay_profile(flight_rules+"push-weight=1\npush-sphere=0|0|0|260|45\n",
+                                         leading.get(),nullptr)&&
+              borg_read_gameplay_profile(std::string(text)+"push-weight=1\npush-sphere=0|0|0|0|45\n",
+                                         peer.get(),nullptr),"offset contact fixture");
+        c.packages={leading,peer};
+        ascend(360);step(BorgBattleInputs::b);step();
+        const auto& action=w.package_action(0);
+        const auto& actor=w.actors()[0];
+        check(action.air_strike.phase==Phase::Approach&&!actor.touching_target.generation,"start outside contact");
+        step();
+        check(action.air_strike.phase==Phase::Approach&&actor.was_touching(actor.socket_target),
+              "contact is published after the attacking actor's visit");
+        step();
+        check(action.air_strike.phase==Phase::Strike&&w.actors()[1].position[2]-actor.position[2]>240,
+              "prior target solid ends the approach beyond the distance threshold");
+        c.packages={dive,p};
+    }
     // Capsule attack_start.rs and samurai_and_dragons.rs (MIT, see
     // third_party/capsule/LICENSE): jump for eight ticks, wait for the
     // landing stance, then issue a fresh press. Short custom clips here.

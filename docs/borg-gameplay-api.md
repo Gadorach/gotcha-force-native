@@ -367,6 +367,33 @@ ground dashes, charge moves, drive handoff and recovery emit no such
 event. It shares the one-shot pool; `borg-air-dash-audio` reports its
 own starts, contributing blocks and nonzero flag.
 
+`push-weight=weight` with 1–12 body parts enables posed separation:
+
+```text
+push-weight=110
+push-capsule=15|0|-43|2|0|5|-4|14
+push-sphere=3|0|3|0|30
+```
+
+`push-sphere=bone|x|y|z|radius` and
+`push-capsule=bone|ax|ay|az|bx|by|bz|radius` use local joint coordinates
+from −500 to 500 and a world radius above 0.1 through 1000. Bones 0–31
+must bind to the rig. Capsule endpoints must differ. Weight accepts 0
+through 10,000,000. The minimum effective weight is 1. A body weighing
+50,000 or more takes no displacement from a lighter body below that limit.
+These declarations support ordinary animated, unit-scale, grounded
+packages. They are separate from damage receivers and target anchors.
+
+Both members of a pair must opt in. A round with a posed pair needs the
+same live pose provider throughout. Mixed pairs use ordinary native
+collision. After both actors move, the last declared part is tested
+first. Each overlap changes the positions for subsequent pairs. The
+actor remembers contact with its current physical target for one visit.
+Walls, allies, changed targets and legacy body proxies cannot supply
+this condition. It supplements the approach distance checks for
+`step-strike` and `air-strike` and the entry aim check for `rush-aim`.
+It does not admit an otherwise out-of-range close attack.
+
 `ground-drive=entry|walk|dash` supplies ground-only speeds for an ordinary
 grounded controller with dash enabled. Without `ground-walk`, walking applies the entry speed on
 the first admitted visit and the sustained speed thereafter; a ground dash
@@ -1373,7 +1400,7 @@ release=arc-twin|6|arc-stock|1|arc
   previous live joint and affects travel only. Alignment multiplies the
   incoming displacement by `glide` each tick. Approach travels at
   `min(cap, range / travel ticks)` until the post-movement gap is small
-  enough or the travel budget expires. It takes `share` of both speeds
+  enough, a preceding target contact qualifies or the travel budget expires. It takes `share` of both speeds
   on exit. The action clock can pause at the first blend end during
   alignment and at `hold` during approach. All hit and trail windows
   must start after `hold`. The strike restores thrust at `renew`, damps

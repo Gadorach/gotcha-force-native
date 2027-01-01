@@ -9,6 +9,18 @@ identify the copied definition and the adapted code.
 The portable engine formats below are independent of retail IDs: authored Borgs
 and actions can fill the same structures directly.
 
+## Posed solid bodies
+
+`retail_swing.push_rows` reads the body list in descriptor order and
+lowers the `PUSHES_UNITS` parts from Capsule's collider importer. Sonic's
+US converter checks the registration, dispatch, projection, weight split
+and target-bit writers. `BorgPushPass` adapts `Crowd::separate` to the
+existing native pose, directed-segment and displacement routines. It
+uses the US strict radius tests and preserves the argument reversal for
+capsule against sphere. `BattleMvpActor` carries the preceding target
+contact into movement. `tests/unit/borg_push_body.cpp` covers the pair
+types, thresholds, pose ownership and mixed-package behavior.
+
 ## Samurai shots
 
 `tools/analyze/capsule_strikes.py` checks the digest of the
