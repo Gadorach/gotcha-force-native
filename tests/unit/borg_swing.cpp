@@ -311,6 +311,108 @@ int main(){
     step();check(std::abs(w.actors()[0].velocity.x-speed*.5f)<.001f,"rest damps saved travel before advancing");
     advance(4);check(w.package_action(0).move==255&&!w.actors()[0].velocity.x&&
                      w.package_action(0).stocks[0].current==1,"grounded finish stops the drive without retrying");
+    {
+        auto rules=pulse_rules+shot_rules.substr(text.size())+
+            "shot-travel=wave|1|1|1|40|100\nshot-trail=wave|3\n"
+            "ground-drive=10|12|20\ndash-back=0:4\ndash-left=0:5\ndash-right=0:6\n"
+            "step-dash=4|400|2000|30|20|0.2\nair-dash=0:7|0\nair-dash-drive=8|20|1|0.25|0\n";
+        for(auto dir:{"forward","back","left","right"})
+            rules+=std::string("ground-dash-timing=")+dir+"|2|2|3,0,0\n";
+        rules.replace(rules.find("grounded|14|3:0"),8,"any");
+        auto travelling=std::make_shared<BorgGameplayProfile>();
+        const bool ok=borg_read_gameplay_profile(rules,travelling.get(),&error);
+        check(ok,error.c_str());
+        c.packages[0]=travelling;
+        check(!w.start(c),"travel needs the stage bounds provider");
+        const auto& a=w.actors()[0];
+        const auto press=BorgBattleInputs::b;
+        check(w.start(c,&terrain),"standing shot fixture");
+        step(press,0,right);
+        check(a.shot_motion&&!a.shot_motion->speed&&!a.walk&&a.position==BattleMvpVec{},
+              "simultaneous walk input cannot seed a standing shot");
+        step(0,0,left);
+        check(a.position==BattleMvpVec{}&&!a.package_ground_trail.elapsed80c,"standing has no dust or steering");
+
+        start(0);step(0,0,right);
+        check(a.walk&&a.walk->speed==9&&!a.velocity.x,"walk request publishes speed before translation");
+        step(press);
+        check(a.shot_motion&&a.shot_motion->heading==16384&&a.position[0]==9&&!a.walk&&
+              !a.package_ground_trail.elapsed80c,"entry moves once along the previous walk heading");
+        step(0,0,left);
+        const auto& dust=w.ground_pulses()[0].state;
+        check(dust.visible&&dust.kind==1&&dust.position[2]>49&&a.position[0]==18&&a.joint_aim->yaw<0&&
+              a.shot_motion->heading==16384,"trail follows current aim while the root continues sideways");
+        advance(7);
+        check(w.package_action(0).frame==3&&a.position[0]==81&&a.package_ground_trail.elapsed80c==8,
+              "held opening keeps advancing and visiting the trail");
+        step();
+        check(w.package_action(0).frame==4&&a.package_ground_trail.elapsed80c==8&&a.position[0]==90,
+              "opening transition skips only the trail");
+        advance(5);
+        check(w.package_action(0).frame==9&&a.package_ground_trail.elapsed80c==5,
+              "terminal release includes a trail visit");
+        step();check(a.velocity.x==4.5f&&a.package_ground_trail.elapsed80c==5,"rest damps without dust");
+        advance(4);
+        check(!a.shot_motion&&!a.joint_aim&&!a.movement_speed&&!a.vertical_speed&&a.action==BattleMvpAction::Idle,
+              "completed travel leaves a clean idle handoff");
+
+        terrain.walls.push_back({"wall",60,-100,70,100,true});
+        start(0);step(0,0,right);step(press);advance(3);
+        check(a.position[0]<=18&&a.velocity.x<.01f&&a.shot_motion->speed==9,"wall clips displacement only");
+        terrain.walls.clear();step();
+        check(std::abs(a.velocity.x-9)<.001f,"saved speed survives a clipped visit");
+
+        GamePadState burst;burst.l=true;
+        start(0);step(0,0,burst);
+        const auto heading=a.step_dash.heading;
+        step(press);
+        check(!a.dash_ticks&&!a.package_dash_frame&&a.shot_motion&&a.shot_motion->speed==20&&
+              a.shot_motion->heading==heading&&std::abs(a.travel_distance-40)<.001f,
+              "a step shot replaces the drive and keeps its speed and heading");
+        start(0);step(0,0,burst);advance(3);
+        check(a.stepping(*travelling)&&*a.package_dash_frame==3,"step settle sample");
+        step(press);step();
+        check(a.shot_motion->speed==3&&!a.package_ground_trail.elapsed80c,"settle retains exactly three without dust");
+
+        GamePadState rise;rise.b=true;
+        start(0);step(press,0,rise);
+        check(!a.shot_motion&&!a.grounded,"jump precedes a simultaneous shot");
+        const auto y=a.position[1],vy=a.vertical_speed;
+        step(press);
+        check(a.shot_motion&&a.position[1]==y+vy&&!a.takeoff_ticks,"first airborne visit inherits vertical speed");
+        advance(9);
+        check(w.package_action(0).shot_fall_left==8,"release over open air enters fall");
+        advance(8);
+        check(!a.shot_motion&&!a.grounded&&a.vertical_speed!=0&&!a.velocity.x&&!a.velocity.z,
+              "timeout returns vertical motion to the jump controller");
+        start(0);step(0,0,rise);advance(34);step(press);advance(9);
+        check(w.package_action(0).shot_fall_left==8,"descending shot enters fall");
+        for(unsigned n=0;n<8&&a.shot_motion;++n)step();
+        check(!a.shot_motion&&a.grounded&&a.landing_ticks&&w.package_action(0).recovery_left==4&&
+              a.action==BattleMvpAction::Land,"floor in fall hands off to landing and seeds recovery");
+        start(0);step(0,0,rise);step(0,0,burst);
+        check(a.package_air_dash_speed==19,"drive publishes post-acceleration speed");
+        step(press);
+        check(!a.package_air_dash_speed&&a.shot_motion&&a.movement_speed==19&&
+              a.shot_motion->speed==18&&a.shot_motion->gravity==-.25f,"shot inherits the dash drive and acceleration");
+        start(0);step(0,0,rise);
+        for(unsigned n=0;n<80&&!a.grounded&&a.position[1]+a.vertical_speed>0;++n)step();
+        check(!a.grounded&&a.vertical_speed<0,"last descending jump visit");
+        step(press);
+        check(a.shot_motion&&a.position[1]==0&&!a.grounded&&a.vertical_speed<0&&!a.landing_ticks,
+              "an early snap does not enter landing or discard vertical speed");
+        advance(9);
+        check(a.grounded&&a.shot_motion&&a.vertical_speed<0&&!a.landing_ticks,"terminal release confirms ground");
+        advance(5);
+        check(!a.shot_motion&&!a.vertical_speed,"rest does not leak downward velocity into idle");
+
+        c.spawn[1].z=200;c.packages[1]=defender;
+        check(w.start(c,&terrain),"interrupted shot fixture");
+        step(press,press);advance(5);
+        check(a.health==230&&!a.shot_motion&&!a.joint_aim&&w.package_action(0).stocks[0].current==2,
+              "damage cancels motion and aim before the paid marker");
+        c.packages[1]=p;
+    }
     c.packages[0]=p;terrain.prior.matrices.clear();
     c.packages[1]=p;terrain.offset=220;
     c.spawn[1].z=450;start(BorgBattleInputs::b);step();

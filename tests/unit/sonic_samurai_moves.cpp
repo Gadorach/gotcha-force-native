@@ -4,6 +4,7 @@
 #include <vector>
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/gameplay/borg_shot_aim.hpp"
+#include "engine/gameplay/borg_shot_travel.hpp"
 #include "engine/gameplay/borg_step_dash.hpp"
 #include "engine/gameplay/battle_strike_ring.hpp"
 
@@ -42,6 +43,7 @@ move=shinkuu-giri|b|5|grounded|61|3:0
 full-body-action=shinkuu-giri
 shot-aim=shinkuu-giri|1|3072|0.9
 shot-phases=shinkuu-giri|20|11|19|23|60|8|0.8|0.95
+shot-travel=shinkuu-giri|1|1|1|40|175
 release=shinkuu-giri|23|shot-stock|1|shinkuu-giri
 reaction-mode=shinkuu-giri|2
 reaction-offset=shinkuu-giri|0|24
@@ -54,6 +56,7 @@ move=shinkuu-giri-air|b|4|airborne|61|3:0
 full-body-action=shinkuu-giri-air
 shot-aim=shinkuu-giri-air|1|3072|0.9
 shot-phases=shinkuu-giri-air|20|11|19|23|60|8|0.8|0.95
+shot-travel=shinkuu-giri-air|1|1|1|40|175
 release=shinkuu-giri-air|23|shot-stock|1|shinkuu-giri
 reaction-mode=shinkuu-giri-air|2
 reaction-offset=shinkuu-giri-air|0|24
@@ -288,6 +291,16 @@ int main(){
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
     BorgGameplayProfile refused;
+    for(const auto* row:{"shot-travel=shinkuu-giri|1|1|1|40|175","shot-travel=opening-slash|1|1|1|40|175",
+                         "shot-trail=shinkuu-giri|3","shot-trail=missing|3","shot-travel=x-musou|0|1|1|40|175"}){
+        check(!borg_read_gameplay_profile(std::string(profile_text)+row+"\n",&refused,nullptr),
+              "duplicate, missing motion owner or absent ground trail refuses");
+    }
+    for(const auto* replacement:{"1|1|1|0|175","1|0|2|40|175","1|1|1|40|0"}){
+        auto invalid=std::string(profile_text);
+        invalid.replace(invalid.find("1|1|1|40|175"),12,replacement);
+        check(!borg_read_gameplay_profile(invalid,&refused,nullptr),"invalid shot travel operands");
+    }
     for(const auto* row:{"combo-next=nitoryu-3|nitoryu-2|30","strike-slide=nitoryu-2|0.125|50|14|150|0.92|0.8|0",
                          "chain-strike=nitoryu-2|2560|0|20|2.5|1|50|150|0.92|0.8|0|0"}){
         check(!borg_read_gameplay_profile(std::string(profile_text)+row+"\n",&refused,nullptr),
@@ -647,6 +660,48 @@ int main(){
         state.air_strike.aim.yaw_aligned=true;
         for(unsigned i=1;i<=interrupt;++i)state.visit(p,none,false,i==interrupt,emit,trace);
         check(state.move==255&&!state.air_strike.remaining&&!state.recovery_left,"interrupt clears all flight clocks");
+    }
+    {
+        auto wave=p.moves[shot_air];
+        check(wave.shot_travel()&&wave.shot_travel()->height==175&&wave.shot_travel()->fall_limit==40,
+              "shot inherits bounded movement operands");
+        auto& travel=*wave.shot_phases->travel;
+        travel.trail_speed=3;
+        using From=BorgShotMotion::From;
+        for(auto from:{From::Standing,From::Moving,From::Stepping,From::Airborne}){
+            BorgShotMotion m{16384,12,4,-1,-.5f};
+            m.begin(travel,from);
+            check(m.speed==(from==From::Standing?0:12)&&m.heading==16384,"motion selected by incoming stance");
+            const auto next=m.advance(*wave.shot_phases,false,false,{},ceiling);
+            if(from==From::Standing){
+                check(next&&(*next)[0]==0&&(*next)[1]==4&&!m.acceleration&&m.vertical==3.5f,
+                      "standing clears only planar speed and acceleration");
+            }else{
+                check(next&&(*next)[0]==12&&(*next)[1]==4&&m.speed==11&&m.vertical==3.5f,
+                      "saved heading and both speeds move before inherited acceleration");
+                const auto landed=m.advance(*wave.shot_phases,false,true,*next,ceiling);
+                check(landed&&(*landed)[1]==7.5f&&m.vertical==2.7f,"fall replaces only vertical acceleration");
+            }
+        }
+        auto stopped=travel;
+        stopped.moving=stopped.stepping=stopped.airborne=false;
+        for(auto from:{From::Moving,From::Stepping,From::Airborne}){
+            BorgShotMotion m{16384,12,4,-1,-.5f};
+            m.begin(stopped,from);
+            check(!m.speed&&!m.vertical&&!m.gravity&&!m.acceleration,"authored roles can decline carry");
+        }
+        BorgShotMotion m{0,3,0,0,0};
+        check(!m.trail(wave,0,1),"trail threshold is strict");
+        m.speed=3.01f;
+        check(m.trail(wave,0,1)&&m.trail(wave,16,16)&&!m.trail(wave,16,17)&&m.trail(wave,17,18)&&
+              m.trail(wave,36,36)&&m.trail(wave,36,37)&&!m.trail(wave,37,38),"effect follows the running handler");
+        m={0,20,-50,0,-.5f};
+        const auto rest=m.advance(*wave.shot_phases,true,false,{},ceiling);
+        check(rest&&(*rest)[2]==19&&(*rest)[1]==-47.5f&&m.vertical==-40,"rest damps then moves before the fall clamp");
+        m={0,0,30,0,-.5f};
+        check(!m.advance(*wave.shot_phases,false,false,{},{})&&m.vertical==30,"missing ceiling refuses ascent");
+        check(m.advance(*wave.shot_phases,false,false,{},ceiling).value()[1]==25&&m.vertical==-.5f,
+              "shot ceiling clamps before acceleration");
     }
     for(unsigned delay:{0u,2u,3u,9u})for(unsigned land:{0u,37u,38u,70u,97u,100u}){
         BorgBattleActionState ranged;ranged.reset(p);

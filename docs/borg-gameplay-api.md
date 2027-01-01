@@ -2387,8 +2387,31 @@ multiplying velocity by `retention` (0–1) each visit. An airborne actor
 holds the last release sample until landing or timeout, using `gravity`
 (0.01–8 units per tick squared). Landing seeds the recovery countdown
 with `landing recovery` (0–120) plus one. Markers must precede the held
-sample. The native incoming velocity supplies travel while body yaw
-turns separately. Active phases own movement until exit or interruption.
+sample. Without `shot-travel`, the native incoming velocity supplies travel
+while body yaw turns separately. Active phases own movement until exit or
+interruption.
+
+`shot-travel=move|moving|stepping|airborne|fall limit|height` opts a
+press-activated `shot-phases` move into travel from the preceding stance.
+Each `0`/`1` switch controls carry from that stance; standing clears planar
+speed and acceleration. An incoming walk or step uses the controller's saved speed and
+heading. Air dash recovery keeps its scalar drive separately from stick
+drift. Generic motion uses the last accepted native velocity as a stand-in.
+The shot takes the entry displacement, then advances independently of
+stick input and aim. Speed changes apply after movement. An early floor
+snap preserves the shot velocity; the release wait chooses rest or fall.
+`fall limit` is a positive downward speed cap (0.01–140); `height` is the
+unscaled ceiling probe height (0.01–4000). The stage must supply bounds.
+The move cannot use an entry range, entry stock gate, placement cooldown,
+guard or release gate, or share a package with `neutral-chain`.
+
+`shot-trail=move|speed` requires `shot-travel` and the package's ground
+pulse trail. The post-integration speed must **exceed** the threshold
+(0–140). A held opening, release including its last visit, and ongoing
+fall can request dust. Entry, the opening transition, rest and fall exits
+skip it. The shared trail timer and distance gate use the displaced root;
+placement uses the current body yaw. An unavailable effect slot costs no
+attack stock and does not delay the next movement visit.
 
 `socket-guidance=projectile|turn degrees|period|clearance|lock range` selects 3D
 steering for a single, fixed-height `origin` with `launch-heading=...|socket`

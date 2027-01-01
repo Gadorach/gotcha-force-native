@@ -4,10 +4,11 @@
 by Umihara Data Architects, MIT. Keep [the license](LICENSE) with copies
 and distributions of these files and the ports below.
 
-`samurai_strikes.toml` and `pl0703.toml` are unchanged copies of
-`content/import/borgs/shared/samurai_strikes.toml` and
-`content/import/borgs/pl0703.toml`. The offline importer checks both
-digests before reading the plans. No Capsule installation, scripts, disc images
+`samurai_strikes.toml`, `samurai_shot.toml` and `pl0703.toml` are unchanged
+copies of `content/import/borgs/shared/samurai_strikes.toml`,
+`content/import/borgs/shared/samurai_shot.toml` and
+`content/import/borgs/pl0703.toml`. The offline importer checks each
+digest before reading its plans. No Capsule installation, scripts, disc images
 or network connection are needed at runtime.
 
 Adapted source at that revision:
@@ -20,6 +21,12 @@ Adapted source at that revision:
   (stage inheritance and starts), `crates/capsule_content/src/import/clip_writer.rs`
   (signed drive units) and `content/import/borgs/pl0703.toml` (strike speed
   and `near_in_step`).
+* `tools/analyze/capsule_strikes.py`, `engine/gameplay/borg_shot_travel.hpp`
+  and `native_battle_mvp.hpp`: shared Samurai shot roles, inherited speed,
+  heading and recovery from `samurai_shot.toml`,
+  `content/definitions/actions/{planned_shot,planned_strike}.toml` and
+  `content/definitions/rules/battle.toml`. The US checks qualify the
+  movement and effect order for the native integration.
 * `engine/gameplay/borg_step_dash.hpp`, `native_battle_mvp.hpp` and
   `tests/unit/borg_gameplay.cpp`: `crates/capsule_simulation/src/input/stick_push.rs`,
   `content/definitions/rules/battle.toml` and
@@ -29,9 +36,9 @@ Adapted source at that revision:
   `planned_strike.toml`, `land.toml`, `content/definitions/rules/battle.toml`,
   and `crates/capsule_simulation/src/unit/{sequence_state,layer_state,animation_state,body_motion}.rs`.
   The engine uses its own signed angles, pose and collision providers.
-* The landing and step exercises in `platform/pc/native_main.cpp` follow
+* The running, landing and step exercises in `platform/pc/native_main.cpp` follow
   `crates/capsule_simulation/tests/real_disc/attack_start.rs` and
-  `samurai_and_dragons.rs`.
+  `samurai_and_dragons.rs`, with the running tilt from `support.rs`.
 * `engine/gameplay/borg_swing_timing.hpp` and `tests/unit/borg_swing_timing.cpp`:
   fixed-capacity ports of `crates/capsule_simulation/src/unit/swing_clock.rs`,
   `swing_times.rs`, `strike_waits.rs` and the timing tests in `active_swing.rs`.

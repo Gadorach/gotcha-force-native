@@ -11,6 +11,7 @@ import struct
 PLAN = Path(__file__).resolve().parents[2] / "third_party/capsule/samurai_strikes.toml"
 PLAN_SHA256 = "5b44714b09fe0b132c407954fd73e3a3c935ccbb01ad20e3a5c55cdf2e2fd10d"
 SONIC_SHA256 = "725a7ce3f34220704c3d003542b56cda4f2b8e74e195ce49b2816f4f944d002e"
+SHOT_SHA256 = "2b09b72472701b43382fc8594b53dbb030357939b1cc514e214b60a68c0854a8"
 DRIVE_UNIT = 1 / 16  # capsule_content/src/import/clip_writer.rs
 
 
@@ -20,7 +21,7 @@ def _reviewed(path, digest):
     with path.open("rb") as stream:
         raw = stream.read(8193).replace(b"\r\n", b"\n")
     if sha256(raw).hexdigest() != digest:
-        raise ValueError("unreviewed Capsule samurai strike plan")
+        raise ValueError(f"unreviewed Capsule samurai plan: {path.name}")
     return tomllib.loads(raw.decode("utf-8"))
 
 
@@ -40,6 +41,29 @@ def _stages(plan):
 
 def _row(key, name, *values):
     return key + "=" + name + "|" + "|".join(f"{v:g}" for v in values)
+
+
+def samurai_shot(name, *, airborne, joint, turn, ends, gravity, limit, height):
+    """Lower the shared planned_shot roles and their retained travel rules."""
+    source = _reviewed(PLAN.with_name("samurai_shot.toml"), SHOT_SHA256)
+    plans = source["plans"]
+    roles = ("shot_moving", "shot_in_step", "shot_in_air")
+    if (plans["shot"].get("keeps_speed") or
+            any(plans[role]["like"] != "shot" for role in roles) or
+            any(source["actions"][role] != "planned_shot" for role in ("shot", *roles))):
+        raise ValueError("unsupported Samurai shot inheritance")
+    aim, release, fire, rest, fall = stages = tuple(_stages(plans["shot"]))
+    clips = [s["sequences"]["airborne"] if airborne else s["sequence"] for s in (aim, release, rest)]
+    if (clips != [f"shot_{i + (3 if airborne else 0)}" for i in range(3)] or
+            any(s["heading"] != "kept" for s in stages) or release["exits"] != [{"signal": 5}] or
+            fire["start"]["fires"] != "shot" or not fall["start"]["falls"] or fall["pace"]["usual"] != 0):
+        raise ValueError("unsupported Samurai shot course")
+    return [
+        _row("shot-aim", name, joint, turn, aim["pitch_damping"]),
+        _row("shot-phases", name, aim["exits"][1]["ticks"], *ends, fall["exits"][1]["ticks"],
+             fall["exits"][0]["recovery"], gravity, rest["damping"]),
+        _row("shot-travel", name, *(int(plans[role]["keeps_speed"]) for role in roles), limit, height),
+    ]
 
 
 def _sequence(commands):

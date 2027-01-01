@@ -1402,6 +1402,12 @@ class RosterFormatTests(unittest.TestCase):
             capsule.samurai_plans()
         with patch.object(capsule, "SONIC_SHA256", "0" * 64), self.assertRaisesRegex(ValueError, "unreviewed"):
             capsule.SamuraiStrikes.sonic(turn=2560)
+        shot = dict(airborne=True, joint=2, turn=1024, ends=(3, 4, 5), gravity=.5, limit=20, height=100)
+        self.assertEqual(capsule.samurai_shot("other", **shot), [
+            "shot-aim=other|2|1024|0.9", "shot-phases=other|20|3|4|5|60|8|0.5|0.95",
+            "shot-travel=other|1|1|1|20|100"])
+        with patch.object(capsule, "SHOT_SHA256", "0"*64), self.assertRaisesRegex(ValueError, "unreviewed"):
+            capsule.samurai_shot("other", **shot)
 
     def test_sonic_samurai_verified_move_rows_keep_source_operands(self):
         lines = sonic_moves.source_lines(native_walk=4.58, source_walk=11.0)
@@ -1411,6 +1417,8 @@ class RosterFormatTests(unittest.TestCase):
             "move=shinkuu-giri-air|b|4|airborne|61|3:0",
             "shot-phases=shinkuu-giri|20|11|19|23|60|8|0.8|0.95",
             "shot-phases=shinkuu-giri-air|20|11|19|23|60|8|0.8|0.95",
+            "shot-travel=shinkuu-giri|1|1|1|40|175",
+            "shot-travel=shinkuu-giri-air|1|1|1|40|175",
             "pose-segment=shinkuu-giri|0|3:0|0|hold|5",
             "pose-segment=shinkuu-giri-air|17|3:11|0",
             "pose-segment=shinkuu-giri|37|3:22|0",
@@ -1476,6 +1484,10 @@ class RosterFormatTests(unittest.TestCase):
             sonic_moves.bind_rush_pulses(joined.encode("ascii"))
         with_pulses = sonic_moves.bind_rush_pulses((joined+"\nground-pulse-trail=dash|8|100|50\n").encode("ascii"))
         self.assertTrue(with_pulses.endswith(b"rush-pulses=x-musou\nrush-pulses=x-musou-air\n"))
+        self.assertIn(b"shot-trail=shinkuu-giri|3\nshot-trail=shinkuu-giri-air|3\n", with_pulses)
+        with self.assertRaisesRegex(ValueError, "shot travel"):
+            sonic_moves.bind_rush_pulses((joined.replace("shot-travel=", "#")+
+                                          "\nground-pulse-trail=dash|8|100|50\n").encode("ascii"))
         with self.assertRaises(ValueError):
             sonic_moves.bind_rush_pulses(with_pulses)
         with self.assertRaisesRegex(ValueError, "walk conversion operands"):
@@ -1645,6 +1657,14 @@ class RosterFormatTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "step strike dispatch"):
             sonic_moves.verify_dol(Changed(0x80164A4C))
+        for row in range(6):
+            with self.assertRaisesRegex(ValueError, "shot movement contexts"):
+                sonic_moves.verify_dol(Changed(0x8034D800+16*row+15))
+        with self.assertRaisesRegex(ValueError, "battle handler changed at 801487C4"):
+            sonic_moves.verify_dol(Changed(0x80148A90))
+        for address in (0x8005F3A0, 0x8005F578, 0x800677B0, 0x80069EA4, 0x800B22F4, 0x800B2924):
+            with self.assertRaisesRegex(ValueError, f"battle handler changed at {address:08X}"):
+                sonic_moves.verify_dol(Changed(address))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 80148D74"):
             sonic_moves.verify_dol(Changed(0x80148F78))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 8004871C"):

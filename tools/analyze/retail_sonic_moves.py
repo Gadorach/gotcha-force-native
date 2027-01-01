@@ -9,7 +9,7 @@ from hashlib import sha256
 import struct
 
 from tools.analyze.gred_animation_controller import decode_program, signed_table
-from tools.analyze.capsule_strikes import SamuraiStrikes, driven_steps
+from tools.analyze.capsule_strikes import SamuraiStrikes, driven_steps, samurai_shot
 from tools.analyze.capsule_effects import placed_ring
 from tools.analyze.lane_descriptors import descriptor_lanes
 from tools.analyze.retail_camera_shots import duel_group
@@ -206,6 +206,12 @@ def verify_dol(dol):
             (0x80055568, 0x124, "4ef4d2db70068dec76e280773b3d58c546452599966914bffd4f8cbaf56472c7"),
             (0x80059068, 0xD0, "ea22383e1d48094534b9c882b22400b794423bdea5657be04bcfab050da3716c"),
             (0x80059574, 0x70, "374994791cd3709a3021d2ac83a5bdc71914553c5d126dfe7406a9db1fc5d035"),
+            (0x8005F3A0, 0x1B4, "48380c2802c9f622c2eb320f13c6e3f519a408292889382f4ec1bf9bd550cc7d"),
+            (0x8005F578, 0xAC, "522d3b0e1f73f9ac6e1d2dc72847de1a000a0cff62a57a12564768365066846f"),
+            (0x800677B0, 0x220, "09ab80886742547a9862056d729a3b23984007549f8cd636ea2d5cf3e63bf246"),
+            (0x80069EA4, 0x13C, "8b0efdb5a565ee7ef2266109d0ee51d37118bcebb03821f06b9418cadaeac9d7"),
+            (0x800B22F4, 0x128, "92839d39a3dc0dbb8c3adfd4de5404009199c1766339d20a45020060f767eba7"),
+            (0x800B2924, 0xC4, "aede23fb138ba52df9b93ed195ec51725997a37f04f26090ab8fc949ba238d60"),
             (0x800601D0, 0x58, "deb4a3653c8119e72e493466b78d0b45508bbc003d4ab30c5982ed29e729fe5c"),
             (0x80065E64, 0x4C, "639d986cce7856b16e4cc71c6a88e2b20df50b7561a816f3e90805d96f37281f"),
             (0x800699D8, 0xB0, "c809fe8851e308079759e95d7cb982414ac6399dae30d964ee36ee00f0ba07fd"),
@@ -263,6 +269,13 @@ def verify_dol(dol):
         raise ValueError("Sonic Samurai projectile key or opponent lock gate changed")
     # 801487C4 damps the joint-1 extra X angle before state dispatch.
     # 8006E1AC selects the quarter-turn clamp and 0xC1 selects turn row 1.
+    # Group zero is directional. All sectors agree on +581 (standing,
+    # moving, stepping, airborne, boost and the final standing alias).
+    if (dol.read(0x8034D688+0xB8, 1) != b"\x01" or dol.read(0x8034D8D8, 4) != struct.pack(">I", 0x8034D800) or
+            dol.read(0x8034D800, 96) != b"".join(bytes((45 if mode in (3, 4) else 44, 3, 0, mode))*4
+                                                 for mode in (0, 1, 2, 3, 4, 0)) or
+            dol.read(0x8034D7A0+44*2, 4) != b"\x3d\x00"*2):
+        raise ValueError("Sonic Samurai shot movement contexts changed")
     if (dol.read(0x8034D538, 4) != struct.pack(">I", 0x801487C4) or
             dol.read(0x8033ECF8, 20) != struct.pack(">I", 0x80148838)*5 or
             dol.read(0x8033ED0C, 20) != struct.pack(">5I", 0x80148874, 0x80148968, 0x80148AB0,
@@ -293,7 +306,11 @@ def verify_dol(dol):
                          (0x80164F80, 0x800B22F4), (0x80165090, 0x800B22F4), (0x8005418C, 0x80006284),
                          (0x8016CA74, 0x8016CA94), (0x8016CAFC, 0x80083244),
                          (0x800FBFAC, 0x8000726C),
+                         (0x801488C8, 0x80067310), (0x801488D0, 0x800677B0),
                          (0x801488F0, 0x8006D144), (0x80148900, 0x8006E1AC),
+                         (0x80148984, 0x80067310), (0x80148AD0, 0x80067310),
+                         (0x80148BF4, 0x80067310), (0x80148A98, 0x800B22F4),
+                         (0x80148B84, 0x800B22F4), (0x80148C98, 0x800B22F4),
                          (0x801489A8, 0x8006E1AC), (0x801489B4, 0x8006D144),
                          (0x8006E1BC, 0x8006E1D0), (0x8006E298, 0x800452A0),
                          (0x800FC0E4, 0x80083874), (0x800FC0F8, 0x80083AD4),
@@ -558,8 +575,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "pose-segment=shinkuu-giri|17|3:11|0",
         "pose-segment=shinkuu-giri|37|3:22|0",
         "move=shinkuu-giri|b|5|grounded|61|3:0",
-        "shot-aim=shinkuu-giri|1|3072|0.9",
-        "shot-phases=shinkuu-giri|20|11|19|23|60|8|0.8|0.95",
+        *samurai_shot("shinkuu-giri", airborne=False, joint=1, turn=3072, ends=(11, 19, 23),
+                      gravity=.8, limit=40, height=175),
         "release=shinkuu-giri|23|shot-stock|1|shinkuu-giri",
         "reaction-mode=shinkuu-giri|2",
         "reaction-offset=shinkuu-giri|0|24",
@@ -569,8 +586,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         "pose-segment=shinkuu-giri-air|17|3:11|0",
         "pose-segment=shinkuu-giri-air|37|3:22|0",
         "move=shinkuu-giri-air|b|4|airborne|61|3:0",
-        "shot-aim=shinkuu-giri-air|1|3072|0.9",
-        "shot-phases=shinkuu-giri-air|20|11|19|23|60|8|0.8|0.95",
+        *samurai_shot("shinkuu-giri-air", airborne=True, joint=1, turn=3072, ends=(11, 19, 23),
+                      gravity=.8, limit=40, height=175),
         "release=shinkuu-giri-air|23|shot-stock|1|shinkuu-giri",
         "reaction-mode=shinkuu-giri-air|2",
         "reaction-offset=shinkuu-giri-air|0|24",
@@ -710,8 +727,12 @@ def bind_rush_pulses(gameplay):
     """Called only after the ordinary ground art and both banks qualified."""
     rows = gameplay.splitlines()
     if (rows.count(b"ground-pulse-trail=dash|8|100|50") != 1 or
-            any(r.startswith(b"rush-pulses=") for r in rows)):
+            any(r.startswith((b"rush-pulses=", b"shot-trail=")) for r in rows)):
         raise ValueError("missing or duplicate Sonic Samurai rush pulse binding")
+    for move in (b"shinkuu-giri", b"shinkuu-giri-air"):
+        if sum(r.startswith(b"shot-travel="+move+b"|") for r in rows) != 1:
+            raise ValueError("missing or ambiguous Sonic Samurai shot travel")
+        rows.append(b"shot-trail="+move+b"|3")
     for move in (b"x-musou", b"x-musou-air"):
         if sum(r.startswith(b"rush="+move+b"|") for r in rows) != 1:
             raise ValueError("missing or ambiguous Sonic Samurai rush")

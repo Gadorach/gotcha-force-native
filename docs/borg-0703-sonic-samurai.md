@@ -14,7 +14,7 @@ tables and source trail rows before emitting portable profile declarations.
 
 | Move | Source route | Native implementation | Evidence limits |
 | --- | --- | --- | --- |
-| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Aligned segments at 0/17/37; marker, debit and joint-1 launch at 23. Unfinished yaw can delay the release. Speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Initial velocity, floor, lock admission, aim radius and receiving bodies use native adapters. |
+| Ground/air B `shinkuu-giri` (Vacuum Slash) | Programs `2:0..2:2` and `2:3..2:5`, clips `3:0/3:11/3:22`; event 5 spawns type `0x36` key 2 | Saved travel heading, speed-gated dust, aligned segments at 0/17/37; marker, debit and joint-1 launch at 23. Unfinished yaw can delay the release. Speed 20→80 (+4), life 600, model record 3; 3° 3D steering every four powered visits until clearance ≤200; power 30, reaction 2 / pitch 24 | Generic movement inputs, floor, lock admission, aim radius and receiving bodies use native adapters. |
 | Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; one alignment, then fresh B and a negative link after samples 19/27, including on a miss. Clip ends 56/58/78. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Ordinary unit-rate path. Native input, floor and vertical receiver capsule. |
 | Stepping close B `nitoryu-step` | `3:6` → `3:7`, clip `1:18`, group 6 | Range 1000; advancing blend, aimed approach, looping swing and braking exit. Power 8, repeat 6, reaction 4 / pitch 24. | Constant-speed non-sliding step. Native input, solid contact, floor and receiving bodies. |
 | Landing close B `nitoryu-land` | `3:4`, clip `1:14`, collision group 5 | Capsule `near_landing`, range 1000; one 30-power strike on frames 12–14, reaction 4 / pitch 32. | Ordinary non-sliding landing; native floor, input and receiving bodies. |
@@ -203,10 +203,34 @@ up to 60 visits. Landing takes priority over timeout and seeds `+694`
 with 8 plus one unit-rate visit. In either recovery the wrapper and the
 handler each damp pitch by `.9`, truncating after each operation.
 
-The native entry velocity supplies travel independently of the new
-body heading. This stands in for `+44` and the saved `+54A` direction.
-The precise movement-substate handoff, acceleration before the fall,
-speed-gated ground trail and moving support callbacks remain open.
+Capsule's `samurai_shot.toml` keeps speed for `shot_moving`,
+`shot_in_step` and `shot_in_air`. GG4E08 `80069EA4` and `8006A104`
+select the `+581` substate from `8034D800`. All four directions agree:
+standing 0, moving 1, stepping 2, airborne 3, boost 4, final alias 0.
+In the instructions at `80148874`, only the zeroing of `+44` and `+4C`
+depends on substate zero. Every path copies `+5AE` to `+54A`, integrates
+with `80067310`, probes the floor with `800677B0`, then aims. The native
+selector takes the preceding walk or step state before processing a new
+stick direction. `8005F3A0` publishes walk speed and heading even on
+the request visit; `8005F578` supplies 11 during sustained travel. A
+step carries 20 during drive; its four settle tracks have zero speed.
+
+The shot moves on entry and each subsequent visit. It applies acceleration
+after displacement, with fall speed limited to 40 and query height 175.
+A floor snap preserves velocity. An airborne shot keeps its airborne
+status until the release wait or a landing in fall. The native idle
+handoff clears residual downward velocity. Air dash state supplies the
+controller's remaining speed and acceleration where available. Generic
+jump and movement operands, external displacement, floor selection,
+walls and moving supports still use native stand-ins.
+
+With qualified ground art, `80148A98`, `80148B84` and `80148C98` call
+`800B22F4` only above speed 3. The opening skips the transition visit;
+release includes its terminal visit. Fall skips both exits. Entry resets
+`+80C`; rest requests no trail. The shared timer and distance test use
+8 visits and 100 scaled units. `80066A30` with flags `0xC1` writes the
+new yaw to `+5AE` and the body, so `800B2924` places dust 50 scaled units
+along that yaw while the root continues along the saved `+54A`.
 
 `80164570` debits before requesting key 2. `800FBE58`
 uses the joint's Z column for velocity and Y for the model orientation.
@@ -417,6 +441,16 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   `GF_RETAIL_ROOT` set. Tests perturb individual landing, dash and strike
   commands in memory and verify refusal. A separate native package with
   recovery starting one visit early failed clip binding.
+- `--demo-package-battle --exercise-running-shot --frames 150` follows
+  Capsule's `AttackStart::Running` with a 0.6 forward tilt. At 1200 the
+  approach brings all three opponents into close range by tick 22.
+  At `--package-battle-distance 1600` the shot starts at 22 with speed
+  11, emits at 45, hits once for 30 at 62 and finishes at 83 against
+  G-Red, Sonic and `test:target`. OpenGL captures show the ground trail
+  during the running and step shots. The 20 earlier landing, step and
+  continuous B/X runs retained their battle events. `borg_swing` also
+  checks lateral travel during yaw changes, blocked movement, the strict
+  dust threshold, floor snap, fall, interruption and legacy shots.
 - `--demo-package-battle --exercise-step-strike --frames 150` follows
   Capsule's `AttackStart::Stepping`. Against Sonic, G-Red and `test:target`
   at 450 the first push started the dash, B started on tick 2, and a single
@@ -487,6 +521,6 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   coverage and the landing/fall controller handoffs.
 - Verify step wall response, special airborne conditions, the
   solid-contact latch, approach pose timing and movement handoffs.
-- Verify the shot's incoming movement, speed-gated ground effects,
-  stage contacts and flight cleanup.
+- Verify generic and special airborne movement inputs, stage contacts,
+  projectile cleanup and pool timing.
 - Verify source timing and presentation against an original execution.

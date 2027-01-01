@@ -9,6 +9,25 @@ identify the copied definition and the adapted code.
 The portable engine formats below are independent of retail IDs: authored Borgs
 and actions can fill the same structures directly.
 
+## Samurai shots
+
+`tools/analyze/capsule_strikes.py` checks the digest of the
+[shared Samurai shot plan](../third_party/capsule/samurai_shot.toml) and
+resolves `shot`, `shot_moving`, `shot_in_step` and `shot_in_air`. The
+`planned_shot` action inherits `planned_strike`'s speed, acceleration
+and heading rules. The converter checks the stage sequence, fire signal
+and fall entry, then emits `shot-aim`, `shot-phases` and `shot-travel`.
+The US clip ends, turn step, gravity, fall limit and query height are
+inputs to this conversion. Only packages with the qualified ground art
+receive `shot-trail`.
+
+For Sonic, `retail_sonic_moves.py` checks all six rows and four sectors
+of the GG4E08 selector, the action dispatch, movement handlers and dust
+calls. `BorgShotMotion` preserves the selected direction across aim
+updates. The native world supplies the incoming movement state, stage
+and contact providers. See [the US timing notes](borg-0703-sonic-samurai.md#ranged-b)
+for the verified branch order and the remaining movement stand-ins.
+
 ## Samurai strike plans, landing and stepping
 
 `tools/analyze/capsule_strikes.py` reads the [shared plan](../third_party/capsule/samurai_strikes.toml)

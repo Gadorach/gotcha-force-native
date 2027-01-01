@@ -412,11 +412,17 @@ struct BorgStrikeRing {
     }
 };
 struct BorgShotAim {u8 joint=0;u16 turn=0;f32 damping=0;};
+struct BorgShotTravel {
+    bool moving=false,stepping=false,airborne=false;
+    f32 fall_limit=0,height=0;
+    std::optional<f32> trail_speed;
+};
 struct BorgShotPhases {
     u16 turn_budget=0;
     std::array<u16,3> ends{};
     u16 fall_ticks=0,landing_recovery=0;
     f32 gravity=0,retention=0;
+    std::optional<BorgShotTravel> travel;
 };
 struct BorgRushAim {u8 joint=0;f32 range=0;};
 struct BorgRushRest {u16 land_mark=0,end_frame=0,recovery=0;f32 gravity=0;};
@@ -809,6 +815,9 @@ struct BorgBattleMove {
     bool full_body_action=false;
     std::optional<BorgShotAim> shot_aim{};
     std::optional<BorgShotPhases> shot_phases{};
+    const BorgShotTravel* shot_travel()const{
+        return shot_phases&&shot_phases->travel?&*shot_phases->travel:nullptr;
+    }
     std::optional<BorgBattleCombo> combo_next{};
     bool chain_only=false;
     std::optional<BorgBattleMoveDrive> move_drive{};
@@ -2323,7 +2332,12 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
                !phases->fall_ticks||phases->fall_ticks>600||phases->landing_recovery>120||
                !finite(phases->gravity,.01f,8)||!finite(phases->retention,0,1)||
                p.air_meter||p.cruise||p.flight_ticks||p.fly_toggle||m.pose_authored_loop_window||
-               m.last_marker()+1>=m.pose_segments[2].start)return false;
+                m.last_marker()+1>=m.pose_segments[2].start)return false;
+            if(const auto& t=phases->travel;t){
+                if(m.activation!=BorgBattleActivation::Press||m.entry_range||m.entry_stock||m.placement_cooldown||
+                   m.release_gate||m.guard||p.neutral_chain||!finite(t->fall_limit,.01f,140)||!finite(t->height,.01f,4000)||
+                   (t->trail_speed&&(!finite(*t->trail_speed,0,140)||!p.ground_pulse||!p.ground_pulse->trail)))return false;
+            }
             for(unsigned i=0;i<3;++i){
                 const auto& segment=m.pose_segments[i];
                 const auto next=i==2?m.duration:m.pose_segments[i+1].start;
@@ -2760,6 +2774,8 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
     std::vector<std::pair<unsigned,std::string>> full_body_actions;
     std::vector<std::tuple<unsigned,std::string,BorgShotAim>> shot_aims;
     std::vector<std::tuple<unsigned,std::string,BorgShotPhases>> shot_phases;
+    std::vector<std::tuple<unsigned,std::string,BorgShotTravel>> shot_travel;
+    std::vector<std::tuple<unsigned,std::string,f32>> shot_trails;
     std::vector<std::tuple<unsigned,std::string,BorgStrikeSlide>> slides;
     std::vector<std::tuple<unsigned,std::string,BorgAirStrike>> air_strikes;
     std::vector<std::tuple<unsigned,std::string,u8,u16,BorgAreaVisualKey>> ring_keys;
@@ -4517,6 +4533,19 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
                !scalar(a[8],0,1,&spec.retention))return fail("invalid shot phases");
             for(unsigned k=0;k<3;++k)if(!number(a[k+2],1,600,&spec.ends[k]))return fail("invalid shot clip end");
             shot_phases.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="shot-travel"){
+            std::array<std::string_view,6> a;BorgShotTravel spec;
+            if(shot_travel.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+               !scalar(a[4],.01f,140,&spec.fall_limit)||!scalar(a[5],.01f,4000,&spec.height))
+                return fail("invalid shot travel");
+            for(unsigned j=1;j<=3;++j)if(a[j]!="0"&&a[j]!="1")return fail("invalid shot travel context");
+            spec.moving=a[1]=="1";spec.stepping=a[2]=="1";spec.airborne=a[3]=="1";
+            shot_travel.emplace_back(line,std::string(a[0]),spec);
+        }else if(key=="shot-trail"){
+            std::array<std::string_view,2> a;f32 speed=0;
+            if(shot_trails.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||!scalar(a[1],0,140,&speed))
+                return fail("invalid shot trail");
+            shot_trails.emplace_back(line,std::string(a[0]),speed);
         }else if(key=="full-body-action"){
             if(full_body_actions.size()>=kBorgBattleMoves||!id(value))return fail("invalid full-body action");
             full_body_actions.emplace_back(line,std::string(value));
@@ -5560,6 +5589,18 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
         line=at;const auto mi=index(next.moves,id);
         if(mi==next.moves.size()||next.moves[mi].shot_phases)return fail("unknown or duplicate shot phases");
         next.moves[mi].shot_phases=spec;
+    }
+    for(const auto& [at,id,spec]:shot_travel){
+        line=at;const auto mi=index(next.moves,id);
+        if(mi==next.moves.size()||!next.moves[mi].shot_phases||next.moves[mi].shot_travel())
+            return fail("shot travel requires unique shot phases");
+        next.moves[mi].shot_phases->travel=spec;
+    }
+    for(const auto& [at,id,speed]:shot_trails){
+        line=at;const auto mi=index(next.moves,id);
+        if(mi==next.moves.size()||!next.moves[mi].shot_travel()||next.moves[mi].shot_travel()->trail_speed)
+            return fail("shot trail requires unique shot travel");
+        next.moves[mi].shot_phases->travel->trail_speed=speed;
     }
     for(const auto& [at,id,spec]:shot_aims){
         line=at;const auto mi=index(next.moves,id);

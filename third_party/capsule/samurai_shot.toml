@@ -1,0 +1,71 @@
+# How the samurai shoot from their swords.
+[actions]
+shot = "planned_shot"
+shot_moving = "planned_shot"
+shot_in_step = "planned_shot"
+shot_in_air = "planned_shot"
+
+# It turns and tilts to its target, then shoots on the move with its whole body.
+[plans.shot]
+leaves_floor = true
+
+[[plans.shot.stages]]
+sequence = "shot_0"
+sequences = { airborne = "shot_3", boosting = "shot_3" }
+turns = "always"
+turn_speed = "aim"
+heading = "kept"
+pitches = "always"
+pitch_damping = 0.9
+tilts = true
+exits = [{ finished = true, aimed = true }, { finished = true, ticks = 20 }]
+
+[[plans.shot.stages]]
+sequence = "shot_1"
+sequences = { airborne = "shot_4", boosting = "shot_4" }
+pitch_damping = 0.9
+tilts = true
+heading = "kept"
+exits = [{ signal = 5 }]
+
+[[plans.shot.stages]]
+pitch_damping = 0.9
+tilts = true
+heading = "kept"
+start = { fires = "shot" }
+exits = [{ finished = true, airborne = true, to = ["fall"] }, { finished = true, to = ["rest"] }]
+
+[[plans.shot.stages]]
+name = "rest"
+motion = "ground"
+sequence = "shot_2"
+sequences = { airborne = "shot_5", boosting = "shot_5" }
+pitch_damping = 0.81
+tilts = true
+heading = "kept"
+damping = 0.95
+exits = [{ finished = true, over = "end" }]
+
+[[plans.shot.stages]]
+name = "fall"
+pitch_damping = 0.81
+tilts = true
+heading = "kept"
+start = { falls = true }
+pace = { usual = 0.0 }
+exits = [{ landed = true, over = "land", recovery = 8 }, { ticks = 60, over = "fall" }]
+
+[plans.shot_moving]
+leaves_floor = true
+keeps_speed = true
+like = "shot"
+
+[plans.shot_in_step]
+leaves_floor = true
+keeps_speed = true
+like = "shot"
+
+[plans.shot_in_air]
+leaves_floor = true
+keeps_speed = true
+like = "shot"
