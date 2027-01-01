@@ -47,6 +47,15 @@ The signed drive conversion comes from Capsule's `clip_writer.rs` and
 the frame-wait order from `sequence_state.rs`. No Rhai interpreter or
 external checkout is needed to load or play the generated package.
 
+`SamuraiStrikes.special_drive` resolves Sonic's `special_in_air` alias,
+the free `placed_swing` volley, the aim blend, thrust, miss and hit
+braking, and the recovery clock. The US signal and mark waits select
+the contact and travel visits. The importer cross-checks Capsule's
+combined lift against the separate US hit and brake updates. The X
+matrix check follows the cleared carrier, transform callback, group
+tag and shape binding through to the sphere centre. Both X routes
+use the existing unit-scale `placed-sphere` sampler.
+
 `BorgLand` ports the non-sliding path of `land.toml`, including the
 airborne stance during the initial transition check. `BorgPlannedStrikeState`
 shares the unblended opening and driven stages of `near` and `near_landing`.

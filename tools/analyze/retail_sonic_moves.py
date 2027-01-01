@@ -127,6 +127,17 @@ def bind_rush_camera(dol, gameplay):
     return b"\n".join(rows)+b"\n", camera
 
 
+def battle_pool_layout(dol):
+    """8002850C selects row zero. Capacity is shared across the scene."""
+    row = struct.unpack(">8b8H", dol.read(0x802DA670, 24))
+    widths = struct.unpack(">8H", dol.read(0x802DA660, 16))
+    if (dol.read(0x80028500, 4, "text") != bytes.fromhex("38a00000") or
+            row[3:5] != (3, 4) or widths[3:5] != (0x2e4, 0x1c0) or row[11:13] != (512, 384)):
+        raise ValueError("Sonic Samurai battle pool layout changed")
+    return {"carrier_cells": row[11], "carrier_bytes": widths[3],
+            "shape_cells": row[12], "shape_bytes": widths[4]}
+
+
 def verify_dol(dol):
     if dol.sha256 != SOURCE_SHA256:
         raise ValueError("Sonic Samurai source DOL mismatch")
@@ -176,6 +187,17 @@ def verify_dol(dol):
             or dol.read(0x800294A0, 4, "text") != bytes.fromhex("38600008")
             or dol.read(0x8043AC38, 4) != bytes(4)):
         raise ValueError("Sonic Samurai placed swing dispatch changed")
+    # 80088D98 clears the class-3 cell, including +89. Bucket 8 plus
+    # the owner slot selects a non-body tag. 8008AC80 therefore binds
+    # the shape to the child matrix at +114. 80047F60 flags 0x50 select
+    # joint zero's axes, the child's origin, and the copied scale.
+    battle_pool_layout(dol)
+    if (dol.read(0x802DA708, 8) != b"\x10"*8 or
+            dol.read(0x802DA740, 4) != struct.pack(">I", 0x8003A5E4) or
+            dol.read(0x8016C988, 4, "text") != bytes.fromhex("3c808004") or
+            dol.read(0x8016C9B4, 4, "text") != bytes.fromhex("38047f60") or
+            dol.read(0x8016C9D8, 12, "text") != bytes.fromhex("386000503c004330987e0084")):
+        raise ValueError("Sonic Samurai placed swing matrix binding changed")
     if (dol.read(0x8034D558, 20) != struct.pack(">I4f", 0, 150, .05, .92, .8)
             or dol.read(0x8034D688+0x54, 4) != struct.pack(">f", 50)
             or dol.read(0x8043A390, 4) != struct.pack(">f", 1/16)
@@ -250,6 +272,16 @@ def verify_dol(dol):
             (0x8002D35C, 0x230, "00140178bfbc1b8045e667ea10990ca28bee61ff1f64a27caac64fd0960242c0"),
             (0x80084000, 0xB8, "bd6cd7c06f97c3beecc085fc63a52bb16cd991f35c49f0cca34b562a382a5138"),
             (0x8008997C, 0x118, "3d628d2b7b32b3cd2c7e0816370547898bb863673bd68351246c797720e57eab"),
+            (0x80088398, 0x1A4, "d2c90c0a1a2d870ba45ec8f68a55443114dc51e5414310c5f00c7523a253b213"),
+            (0x8008853C, 0x400, "4299ed1dd983f3b317f1f39f0ab279489a427a3f3c4d2321e82f37af2a8fc468"),
+            (0x80089814, 0x84, "1bb689f99364d17b27d89cf9d15ceb89ffde7be29dc90d4bba30b495975710dd"),
+            (0x80088AA0, 0x1A0, "800882bf558ba7e7f9e955e1884be71e0c9aad8870807bf7dc0876f56baaeab6"),
+            (0x80088D98, 0xB8, "a134e40d302eb33d6ebc1c3dd371228809562bdc533d833bebf095b19180ab44"),
+            (0x80089100, 0x238, "aa8525094a1010f6a9580f8d8d8413754b0204b809fb9f18536f97a640d650e5"),
+            (0x80089554, 0x104, "14d54d2183c44456974e44418019670cfd857a373e5baced583924c4c74280df"),
+            (0x80047F60, 0x194, "63e188d73b8483af4752211b7c57980e7088179f4a5a410dec7c1ab981f73873"),
+            (0x8008AC80, 0x190, "88d16df3bda187ed3cb011269a356a7d0646ca1c946dcd194664a5abf4a317d0"),
+            (0x8003A5E4, 0x318, "c061830cbfaee70e83dbbb502a66c10e4d12c4ba053f28695885896a2df7c0c3"),
             (0x80089A94, 0x58, "dcb8bf7edce7313e0e258ee526af82153e5e35eac0987938a42cccc6a270dde4"),
             (0x80089AEC, 0x114, "03e4a562cd8742937f8f85f602f0f3a3a682457f8f5887accc0b15cbf24f4802"),
             (0x8008A2BC, 0x314, "2c811080af75624f6664c00f6e11b229fdb83bea44b41482b53b2ed14d2f0528"),
@@ -309,6 +341,9 @@ def verify_dol(dol):
     for site, target in ((0x80164590, 0x8006DBE0), (0x801645A4, 0x800FBC64),
                          (0x800FBFF4, 0x800F036C), (0x8016CB60, 0x800F036C),
                          (0x800294A4, 0x80089A94), (0x800294F0, 0x80089AEC), (0x800294F4, 0x8002BB14),
+                         (0x800294C8, 0x80089554), (0x8016C850, 0x80088AA0), (0x80088AF0, 0x80088D98),
+                         (0x8002850C, 0x80088398), (0x8008851C, 0x8008853C), (0x80088F78, 0x80089814),
+                         (0x8016C9D4, 0x80089100), (0x8016CA38, 0x8008AC80), (0x8003A634, 0x8020B7A8),
                          (0x8002BD9C, 0x8002D35C), (0x8002D510, 0x80030420),
                          (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
                          (0x80164E60, 0x800B2190), (0x80164E74, 0x800061A8),
@@ -568,6 +603,34 @@ def chain_rows(strikes):
     return rows
 
 
+def special_rows(strikes, *, airborne):
+    name, priority, stance, clip = (("x-musou-air", 29, "airborne", 3) if airborne else
+                                    ("x-musou", 30, "grounded", 0))
+    # US 4:2 and 4:5 share the advancing two-tick blend and clip 4:2.
+    # The previous-frame wait adds a visit after the repeated sample.
+    end = int(EXPECTED_CLIPS[4, 2])
+    blend, release, rest, rush, tail = strikes.special_drive(
+        name, airborne=airborne, mark_wait=6, land_mark=22, rest_end=end, gravity=.8, lift=3)
+    signal = release + 4 + 1
+    return [
+        f"move={name}|x|{priority}|{stance}|{rest+end+2}|4:{clip}",
+        f"pose-segment={name}|0|4:{clip}|0|hold|{blend}",
+        f"pose-segment={name}|{release}|4:{clip+1}|0",
+        f"pose-segment={name}|{rest}|4:2|0|advance|2",
+        f"melee-sphere={name}|{signal}|{signal+10}|100|40|100|80",
+        f"attached-swing={name}|10|none",
+        f"reaction-mode={name}|4",
+        f"reaction-offset={name}|0|64",
+        rush,
+        f"rush-aim={name}|1|1000",
+        tail,
+        f"rush-flash={name}|30|255|255|255",
+        f"rush-pass-bodies={name}",
+        f"slash-arc={name}|{signal}|{signal+14}|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
+        f"slash-arc={name}|{signal}|{signal+14}|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
+    ]
+
+
 def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_WALK):
     if not (1.0 < native_walk < 8.0 and 4.0 < source_walk < 30.0):
         raise ValueError("Sonic Samurai walk conversion operands")
@@ -669,36 +732,8 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
         # Entry is visit zero. Program 4:1 starts on visit 20; the old
         # frame tests at 4 and 6 publish the signal at 25 and mark at 27.
         # 4:2 advances through a mode-2 blend and repeats one sample.
-        "move=x-musou|x|30|grounded|121|4:0",
-        "pose-segment=x-musou|0|4:0|0|hold|6",
-        "pose-segment=x-musou|20|4:1|0",
-        "pose-segment=x-musou|77|4:2|0|advance|2",
-        "melee-sphere=x-musou|25|35|100|40|100|80",
-        "attached-swing=x-musou|10|none",
-        "reaction-mode=x-musou|4",
-        "reaction-offset=x-musou|0|64",
-        "rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
-        "rush-aim=x-musou|1|1000",
-        "rush-rest=x-musou|22|42|0.8|4",
-        "rush-flash=x-musou|30|255|255|255",
-        "rush-pass-bodies=x-musou",
-        "slash-arc=x-musou|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
-        "slash-arc=x-musou|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
-        "move=x-musou-air|x|29|airborne|121|4:3",
-        "pose-segment=x-musou-air|0|4:3|0|hold|6",
-        "pose-segment=x-musou-air|20|4:4|0",
-        "pose-segment=x-musou-air|77|4:2|0|advance|2",
-        "melee-sphere=x-musou-air|25|35|100|40|100|80",
-        "attached-swing=x-musou-air|10|none",
-        "reaction-mode=x-musou-air|4",
-        "reaction-offset=x-musou-air|0|64",
-        "rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95",
-        "rush-aim=x-musou-air|1|1000",
-        "rush-rest=x-musou-air|22|42|0.8|4",
-        "rush-flash=x-musou-air|30|255|255|255",
-        "rush-pass-bodies=x-musou-air",
-        "slash-arc=x-musou-air|25|39|11|-7.6|-3.4|204.2|6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
-        "slash-arc=x-musou-air|25|39|7|7.6|-3.4|204.2|-6.3|-3.4|18.232|64|64|255|15|0.5|2|additive|0|0",
+        *special_rows(strikes, airborne=False),
+        *special_rows(strikes, airborne=True),
     ]
     lines.extend("full-body-action="+name for name in (
         "opening-slash", "nitoryu-2", "nitoryu-3", "nitoryu-air", "nitoryu-land", "x-musou", "x-musou-air",

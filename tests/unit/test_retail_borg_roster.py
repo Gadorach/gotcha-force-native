@@ -1402,6 +1402,14 @@ class RosterFormatTests(unittest.TestCase):
             capsule.samurai_plans()
         with patch.object(capsule, "SONIC_SHA256", "0" * 64), self.assertRaisesRegex(ValueError, "unreviewed"):
             capsule.SamuraiStrikes.sonic(turn=2560)
+        special = capsule.SamuraiStrikes.sonic(turn=1024)
+        for airborne in (False, True):
+            self.assertEqual(special.special_drive("other", airborne=airborne, mark_wait=8, land_mark=18,
+                                                   rest_end=39, gravity=.5, lift=3),
+                             (6, 20, 79, "rush=other|29|20|100|30|0.5|60|0.25|3|0.9|21|5.625|0.95",
+                              "rush-rest=other|18|39|0.5|4"))
+        with self.assertRaisesRegex(ValueError, "lift differs"):
+            special.special_drive("other", airborne=False, mark_wait=6, land_mark=22, rest_end=42, gravity=.8, lift=2.7)
         shot = dict(airborne=True, joint=2, turn=1024, ends=(3, 4, 5), gravity=.5, limit=20, height=100)
         self.assertEqual(capsule.samurai_shot("other", **shot), [
             "shot-aim=other|2|1024|0.9", "shot-phases=other|20|3|4|5|60|8|0.5|0.95",
@@ -1612,6 +1620,8 @@ class RosterFormatTests(unittest.TestCase):
         root = Path(os.environ["GF_RETAIL_ROOT"])
         dol = DolImage((root / "sys/main.dol").read_bytes(), SOURCE_SHA256)
         sonic_moves.verify_dol(dol)
+        self.assertEqual(sonic_moves.battle_pool_layout(dol),
+                         {"carrier_cells": 512, "carrier_bytes": 740, "shape_cells": 384, "shape_bytes": 448})
         camera = sonic_moves.rush_camera(dol)
         self.assertEqual(camera["choices"], [26, 26, 27, 27])
         self.assertEqual([s["start"] for s in camera["shots"]], [12288, -12288])
@@ -1671,6 +1681,15 @@ class RosterFormatTests(unittest.TestCase):
                 sonic_moves.verify_dol(Changed(address))
         for address in (0x800FBDE0, 0x800FC02C, 0x800FC108, 0x800FC188, 0x800FC19C, 0x800FC1B4):
             with self.assertRaisesRegex(ValueError, "battle handler changed at 800FBC64"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x80028500, 0x802DA666, 0x802DA668, 0x802DA673, 0x802DA674, 0x802DA67E, 0x802DA680):
+            with self.assertRaisesRegex(ValueError, "battle pool layout"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x802DA709, 0x802DA740, 0x8016C9B4, 0x8016C9D8):
+            with self.assertRaisesRegex(ValueError, "placed swing matrix binding"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x80088E24, 0x80047F84, 0x800480D8, 0x80089590, 0x8008ACF0, 0x8003A634):
+            with self.assertRaisesRegex(ValueError, "battle handler changed"):
                 sonic_moves.verify_dol(Changed(address))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 80148D74"):
             sonic_moves.verify_dol(Changed(0x80148F78))

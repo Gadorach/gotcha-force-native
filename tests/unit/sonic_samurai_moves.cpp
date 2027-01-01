@@ -6,6 +6,7 @@
 #include "engine/gameplay/borg_shot_aim.hpp"
 #include "engine/gameplay/borg_shot_travel.hpp"
 #include "engine/gameplay/borg_step_dash.hpp"
+#include "engine/gameplay/borg_swing.hpp"
 #include "engine/gameplay/battle_strike_ring.hpp"
 
 namespace {
@@ -290,7 +291,25 @@ int main(){
           p.moves[x].rush->brake==30&&p.moves[x].rush->damping==0.9f&&
           p.moves[x].rush->share==0.5f&&p.moves[x].duration==121&&p.moves[x].melee->volumes.size()==2&&
           p.moves[x].melee->volumes[1].shape.first[2]==-200,
-          "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
+           "Onsoku Musou Ken grounded/air clips, placed-swing window, pitch and thrust/rest drive");
+    for(const auto move:{x,x_air}){
+        CharacterWorldPose pose;
+        pose.matrices={mat4_rotation_y(1.57079633f),mat4_rotation_x(-1.57079633f)};
+        auto& root=pose.matrices[0];auto& socket=pose.matrices[1];
+        root.at(0,3)=900;
+        socket.at(0,3)=30;socket.at(1,3)=50;socket.at(2,3)=80;
+        BorgSwingSample child;
+        check(child.sample(*p.moves[move].melee,25,pose)&&child.count==2&&
+              child.volumes[0].centre==BorgSwingSample::Point{30,50,80}&&
+              std::abs(child.volumes[1].centre[0]+170)<.001f&&child.volumes[1].centre[1]==50&&
+              std::abs(child.volumes[1].centre[2]-80)<.001f,
+              "X child follows joint one but rotates the rear sphere with joint zero");
+        socket=mat4_rotation_x(1.57079633f);
+        socket.at(0,3)=40;socket.at(1,3)=50;socket.at(2,3)=80;
+        check(child.sample(*p.moves[move].melee,26,pose)&&
+              std::abs(child.volumes[1].centre[0]+160)<.001f&&child.volumes[1].centre[1]==50,
+              "a new pitch cannot tip the rear sphere as the socket moves");
+    }
     BorgGameplayProfile refused;
     for(const auto* row:{"shot-travel=shinkuu-giri|1|1|1|40|175","shot-travel=opening-slash|1|1|1|40|175",
                          "shot-trail=shinkuu-giri|3","shot-trail=missing|3","shot-travel=x-musou|0|1|1|40|175"}){

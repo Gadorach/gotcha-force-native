@@ -1522,6 +1522,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "strike_plan":"Capsule bd0c600 shared/samurai_strikes.toml and borgs/pl0703.toml (MIT, Umihara Data Architects)",
                 "shot_plan":"Capsule bd0c600 shared/samurai_shot.toml (MIT, Umihara Data Architects)",
                 "wave_retirement":"GG4E08 800FBDC0/800FC00C: incoming stage bounds, prior contact, two return visits; native owner generation and contact",
+                "source_battle_pools":sonic_moves.battle_pool_layout(dol),
+                "shared_pool_pressure_verified":False,
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"

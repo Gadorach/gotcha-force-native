@@ -19,7 +19,7 @@ tables and source trail rows before emitting portable profile declarations.
 | Stepping close B `nitoryu-step` | `3:6` → `3:7`, clip `1:18`, group 6 | Range 1000; advancing blend, aimed approach, looping swing and braking exit. Power 8, repeat 6, reaction 4 / pitch 24. | Constant-speed non-sliding step. Native input, solid contact, floor and receiving bodies. |
 | Landing close B `nitoryu-land` | `3:4`, clip `1:14`, collision group 5 | Capsule `near_landing`, range 1000; one 30-power strike on frames 12–14, reaction 4 / pitch 32. | Ordinary non-sliding landing; native floor, input and receiving bodies. |
 | Airborne close B `nitoryu-air` | `3:3`, clips `1:6` and `0:24`, collision group 4 | Glides into a pitched approach, then two 30-power strikes, reaction 4 / pitch 24. The pose can stall while travel continues. | Ordinary ascent and flight only. Native movement history, solids and floor. |
-| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in root axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Stage, body contacts, child capacity and root axes use native adapters. |
+| Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in joint 0 axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Unit scale. Stage, body contacts and child capacity use native adapters. |
 
 `80164E8C` advances the rush before checking contact.
 On a miss it travels for 20 visits, halves speed and brakes for 30 visits.
@@ -61,6 +61,16 @@ each moving visit. The final wait moves before returning to idle.
 | `1:3` | 11–27, joint 11; 35–43, joint 7 | Renew drive at 28; stop aiming at 44 |
 
 ### X aim and recovery
+
+The offline converter now reads `special` and its airborne alias from
+Capsule's `pl0703.toml`. Both inherit `planned_special` and share a free
+`placed_swing` volley. The `through` lift in Capsule is `.225 * vy + 2.7`.
+GG4E08 `80164E8C` halves both speeds twice on a body hit, then adds 3 to
+vertical speed. `80164F98` multiplies by `.9` on the next brake visit.
+The converter checks that these operands agree with Capsule's combined
+lift and preserves the separate US visits. An ordinary miss halves both
+speeds once. The terminal timer branch at `80164EDC` also reaches this
+brake transition.
 
 `80164B9C` selects the air or ground program, applies the ordinary
 `80066838` horizontal range gate once (1000 at unit scale), and turns
@@ -161,6 +171,29 @@ the negative result selects cleanup without setting the shape retirement
 flag. `8008A65C` and `8008A2BC` still admit the active, unsuppressed
 shape on that visit. Cleanup `8016CBDC` calls `8008AFF0` on the next
 visit; `8016CC04` returns the carrier one visit later.
+
+Capsule's `placed_swing.toml` follows the link point and uses the
+owner's forward direction. The US transform can be qualified more
+precisely. `80088AA0` calls `80088D98`, which clears the class-3 cell
+(`0x2E4` bytes). `+89` stays zero. `8016C97C` registers `80047F60`
+with `+84 = 0x50`. The `80089554` pass at `800294C8` runs between
+group 8 and the shape pass. The callback copies the owner's matrix
+at `+8D4 + 0x30 * joint` (joint 0), substitutes the child's translation
+from joint 1 and multiplies by the scale copied at allocation. The
+group-8 slots have tag `0x10`, so `8008AC80` gives each sphere the
+child's `+114` matrix. `8003A5E4` transforms the local centre with it.
+At unit scale this is the existing `placed-sphere` rule. Tests rotate
+the root and pitch joint 1 independently on both X routes. Non-unit
+owner scale and moving supports remain unqualified.
+
+The battle setup at `8002850C` passes row 0 to `80088398`. The
+conversion receipt records the shared layout from `802DA670` and
+`802DA660`: 512 class-3 cells of 740 bytes and 384 class-4 cells of
+448 bytes. `8008AC80` tries each descriptor separately. A failed pop
+at `8008ACF0` advances to the next record; any success sets the return
+value to one. The native pools do not yet account for every competing
+object, so this receipt cannot predict partial shape allocation or
+exhaustion. The engine retains its current bounded capacities.
 
 For an ordinary body, `8002E544` selects `8002E56C`, setting `+1D9`
 bit `0x10`. The carrier and credit owner record the actual recipient
@@ -544,7 +577,7 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Remaining work before Sonic is finished
 
-- Verify X child axes, pool pressure, wall response, scene masks, material
+- Verify X scale changes, pool pressure, wall response, scene masks, material
   coverage and the landing/fall controller handoffs.
 - Verify step wall response, special airborne conditions, the
   solid-contact latch, approach pose timing and movement handoffs.

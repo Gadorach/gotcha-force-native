@@ -130,9 +130,44 @@ class SamuraiStrikes:
     @classmethod
     def sonic(cls, *, turn):
         borg = _reviewed(PLAN.with_name("pl0703.toml"), SONIC_SHA256)
+        if (borg["projectiles"]["shot"] != {"table": "blade_wave", "volleys": [[2]]} or
+                borg["projectiles"]["special"] != {"table": "placed_swing", "volleys": [[0]], "is_free": True} or
+                borg["plans"]["special_in_air"]["like"] != "special" or
+                any(borg["actions"][role] != "planned_special" for role in ("special", "special_in_air"))):
+            raise ValueError("unsupported Samurai projectile or special inheritance")
         strikes = cls(turn=turn, strike_speed=borg["extra"]["strike_speed"])
         strikes.step = tuple(_stages(borg["plans"]["near_in_step"]))
+        strikes.special = tuple(_stages(borg["plans"]["special"]))
         return strikes
+
+    def special_drive(self, name, *, airborne, mark_wait, land_mark, rest_end, gravity, lift):
+        """Lower the planned_special thrust and both paths to the common rest."""
+        aim, prepare, fire, drive, miss, through, rest = self.special
+        clips = tuple(s["sequences"]["airborne"] if airborne else s["sequence"] for s in (aim, prepare, rest))
+        if (clips != tuple(f"special_{i + (3 if airborne else 0)}" for i in range(3)) or
+                not aim["start"]["waits"] or not aim["glide"] == prepare["glide"] == fire["glide"] or
+                prepare["exits"] != [{"signal": 6}] or fire["start"]["fires"] != "special" or
+                fire["exits"] != [{"mark": "any"}] or drive["exits"][0] != {"touched": True, "to": ["through"]} or
+                through["start"]["camera"] != "duel_from_below" or not rest["start"]["falls"] or
+                rest["pitch_damping"] != .5 or rest["exits"][0]["recovery"] != rest["exits"][1]["recovery"]):
+            raise ValueError("unsupported Samurai special course")
+        # Capsule's first through visit combines the hit response with
+        # braking. GG4E08 writes the response before the next damping visit.
+        damping = miss["damping"]
+        share = through["start"]["speed_share"]
+        if (not damping == through["damping"] == miss["pitch_damping"] == through["pitch_damping"] or
+                through["start"]["lifts"] != [{"share": share*damping, "adds": lift*damping}]):
+            raise ValueError("Samurai special lift differs from the US response and first brake")
+        aim_ticks = aim["exits"][0]["ticks"]
+        travel = drive["exits"][1]["ticks"]
+        brake = miss["exits"][0]["ticks"]
+        # Entry is counted in the aim budget. The mark reads the old frame.
+        release = aim_ticks - 1
+        mark = release + mark_wait + 1
+        rush = _row("rush", name, mark, travel, drive["start"]["thrust"], brake, miss["start"]["speed_share"],
+                    through["exits"][0]["ticks"], share, lift, damping, aim_ticks, self.turn*360/65536, aim["glide"])
+        tail = _row("rush-rest", name, land_mark, rest_end, gravity, rest["exits"][0]["recovery"])
+        return aim["start"]["blend_ticks"], release, mark+travel+brake, rush, tail
 
     def step_strike(self, name, *, mark, restart, brake):
         aim, approach, spin, exit_clip, slow = self.step

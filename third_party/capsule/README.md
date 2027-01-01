@@ -20,7 +20,10 @@ Adapted source at that revision:
 * `tools/analyze/capsule_strikes.py`: `content/definitions/actions/planned_strike.toml`
   (stage inheritance and starts), `crates/capsule_content/src/import/clip_writer.rs`
   (signed drive units) and `content/import/borgs/pl0703.toml` (strike speed
-  and `near_in_step`).
+  and `near_in_step`). The special-action conversion also uses that
+  Borg's `special` and `special_in_air` plans,
+  `content/definitions/actions/planned_special.toml` and the attachment
+  rules in `content/definitions/behaviours/placed_swing.toml`.
 * `tools/analyze/capsule_strikes.py`, `engine/gameplay/borg_shot_travel.hpp`
   and `native_battle_mvp.hpp`: shared Samurai shot roles, inherited speed,
   heading and recovery from `samurai_shot.toml`,
