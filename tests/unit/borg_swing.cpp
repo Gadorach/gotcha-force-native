@@ -473,6 +473,59 @@ int main(){
     start(BorgBattleInputs::x);advance(14);
     check(w.package_action(0).move==255&&w.actors()[0].grounded&&w.package_action(0).recovery_left==4,
           "outside range still rushes straight and exits at the grounded mark");
+    {
+        const auto momentum_text=std::string(text)+"rush-aim=charge|1|400|momentum\n";
+        auto glide=std::make_shared<BorgGameplayProfile>();
+        check(borg_read_gameplay_profile(momentum_text,glide.get(),&error),"momentum binding");
+        auto delayed=*glide;
+        delayed.moves[0].activation=BorgBattleActivation::ReleaseWindow;
+        delayed.moves[0].maximum_hold=3;
+        check(!borg_gameplay_profile_valid(delayed),"momentum requires a press before movement");
+        for(const auto* suffix:{"unknown","momentum|momentum","momentum|"}){
+            BorgGameplayProfile bad;
+            check(!borg_read_gameplay_profile(std::string(text)+"rush-aim=charge|1|400|"+suffix+"\n",
+                                               &bad,nullptr),"unrecognized rush entry policy");
+        }
+        c.packages[0]=glide;
+        GamePadState right,reverse;
+        right.dpad_right=reverse.dpad_left=true;
+        check(w.start(c,&terrain),"momentum first visit");
+        step(BorgBattleInputs::x,0,right);
+        const auto& actor=w.actors()[0];
+        check(actor.position==BattleMvpVec{}&&actor.rush_momentum==BattleMvpVec{},
+              "entry with no root history cannot use this visit's stick");
+        start(0);step(0,0,right);
+        const auto x=actor.position[0];
+        check(x>0,"walk before rush");
+        step(BorgBattleInputs::x,0,reverse);
+        check(std::abs(actor.position[0]-x*1.95f)<.001f&&actor.rush_momentum[0]==x*.95f&&
+              actor.position[2]==0&&!actor.vertical_speed,"entry retains actual world travel despite reversed input");
+        const auto stop=actor.position[0];
+        terrain.walls.push_back({"wall",stop+c.actor_radius+.1f,-100,stop+c.actor_radius+10,100,true});
+        step();
+        const auto blocked=actor.position[0];
+        check(blocked<stop+.2f&&actor.rush_momentum[0]==x*.95f*.95f,"wall clips travel but not stored momentum");
+        terrain.walls.clear();step();
+        check(std::abs(actor.position[0]-blocked-x*.95f*.95f*.95f)<.001f,"glide survives the blocked visit");
+        step();
+        check(actor.package_frame==3&&actor.rush_momentum==BattleMvpVec{}&&actor.strike_speed==30&&
+              std::abs(actor.position[0]-blocked-x*.95f*.95f*.95f*1.95f)<.001f,"mark moves once then replaces glide");
+        auto aerial=std::make_shared<BorgGameplayProfile>();
+        auto rules=momentum_text;
+        rules.replace(rules.find("|grounded|"),10,"|airborne|");
+        check(borg_read_gameplay_profile(rules,aerial.get(),&error),"air momentum binding");
+        c.packages[0]=aerial;
+        GamePadState takeoff;takeoff.b=true;
+        start(0);step(0,0,takeoff);
+        const auto height=actor.position[1];
+        check(height>0&&height!=actor.vertical_speed,"jump has distinct displacement and outgoing speed");
+        step(BorgBattleInputs::x);
+        check(!actor.grounded&&!actor.vertical_speed&&!actor.takeoff_ticks&&actor.rush_momentum[1]==height*.95f&&
+              std::abs(actor.position[1]-height*1.95f)<.001f,"air entry uses the preceding rise before gravity");
+        step();
+        check(!actor.vertical_speed&&std::abs(actor.position[1]-height*(1.95f+.95f*.95f))<.001f,
+              "windup damps the same vertical momentum independently of thrust speed");
+    }
     const auto flight_rules=std::string(text)+
         "move=dive|b|15|airborne|24|1:2\nfull-body-action=dive\nrange=dive|400\n"
         "pose-segment=dive|0|1:2|0|hold|2\npose-segment=dive|20|0:2|0|hold|3\n"

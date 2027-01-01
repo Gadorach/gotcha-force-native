@@ -430,7 +430,7 @@ struct BorgShotPhases {
     f32 gravity=0,retention=0;
     std::optional<BorgShotTravel> travel;
 };
-struct BorgRushAim {u8 joint=0;f32 range=0;};
+struct BorgRushAim {u8 joint=0;f32 range=0;bool momentum=false;};
 struct BorgRushRest {u16 land_mark=0,end_frame=0,recovery=0;f32 gravity=0;};
 struct BorgRushFlash {u16 duration=0;std::array<u8,3> rgb{};};
 struct BorgDuelCamera {
@@ -842,6 +842,7 @@ struct BorgBattleMove {
     }
     bool ground_strike()const{return driven_strike()||step_strike;}
     std::optional<BorgRush> rush{};
+    bool rush_glide()const{return rush&&rush->aim&&rush->aim->momentum;}
     std::optional<BorgAttachedSwing> attached_swing{};
     std::optional<BorgShotAim> joint_aim()const{
         if(rush&&rush->aim)return BorgShotAim{rush->aim->joint,rush->turn_word(),1};
@@ -2495,6 +2496,8 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
             m.last_marker()>=r->start+r->travel||m.last_marker()>=unsigned(r->start)+1+r->through))return false;
         if(const auto& r=m.rush;r&&r->aim){
             const auto& aim=*r->aim;
+            if(aim.momentum&&(p.movement!=BorgBattleMovement::Grounded||
+               m.activation!=BorgBattleActivation::Press||m.chain_only))return false;
             if(!aim.joint||aim.joint>=32||!finite(aim.range,1,40000)||r->aim_ticks<2||
                !r->turn_word()||r->turn_word()>16384||(p.pose_look&&p.pose_look->joint==aim.joint))return false;
         }
@@ -4762,7 +4765,9 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             rushes.emplace_back(line,std::string(a[0]),r);
         }else if(key=="rush-aim"){
             std::array<std::string_view,3> a;BorgRushAim spec;u16 joint=0;
-            if(rush_aims.size()>=kBorgBattleMoves||!split_fields(value,&a)||!id(a[0])||
+            auto fields=value;
+            if(fields.ends_with("|momentum")){fields.remove_suffix(9);spec.momentum=true;}
+            if(rush_aims.size()>=kBorgBattleMoves||!split_fields(fields,&a)||!id(a[0])||
                !number(a[1],1,31,&joint)||!scalar(a[2],1,40000,&spec.range))return fail("invalid rush aim");
             spec.joint=u8(joint);rush_aims.emplace_back(line,std::string(a[0]),spec);
         }else if(key=="rush-rest"){

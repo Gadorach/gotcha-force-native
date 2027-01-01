@@ -88,6 +88,14 @@ matrix check follows the cleared carrier, transform callback, group
 tag and shape binding through to the sphere centre. Both X routes
 use the existing unit-scale `placed-sphere` sampler.
 
+`rush-aim` with `momentum` adapts `BattleUnit`'s full-body cast and
+`BodyMotion::follow_speeds`. Sonic's three windup stages share the
+same glide factor. The US importer checks the history copy and the
+subtract, scale, add and floor calls on entry. The runtime keeps this
+vector separate from the pitched thrust and uses the same native
+support adapter as the shot. The three-field `rush-aim` retains its
+existing entry behavior for authored packages.
+
 `BorgLand` ports the non-sliding path of `land.toml`, including the
 airborne stance during the initial transition check. `BorgPlannedStrikeState`
 shares the unblended opening and driven stages of `near` and `near_landing`.

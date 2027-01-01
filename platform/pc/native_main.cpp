@@ -2774,6 +2774,14 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                         "delta=%.5f,%.5f,%.5f position=%.5f,%.5f,%.5f press=%.5f hold=%u",world.tick(),i,unsigned(hit.wall),
                         unsigned(hit.ceiling),hit.wall_pushes,hit.movement[0],hit.movement[1],hit.movement[2],
                         actor.position[0],actor.position[1],actor.position[2],hit.press,unsigned(actor.solid_floor_hold));
+                if(const auto& p=world.config().packages[i];p&&actor.package_move<p->moves.size()){
+                    const auto& move=p->moves[actor.package_move];
+                    if(move.rush_glide()&&actor.package_frame<move.rush->start)
+                        log_info(context,"borg-rush-glide","tick=%u actor=%u frame=%u momentum=%.5f,%.5f,%.5f "
+                            "position=%.5f,%.5f,%.5f",world.tick(),i,unsigned(actor.package_frame),
+                            actor.rush_momentum[0],actor.rush_momentum[1],actor.rush_momentum[2],
+                            actor.position[0],actor.position[1],actor.position[2]);
+                }
                 if(const auto& shot=actor.shot_motion;shot)
                     log_info(context,"borg-shot-travel","tick=%u actor=%u frame=%u heading=%d speed=%.5f vertical=%.5f "
                         "gravity=%.5f delta=%.5f,%.5f y=%.5f trail=%.0f",

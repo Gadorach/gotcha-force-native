@@ -1473,11 +1473,11 @@ class RosterFormatTests(unittest.TestCase):
             "pose-segment=x-musou|0|4:0|0|hold|6",
             "pose-segment=x-musou|20|4:1|0",
             "pose-segment=x-musou|77|4:2|0|advance|2",
-            "rush-aim=x-musou|1|1000",
+            "rush-aim=x-musou|1|1000|momentum",
             "rush-rest=x-musou|22|42|0.8|4",
             "rush-flash=x-musou|30|255|255|255",
             "rush-pass-bodies=x-musou",
-            "rush-aim=x-musou-air|1|1000",
+            "rush-aim=x-musou-air|1|1000|momentum",
             "rush-rest=x-musou-air|22|42|0.8|4",
             "rush-flash=x-musou-air|30|255|255|255",
             "rush-pass-bodies=x-musou-air",
@@ -1727,7 +1727,8 @@ class RosterFormatTests(unittest.TestCase):
         for address in (0x80056454, 0x802CFF0C, 0x802CFEDC, 0x80436FF0):
             with self.assertRaisesRegex(ValueError, "solid pair dispatch"):
                 sonic_moves.verify_dol(Changed(address))
-        for address in (0x8002CDD0, 0x8002D530, 0x8002D548, 0x80035CA4, 0x80033494, 0x80034C44):
+        for address in (0x8002CDD0, 0x8002D530, 0x8002D548, 0x80035CA4, 0x80033494, 0x80034C44,
+                        0x80056864, 0x80164C74, 0x80164C84, 0x80164C94):
             with self.assertRaisesRegex(ValueError, "battle handler changed"):
                 sonic_moves.verify_dol(Changed(address))
         for address in (0x80437034, 0x80437038, 0x80436FF8, 0x80436F70):

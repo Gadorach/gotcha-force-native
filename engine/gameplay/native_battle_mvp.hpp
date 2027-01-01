@@ -262,6 +262,7 @@ struct BattleMvpActor {
     std::optional<BorgJointAimState> joint_aim;
     std::optional<BorgShotMotion> shot_motion;
     std::optional<BattleMvpVec> previous_root;
+    BattleMvpVec rush_momentum{};
     std::optional<s16> walk_aim;
     std::optional<BorgGroundBlend> walk_return;
     u16 package_charge_total=0; // authored charge window for the active move, zero when idle
@@ -2540,7 +2541,7 @@ private:
         std::array<bool,kBattleMvpMaxActors> previously_grounded{},airborne_jump{},package_interrupted{},pulled{},fly_owns_input{};
         std::array<bool,kBattleMvpMaxActors> ground_dash_entry{},landing_entry{};
         std::array<bool,kBattleMvpMaxActors> dash_drive{};
-        std::array<bool,kBattleMvpMaxActors> rush_entry{},rush_travel{};
+        std::array<bool,kBattleMvpMaxActors> rush_entry{},rush_travel{},rush_glide_entry{};
         std::array<bool,kBattleMvpMaxActors> strike_ring_entry{};
         std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> strike_entries{};
         std::array<std::optional<BorgShotMotion>,kBattleMvpMaxActors> shot_entries{};
@@ -2772,7 +2773,8 @@ private:
                active.move==BorgBattleActionState::none&&!jump_preempts_attack[i]&&
                !(landing&&pads[i].b&&!previous_[i].b)&&package_input[i].pressed&&
                (step_request||std::any_of(definition->moves.begin(),definition->moves.end(),[&](const auto& m){
-                   return (m.shot_travel()||(in_air&&m.air_strike)||(landing&&m.landing_strike)||
+                   return (m.shot_travel()||m.rush_glide()||
+                            (in_air&&m.air_strike)||(landing&&m.landing_strike)||
                            (!in_air&&!landing&&m.chain_strike&&!m.chain_only))&&
                        (package_input[i].pressed&BorgBattleInputs::button(m.button));
                }))){
@@ -2794,6 +2796,11 @@ private:
                     const auto& chosen=definition->moves[probe.move];
                     if(chosen.air_strike||chosen.ground_strike()){
                         strike_entries[i]=selected;
+                        continue;
+                    }
+                    if(chosen.rush_glide()){
+                        rush_glide_entry[i]=true;
+                        if(in_air)actor.grounded=false;
                         continue;
                     }
                     if(const auto* travel=chosen.shot_travel()){
@@ -2832,6 +2839,10 @@ private:
                     }
                 }else if(braking)actor.joint_aim->pitch=s16(f32(actor.joint_aim->pitch)*rush->damping);
                 else if(!rushing)actor.joint_aim->pitch>>=1; // 801650C4: signed arithmetic shift
+                if(rush->aim->momentum&&active.frame<rush->start){
+                    if(!step_rush_glide(i,*rush,terrain)){ready_=false;return false;}
+                    continue;
+                }
             }
             const f32 walk_scale=(modifier.ticks?f32(modifier.percent)/100.f:1.f)*slo;
             const f32 walk=definition?definition->walk*walk_scale:config_.move_speed;
@@ -3619,7 +3630,7 @@ private:
                 {other.position[0],other.position[2]},actor.facing):actor.facing;
             actor.aim_facing=actor.package_aim_heading.value_or(tracking);
             const auto& entry_peer=strike_entries[i]?before[strike_entries[i]->target.id.seat]:
-                shot_entries[i]&&has_target?before[package_target]:other.position;
+                (shot_entries[i]||rush_glide_entry[i])&&has_target?before[package_target]:other.position;
             const auto range=has_target&&other.health?std::optional{std::hypot(entry_peer[0]-actor.position[0],
                                                                     entry_peer[2]-actor.position[2])}:std::nullopt;
             u8 available_anchors=0;
@@ -3877,6 +3888,7 @@ private:
             }
             actor.rush_rest_frame=0;
             actor.rush_pass_bodies=false;
+            if(action.move>=moves.size()||!moves[action.move].rush)actor.rush_momentum={};
             // The terminal wait in 80148F4C checks completion after travel.
             // Keep that last displacement even though the action has ended.
             const auto move_strike=[&](s16 facing,f32 travel,bool dust){
@@ -3945,11 +3957,21 @@ private:
                 }
                 if(const auto& r=current.rush;r){
                     actor.rush_rest_frame=u16(action.rush_rest(*r));
+                    if(entering&&current.rush_glide()){
+                        // Capsule casting.rs / 80164C44: turn first, clear
+                        // scalar drive, then take +20 minus +5E8 into +38.
+                        actor.rush_momentum=actor.previous_root?
+                            source_intersection_detail::sub(before[i],*actor.previous_root):BattleMvpVec{};
+                        actor.vertical_speed=0;
+                        // A pull or a pending landing may own this visit.
+                        if(rush_glide_entry[i]&&!step_rush_glide(i,*r,terrain)){ready_=false;return false;}
+                    }
                     // +272 mask 0x04 removes the solid role only. Track the
                     // move's contribution separately from timed protection.
                     actor.rush_pass_bodies=r->pass_bodies&&action.frame>=r->start&&action.frame<actor.rush_rest_frame;
                     if(r->flash&&action.frame==r->start)actor.package_flash=BattleMvpActor::Flash{*r->flash};
                     if(r->aim&&action.frame==r->start){
+                        actor.rush_momentum={};
                         // 80164DAC sets both speed components at the mark.
                         // The first displacement is on the following visit.
                         f32 sine=0,cosine=0;
@@ -4173,7 +4195,7 @@ private:
                      package_actions_[i].cancel_action();
                      actor.socket_target={};actor.socket_target_distance=0;
                       actor.joint_aim.reset();actor.shot_motion.reset();
-                     actor.strike_speed=0;actor.rush_rest_frame=0;actor.rush_pass_bodies=false;
+                      actor.strike_speed=0;actor.rush_rest_frame=0;actor.rush_pass_bodies=false;actor.rush_momentum={};
                      actor.package_move=BorgBattleActionState::none;actor.package_frame=0;actor.package_throw=false;
                      actor.package_aim_heading.reset();actor.package_aim_slope=0;actor.upper_body_yaw=0;
                 }
@@ -6265,7 +6287,7 @@ private:
         if(actor.package_move!=BorgBattleActionState::none){
             record_package(BorgBattleEventKind::Interrupted,j,actor.package_move,actor.package_frame,0,0);
             package_actions_[j].cancel_action();actor.package_move=BorgBattleActionState::none;actor.package_frame=0;
-            actor.shot_motion.reset();actor.joint_aim.reset();
+            actor.shot_motion.reset();actor.joint_aim.reset();actor.rush_momentum={};
         }
         if(actor.volley_target!=255)refresh_volley_target(j,255);
         actor.neutral_chain.reset();actor.neutral_reaction.reset();
@@ -6531,6 +6553,35 @@ private:
         motion.begin(spec,from);
         return motion;
     }
+    // Shared native support adapter for 800677B0. An ordinary snap
+    // writes the root, leaving the action's stored motion intact.
+    bool accept_attack_travel(unsigned seat,const IBattleMvpTerrain* terrain,BattlePoint delta,f32 y,bool can_land){
+        auto& actor=actors_[seat];
+        const auto peer=actor_target(seat);
+        NativeBorgContactResult contact;
+        if(!resolve_native_body_motion(seat,peer==255?(seat?0:1):peer,delta,actor.grounded,terrain,&contact,y))
+            return false;
+        f32 support=0;
+        if(!floor(terrain,contact.position[0],contact.position[2],actor.position[1],&support))return false;
+        actor.position=contact.position;
+        actor.position[1]=std::max(support,y);
+        actor.grounded=y<=support&&(actor.grounded||can_land);
+        actor.velocity=contact.actual_delta;
+        actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);
+        actor.travel_distance+=actor.movement_speed;
+        actor.package_ground_walk=false;
+        actor.move_forward=actor.move_right=0;
+        actor.action=BattleMvpAction::Attack;
+        return true;
+    }
+    bool step_rush_glide(unsigned seat,const BorgRush& spec,const IBattleMvpTerrain* terrain){
+        // Capsule BodyMotion::follow_speeds. The windup carries a world
+        // vector through the mark. A blocked step cannot redirect it.
+        auto& actor=actors_[seat];
+        auto& delta=actor.rush_momentum;
+        for(auto& component:delta)component*=spec.glide;
+        return accept_attack_travel(seat,terrain,{delta[0],delta[2]},actor.position[1]+delta[1],false);
+    }
     bool step_shot_motion(unsigned seat,const BorgBattleMove& move,const IBattleMvpTerrain* terrain){
         auto& actor=actors_[seat];
         const auto& action=package_actions_[seat];
@@ -6547,27 +6598,11 @@ private:
         if(!proposed)return false;
         const auto scale=package_actor_slow(seat);
         const BattlePoint delta{((*proposed)[0]-root[0])*scale,((*proposed)[2]-root[2])*scale};
-        const auto peer=actor_target(seat);
-        NativeBorgContactResult contact;
-        if(!resolve_native_body_motion(seat,peer==255?(seat?0:1):peer,delta,actor.grounded,terrain,&contact,
-                                      (*proposed)[1]))return false;
-        f32 support=0;
-        if(!floor(terrain,contact.position[0],contact.position[2],root[1],&support))return false;
-        // Native support selection stands in for 800677B0. Its ordinary
-        // snap writes the root, leaving the two stored speeds intact.
-        actor.position=contact.position;
-        actor.position[1]=std::max(support,(*proposed)[1]);
         // 80148AB0 clears the airborne flag only at the terminal wait.
         // An early floor correction must not reset jump resources.
         const bool release_end=action.frame+1==move.pose_segments[2].start;
-        actor.grounded=(*proposed)[1]<=support&&(actor.grounded||release_end||action.shot_fall_left);
+        if(!accept_attack_travel(seat,terrain,delta,(*proposed)[1],release_end||action.shot_fall_left))return false;
         actor.vertical_speed=actor.shot_motion->vertical;
-        actor.velocity=contact.actual_delta;
-        actor.movement_speed=std::hypot(actor.velocity.x,actor.velocity.z);
-        actor.travel_distance+=actor.movement_speed;
-        actor.package_ground_walk=false;
-        actor.move_forward=actor.move_right=0;
-        actor.action=BattleMvpAction::Attack;
         return true;
     }
     bool step_air_strike(unsigned seat,const BorgBattleMove& move,bool entry,const IBattleMvpTerrain* terrain,

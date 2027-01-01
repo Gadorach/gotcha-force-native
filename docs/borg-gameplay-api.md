@@ -1459,6 +1459,15 @@ release=arc-twin|6|arc-stock|1|arc
   aims from the previous live joint pose on the remaining aim visits.
   The mark fixes horizontal and vertical speed from the pitch. Without
   this option the rush retains its planar controls.
+- `rush-aim=move|joint|range|momentum` takes over movement on the
+  press itself. It saves the previous tick's accepted displacement in
+  world space, or zero at spawn. From entry through the thrust mark,
+  each visit multiplies this vector by `glide` before moving. Turning,
+  wall contact and floor correction leave the saved direction intact.
+  The thrust replaces the vector at the mark and moves on the next
+  visit. This extension requires a press-activated, independently
+  selectable `grounded-v1` move. Both ground and air contexts work.
+  `--trace-package-battle` reports `borg-rush-glide` during windup.
 - `rush-rest=move|land mark|clip end|gravity|recovery` allows a grounded
   exit after a negative mark and an airborne exit on clip completion.
   The declared clip end must match the final segment's asset. Both exits

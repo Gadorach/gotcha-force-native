@@ -114,7 +114,7 @@ reaction-mode=x-musou|4
 reaction-offset=x-musou|0|64
 full-body-action=x-musou
 rush=x-musou|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
-rush-aim=x-musou|1|1000
+rush-aim=x-musou|1|1000|momentum
 rush-rest=x-musou|22|42|0.8|4
 rush-flash=x-musou|30|255|255|255
 rush-pass-bodies=x-musou
@@ -132,7 +132,7 @@ reaction-mode=x-musou-air|4
 reaction-offset=x-musou-air|0|64
 full-body-action=x-musou-air
 rush=x-musou-air|27|20|100|30|0.5|60|0.25|3|0.9|21|14.0625|0.95
-rush-aim=x-musou-air|1|1000
+rush-aim=x-musou-air|1|1000|momentum
 rush-rest=x-musou-air|22|42|0.8|4
 rush-flash=x-musou-air|30|255|255|255
 rush-pass-bodies=x-musou-air
@@ -287,6 +287,7 @@ int main(){
           p.moves[x].slash_arcs[0].r==64&&p.moves[x].slash_arcs[0].g==64&&p.moves[x].slash_arcs[0].b==255&&
           p.moves[x].rush&&p.moves[x].rush->start==27&&p.moves[x].rush->travel==20&&
           p.moves[x].rush->aim&&p.moves[x].rush->aim->range==1000&&p.moves[x].rush->turn_word()==2560&&
+          p.moves[x].rush->aim->momentum&&p.moves[x_air].rush->aim&&p.moves[x_air].rush->aim->momentum&&
           p.moves[x].rush->tail&&p.moves[x].rush->tail->land_mark==22&&p.moves[x].rush->tail->gravity==.8f&&
           p.moves[x].rush->brake==30&&p.moves[x].rush->damping==0.9f&&
           p.moves[x].rush->share==0.5f&&p.moves[x].duration==121&&p.moves[x].melee->volumes.size()==2&&

@@ -75,6 +75,16 @@ brake transition.
 `80164B9C` selects the air or ground program, applies the ordinary
 `80066838` horizontal range gate once (1000 at unit scale), and turns
 the body. An out-of-range X still starts in the current direction.
+`8005685C` moves the preceding root from `+2C` to `+5E8` before saving
+the current root. After turning, `80164C44..9C` clears the scalar speeds
+and accelerations, writes `+20 − +5E8` to `+38`, scales that vector
+by `.95`, moves and probes the floor. Capsule likewise initializes
+`momentum` from `last_movement` and applies `glide` before displacement.
+The native controller uses consecutive accepted roots, including any
+solid displacement, with zero travel at spawn. New stick input cannot
+replace the incoming motion. Each windup visit damps the saved vector
+again, independently of body yaw and any wall correction.
+
 `80164CE0` takes 20 further aim visits, each with turn row 0 (2560)
 and joint 1 pitch. The entry request overrides the clip with a held
 six-tick blend. The second program starts on visit 20. `8004CD24`
@@ -91,8 +101,8 @@ terminal wait completes after 44 (clip end 42). Both seed the recovery
 timer with 4 plus one unit-rate visit. Normal selection writes `+595`
 before checking the timer, so the timer alone does not block input.
 The native floor probe and ordinary landing/fall controllers stand in
-for the subsequent source callbacks. Boosts, status exceptions and the
-exact entry displacement are outside this conversion.
+for the subsequent source callbacks. Boosts, status exceptions, external
+pulls and the original movement history before X are unqualified.
 
 ### X travel and presentation
 
@@ -558,6 +568,19 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   During X, tick 37 produced seven local wall pushes and tick 38
   required the crossing correction alone. All three runs lasted 125
   ticks. The normal duel spawns are unchanged.
+- The wall and floor pass retained all 33 battle event streams. In the
+  450-unit Sonic mirror the logged peer positions differed by less than
+  0.00024 units. All 96 contact records kept their ticks and owners.
+- With `rush-aim` momentum, the 450-unit G-Red demo rose from 69.5 to
+  79.75 on tick 161. X took `10.25 × .95 = 9.7375` on entry at 162.
+  At 189 the last glide reached Y 228.18321 and the thrust set vertical
+  speed to −51.54179. Travel along the pitch began at 190. Ground and
+  air X still hit at 38 and 192 against G-Red, Sonic and `test:target`.
+  At 1200 both missed against all three. Across those six duels, all
+  336 windup heights matched the float32 recurrence from the preceding
+  two native positions. All 33 battle and shot event streams matched
+  the static contact checkpoint. `borg_swing` also checks reversed
+  stick input and a wall that interrupts one glide visit.
 - `tests/unit/sonic_samurai_moves.cpp` covers ten declared moves,
   the three-stage buffered close-B chain, aligned and timed-out aim, projectile
   stock/debit/ramp, extended source trail fields and X recovery clocks.

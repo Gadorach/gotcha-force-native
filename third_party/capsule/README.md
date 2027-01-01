@@ -24,6 +24,10 @@ Adapted source at that revision:
   Borg's `special` and `special_in_air` plans,
   `content/definitions/actions/planned_special.toml` and the attachment
   rules in `content/definitions/behaviours/placed_swing.toml`.
+* `engine/gameplay/native_battle_mvp.hpp`: full-body rush momentum from
+  `crates/capsule_simulation/src/battle/battle_unit/casting.rs` and
+  `crates/capsule_simulation/src/unit/body_motion.rs`, with the US
+  entry order and native root history.
 * `tools/analyze/capsule_strikes.py`, `engine/gameplay/borg_shot_travel.hpp`
   and `native_battle_mvp.hpp`: shared Samurai shot roles, inherited speed,
   heading and recovery from `samurai_shot.toml`,

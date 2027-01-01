@@ -1521,6 +1521,7 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "scope":"posed sword contacts, grounded three-stage driven chain, airborne two-strike approach, landing sequence and driven strike, four directional steps and looping step close-B, single-strike socket child, pitched rush, marker-driven rest, yaw-gated wave with retained travel, grounded and airborne recovery, two capsules and team material; native contact and movement adapters",
                 "strike_plan":"Capsule bd0c600 shared/samurai_strikes.toml and borgs/pl0703.toml (MIT, Umihara Data Architects)",
                 "shot_plan":"Capsule bd0c600 shared/samurai_shot.toml (MIT, Umihara Data Architects)",
+                "rush_glide":"GG4E08 80164C74: last accepted root displacement; native movement history and support",
                 "wave_retirement":"GG4E08 800FBDC0/800FC00C: incoming stage bounds, prior contact, two return visits; native owner generation and contact",
                 "source_battle_pools":sonic_moves.battle_pool_layout(dol),
                 "shared_pool_pressure_verified":False,

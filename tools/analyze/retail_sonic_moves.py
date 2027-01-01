@@ -241,6 +241,7 @@ def verify_dol(dol):
         raise ValueError("Sonic Samurai rush solid-role mask changed")
     for at, size, digest in (
             (0x80055568, 0x124, "4ef4d2db70068dec76e280773b3d58c546452599966914bffd4f8cbaf56472c7"),
+            (0x8005685C, 0xA4, "9ad43b6e8ed1d405fa3c2e0fc0803871f93353c6ebf6f7ae7585d07211bf41a6"),
             (0x80059068, 0xD0, "ea22383e1d48094534b9c882b22400b794423bdea5657be04bcfab050da3716c"),
             (0x80059574, 0x70, "374994791cd3709a3021d2ac83a5bdc71914553c5d126dfe7406a9db1fc5d035"),
             (0x8005F3A0, 0x1B4, "48380c2802c9f622c2eb320f13c6e3f519a408292889382f4ec1bf9bd550cc7d"),
@@ -394,6 +395,8 @@ def verify_dol(dol):
                          (0x8002BE14, 0x8003D6E4),
                          (0x8002E278, 0x80035E58), (0x80035EC8, 0x8003FB00), (0x80036C5C, 0x8003ED44),
                          (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
+                         (0x80058E44, 0x8005685C), (0x80164C74, 0x8020BA78), (0x80164C84, 0x8020BA9C),
+                         (0x80164C94, 0x8020BA54), (0x80164C9C, 0x800677B0),
                          (0x80164E60, 0x800B2190), (0x80164E74, 0x800061A8),
                          (0x80164F78, 0x800107A0),
                          (0x80164F80, 0x800B22F4), (0x80165090, 0x800B22F4), (0x8005418C, 0x80006284),
@@ -670,7 +673,7 @@ def special_rows(strikes, *, airborne):
         f"reaction-mode={name}|4",
         f"reaction-offset={name}|0|64",
         rush,
-        f"rush-aim={name}|1|1000",
+        f"rush-aim={name}|1|1000|momentum",
         tail,
         f"rush-flash={name}|30|255|255|255",
         f"rush-pass-bodies={name}",
