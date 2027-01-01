@@ -1741,6 +1741,14 @@ class RosterFormatTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "step strike dispatch"):
             sonic_moves.verify_dol(Changed(0x80164A4C))
+        for at in (0x8034D53C, 0x8034D5B8, 0x800563A8, 0x80055EB4, 0x80437674,
+                   0x8034D742, 0x802D3314, 0x802D333C, 0x8034D7BF, 0x802D37EC):
+            with self.subTest(address=hex(at)), self.assertRaisesRegex(ValueError, "boost attack dispatch"):
+                sonic_moves.verify_dol(Changed(at))
+        for at in (0x8005940C, 0x800594A8, 0x800595E4, 0x8005970C, 0x8005974C, 0x800597BC,
+                   0x80069B10, 0x80069B98, 0x80069A88, 0x80069DD0, 0x80164B10):
+            with self.subTest(address=hex(at)), self.assertRaisesRegex(ValueError, "battle handler changed"):
+                sonic_moves.verify_dol(Changed(at))
         for row in range(6):
             with self.assertRaisesRegex(ValueError, "shot movement contexts"):
                 sonic_moves.verify_dol(Changed(0x8034D800+16*row+15))
@@ -1846,6 +1854,32 @@ class RosterFormatTests(unittest.TestCase):
         ring, receipt = sonic_moves.bind_air_ring(dol, ring_base, banks)
         self.assertEqual(receipt["keys"], [(0, 1, 1), (10, 2.5, 1), (20, 4, 0)])
         self.assertIn(b"air-strike-ring-key=nitoryu-air|1|38|10|2.5|1\n", ring)
+        self.assertNotIn(b"air-dash-ring-key=", ring)
+        timed = (ring_base + b"air-dash=0:23|0\nair-dash-turn=0.0199999996\n"
+                 b"air-dash-windup=0:14|0.5|5|6|7|8|9\nair-dash-drive=31|30|0.0500000007|0.0700000003|hold:9\n"
+                 b"air-dash-recovery=0:23|10:34|0.99000001|0.800000012|6\n")
+        boosted, stance = sonic_moves.bind_boost(dol, timed)
+        self.assertEqual(stance["shot_near_special_choices"], [[4, 4, 4], [4, 4, 4], [3, 2, 2], [3, 2, 2]])
+        self.assertIn(b"air-dash-turn=0.0199999996|push\n", boosted)
+        self.assertIn(b"air-strike=nitoryu-air|3|2560|60|20|50|150|0.25|0.92|0.95|8|27|40|0.8|40|175|1|boost\n", boosted)
+        self.assertEqual(boosted.replace(b"|boost\n", b"\n").replace(b"|push\n", b"\n"), timed)
+        both, proof = sonic_moves.bind_air_ring(dol, boosted, banks, boost=True)
+        self.assertTrue(proof["air_dash_entry"])
+        self.assertEqual([r for r in both.splitlines() if r.startswith(b"air-dash-ring-key=")],
+                         [r.replace(b"air-strike-ring-key=nitoryu-air|", b"air-dash-ring-key=")
+                          for r in ring.splitlines() if r.startswith(b"air-strike-ring-key=")])
+        for at in (0x800615C0, 0x800693FC, 0x8008B7B0, 0x802DA770, 0x80433864,
+                   *(programs[0][n]+23 for n in range(10, 14))):
+            with self.subTest(address=hex(at)), self.assertRaises(ValueError):
+                sonic_moves.bind_boost(Changed(at), timed)
+        for broken in (boosted, ring_base, timed.replace(b"step-dash=", b"#"), timed.replace(b"air-strike=", b"#"),
+                       timed + b"air-dash-turn=0.2\n", timed + b"#"*16384):
+            with self.assertRaises(ValueError):
+                sonic_moves.bind_boost(dol, broken)
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_air_ring(dol, ring_base, banks, boost=True)
+        with self.assertRaises(ValueError):
+            sonic_moves.bind_air_ring(Changed(0x800615C0), boosted, banks, boost=True)
         for at in (0x80149467, 0x80093224, 0x802DC562, 0x802DC4C0, 0x802DC505):
             with self.assertRaises(ValueError):
                 sonic_moves.bind_air_ring(Changed(at), ring_base, banks)

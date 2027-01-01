@@ -659,20 +659,23 @@ private:
                     if(!bind_layer(impact_record_scenes_[i][pulse_binding+k],e.record,fade,false))return false;
                 }
             }
-            for(unsigned j=0;j<definitions[i]->moves.size();++j){
-                const auto& ring=definitions[i]->moves[j].strike_ring;
-                if(!ring)continue;
+            const auto bind_ring=[&](const std::optional<BorgStrikeRing>& ring){
+                if(!ring)return true;
+                const auto slot=u16(ring_binding+ring->art.record);
+                if(impact_record_scenes_[i].contains(slot))return true;
                 if(!impact_bank.records()&&!impact_bank.load(a.impact_record_bank,error,true))return false;
                 const auto static_art=[&](const HsdRecordAnimationBank& bank){
                     HsdRecordAnimationTables tables;
                     return bank.animation_tables(ring->art.record,&tables)&&!tables.joint&&!tables.material&&!tables.shape;
                 };
                 if(!static_art(impact_bank)||(split_layers&&!static_art(split_area_bank))){
-                    if(error)*error="Borg Battle Test: strike ring needs a static record in each bank";
+                    if(error)*error="Borg Battle Test: air ring needs a static record in each bank";
                     return false;
                 }
-                if(!bind_layer(impact_record_scenes_[i][ring_binding+j],ring->art.record,true,false))return false;
-            }
+                return bind_layer(impact_record_scenes_[i][slot],ring->art.record,true,false);
+            };
+            if(!bind_ring(definitions[i]->air_dash_ring))return false;
+            for(const auto& move:definitions[i]->moves)if(!bind_ring(move.strike_ring))return false;
             if(const auto& chain=definitions[i]->neutral_chain;chain){
                 auto& views=slash_views_[i].emplace();
                 for(unsigned split=0;split<2;++split)
@@ -823,6 +826,10 @@ public:
         return p&&(world.has_attached_swing(seat)||(move<p->moves.size()&&p->moves[move].melee&&
                !p->moves[move].melee->volumes.empty()))&&
                current_contact_pose(world,seat,out);
+    }
+    bool air_dash_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
+        return seat<world.actor_count()&&world.config().packages[seat]&&world.config().packages[seat]->air_dash_ring&&
+               world.actors()[seat].package_air_dash_speed&&current_contact_pose(world,seat,out);
     }
 private:
     bool current_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const{
@@ -1696,10 +1703,11 @@ public:
                 }else if(instance.kind==Kind::StrikeRing){
                     const auto& ring=world.strike_rings()[instance.slot];
                     auto& records=impact_record_scenes_[i];
-                    const auto found=records.find(ring_binding+ring.move);
+                    const auto& profile=*world.config().packages[i];
+                    const auto& spec=ring.move?profile.moves[*ring.move].strike_ring:profile.air_dash_ring;
+                    const auto found=records.find(ring_binding+spec->art.record);
                     if(found==records.end()){render.end_model_pass();return 0;}
-                    const auto& art=world.config().packages[i]->moves[ring.move].strike_ring->art;
-                    const auto key=borg_area_visual_sample(art,ring.age);
+                    const auto key=borg_area_visual_sample(spec->art,ring.age);
                     auto& binding=found->second;
                     auto& scene=split_view&&binding.split?*binding.split:binding.scene;
                     if(!key||!scene.set_root_world(mat4_multiply(ring.basis,mat4_scale(key->scale.data())),error)||

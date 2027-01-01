@@ -196,6 +196,9 @@ struct BattleMvpActor {
     std::optional<BorgGroundBlend> package_air_blend;
     f32 package_floor_offset=0;
     bool package_landing_pending=false;
+    bool in_air_dash()const{
+        return !grounded&&(package_air_dash_windup||package_air_dash_speed||package_air_dash_recovery);
+    }
     void clear_package_air_dash(){
         package_lift.reset();
         package_air_dash_speed.reset();
@@ -2547,6 +2550,7 @@ private:
         std::array<bool,kBattleMvpMaxActors> dash_drive{};
         std::array<bool,kBattleMvpMaxActors> rush_entry{},rush_travel{},rush_glide_entry{};
         std::array<bool,kBattleMvpMaxActors> strike_ring_entry{};
+        std::array<std::optional<s16>,kBattleMvpMaxActors> dash_ring_yaw{};
         std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> strike_entries{};
         std::array<std::optional<BorgShotMotion>,kBattleMvpMaxActors> shot_entries{};
         std::array<BorgLand::Stance,kBattleMvpMaxActors> land_stance{};
@@ -2788,6 +2792,7 @@ private:
                 BorgVolleyVisit visit;
                 visit.landing=landing;
                 visit.stepping=stepping[i];
+                visit.air_dash=actor.in_air_dash();
                 if(selected){
                     visit.strike_gap=selected->distance();visit.strike_scale=selected->scale;
                     visit.distance=borg_melee_distance(before[i],before[target]);
@@ -3012,11 +3017,12 @@ private:
                 }
             }
             const bool dash_held=pads[i].l||pads[i].trigger_l_pressed,previous_dash=previous_[i].l||previous_[i].trigger_l_pressed;
+            const bool air_push=!actor.grounded&&definition&&definition->air_dash_push&&actor.step_push.way;
             const auto can_start_dash=[&]{
                 if(rush||slide||shot_phases)return false;
                 if(meter&&(actor.takeoff_ticks||released||active_before||package_interrupted[i]||
                    (!actor.grounded&&(!fuel.value736||!air_heading))))return false;
-                const bool push=step&&actor.grounded&&actor.step_push.way;
+                const bool push=air_push||(step&&actor.grounded&&actor.step_push.way);
                 if(step&&(package_interrupted[i]||attack||attack_preempts_step||ground_jump_entry||
                           (!previously_grounded[i]&&actor.grounded)))return false;
                 if(fly_owns_input[i]||(!push&&(!dash_held||previous_dash))||actor.dash_ticks||actor.lab_air_windup_ticks||
@@ -3029,7 +3035,9 @@ private:
                 return actor.grounded||((!definition||!definition->air_dash_disabled)&&actor.air_dashes_used<config_.air_dashes&&
                     (!definition||!definition->air_action_budget||actor.package_air_points_used<definition->air_action_budget));
             };
+            bool air_drive_entry=false;
             const auto begin_air_dash_drive=[&]{
+                air_drive_entry=true;
                 if(definition->air_dash_turn)actor.package_air_dash_turn=actor.package_air_dash_windup->turn;
                 actor.package_air_dash_windup.reset();
                 air_entry(blends.drive);
@@ -3097,7 +3105,9 @@ private:
                             if(definition->air_dash_turn){
                                 const auto body=area_heading_word(actor.facing);
                                 if(!body)return false;
-                                turn.body72=*body;desired=air_heading.value_or(*body);
+                                turn.body72=*body;
+                                desired=air_push?actor.step_push.way.air_heading(step_view):air_heading.value_or(*body);
+                                if(air_push)actor.step_push.spend();
                             }else if(!source_heading_s16(actor.facing.x,actor.facing.z,&turn.body72)||
                                      !source_heading_s16(dash.x,dash.z,&desired))return false;
                             turn.delta5aa=source_heading_wrap(s32(desired)-turn.body72);
@@ -3362,6 +3372,11 @@ private:
                 if(actor.dash_airborne){
                     actor.facing=actor.dash_direction;
                     if(auto& speed=actor.package_air_dash_speed;speed){
+                        // Capsule boost.toml / 800615C0 requests the placed
+                        // ring once. Group 24 reads +5AE after steering.
+                        if(air_drive_entry&&definition->air_dash_ring)
+                            dash_ring_yaw[i]=actor.package_air_dash_turn?
+                                std::optional{actor.package_air_dash_turn->body72}:area_heading_word(actor.dash_direction);
                         dash_speed=*speed*slo;
                         // The countdown clears planar loss before the final drive step.
                         if(actor.dash_ticks>1||!recovery)*speed=std::max(0.f,*speed-air_dash->planar_loss);
@@ -3646,6 +3661,7 @@ private:
             const auto& moves=config_.packages[i]->moves;
             volley.landing=land_stance[i]==BorgLand::Stance::Landing&&actor.grounded&&!actor.dash_ticks;
             volley.stepping=stepping[i]&&actor.grounded;
+            volley.air_dash=actor.in_air_dash();
             if(const auto& selected=strike_entries[i]){
                 volley.strike_gap=selected->distance();
                 volley.strike_scale=selected->scale;
@@ -4084,15 +4100,18 @@ private:
         if(package)for(unsigned i=0;i<actor_count();++i)step_package_guard(i);
         // 294A8 visits group 24 and then 31 before 294F4's pair pass.
         for(auto& ring:strike_rings_)ring.advance();
-        for(unsigned i=0;i<actor_count();++i)if(strike_ring_entry[i]&&terrain){
+        for(unsigned i=0;i<actor_count();++i)if((strike_ring_entry[i]||dash_ring_yaw[i])&&terrain){
             const auto slot=std::find_if(strike_rings_.begin(),strike_rings_.end(),[](const auto& r){return !r.generation;});
             if(slot==strike_rings_.end())break;
             const auto& attack=package_actions_[i];
-            const auto& ring=*config_.packages[i]->moves[attack.move].strike_ring;
+            const auto& profile=*config_.packages[i];
+            const auto move=strike_ring_entry[i]?std::optional{attack.move}:std::nullopt;
+            const auto& ring=move?*profile.moves[*move].strike_ring:*profile.air_dash_ring;
             CharacterWorldPose pose;
-            if(terrain->swing_contact_pose(*this,i,&pose)&&ring.joint<pose.matrices.size())
-                slot->start(u8(i),actor_generation(i),attack.move,ring,pose.matrices[ring.joint],
-                            attack.air_strike.aim.yaw,cosmetic_stream_);
+            const bool sampled=move?terrain->swing_contact_pose(*this,i,&pose):terrain->air_dash_pose(*this,i,&pose);
+            if(sampled&&ring.joint<pose.matrices.size())
+                slot->start(u8(i),actor_generation(i),move,ring,pose.matrices[ring.joint],
+                            move?attack.air_strike.aim.yaw:*dash_ring_yaw[i],cosmetic_stream_);
         }
         if(!neutral_impacts_.slots.empty())
             neutral_impacts_.visit(config_.packages,actors_,actor_generations_,cosmetic_stream_);
@@ -4338,6 +4357,7 @@ public:
             const auto stance=BorgLand::stance(profile.landing_end,actor.landing_ticks);
             volley.landing=stance==BorgLand::Stance::Landing;
             volley.stepping=actor.stepping(profile);
+            volley.air_dash=actor.in_air_dash();
             if(const auto selected=strike_target(owner,target)){
                 volley.strike_gap=selected->distance();volley.strike_scale=selected->scale;
             }
@@ -6457,10 +6477,10 @@ private:
     std::optional<BattlePreparedTarget> strike_target(unsigned seat,u8 target,
             const std::array<BattleMvpVec,kBattleMvpMaxActors>* before=nullptr)const{
         const auto& actor=actors_[seat];
-        // Dash selectors have separate stance predicates.
+        // Only a declared step or timed air controller supplies a dash
+        // stance. Each air strike opts into that stance in range_matches.
         const bool step=actor.package_dash_frame&&config_.packages[seat]->step_dash&&actor.grounded&&!actor.dash_airborne;
-        if((actor.dash_ticks&&!step)||actor.package_air_dash_speed||actor.package_air_dash_windup||
-           actor.package_air_dash_recovery||actor.package_landing_pending||!aim_eligible(seat,target)||
+        if((actor.dash_ticks&&!step&&!actor.in_air_dash())||actor.package_landing_pending||!aim_eligible(seat,target)||
            package_smoke_blocks_aim(seat,target))return {};
         if(auto prepared=selected_target(seat);prepared&&prepared->target.id.seat==target)return prepared;
         if(!config_.packages[target]||config_.packages[target]->target_anchor)return {};

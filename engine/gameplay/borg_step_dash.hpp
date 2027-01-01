@@ -9,6 +9,11 @@ struct BorgStepWay {
     int side=0,ahead=0; // positive left, positive forward
     explicit operator bool()const{return side||ahead;}
     bool operator==(const BorgStepWay&)const=default;
+    // 80066AC0 mode 2 uses the full octant saved at admission.
+    s16 air_heading(s16 view)const{
+        const int offset=side?side*(2-ahead)*8192:ahead<0?32768:0;
+        return source_heading_wrap(int(view)+offset);
+    }
 };
 
 struct BorgStickPush {

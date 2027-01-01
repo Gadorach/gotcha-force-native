@@ -572,6 +572,19 @@ controllers use camera-relative octants when `walk-stick` is present;
 world-space CPU commands retain their own basis. Recovery keeps the
 outgoing heading and applies independent stick drift.
 
+`air-dash-turn=gain|push` also admits an unspent analogue push from
+`step-dash` during ordinary flight. The wind-up uses the saved octant
+relative to the current view, including diagonals. Active steering
+still reads the live direction. The explicit dash button, native
+cooldown and dash limit remain available. Without `|push`, a stick
+push alone cannot start an air dash.
+
+`air-dash-ring-key=joint|record|age|scale|alpha` places a ring once
+on entry to `air-dash-drive` for a normal profile. It uses the same
+key limits, static banks and world-space transform as `air-strike-ring-key`.
+An interrupted wind-up produces no ring. Dash and strike effects may
+overlap and have independent clocks, even with the same record.
+
 `air-dash-recovery=clip|end|retention|gravity|steer` requires `air-dash-drive`.
 The integral end (1–120) must equal the loaded clip end. Use `start:end`
 in the same field to begin partway through a clip; `0 <= start < end`.
@@ -1443,6 +1456,11 @@ release=arc-twin|6|arc-stock|1|arc
   The second segment begins one visit after the first clip reaches its
   end. Floor contact from this point requests landing and `recovery + 1`;
   otherwise the action ends one visit after the final blend completes.
+  Append `|boost` to allow this move during a normal, unmetered
+  `air-dash-drive`, its wind-up, recovery and subsequent fall. The
+  reticle and attack check use the same prepared range. A pending
+  landing still takes precedence. Without the suffix the move keeps
+  its previous exclusion during those phases.
 - `air-strike-ring-key=move|joint|record|age|scale|alpha` attaches an
   optional placed visual to the transition from alignment to approach.
   Supply 2–16 increasing keys starting at zero and ending by tick 120.

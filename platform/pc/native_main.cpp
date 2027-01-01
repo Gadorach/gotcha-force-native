@@ -107,7 +107,7 @@ struct Options {
     bool benchmark_battle=false;
     bool demo_package_battle=false,continuous_battle_demo=false,demo_roster_battle=false,trace_package_battle=false,battle_picker=false,exercise_battle_mobility=false,
          exercise_gred_touchdown=false,exercise_walk_stop=false,exercise_neutral_chain=false,exercise_landing_strike=false,
-         exercise_step_strike=false,exercise_running_shot=false,
+         exercise_step_strike=false,exercise_running_shot=false,exercise_boost_strike=false,
          neutral_response_duel=false;
     std::string demo_battle_pick;
     std::string battle_borg,against_borg,against_variant,walk_borg;
@@ -454,6 +454,7 @@ bool parse(int argc, char** argv, Options* options) {
         else if(arg=="--exercise-neutral-chain")options->exercise_neutral_chain=true;
         else if(arg=="--exercise-landing-strike")options->exercise_landing_strike=true;
         else if(arg=="--exercise-step-strike")options->exercise_step_strike=true;
+        else if(arg=="--exercise-boost-strike")options->exercise_boost_strike=true;
         else if(arg=="--exercise-running-shot")options->exercise_running_shot=true;
         else if(arg=="--neutral-response-duel")options->neutral_response_duel=true;
         else if(arg=="--exercise-gred-touchdown")options->exercise_gred_touchdown=true;
@@ -923,7 +924,7 @@ bool parse(int argc, char** argv, Options* options) {
                           "       gf_native --preview-borg NAMESPACE:ID [--borg-variant ID] [--preview-clip ID] [--preview-origin ID] [--headless] [--frames N]\n"
                           "       gf_native --battle-borg NAMESPACE:ID --against-borg NAMESPACE:ID [--demo-package-battle] [--demo-roster-battle] [--trace-package-battle]\n"
                           "       Offline throughput only: --demo-package-battle --benchmark-battle --frames N --no-audio\n"
-                          "                 [--continuous-battle-demo] [--exercise-battle-mobility | --exercise-walk-stop | --exercise-neutral-chain | --exercise-landing-strike | --exercise-step-strike | --exercise-running-shot] (demo only)\n"
+                          "                 [--continuous-battle-demo] [--exercise-battle-mobility | --exercise-walk-stop | --exercise-neutral-chain | --exercise-landing-strike | --exercise-step-strike | --exercise-boost-strike | --exercise-running-shot] (demo only)\n"
                           "                 [--neutral-response-duel] (two response banks, standalone elimination only)\n"
                            "       [--roster-borg TEAM NAMESPACE:ID ...] (up to two CPU fighters per team)\n"
                            "       gf_native --battle-roster FILE [--split-battle] [--trace-package-battle] [--headless]\n"
@@ -1021,10 +1022,11 @@ bool parse(int argc, char** argv, Options* options) {
     if(options->benchmark_battle&&(!options->demo_package_battle||!options->frames||options->seconds||
        !options->no_audio||options->headless))return false;
     const auto exercises=unsigned(options->exercise_walk_stop)+unsigned(options->exercise_neutral_chain)+
-        unsigned(options->exercise_landing_strike)+unsigned(options->exercise_step_strike)+unsigned(options->exercise_running_shot);
+        unsigned(options->exercise_landing_strike)+unsigned(options->exercise_step_strike)+unsigned(options->exercise_running_shot)+
+        unsigned(options->exercise_boost_strike);
     if(exercises>1)return false;
     // Leave room for the running approach before the close/ranged check.
-    if(options->package_battle_distance>1200&&!options->exercise_running_shot)return false;
+    if(options->package_battle_distance>1200&&!options->exercise_running_shot&&!options->exercise_boost_strike)return false;
     if(options->neutral_response_duel&&(options->battle_borg.empty()||options->battle_picker||
        options->package_force_result||options->package_damage_indices||options->demo_roster_battle||
        !options->size_duel.empty()||!options->reserve_plan.empty()))return false;
@@ -1903,7 +1905,12 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                m.shot_travel()&&m.shot_travel()->moving;})))return fail("running demo requires a moving B shot duel");
     if(options.exercise_step_strike&&(authored_reserve||explicit_roster||hosted||
        std::none_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),[](const auto& m){
-           return m.button==BorgBattleButton::B&&m.step_strike;})))return fail("step demo requires a stepping B duel");
+            return m.button==BorgBattleButton::B&&m.step_strike;})))return fail("step demo requires a stepping B duel");
+    if(options.exercise_boost_strike&&(authored_reserve||explicit_roster||hosted||!config.packages[0]->air_dash_push||
+       !config.packages[0]->air_dash_drive||config.packages[0]->air_dash_drive->visits<6||
+       std::none_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),[](const auto& m){
+            return m.button==BorgBattleButton::B&&m.air_strike&&m.air_strike->during_dash;})))
+        return fail("boost demo requires a push-driven air dash and airborne B duel");
     if(options.exercise_landing_strike&&(authored_reserve||explicit_roster||hosted||
        std::none_of(config.packages[0]->moves.begin(),config.packages[0]->moves.end(),[](const auto& m){
            return m.button==BorgBattleButton::B&&m.landing_strike;})))return fail("landing demo requires a landing B duel");
@@ -2214,7 +2221,7 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
     } origins(view);
     InputRouter router;std::array<GamePadState,2> previous{};std::array<BorgBattleInputs,2> action_input{};
     u8 pending_aim_cycles=0;
-    bool landing_pressed=false,step_pressed=false,running_pressed=false;
+    bool landing_pressed=false,step_pressed=false,running_pressed=false,boost_pressed=false;
     const auto action_bits=[](const GamePadState& pad){return u8((pad.a?BorgBattleInputs::b:0)|(pad.x?BorgBattleInputs::x:0));};
     const bool demo_guard_x=std::any_of(config.packages[1]->moves.begin(),config.packages[1]->moves.end(),
         [](const auto& move){return move.button==BorgBattleButton::X&&move.guard.has_value();});
@@ -2387,6 +2394,20 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
                 const auto& walk=world.actors()[0].walk;
                 if(world.tick()>20&&walk&&walk->sustained)pads[0].a=running_pressed=true;
                 else pads[0].stick_y=-77;
+            }
+        }else if(options.exercise_boost_strike){
+            // Capsule AttackStart::Boosting (MIT, third_party/capsule/LICENSE).
+            // Use the native camera-relative pad and wait for actual travel.
+            pads={};
+            if(!boost_pressed){
+                const auto& actor=world.actors()[0];
+                const auto t=world.tick();
+                if(actor.package_air_dash_speed&&actor.dash_duration-actor.dash_ticks+1>4)
+                    pads[0].a=boost_pressed=true;
+                else{
+                    pads[0].b=true;
+                    if(t>=30&&(t<33||t>35))pads[0].stick_y=-128;
+                }
             }
         }else if(options.exercise_step_strike){
             // Capsule AttackStart::Stepping (MIT, third_party/capsule/LICENSE).
@@ -2772,6 +2793,11 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             if(config.neutral_response_duel)for(const auto& hit:world.neutral_observations())
                 if(hit.applied&&!hit.owner)(restarts?after_restart_hit:first_hit)=true;
             moved|=before!=world.actors()[0].position;airborne|=!world.actors()[0].grounded;
+            if(options.trace_package_battle)for(const auto& ring:world.strike_rings())
+                if(ring.visible()&&!ring.age)
+                    log_info(context,"borg-boost-ring","tick=%u actor=%u generation=%u source=%s position=%.5f,%.5f,%.5f",
+                             world.tick(),unsigned(ring.owner),ring.generation,ring.move?"strike":"dash",
+                             ring.basis.at(0,3),ring.basis.at(1,3),ring.basis.at(2,3));
             if(options.trace_package_battle)for(unsigned i=0;i<world.actor_count();++i){
                 const auto& actor=world.actors()[i];
                 if(actor.incoming_sectors)
@@ -3115,7 +3141,8 @@ int run_package_battle(gf::Context& context,gf::RenderEngine& render,const Optio
             unsigned(strafed),ground_dashes,air_dashes,peak_jumps,boost_frames,double(peak_walk));
     const bool smoke=options.demo_package_battle&&options.size_duel.empty()&&!authored_reserve&&!options.exercise_gred_touchdown&&!options.exercise_walk_stop&&
                      !options.continuous_battle_demo&&!options.exercise_neutral_chain&&!options.exercise_landing_strike&&!options.exercise_step_strike&&
-                     !options.exercise_running_shot&&!series.tick_limit()&&frame>=150;
+                     !options.exercise_running_shot&&!options.exercise_boost_strike&&!series.tick_limit()&&frame>=150;
+    if(options.exercise_boost_strike&&frame>=200&&!boost_pressed)return fail("boost demo never reached active air dash");
     if(options.exercise_running_shot&&frame>=200&&!running_pressed)return fail("running demo never reached sustained travel");
     if(options.exercise_landing_strike&&frame>=200&&!landing_pressed)return fail("landing demo never reached landing stance");
     if(options.exercise_step_strike&&frame>=200&&!step_pressed)return fail("step demo never reached stepping stance");

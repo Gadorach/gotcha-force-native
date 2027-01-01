@@ -79,6 +79,7 @@ struct BorgVolleyVisit {
     bool landing=false;
     bool stepping=false;
     BorgStrikeAim strike_aim{};
+    bool air_dash=false;
     bool turn(u16 limit){
         const s32 error=source_heading_wrap(s32(desired.value_or(body))-body);
         body=source_heading_wrap(s32(body)+std::clamp(error,-s32(limit),s32(limit)));
@@ -231,6 +232,7 @@ struct BorgBattleActionState {
             if(target&&(target->landing||target->stepping)&&(action.strike_slide||action.chain_strike))return false;
             if(action.landing_strike&&(!target||!target->landing))return false;
             if(action.step_strike&&(!target||!target->stepping||target->landing))return false;
+            if(action.air_strike&&target&&target->air_dash&&!action.air_strike->during_dash)return false;
             if(action.air_strike||action.ground_strike()){
                 return target&&target->strike_gap&&*target->strike_gap>=0&&std::isfinite(target->strike_scale)&&
                     target->strike_scale>0&&battle_target_close(*target->strike_gap,action.entry_range,target->strike_scale);

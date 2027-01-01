@@ -12,6 +12,8 @@ from tools.analyze.gred_animation_controller import HELD_BLEND_HANDLERS, decode_
 from tools.analyze.capsule_strikes import SamuraiStrikes, air_steps, driven_steps, samurai_shot
 from tools.analyze.capsule_effects import placed_ring
 from tools.analyze.lane_descriptors import descriptor_lanes
+from tools.analyze import retail_air_dash
+from tools.analyze.retail_action_selector import normal_choice
 from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dash import root_speeds
 from tools.analyze.retail_dragon_art import EFFECT_BLOCKS, record_receipts
@@ -183,6 +185,20 @@ def verify_dol(dol):
             dol.read(0x8034D56C, 24) != struct.pack(">II4f", 3, 20, 150, .25, .92, .95) or
             dol.read(0x8034D584, 20) != struct.pack(">I4f", 4, 150, .05, .95, .5)):
         raise ValueError("Sonic Samurai close-B contexts or seeds changed")
+    # The transition callbacks try attacks before another movement
+    # request. Boost and ordinary air use the same three attack owners.
+    # 8006B100 tests +840 for boost, +83C in air, +838 on the ground.
+    if (dol.read(0x8034D538, 12) != struct.pack(">3I", 0x801487C4, 0x80164664, 0x80164B10) or
+            dol.read(0x8034D5A8, 20) != struct.pack(">I", 0x80164B4C)*5 or
+            dol.read(0x800563A8, 12, "text") != bytes.fromhex("807f04acc0030148d01f087c") or
+            dol.read(0x80055EA0, 24, "text") != bytes.fromhex("c0030874d0030838c0030878d003083cc003087cd0030840") or
+            dol.read(0x80437670, 8) != struct.pack(">2f", 1, .25) or
+            dol.read(0x8034D688+0xB8, 3) != bytes((1, 0, 0)) or
+            dol.read(0x802D3300+5*4, 16) != struct.pack(">4I", 0x8005940C, 0x800594A8, 0x80059574, 0x800595E4) or
+            dol.read(0x802D3300+15*4, 12) != struct.pack(">3I", 0x8005970C, 0x8005974C, 0x800597BC) or
+            dol.read(0x8034D7A0+15*2, 6) != bytes((16, 16, 17, 17, 18, 18)) or
+            dol.read(0x802D37A8+16*4, 12) != struct.pack(">3I", 0x80061338, 0x80061560, 0x800617E4)):
+        raise ValueError("Sonic Samurai boost attack dispatch changed")
     # The four US handlers differ from the generic plan in drive and timer order.
     if (sha256(dol.read(0x801647A0, 0x370, "text")).hexdigest() !=
             "aca34e2b3a25f87bf32b7e74866ad60cc1098c3c4c2703daa04efae87f088aa9" or
@@ -252,6 +268,16 @@ def verify_dol(dol):
             (0x8005685C, 0xA4, "9ad43b6e8ed1d405fa3c2e0fc0803871f93353c6ebf6f7ae7585d07211bf41a6"),
             (0x80059068, 0xD0, "ea22383e1d48094534b9c882b22400b794423bdea5657be04bcfab050da3716c"),
             (0x80059574, 0x70, "374994791cd3709a3021d2ac83a5bdc71914553c5d126dfe7406a9db1fc5d035"),
+            (0x8005940C, 0x9C, "db575ee39441d3596dc70d3be2fc9833b0b186ef76ed0b94843a1f0df68aa285"),
+            (0x800594A8, 0xCC, "ecdc678ffc7d7079142f43d1153591fc0f548d21835ec8ad170fae0b36cf2963"),
+            (0x800595E4, 0xAC, "161691e5a8be77022b7c4b1660ad9444cc657a1e40b723b005c69853bf62a395"),
+            (0x8005970C, 0x40, "3fc622e42daef4a8aed65e620cfcc83d80d3d63074e7ce7f9f42b9248d20ef48"),
+            (0x8005974C, 0x70, "d5ab1f6d216b1e3770f45183021a8d2c624ad739f2a21c5867e66dabe76a865a"),
+            (0x800597BC, 0x70, "28a987c30f154e0d722dd5fa8e4e0bf52e40be1b9b6478530b06ea8a064a9cf6"),
+            (0x80069A88, 0x88, "c7859e78b66a2dc8fae3d67fa0fe35809f941b7da353bb344b4d60173beb8c0d"),
+            (0x80069B10, 0x88, "d314cddf30ff9cec52d98556ec16a0051b206c441c685e0e3db0eace3e1e113f"),
+            (0x80069B98, 0x58, "b1b819b1e9ff72f8e8154ac586bd3b362690f2fd099e3eb2ae73f0cc40e025cc"),
+            (0x80069DD0, 0xD4, "d47e5fab253284676c8062bab436402e6ba6e75cfcc3e3df2c8b86b1ead76830"),
             (0x8005F3A0, 0x1B4, "48380c2802c9f622c2eb320f13c6e3f519a408292889382f4ec1bf9bd550cc7d"),
             (0x8005F578, 0xAC, "522d3b0e1f73f9ac6e1d2dc72847de1a000a0cff62a57a12564768365066846f"),
             (0x800677B0, 0x220, "09ab80886742547a9862056d729a3b23984007549f8cd636ea2d5cf3e63bf246"),
@@ -294,6 +320,7 @@ def verify_dol(dol):
             (0x8006D144, 0x64, "9192553250e34d5b4747df230f7eea747fbdeaa373bdf5436c086e45021c8707"),
             (0x800669D0, 0x60, "69f451585b1f653484e6dc9b7daa50eac754d1b0af9c07fb7bbd3e46cb3d63f1"),
             (0x80066A30, 0x90, "04067a35ffbcd87ad1127ca2d980b63d26e9c05ffb80941604d1a31ddb44a68f"),
+            (0x80164B10, 0x8C, "5c9129ba52d61613b01747a7d674f21cd6d62396177009aed0b79cbfe489081d"),
             (0x80164B9C, 0x5E8, "18e426149df4970979d39ae40e98cf3f76f519a77439ed9d44c84b0cf13bef49"),
             (0x80066838, 0x94, "c78ea72055e3f72c69bc19d9db2f1268122b947bb384c1aac9d4c803428716fe"),
             (0x8016C7EC, 0x438, "97c4ee1e2e18297d8fe96708a2dd0b0a5ba7893d649b39e24b2417a7bc0f14bf"),
@@ -838,7 +865,44 @@ def source_lines(*, native_walk=DEFAULT_NATIVE_WALK, source_walk=DEFAULT_SOURCE_
     return lines
 
 
-def bind_air_ring(dol, gameplay, files):
+def bind_boost(dol, gameplay):
+    """Qualify the ordinary timed dash, after the movement and attack passes."""
+    retail_air_dash.verify(dol)
+    if (dol.read(0x800615B4, 16, "text") != bytes.fromhex("3880000098bf05e6981f06564803180d") or
+            sha256(dol.read(0x8008B7B0, 24, "text")).hexdigest() !=
+            "bfbc6411877c886ea2053013d06ce25e2fa6f1a927a78bd216e46f4af13e4bb8" or
+            dol.read(0x802DA770, 16) != bytes.fromhex("000307ff050406ff010208ffffffffff") or
+            dol.read(0x80433860, 8) != bytes(range(0, 256, 32))):
+        raise ValueError("Sonic Samurai boost request or headings changed")
+    # 8004C488 writes +5E0 from the lower program. Check windup, drive,
+    # recovery on the same motion clip, and the following fall.
+    programs = signed_table(dol.read, signed_table(dol.read, PROGRAM_ROOT, 16)[0])
+    choices = []
+    for index, flags in ((10, 0xC0), (11, 0xC0), (12, 0x40), (13, 0x40)):
+        p = decode_program(dol.read, programs[index], max_commands=4, max_span=24)
+        writes = [op["raw"] for op in p["commands"] if op["kind"] == "lower_controls"]
+        if p["status"] != "terminal_wait" or writes != [f"030000000000{flags:04x}"]:
+            raise ValueError("Sonic Samurai boost stance changed")
+        choices.append([normal_choice(mode, flags, 0, 0, False) for mode in (1, 0, 0)])
+    if choices != [[4, 4, 4]]*2 + [[3, 2, 2]]*2:
+        raise ValueError("Sonic Samurai boost action choices changed")
+    rows = gameplay.splitlines()
+    turn = [i for i, row in enumerate(rows) if row.startswith(b"air-dash-turn=")]
+    near = [i for i, row in enumerate(rows) if row.startswith(b"air-strike=nitoryu-air|")]
+    if (len(turn) != 1 or b"|" in rows[turn[0]] or len(near) != 1 or rows[near[0]].count(b"|") != 16 or
+            any(sum(row.startswith(key) for row in rows) != 1 for key in
+                (b"step-dash=", b"air-dash-windup=", b"air-dash-drive=", b"air-dash-recovery="))):
+        raise ValueError("missing or duplicate Sonic Samurai boost controller")
+    rows[turn[0]] += b"|push"
+    rows[near[0]] += b"|boost"
+    result = b"\n".join(rows)+b"\n"
+    if len(result) > 16 << 10:
+        raise ValueError("Sonic Samurai boost gameplay byte budget")
+    return result, dict(programs=[10, 11, 12, 13], shot_near_special_choices=choices,
+                        push="eight directions; native dash limit and cooldown")
+
+
+def bind_air_ring(dol, gameplay, files, *, boost=False):
     """Bind the placed boost_ring when the two common banks are available."""
     if (dol.read(0x80149460, 12, "text") != bytes.fromhex("7fc3f378388000004bf49965") or
             sha256(dol.read(0x80092DCC, 0x8F4, "text")).hexdigest() !=
@@ -850,8 +914,11 @@ def bind_air_ring(dol, gameplay, files):
         raise ValueError("Sonic Samurai air ring operands changed")
     rows = gameplay.splitlines()
     if (sum(r.startswith(b"air-strike=nitoryu-air|") for r in rows) != 1 or
-            any(r.startswith(b"air-strike-ring-key=") for r in rows)):
+            any(r.startswith((b"air-strike-ring-key=", b"air-dash-ring-key=")) for r in rows)):
         raise ValueError("missing strike or duplicate air ring")
+    if boost and (sum(r.startswith(b"air-dash-drive=") for r in rows) != 1 or
+                  dol.read(0x800615B4, 16, "text") != bytes.fromhex("3880000098bf05e6981f06564803180d")):
+        raise ValueError("missing Sonic Samurai boost ring request")
     for slot, (field, path) in enumerate((("impact-record-bank", "visual/impact.hsd"),
                                           ("area-visual-split-bank", "visual/impact-split.hsd")), 1):
         bank = files.get(path)
@@ -863,9 +930,15 @@ def bind_air_ring(dol, gameplay, files):
         if art["empty_static"] or any(art[c+"_table_offset"] is not None for c in ("joint", "material", "shape")):
             raise ValueError("Sonic Samurai air ring requires static artwork")
     for tick, size, alpha in keys:
-        rows.append(f"air-strike-ring-key=nitoryu-air|{joint}|{record}|{tick}|{size:g}|{alpha:g}".encode())
-    return b"\n".join(rows)+b"\n", dict(record=record, joint=joint, keys=keys, unit_rate=True,
-                                         rng="native round cosmetic stream", retail_phase_verified=False)
+        key = f"{joint}|{record}|{tick}|{size:g}|{alpha:g}".encode()
+        rows.append(b"air-strike-ring-key=nitoryu-air|"+key)
+        if boost:
+            rows.append(b"air-dash-ring-key="+key)
+    result = b"\n".join(rows)+b"\n"
+    if len(result) > 16 << 10:
+        raise ValueError("Sonic Samurai ring gameplay byte budget")
+    return result, dict(record=record, joint=joint, keys=keys, unit_rate=True, air_dash_entry=boost,
+                        rng="native round cosmetic stream", retail_phase_verified=False)
 
 
 def bind_rush_pulses(gameplay):

@@ -400,6 +400,8 @@ public:
                 if(!bind(swap.slot,swap.record))return fail("Borg gameplay: unavailable part-swap record or material clip for "+move.id);
             }
         }
+        if(profile->air_dash_ring&&!scene_.rig().binding.has_identity(profile->air_dash_ring->joint))
+            return fail("Borg gameplay: unbound air dash ring joint");
         for(unsigned i=0;i<profile->moves.size();++i){
             const auto& move=profile->moves[i];
             if(const auto aim=move.joint_aim();aim&&!scene_.rig().binding.has_identity(aim->joint))

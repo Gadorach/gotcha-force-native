@@ -158,6 +158,17 @@ The portable keys combine size and opacity times, preserving the exact
 stored values at the original knots. The engine samples the existing
 visual layer and draws it in the shared model pass.
 
+`boost_start.toml` spends a push and turns towards its saved heading.
+`boost.toml` starts the placed ring and steers from the held stick.
+Sonic's timed dash conversion uses the shared `StickPush` adapter and
+the eight directions selected by GG4E08 `80066AC0` mode 2. The
+`battle.toml` transition `near_in_air` includes the boosting stance.
+Sonic has no separate `near_in_boost` plan. The US action selectors,
+lower programs and reach tables qualify this alias for Sonic only.
+The dash and strike request the same artwork through separate pose
+checks. The host's `--exercise-boost-strike` adapts the input sequence
+in `crates/capsule_simulation/tests/real_disc/attack_start.rs`.
+
 ## Source trail records and ribbon geometry
 
 - `engine/assets/source_trail.hpp` decodes the 0x2c-byte weapon-trail record:

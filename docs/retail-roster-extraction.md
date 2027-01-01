@@ -1438,6 +1438,12 @@ flick admission, alternate control references and variable rates remain
 open. The separate jump count uses record `+0x9F`. Only Chainsaw Knight
 has four in this group.
 
+New Sonic Samurai conversions with `--timed-air-dash` additionally
+qualify the airborne stick push and close B during the timed dash.
+With `--ground-pulse-test`, the drive requests the shared placed ring
+on entry. See [Sonic's boost transitions](borg-0703-sonic-samurai.md#boost-transitions)
+for the source checks, demo and remaining native assumptions.
+
 `python3 -B tests/host/retail_air_motion.py V38_PICKER V39_PICKER --timed --opengl`
 checks all 17 conversions. The demo issues extra jump presses at ticks
 65, 71 and 105 for separate-count packages. The last interrupts Chainsaw
@@ -2753,9 +2759,10 @@ shared neutral request: each has a zero source seed selecting local
 preview. All ten use their own exact hand records at logical bones 7
 and 11, and the explicit supported idle/walk loop bit. Beam Samurai's
 zero seed is limited to the uncharged `+6F6 <= 0` branch; its positive
-branch, charge and blade effects are not run. Sonic Samurai's ranged
-and X actions also remain unbound. Close-B contact, timing and damage
-remain authored.
+branch, charge and blade effects are not run. The initial preview used
+authored close-B contact, timing and damage. For the subsequent Sonic
+Samurai conversion, including ranged B and X, see
+[the move qualification notes](borg-0703-sonic-samurai.md).
 
 The four Zeta packages (`0705`, `070b`, `070c`, `070d`) get no executable
 profile, and material is not their only blocker. They also have an empty

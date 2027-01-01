@@ -45,6 +45,8 @@ struct Fixture:IBattleMvpTerrain {
     }
     f32 offset=220;
     mutable unsigned samples=0;
+    mutable unsigned dash_samples=0;
+    bool dash_pose=true;
     CharacterWorldPose prior;
     const CharacterWorldPose* previous_reaction_pose(const NativeBattleMvp&,unsigned)const override{
         return prior.matrices.empty()?nullptr:&prior;
@@ -62,6 +64,13 @@ struct Fixture:IBattleMvpTerrain {
         out->matrices.assign(3,mat4_translation(actor.position.data()));
         out->matrices[1].at(2,3)+=offset;
         out->matrices[1].at(1,3)+=50;
+        return true;
+    }
+    bool air_dash_pose(const NativeBattleMvp& w,unsigned seat,CharacterWorldPose* out)const override{
+        ++dash_samples;
+        if(!dash_pose)return false;
+        out->matrices.assign(2,mat4_translation(w.actors()[seat].position.data()));
+        out->matrices[1].at(1,3)+=37;
         return true;
     }
 };
@@ -573,6 +582,83 @@ int main(){
           "two posed windows have distinct contact tokens");
     check(w.package_action(0).move==255&&w.actors()[0].socket_target.seat==255&&w.actors()[0].grounded&&
           w.package_action(0).recovery_left==2,"floor waits for negative upper mark and clears retention");
+    {
+        // Stay above the flat fixture through the recovery-to-fall transition.
+        const std::string drive="air-dash=0:7|0\nair-dash-drive=8|20|1|0.07|0\n"
+            "air-dash-windup=0:8|0.5|2|2|2|2|2\nair-dash-recovery=0:9|5|0.99|0.1|5\n";
+        const std::string bank="impact-record-bank=visual/impact.hsd\n";
+        const std::string keys="air-dash-ring-key=1|38|0|1|1\nair-dash-ring-key=1|38|10|2|0\n";
+        auto boosted=flight_rules;
+        boosted.insert(boosted.find('\n',boosted.find("air-strike=")),"|boost");
+        auto controls=drive+"air-dash-turn=0.5|push\nground-drive=10|12|20\ndash-back=0:4\ndash-left=0:5\n"
+            "dash-right=0:6\nstep-dash=4|400|2000|30|20|0.2\n";
+        for(auto dir:{"forward","back","left","right"})
+            controls+=std::string("ground-dash-timing=")+dir+"|2|2|3,0,0\n";
+        for(const auto& bad:{boosted,flight_rules+bank+keys,flight_rules+drive+keys,flight_rules+bank+drive+keys+keys,
+                flight_rules+drive+"air-dash-turn=0.5|push\n",flight_rules+bank+drive+keys+"air-dash-ring-key=1|37|11|1|1\n",
+                flight_rules+bank+drive+keys+"air-strike-ring-key=|1|38|11|1|1\n"}){
+            BorgGameplayProfile invalid;
+            check(!borg_read_gameplay_profile(bad,&invalid,nullptr),"dash ring, stance and push require qualified owners");
+        }
+        auto legacy=std::make_shared<BorgGameplayProfile>(),boost=std::make_shared<BorgGameplayProfile>();
+        check(borg_read_gameplay_profile(flight_rules+drive,legacy.get(),nullptr),"legacy drive");
+        const bool bound=borg_read_gameplay_profile(boosted+controls+bank+keys,boost.get(),&error);
+        check(bound,error.c_str());
+        GamePadState push;push.stick_x=-128;
+        GamePadState trigger;trigger.l=true;
+        c.packages[0]=legacy;
+        ascend(300);step(0,0,push);
+        const auto& actor=w.actors()[0];
+        check(!actor.in_air_dash(),"analogue push needs an opt-in");
+        step(0,0,trigger);step(BorgBattleInputs::b);
+        check(actor.in_air_dash()&&w.package_action(0).move==255&&!w.primary_melee(0,1),
+              "legacy strike remains excluded during dash");
+        c.packages[0]=boost;
+        constexpr BorgStepWay ways[]={{0,1},{1,1},{1,0},{1,-1},{0,-1},{-1,-1},{-1,0},{-1,1}};
+        for(int j=0;j<8;++j){
+            check(ways[j].air_heading(30000)==source_heading_wrap(30000+j*8192),"push heading wraps around view");
+            GamePadState tilt;tilt.stick_x=-ways[j].side*127;tilt.stick_y=-ways[j].ahead*127;
+            ascend(300);step(0,0,tilt);advance(2);
+            check(actor.package_air_dash_windup&&actor.package_air_dash_windup->turn.body72==
+                  source_heading_wrap(-32768+j*8192),"released push retains both axes through windup");
+        }
+        for(unsigned phase:{0u,2u,3u,11u,18u}){
+            terrain.dash_samples=0;
+            ascend(300);step(0,0,push);
+            check(actor.package_air_dash_windup&&!actor.step_push.way&&!terrain.dash_samples,"push spent on windup");
+            advance(phase);
+            check(actor.in_air_dash()&&w.primary_melee(0,1),"timed dash and recovery retain close B eligibility");
+            check((phase<3&&actor.package_air_dash_windup)||(phase==3&&actor.package_air_dash_speed)||
+                  (phase>=11&&actor.package_air_dash_recovery&&actor.package_air_dash_recovery->falling==(phase==18)),
+                  "windup, active drive, recovery and fall fixtures");
+            check(terrain.dash_samples==unsigned(phase>=3),"only drive entry samples a dash joint");
+            step(BorgBattleInputs::b);
+            check(w.package_action(0).move==2&&!actor.in_air_dash()&&!actor.dash_ticks&&actor.socket_target.seat==1,
+                  "air strike replaces timed dash and keeps the chosen opponent");
+            check(terrain.dash_samples==unsigned(phase>=3),"a winning attack on the handoff skips the ring");
+        }
+        terrain.dash_samples=0;
+        ascend(600);step(0,0,push);advance(2);
+        check(!w.primary_melee(0,1)&&!terrain.dash_samples,"range gate remains active during windup");
+        step(0,0,right);
+        const auto& ring=w.strike_rings().front();
+        const auto fixed=ring.basis;
+        check(ring.visible()&&!ring.move&&!ring.age&&ring.owner==0&&ring.generation==w.actor_generation(0)&&
+              fixed.at(1,3)==actor.position[1]+37&&fixed.at(0,3)==actor.position[0]&&
+              std::abs(fixed.at(0,2)-actor.facing.x)<.001f&&std::abs(fixed.at(2,2)-actor.facing.z)<.001f&&
+              !terrain.samples&&terrain.dash_samples==1,"placed dash ring uses post-turn travel and current joint");
+        advance(10);
+        check(ring.visible()&&ring.age==10&&ring.basis==fixed&&terrain.dash_samples==1,
+              "no follow or repeat across the burst and recovery");
+        step();check(!ring.visible()&&ring.generation,"hidden allocation still owned");
+        step();check(!ring.generation,"dash ring released");
+        terrain.dash_pose=false;
+        ascend(300);step(0,0,push);advance(3);
+        check(actor.package_air_dash_speed&&!ring.generation&&!terrain.samples,"unavailable dash pose cannot borrow a melee pose");
+        terrain.dash_pose=true;
+        step();check(!ring.generation,"no late retry");
+        c.packages[0]=dive;
+    }
     {
         using Phase=BorgAirStrikeState::Phase;
         auto leading=std::make_shared<BorgGameplayProfile>(),peer=std::make_shared<BorgGameplayProfile>();

@@ -12,7 +12,8 @@ struct BattleStrikeRing {
     static constexpr u8 queue_mask=0x44;
     static constexpr unsigned capacity=8; // native cosmetic budget
     u32 generation=0;
-    u8 owner=0,move=0;
+    u8 owner=0;
+    std::optional<u8> move; // no action owns an ordinary air dash
     u16 age=0,end=0;
     Mat4 basis{};
     bool visible()const{return generation&&age<=end;}
@@ -21,7 +22,7 @@ struct BattleStrikeRing {
         // visit and 935E0 releases the allocation one visit after that.
         if(generation&&++age>end+1)*this={};
     }
-    bool start(u8 seat,u32 source,u8 action,const BorgStrikeRing& spec,const Mat4& joint,
+    bool start(u8 seat,u32 source,std::optional<u8> action,const BorgStrikeRing& spec,const Mat4& joint,
                s16 heading,SourceByteRngState& rng){
         if(generation||!source||!spec.valid()||!mat4_affine_bounded(joint))return false;
         // 92FD0: origin at the joint, forward from travel yaw, up from

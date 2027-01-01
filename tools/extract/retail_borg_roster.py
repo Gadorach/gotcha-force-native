@@ -1896,8 +1896,6 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                                                 files, dragon_impact_art, split_impact_art)
         if ordinary_art and battle_receipt and "sonic_samurai_moves" in battle_receipt:
             files["gameplay.txt"] = sonic_moves.bind_rush_pulses(files["gameplay.txt"])
-            files["gameplay.txt"], ring = sonic_moves.bind_air_ring(dol, files["gameplay.txt"], files)
-            battle_receipt["sonic_samurai_moves"]["air_strike_ring"] = ring
             ordinary_art["rush_moves"] = ["x-musou", "x-musou-air"]
             ordinary_art["shot_trail_moves"] = ["shinkuu-giri", "shinkuu-giri-air"]
     anchor = None
@@ -1962,7 +1960,15 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
     dash_request = None
     if air_dash_audio is not None and "gameplay.txt" in files:
         dash_request = retail_air_dash.bind_sound(dol, role_mapping["profiles"], operands["class_installer_binding"],
-                                                  files, air_dash_audio)
+                                                   files, air_dash_audio)
+    if battle_receipt and "sonic_samurai_moves" in battle_receipt:
+        sonic = battle_receipt["sonic_samurai_moves"]
+        boost = bool(timed_dash and "phases" in timed_dash)
+        if boost:
+            files["gameplay.txt"], sonic["boost"] = sonic_moves.bind_boost(dol, files["gameplay.txt"])
+        if ordinary_art:
+            files["gameplay.txt"], sonic["air_strike_ring"] = sonic_moves.bind_air_ring(
+                dol, files["gameplay.txt"], files, boost=boost)
     default_parts_bound = []
     if "gameplay.txt" in files:
         default_parts, default_parts_bound = default_hand_rules(files["gameplay.txt"], model, parts, joints)

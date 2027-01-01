@@ -18,7 +18,7 @@ tables and source trail rows before emitting portable profile declarations.
 | Grounded close B `opening-slash` → `nitoryu-2` → `nitoryu-3` | `3:0..3:2`, clips `1:1/1:2/1:3`, collision groups 1–3 | Range 1000; one alignment, then fresh B and a negative link after samples 19/27, including on a miss. Clip ends 56/58/78. Sword capsules and shorter-lived spheres share one hit per window; stage three has two windows. | Ordinary unit-rate path. Native input, floor and vertical receiver capsule. |
 | Stepping close B `nitoryu-step` | `3:6` → `3:7`, clip `1:18`, group 6 | Range 1000; advancing blend, aimed approach, looping swing and braking exit. Power 8, repeat 6, reaction 4 / pitch 24. | Constant-speed non-sliding step. Native input, solid contact, floor and receiving bodies. |
 | Landing close B `nitoryu-land` | `3:4`, clip `1:14`, collision group 5 | Capsule `near_landing`, range 1000; one 30-power strike on frames 12–14, reaction 4 / pitch 32. | Ordinary non-sliding landing; native floor, input and receiving bodies. |
-| Airborne close B `nitoryu-air` | `3:3`, clips `1:6` and `0:24`, collision group 4 | Glides into a pitched approach, then two 30-power strikes, reaction 4 / pitch 24. The pose can stall while travel continues. | Ordinary ascent and flight only. Native movement history, solids and floor. |
+| Airborne close B `nitoryu-air` | `3:3`, clips `1:6` and `0:24`, collision group 4 | Glides into a pitched approach, then two 30-power strikes, reaction 4 / pitch 24. The pose can stall while travel continues. | Ordinary ascent, flight and qualified timed air dash. Native movement history, solids and floor. |
 | Ground/air X `x-musou` (Onsoku Musou Ken) | `4:0..4:2` and `4:3..4:5`, clips `4:0..4:4`; type `0x58` entry 0, group 7 | A socket child carries two radius-100 spheres at joint 1 and 200 units behind it in joint 0 axes. At unit rate it can strike once on frames 25–35 for 80, reaction 4 / pitch 64. Pitched travel begins at 28, speed 100. | Unit scale. Stage, body contacts and child capacity use native adapters. |
 
 `80164E8C` advances the rush before checking contact.
@@ -101,8 +101,8 @@ terminal wait completes after 44 (clip end 42). Both seed the recovery
 timer with 4 plus one unit-rate visit. Normal selection writes `+595`
 before checking the timer, so the timer alone does not block input.
 The native floor probe and ordinary landing/fall controllers stand in
-for the subsequent source callbacks. Boosts, status exceptions, external
-pulls and the original movement history before X are unqualified.
+for the subsequent source callbacks. Boost entry height, status exceptions,
+external pulls and the original movement history before X are unqualified.
 
 ### X travel and presentation
 
@@ -514,6 +514,36 @@ planar constraints, ordinary motion, pose-dependent foot offsets and
 stage height sentinels still limit this integration. Moving supports,
 stacked bodies, squeezing and rebound remain unqualified.
 
+### Boost transitions
+
+The `--timed-air-dash` conversion checks selectors 15–17. `800693FC`
+tests the same pending direction bits as the ground step, saves them
+at `+58F` and clears them on successful selection. `80061338` calls
+`80066AC0` with mode 2. The table at `80433860` keeps all eight
+directions. The native adapter spends the saved analogue push on
+wind-up entry and uses the ordinary camera yaw. `80061744` reads
+held input again for active steering. The jump trajectory, pad clamp,
+dash count, cooldown and floor contact still use native adapters.
+
+Programs `0:10` and `0:11` write `0xC0`; recovery `0:12` and fall
+`0:13` write `0x40`. `8005970C`, `8005974C` and `800597BC` check
+attacks before the lower handler advances. For wind-up and drive
+the directional shot and both flat lookups choose row 4. Recovery
+and fall choose shot row 3 and flat row 2. The two close-B rows
+both dispatch to `80164700`. The two X rows dispatch through
+`80164B4C`. For the close check `8006B100` selects `+840` when
+boosting and `+83C` in ordinary flight. Both reach values are 1000
+for Sonic. A fresh near B can replace the dash before its next
+displacement. The strike glides from the preceding accepted movement.
+
+`800615C0` requests `80092DCC` with selector zero, matching Capsule's
+`boost.toml` entry. With `--ground-pulse-test` the native group-24
+pass samples joint 1 and the post-steering travel yaw for record 38.
+The placed ring survives a subsequent attack. A second request from
+the airborne approach creates a separate instance. `borg-boost-ring`
+reports each placement and its source. The original pool allocation
+order and frame of pose publication still need replay comparison.
+
 ### Ordinary airborne close B
 
 Capsule's `samurai_strikes.toml` describes the approach and two drives.
@@ -591,6 +621,24 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Verification performed
 
+- `--demo-package-battle --exercise-boost-strike --frames 200` follows
+  Capsule's `AttackStart::Boosting` with a camera-relative push after
+  30 visits. The drive placed its ring on tick 37. At 450 units against
+  Sonic and G-Red, B started `nitoryu-air` on 42, placed the approach
+  ring on 43 and hit on 59 and 71. At starting distances 1148 and 1149
+  in the mirror, prepared distances of 999.12048 and 1000.11987 selected
+  close B and ranged B respectively. The distant shot at 1600 launched
+  on 65 and missed. These are native trace results. OpenGL captures
+  showed both rings at once. The preceding 33 duel logs matched after
+  excluding the new placement trace.
+- In a temporary input-only probe, B or X on tick 32 or 37 replaced
+  wind-up before the drive could request a ring. Both actions also
+  started during drive and recovery. A 640×481 split capture showed
+  the same placed effect from both views. The tick-42 X hit on 73
+  in the 450-unit mirror. Capsule's `samurai_and_dragons.rs` excludes
+  Sonic from that boost trial because of excessive height. The native
+  jump trajectory is still a stand-in; this hit needs comparison with
+  the original movement and pose history.
 - The 33 headless duels produced 30 incoming warnings and preserved
   the preceding battle and shot events. At 1200 in the Sonic mirror,
   the ground wave warned on ticks 34, 38, 42 and 46, released the lock
