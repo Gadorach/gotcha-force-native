@@ -21,6 +21,26 @@ capsule against sphere. `BattleMvpActor` carries the preceding target
 contact into movement. `tests/unit/borg_push_body.cpp` covers the pair
 types, thresholds, pose ownership and mixed-package behavior.
 
+## Static walls, ceilings and floor correction
+
+`retail_swing.stage_body_rows` uses the same ordered body list for
+Capsule's foot and wall roles. It admits one axial foot and permanent
+spheres. `BorgStageSpheres` samples the physical feet and posed joints,
+filters against the sole and applies `StageKeeper`'s single-body order.
+`stage_body_contact.hpp` adapts `PushedSphere` and `StageContact` to the
+shared STIH grids. GG4E08 supplies the half-cell selection, projection
+order, strict horizontal bounds and segment query. Each correction uses
+the same owner write as body separation. The native world passes the
+result to `stage_ground_post_solid_floor` with current and prior heights
+and foot offsets. The converter checks the US dispatch, query-height
+source and floor-lift predicate.
+
+`tests/unit/stage_body_contact.cpp` runs synthetic cases and, when
+available, the three hash-checked st42 grids. `borg_push_body.cpp`
+exercises step travel, a rush crossing, floor lift and hold expiry in
+the world. Moving supports, stacks, squeezing, large spheres and exact
+paired-single arithmetic remain outside the port.
+
 ## Samurai shots
 
 `tools/analyze/capsule_strikes.py` checks the digest of the

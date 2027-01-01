@@ -797,7 +797,8 @@ public:
     bool supports_push_pose()const override{return true;}
     bool push_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
         return seat<world.actor_count()&&world.config().packages[seat]&&
-               world.config().packages[seat]->push_weight&&current_contact_pose(world,seat,out);
+               (world.config().packages[seat]->push_weight||world.config().packages[seat]->stage_body)&&
+               current_contact_pose(world,seat,out);
     }
     bool swing_contact_pose(const NativeBattleMvp& world,unsigned seat,CharacterWorldPose* out)const override{
         if(seat>=world.actor_count())return false;
@@ -2660,7 +2661,8 @@ private:
     }
     static bool needs_projectile_stage(std::span<const std::shared_ptr<const BorgGameplayProfile>> definitions){
         for(const auto& def:definitions)if(def){
-            for(const auto& move:def->moves)if(move.attached_swing)return true;
+            if(def->stage_body)return true;
+            for(const auto& move:def->moves)if(move.attached_swing||move.air_strike||move.shot_travel())return true;
             for(const auto& shot:def->projectiles)
                 if(borg_projectile_uses_stage(shot.floor)||shot.attraction.has_value())return true;
         }

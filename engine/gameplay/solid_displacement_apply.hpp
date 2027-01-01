@@ -22,18 +22,22 @@ struct SolidDisplacementApplication {
 };
 
 namespace solid_displacement_detail {
-inline bool step(SolidDisplacementApplication& app,u8 target,const std::array<f32,3>& delta){
+// One 35CA4 owner write, shared by body pairs and static stage contacts.
+inline bool apply(SolidDisplacementActor& actor,const std::array<f32,3>& delta){
     using namespace source_intersection_detail;
+    const auto base=sub(actor.position,actor.accumulated1cc);
+    for(unsigned k=0;k<3;++k){
+        actor.accumulated1cc[k]=f32(actor.accumulated1cc[k]+delta[k]);
+        actor.position[k]=f32(base[k]+actor.accumulated1cc[k]);
+    }
+    if(!valid(actor.position)||!valid(actor.accumulated1cc))return false;
+    actor.moved1dd|=1;
+    return true;
+}
+inline bool step(SolidDisplacementApplication& app,u8 target,const std::array<f32,3>& delta){
     auto& slots=app.snapshot.slots;
     const auto write=[&](u8 index){
-        auto& actor=slots[index];
-        const auto base=sub(actor.position,actor.accumulated1cc);
-        for(unsigned k=0;k<3;++k){
-            actor.accumulated1cc[k]=f32(actor.accumulated1cc[k]+delta[k]);
-            actor.position[k]=f32(base[k]+actor.accumulated1cc[k]);
-        }
-        if(!valid(actor.position)||!valid(actor.accumulated1cc)||app.writes>=app.write_order.size())return false;
-        actor.moved1dd|=1;
+        if(app.writes>=app.write_order.size()||!solid_displacement_detail::apply(slots[index],delta))return false;
         app.write_order[app.writes++]=index;
         return true;
     };

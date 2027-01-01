@@ -132,7 +132,7 @@ public:
         return p.variant=="normal"&&p.movement==BorgBattleMovement::Grounded&&!p.damage_kind&&!p.static_body()&&
                 !p.cruise&&!p.flight_ticks&&!p.ground_pose&&!p.ground_drop_limit&&!p.scaled_ground_drop_limit&&
                 !p.pose_look&&!p.pose_look_anchor&&!p.target_anchor&&
-                 !p.area_reaction_landing&&p.area_receivers.empty()&&!p.push_weight&&
+                 !p.area_reaction_landing&&p.area_receivers.empty()&&!p.push_weight&&!p.stage_body&&
                p.projectiles.empty()&&p.emitters.empty()&&p.anchor_sets.empty()&&p.impact_record_bank.empty()&&
                std::all_of(p.movement_sound.begin(),p.movement_sound.end(),[](const auto& path){return path.empty();})&&
                std::all_of(p.moves.begin(),p.moves.end(),[](const auto& move){
@@ -346,6 +346,9 @@ public:
         for(const auto& shape:profile->push_volumes)
             if(!scene_.rig().binding.has_identity(shape.bone))
                 return fail("Borg gameplay: push volume outside the bound rig");
+        for(const auto& shape:profile->wall_spheres)
+            if(!shape.collider_root_y&&!scene_.rig().binding.has_identity(shape.bone))
+                return fail("Borg gameplay: wall sphere outside the bound rig");
         if(std::any_of(profile->moves.begin(),profile->moves.end(),[](const auto& move){return !move.static_pose;})&&
            (!(scene_.rig().lane_mask&1u)||scene_.rig().cuts[0]==scene_.rig().cuts[1]))
             return fail("Borg gameplay: action clips require a bound upper lane");

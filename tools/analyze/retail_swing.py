@@ -47,22 +47,55 @@ def flight_rows(block, group, projectile, reaction):
     return rows
 
 
-def push_rows(block, weight):
-    """Capsule bd0c600 ColliderFile::push_volumes / ColliderRecord::volume.
-
-    Copyright (c) 2026 Umihara Data Architects, MIT: third_party/capsule/LICENSE.
-    Only ordinary, permanently registered joint spheres and capsules.
-    """
-    if len(block) != 7840 or not 0 <= weight <= 1e7:
-        raise ValueError("invalid push volume bank or weight")
-    rows = [f"push-weight={weight:.9g}"]
+def _body_parts(block):
+    """ColliderFile::body_colliders, excluding the attack descriptor bank."""
+    if len(block) != 7840:
+        raise ValueError("invalid body volume bank")
     for index in block[:32]:
         if index == 0xff:
             break
         if index >= 32:
             raise ValueError("invalid body volume index")
         at = 32 + 80*index
-        kind, joint, flags, _, start, end, aux = struct.unpack_from(">BBHHhhH", block, at)
+        yield at, struct.unpack_from(">BBHHhhH", block, at)
+
+
+def stage_body_rows(block, limit, height):
+    """Capsule ColliderFile::foot_sphere and wall_volumes, axial foot subset."""
+    if not 1 <= limit <= 100000 or not .01 <= height <= 1000:
+        raise ValueError("invalid stage body limit or query height")
+    sole, rows = None, []
+    for at, (kind, joint, flags, _, start, end, aux) in _body_parts(block):
+        if not flags & 0x18:
+            continue
+        if (kind or flags not in (8, 16) or (joint >= 32 and joint != 0x80) or (start, end, aux) != (0, -1, 0)):
+            raise ValueError("unsupported stage body binding")
+        x, y, z, radius = struct.unpack_from(">4f", block, at+12)
+        if (not .01 <= radius < 250 or any(not abs(v) <= 500 for v in (x, y, z)) or
+                (joint == 0x80 and (x or z))):
+            raise ValueError("invalid stage sphere")
+        if flags == 16:
+            if joint != 0x80 or sole is not None or not -500 <= y-radius <= 500:
+                raise ValueError("unsupported foot binding")
+            sole = y-radius
+        else:
+            bone = "root" if joint == 0x80 else str(joint)
+            rows.append(f"wall-sphere={bone}|{x:.9g}|{y:.9g}|{z:.9g}|{radius:.9g}")
+    if sole is None or not 1 <= len(rows) <= 4:
+        raise ValueError("incomplete stage body")
+    return [f"stage-body={sole:.9g}|{limit:.9g}|{height:.9g}", *rows]
+
+
+def push_rows(block, weight):
+    """Capsule bd0c600 ColliderFile::push_volumes / ColliderRecord::volume.
+
+    Copyright (c) 2026 Umihara Data Architects, MIT: third_party/capsule/LICENSE.
+    Only ordinary, permanently registered joint spheres and capsules.
+    """
+    if not 0 <= weight <= 1e7:
+        raise ValueError("invalid push volume bank or weight")
+    rows = [f"push-weight={weight:.9g}"]
+    for at, (kind, joint, flags, _, start, end, aux) in _body_parts(block):
         if not flags & 4:
             continue
         if (flags & ~0x606 or joint >= 32 or kind not in (0, 2) or (start, end, aux) != (0, -1, 0)

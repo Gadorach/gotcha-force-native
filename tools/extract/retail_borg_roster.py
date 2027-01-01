@@ -1526,6 +1526,8 @@ def package(archive, dol, row, *, preview_extras=False, role_clips=False, source
                 "shared_pool_pressure_verified":False,
                 "push_body":{"weight":110,"descriptors":[4,5,6,7,9],
                              "scope":"unit-scale posed pairs; mixed pairs and support use native contact"},
+                "stage_body":{"foot":0,"wall_spheres":[1,2],"query_height":175,
+                              "scope":"unit-scale static grids, native foot offset and planar acceptance"},
             }
         files.update({"gameplay.txt":gameplay,"visual/body.pose":pose})
         manifest += "gameplay=gameplay.txt\n"

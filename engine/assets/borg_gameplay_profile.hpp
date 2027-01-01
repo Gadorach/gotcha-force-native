@@ -266,6 +266,12 @@ struct BorgAreaReceiver {
     f32 radius=0,broad_padding=0; // world units, independent of bone scale
     std::optional<f32> collider_root_y{}; // use the actor basis, not the logical joint
 };
+// Static stage contact uses the body sole, independently of attack
+// receivers and the parts that keep other actors away.
+struct BorgStageBody {
+    f32 sole=0,limit=0,query_height=0;
+};
+inline constexpr unsigned kBorgWallSpheres=4;
 inline bool borg_area_receiver_valid(const BorgAreaReceiver& shape){
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
     if(shape.bone>=32||!finite(shape.radius,.01f,1000)||!finite(shape.broad_padding,0,1000))return false;
@@ -1142,6 +1148,8 @@ struct BorgGameplayProfile {
     // roles have separate bindings even when they share a joint.
     std::optional<f32> push_weight;
     std::vector<BorgAreaReceiver> push_volumes;
+    std::optional<BorgStageBody> stage_body;
+    std::vector<BorgAreaReceiver> wall_spheres;
     std::optional<BorgSizeProfile> size_receiver;
     std::optional<BorgAreaReactionHeading> area_reaction_heading;
     std::optional<BorgAreaReactionLanding> area_reaction_landing;
@@ -1685,12 +1693,18 @@ inline bool borg_gameplay_profile_valid(const BorgGameplayProfile& p){
     }
     if(p.air_dash_floor_offset&&(!p.air_dash_recovery||!(*p.air_dash_floor_offset>=0&&*p.air_dash_floor_offset<=100)))return false;
     const auto finite=[](f32 n,f32 lo,f32 hi){return std::isfinite(n)&&n>=lo&&n<=hi;};
-    if(bool(p.push_weight)!=!p.push_volumes.empty())return false;
-    if(p.push_weight&&(p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
-       p.damage_kind||p.cruise||p.size_receiver||p.neutral_chain||p.area_reaction_landing||
-       !finite(*p.push_weight,0,1e7f)||p.push_volumes.size()>kBorgAreaReceivers||
+    if(p.push_weight.has_value()!=!p.push_volumes.empty()||p.stage_body.has_value()!=!p.wall_spheres.empty())return false;
+    if((p.push_weight||p.stage_body)&&(p.variant!="normal"||p.movement!=BorgBattleMovement::Grounded||p.static_body()||
+       p.damage_kind||p.cruise||p.size_receiver||p.neutral_chain||p.area_reaction_landing))return false;
+    if(p.push_weight&&(!finite(*p.push_weight,0,1e7f)||p.push_volumes.size()>kBorgAreaReceivers||
        std::any_of(p.push_volumes.begin(),p.push_volumes.end(),[](const auto& shape){
            return !borg_area_receiver_valid(shape)||shape.collider_root_y||shape.broad_padding||shape.radius<=.1f;
+       })))return false;
+    if(p.stage_body&&(!finite(p.stage_body->sole,-500,500)||!finite(p.stage_body->limit,1,100000)||
+       !finite(p.stage_body->query_height,.01f,1000)||
+       p.wall_spheres.size()>kBorgWallSpheres||std::any_of(p.wall_spheres.begin(),p.wall_spheres.end(),[](const auto& s){
+           return !borg_area_receiver_valid(s)||s.kind!=BorgAreaReceiverKind::Sphere||s.broad_padding||
+                  s.radius>=250||(s.collider_root_y&&(*s.collider_root_y||s.first[0]||s.first[2]));
        })))return false;
     if(p.area_receivers.size()>kBorgAreaReceivers||(!p.area_receivers.empty()&&
        (p.variant!="normal"||p.movement==BorgBattleMovement::NormalGRed||
@@ -4057,23 +4071,31 @@ inline bool borg_read_gameplay_profile(std::string_view text,BorgGameplayProfile
             placement_area_reaction_poses.push_back({line,std::string(a[0]),u8(ticks)});
         }else if(key=="push-weight"){
             if(next.push_weight||!scalar(value,0,1e7f,&next.push_weight.emplace()))return fail("invalid or duplicate push weight");
-        }else if(key=="push-sphere"||key=="push-capsule"){
+        }else if(key=="stage-body"){
+            std::array<std::string_view,3> a;BorgStageBody spec;
+            if(next.stage_body||!split_fields(value,&a)||!scalar(a[0],-500,500,&spec.sole)||
+               !scalar(a[1],1,100000,&spec.limit)||!scalar(a[2],.01f,1000,&spec.query_height))
+                return fail("invalid or duplicate stage body");
+            next.stage_body=spec;
+        }else if(key=="push-sphere"||key=="push-capsule"||key=="wall-sphere"){
             std::array<std::string_view,5> sphere;
             std::array<std::string_view,8> capsule;
-            const bool segment=key=="push-capsule";
-            if(next.push_volumes.size()>=kBorgAreaReceivers||
-               !(segment?split_fields(value,&capsule):split_fields(value,&sphere)))return fail("invalid push volume extent");
+            const bool segment=key=="push-capsule",wall=key=="wall-sphere";
+            auto& parts=wall?next.wall_spheres:next.push_volumes;
+            if(parts.size()>=(wall?kBorgWallSpheres:kBorgAreaReceivers)||
+               !(segment?split_fields(value,&capsule):split_fields(value,&sphere)))return fail("invalid body volume extent");
             const auto* a=segment?capsule.data():sphere.data();
             BorgAreaReceiver shape;u16 bone=0;
-            if(!number(a[0],0,31,&bone))return fail("invalid push volume bone");
+            if(wall&&a[0]=="root")shape.collider_root_y=0;
+            else if(!number(a[0],0,31,&bone))return fail("invalid body volume bone");
             shape.bone=u8(bone);
             for(unsigned i=0;i<3;++i)
                 if(!scalar(a[i+1],-500,500,&shape.first[i])||
-                   (segment&&!scalar(a[i+4],-500,500,&shape.last[i])))return fail("invalid push volume point");
+                   (segment&&!scalar(a[i+4],-500,500,&shape.last[i])))return fail("invalid body volume point");
             if(segment)shape.kind=BorgAreaReceiverKind::Capsule;
-            if(!scalar(a[segment?7:4],.1f,1000,&shape.radius)||shape.radius<=.1f||
-               !borg_area_receiver_valid(shape))return fail("invalid push volume geometry");
-            next.push_volumes.push_back(shape);
+            if(!scalar(a[segment?7:4],.01f,1000,&shape.radius)||!borg_area_receiver_valid(shape))
+                return fail("invalid body volume geometry");
+            parts.push_back(shape);
         }else if(key=="area-receiver-sphere"||key=="area-receiver-capsule"||key=="area-receiver-root-sphere"){
             std::array<std::string_view,6> sphere;
             std::array<std::string_view,9> capsule;

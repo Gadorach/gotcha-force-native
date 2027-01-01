@@ -254,8 +254,9 @@ A floor snap preserves velocity. An airborne shot keeps its airborne
 status until the release wait or a landing in fall. The native idle
 handoff clears residual downward velocity. Air dash state supplies the
 controller's remaining speed and acceleration where available. Generic
-jump and movement operands, external displacement, floor selection,
-walls and moving supports still use native stand-ins.
+jump and movement operands, ordinary floor selection and moving
+supports still use native stand-ins. Static walls and ceilings use the
+body pass described below.
 
 With qualified ground art, `80148A98`, `80148B84` and `80148C98` call
 `800B22F4` only above speed 3. The opening skips the transition visit;
@@ -378,8 +379,8 @@ root sample. The native clock drives through sample 15, holds that pose
 for up to ten visits including the cue, and uses the sampled root speeds
 from 16 through 40. Sample 31 publishes standing. One terminal wait
 follows sample 40. Jump is unavailable during these sequences (body
-`+11` is zero). A solid can stop travel while the marks continue; wall
-and floor response still use the native contact solver. The desktop
+`+11` is zero). A solid can stop travel while the marks continue. Static
+wall contact follows movement and peer separation. The desktop
 adapter accepts an analogue push or Alt+Arrow. WASD and ordinary arrows
 remain walking inputs.
 
@@ -419,8 +420,8 @@ body queue supplies capsules 4/5 on joints 15/18 and spheres 6/7/9 on
 joints 12/3/2. Statistics `+98` supplies weight 110 (`80056450`).
 At unit scale, pairs with two declared bodies now use these five parts
 in place of the planar peer proxy. The order follows `Crowd::separate`
-and the reversed body queues in `80089AEC`. The native stage and
-unconverted peers still constrain the accepted displacement.
+and the reversed body queues in `80089AEC`. The native arena bounds,
+partitions and unconverted peers still constrain the accepted displacement.
 
 `8002D35C` tests the registered solids. `80030420` dispatches spheres,
 sphere/capsule in either order, and two capsules to `80032F3C`,
@@ -440,6 +441,37 @@ before 3D distance, both after checking target presence. This matches
 initial close-attack selector continues to require the prepared range.
 Linked platforms, scene freezes, non-unit scale, per-joint mask changes
 and exact paired-single rounding are outside this port.
+
+### Static stage contact
+
+Descriptor 0 supplies the sole, five units below the feet. Descriptors
+1 and 2 are radius-60 spheres: 60 units up from the physical feet and
+30 units up in joint 3's local frame. `8002CF80` records the sole before
+peer displacement. `8002E1C8` skips a sphere if its bottom is strictly
+lower. The joint sphere runs first. Both use the preceding visit's
+centre and the current centre plus accumulated displacement. X suppresses
+solid pairs (`+272 & 4`); it leaves the wall role (`8`) enabled.
+
+`80035E58` visits secondary walls, then tertiary ceilings. It tests
+the previous side for walls and the current side for both. For these
+small spheres the search spans two cells per axis, selected at the
+250-unit midpoint. Repeated face references and successive edge pushes
+matter. `80035CA4` updates the owner's displacement and position on
+each correction. The crossing pass `8003ED44` uses the nearest face
+from the previous centre, with ties going to the higher numbered grid.
+A nearer floor blocks a later wall. A wall or ceiling correction must
+have nonnegative dot product with the normal. `8003FB00` tests strict
+horizontal limits of ±7500.
+
+For an occupied slot with nonzero `+1DD`, `8002BE14` calls `8003D6E4`
+with `+668` (175 at unit scale, from `80055DEC`). The static floor
+correction only raises Y. After a lift, a nonzero displacement whose
+normalized vertical component is at most −0.5 sets `+1DF` to 2.
+`8002CDA4` decrements it on subsequent visits. The engine records the
+hold without assigning it any additional movement behavior. Native
+planar constraints, ordinary motion, pose-dependent foot offsets and
+stage height sentinels still limit this integration. Moving supports,
+stacked bodies, squeezing and rebound remain unqualified.
 
 ### Ordinary airborne close B
 
@@ -511,6 +543,21 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Verification performed
 
+- Posed separation changed two of 33 battle event streams. In the Sonic
+  mirror at 450, step B hit at 13, 14, 19 and 20, and airborne close B
+  hit at 179. Grounded chain and X hits stayed unchanged. The mixed
+  G-Red duel retained all eight step hits and both airborne hits. These
+  are native spacing results without an original-execution comparison.
+- `stage_body_contact` checks st42 wall 4 and ceiling 54 with 20- and
+  100-unit travel. At ceiling 80 a pillar pushes the sphere aside before
+  the ceiling scan. The world tests cover a step against a wall, a rush
+  through the wall plane, and floor correction after a downward push.
+- A local spawn-only test on st42 placed Sonic at X/Z `−1250,−480`
+  and `test:target` at `−1680,−480` with floor probes at 95 and 350.
+  Step B reached the wall on tick 6 and the running exercise on 18.
+  During X, tick 37 produced seven local wall pushes and tick 38
+  required the crossing correction alone. All three runs lasted 125
+  ticks. The normal duel spawns are unchanged.
 - `tests/unit/sonic_samurai_moves.cpp` covers ten declared moves,
   the three-stage buffered close-B chain, aligned and timed-out aim, projectile
   stock/debit/ramp, extended source trail fields and X recovery clocks.
@@ -541,11 +588,11 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
   priority, life zero, incoming bounds, missing stage queries, owner loss
   and another launch on the exact return visit.
 - `--demo-package-battle --exercise-step-strike --frames 150` follows
-  Capsule's `AttackStart::Stepping`. Against Sonic, G-Red and `test:target`
+  Capsule's `AttackStart::Stepping`. Against G-Red and `test:target`
   at 450 the first push started the dash, B started on tick 2, and a single
   swing hit for 8 on ticks 13, 14, 19, 20, 25, 26, 31 and 32. Both textured
   trails drew on ticks 13–32. The swing retired on 33; recovery ended on
-  86. At 1200 all three trials launched the wave on 25 and hit on 37 for
+  86. At 1200 all three trials including Sonic launched the wave on 25 and hit on 37 for
   30. Against G-Red at 950 and 1000, the swing armed at 13 and 14
   respectively. At 1050 the wave took priority after the initial step.
   The six landing and eight continuous B/X event streams matched the
@@ -606,10 +653,10 @@ Newly extracted packages bind picture keys 1 and 2 through `trail-atlas`.
 
 ## Remaining work before Sonic is finished
 
-- Verify X scale changes, pool pressure, wall response, scene masks, material
+- Verify X scale changes, pool pressure, scene masks, material
   coverage and the landing/fall controller handoffs.
-- Verify step wall response, special airborne conditions, approach pose
+- Verify special airborne conditions, approach pose
   timing and movement handoffs.
-- Verify generic and special airborne movement inputs, stage contacts,
+- Verify generic and special airborne movement inputs, moving supports,
   projectile post-turn behavior, pool pressure and cross-object ordering.
 - Verify source timing and presentation against an original execution.

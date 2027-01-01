@@ -16,7 +16,7 @@ from tools.analyze.retail_camera_shots import duel_group
 from tools.analyze.retail_dash import root_speeds
 from tools.analyze.retail_dragon_art import EFFECT_BLOCKS, record_receipts
 from tools.analyze.retail_projectile_sfx import tone_candidate
-from tools.analyze.retail_swing import flight_rows, push_rows, sequence_hits, swing_rows
+from tools.analyze.retail_swing import flight_rows, push_rows, sequence_hits, stage_body_rows, swing_rows
 from tools.extract.battle_initial_target import SOURCE_SHA256
 
 MODEL = 0x0703
@@ -152,6 +152,10 @@ def verify_dol(dol):
             dol.read(0x80436FF0, 8) != struct.pack(">ff", .002, -.002) or
             dol.read(0x80436F90, 4) != struct.pack(">f", 50000)):
         raise ValueError("Sonic Samurai solid pair dispatch or weights changed")
+    if (dol.read(0x80437034, 8) != struct.pack(">2f", -7500, 7500) or
+            dol.read(0x80436F70, 4) != struct.pack(">f", -.5) or
+            dol.read(0x80436FF8, 12) != struct.pack(">3f", 250, 500, 980)):
+        raise ValueError("Sonic Samurai stage body limits changed")
     # Capsule land.toml: non-sliding entry and the two landing lanes.
     # Choice 7 dispatches before the lower program writes its new stance.
     if (dol.read(0x8034D688+8, 4) != struct.pack(">I", 4) or
@@ -294,6 +298,19 @@ def verify_dol(dol):
             (0x8003A05C, 0x6C, "556c958bf405c202365a70c5b23b0b6cd24f833ec35514703b8db5bc55ee3a69"),
             (0x8003A260, 0x58, "6f8cf252f6237e52b78b40e508797ccfc2ff65215783cbdf8b67f59154eb0ef0"),
             (0x8003B304, 0xA84, "06a06236e9e610b581fa099742287697a9b2dbae47168ef0a3f5ac1e13f44edc"),
+            (0x8002BDA8, 0x130, "bdf309d034f94e72077d789cf3e389939007aecc3a761998e44012e6b03a3fbd"),
+            (0x8002CE44, 0x4C, "18b249a49dc819bc3e9d29548241e69cba1aa2a3eced9dc011c807dac7a325bd"),
+            (0x8002CE90, 0xF0, "59dfbede2aa96fbce042cfd535cc233fb16df309ad4c7d5f30f8ac50afcb567e"),
+            (0x8002CF80, 0x218, "e983f60ae94672202ce930e0db112632eb3ed9b4f6e6a1624e61191e4f760668"),
+            (0x8002E1C8, 0xE0, "470b12b4ca9eb8185cec3058d100094f89086e056a23748770ba2a97923e829b"),
+            (0x80035E58, 0xF1C, "3b12c61c320b7803115905ddcf9f965e0b0c8e571f59aa31ddbc5af7bb9d4678"),
+            (0x80039AEC, 0x134, "34a98991b5f94e53f4d2db6d97ac25b4da1cf082066462ffda3a14ba4e9f1607"),
+            (0x80039DA4, 0x1C8, "49211bdef98464db15d88feb784a88e40f3511b5e5c00e8444c3bb299898f66c"),
+            (0x8003D6E4, 0x280, "3788a13d2282f6b5ae753eb0d7f29c13289f305f35665a0122ce54e8e1fca7b3"),
+            (0x8003ED44, 0x300, "211cfa1a38e24afad3393a624d66655b96ea1a587a0c3d8c86d0ff7351ce6103"),
+            (0x8003F320, 0x368, "559b34375add13a9156ac4437abc9633cb1f52dcb53817a21c5b95ca3ee4cb1a"),
+            (0x8003FA68, 0x98, "a8447bcc787bb143584b40bf66dde650f1d635c841eb1948b95fb421f8a57c8a"),
+            (0x8003FB00, 0x58, "333885e9781b90d779a3a3056c414854cac154f64352ef15cf25aa8fec76b908"),
             (0x8008AB30, 0x150, "9af045cf898354aadd281a64834e3cdde963848553ea25260df7d4f3de9b439b"),
             (0x8008AA40, 0xF0, "48b0c49de83b28a396e02f233ec8298596003ab69f3746744c69ab3acb14d682"),
             (0x80084000, 0xB8, "bd6cd7c06f97c3beecc085fc63a52bb16cd991f35c49f0cca34b562a382a5138"),
@@ -373,6 +390,9 @@ def verify_dol(dol):
                          (0x8002BD9C, 0x8002D35C), (0x8002D510, 0x80030420),
                          (0x8002BBE4, 0x8002CDA4), (0x8002D4C8, 0x80039F6C), (0x8002D4EC, 0x80030348),
                          (0x80149550, 0x800668CC), (0x801649D0, 0x80066838), (0x80164C14, 0x80066838),
+                         (0x8002BD98, 0x8002CF80), (0x8002BDA8, 0x8002E1C8), (0x8002C4C0, 0x8002CE44),
+                         (0x8002BE14, 0x8003D6E4),
+                         (0x8002E278, 0x80035E58), (0x80035EC8, 0x8003FB00), (0x80036C5C, 0x8003ED44),
                          (0x8016CBF0, 0x8008AFF0), (0x8016CC10, 0x80088E50),
                          (0x80164E60, 0x800B2190), (0x80164E74, 0x800061A8),
                          (0x80164F78, 0x800107A0),
@@ -923,6 +943,8 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
         native_walk, source_walk = DEFAULT_NATIVE_WALK, DEFAULT_SOURCE_WALK
     lines = source_lines(native_walk=native_walk, source_walk=source_walk)
     lines.extend(push_rows(block, struct.unpack_from(">f", data, 0x98)[0]))
+    lines.extend(stage_body_rows(block, struct.unpack(">f", dol.read(0x80437038, 4))[0],
+                                struct.unpack(">f", dol.read(0x8034D688+0x4C, 4))[0]))
     lines.extend(flight_rows(block, 0, "shinkuu-giri", 0))
     lines.extend(swing_rows(block, 1, "opening-slash", {1: (11, 16)}))
     lines.extend(swing_rows(block, 2, "nitoryu-2", {2: (17, 22)}))
@@ -939,6 +961,8 @@ def bind(dol, member, gameplay, clips, timing, *, body, pace=None, motion=None):
     rows = text.splitlines()
     if any(r.startswith(("push-weight=", "push-sphere=", "push-capsule=")) for r in rows):
         raise ValueError("Sonic Samurai push volumes already bound")
+    if any(r.startswith(("stage-body=", "wall-sphere=")) for r in rows):
+        raise ValueError("Sonic Samurai stage body already bound")
     lines.extend(dash_rows(data, motion, by_clip, rows))
     if any(row.startswith(("landing-clip=", "landing-sequence=")) for row in rows):
         raise ValueError("Sonic Samurai landing sequence already bound")

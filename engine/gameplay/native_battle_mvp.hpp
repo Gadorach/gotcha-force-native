@@ -50,6 +50,7 @@
 #include "engine/gameplay/borg_gameplay.hpp"
 #include "engine/gameplay/borg_swing.hpp"
 #include "engine/gameplay/borg_push_body.hpp"
+#include "engine/gameplay/borg_stage_body.hpp"
 #include "engine/gameplay/borg_shot_aim.hpp"
 #include "engine/gameplay/borg_shot_travel.hpp"
 #include "engine/gameplay/borg_ground_walk.hpp"
@@ -252,6 +253,8 @@ struct BattleMvpActor {
     u32 package_action_born=0;
     BorgMeleeTargetId socket_target{};
     BorgMeleeTargetId touching_target{};
+    StageBodyContact stage_contact{};
+    u8 solid_floor_hold=0;
     bool was_touching(BorgMeleeTargetId target)const{
         return target.generation&&target.seat==touching_target.seat&&target.generation==touching_target.generation;
     }
@@ -1025,7 +1028,10 @@ public:
         const bool has_push_pairs=std::count_if(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&p->push_weight;
         })>=2;
-        if(has_push_pairs&&(!terrain||!terrain->supports_push_pose()))return false;
+        const bool has_walls=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
+            return p&&p->stage_body;
+        });
+        if((has_push_pairs||has_walls)&&(!terrain||!terrain->supports_push_pose()))return false;
         const bool has_attached=std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&std::any_of(p->moves.begin(),p->moves.end(),[](const auto& m){return bool(m.attached_swing);});
         });
@@ -1038,9 +1044,12 @@ public:
             // kinds need their own response and token handling.
             for(const auto& p:config.packages)if(p&&p->damage_kind)return false;
         }
-        if(has_attached||needs_motion_bounds){
+        if(has_attached||needs_motion_bounds||has_walls){
             CharacterMovementStaticGround ground;StageProjectileBounds bounds;
             if(!terrain||!terrain->neutral_chain_stage(&ground,&bounds)||!stage_projectile_bounds_valid(bounds))return false;
+            if(has_walls&&!stage_ground_parameters_valid(ground.parameters))return false;
+            if(has_walls)for(const auto* grid:ground.grids)
+                if(!grid||!grid->loaded()||grid->cell_size_x()!=500||grid->cell_size_z()!=500)return false;
         }
         for(const auto& p:config.packages)if(p&&p->neutral_chain){
             CharacterMovementStaticGround ground;StageProjectileBounds bounds;
@@ -1136,7 +1145,8 @@ public:
         next.ground_drop_terrain_=has_ground_drop?terrain:nullptr;
         next.pose_look_terrain_=has_pose_look?terrain:nullptr;
         next.target_terrain_=has_targets?terrain:nullptr;
-        next.push_terrain_=has_push_pairs?terrain:nullptr;
+        next.push_terrain_=has_push_pairs||has_walls?terrain:nullptr;
+        next.push_pairs_=has_push_pairs;
         next.area_reaction_terrain_=has_area_reaction?terrain:nullptr;
         next.area_pose_retention_=has_area_reaction&&std::any_of(config.packages.begin(),config.packages.end(),[](const auto& p){
             return p&&borg_package_retains_area_pose(*p);
@@ -2539,6 +2549,7 @@ private:
         std::array<std::optional<BattleMvpVec>,kBattleMvpMaxActors> settle_probe{};
         std::array<f32,kBattleMvpMaxActors> walk_distance{};
         std::array<BattleMvpVec,kBattleMvpMaxActors> before{};
+        std::array<f32,kBattleMvpMaxActors> prior_floor_offset{};
         for(unsigned i=0;i<actor_count();++i){
             previously_grounded[i]=actors_[i].grounded;
             if(config_.packages[i]&&config_.packages[i]->step_dash){
@@ -2566,6 +2577,7 @@ private:
             package_interrupted[i]=actors_[i].hit_flash!=0;
             if(package_interrupted[i])actors_[i].rush_pass_bodies=false;
             before[i]=actors_[i].position;
+            prior_floor_offset[i]=actors_[i].package_floor_offset;
         }
         if(package)expire_package_fence_anchors();
         if(package)for(unsigned i=0;i<actor_count();++i){
@@ -4004,7 +4016,7 @@ private:
                 actor.upper_body_yaw=0;
             actor.previous_root=before[i];
         }
-        if(push_terrain_&&!step_push_bodies(terrain)){ready_=false;return false;}
+        if(push_terrain_&&!step_body_contacts(terrain,before,prior_floor_offset)){ready_=false;return false;}
         // The post-aim shot trail and driven strikes also allocate before
         // group 24 retires its old slots. New effects stay at sample zero.
         for(unsigned j=0;j<prior_pulses.size();++j)if(prior_pulses[j]){
@@ -4464,7 +4476,7 @@ private:
             const auto& peer=actors_[index];
             // Posed pairs separate once, after both actors have moved.
             return peer.health&&!actor.rush_pass_bodies&&!peer.rush_pass_bodies&&
-                !(push_terrain_&&config_.packages[owner]->push_weight&&config_.packages[index]->push_weight);
+                !(push_pairs_&&config_.packages[owner]->push_weight&&config_.packages[index]->push_weight);
         };
         NativeBorgContactRequest request{actor.position,other.position,delta,config_.arena_half,config_.actor_radius,
              config_.actor_height,config_.step_height,grounded,solid(legacy_peer),vertical_end,verified_airborne_floor,ground_drop_limit};
@@ -4490,21 +4502,33 @@ private:
         }
         return finish(native_borg_resolve_contact(request,{bodies.data(),count},terrain,out));
     }
-    bool step_push_bodies(const IBattleMvpTerrain* terrain){
+    bool step_body_contacts(const IBattleMvpTerrain* terrain,const std::array<BattleMvpVec,kBattleMvpMaxActors>& before,
+                            const std::array<f32,kBattleMvpMaxActors>& prior_floor_offset){
         // Capsule Crowd::separate, before attacks. No wall, guard or
         // native radius proxy can publish the target contact bit.
         BorgPushPass pass;
         static_assert(kBattleMvpMaxActors<=pass.bodies.size());
         std::array<BorgMeleeTargetId,kBattleMvpMaxActors> targets{};
+        std::array<BorgStageSpheres,kBattleMvpMaxActors> walls{};
         for(unsigned i=0;i<actor_count();++i){
             auto& actor=actors_[i];
             actor.touching_target={}; // 8002CDA4: the previous visit has been consumed
-            if(!actor_participating(i)||actor.rush_pass_bodies)continue;
+            actor.stage_contact={};
+            if(actor.solid_floor_hold)--actor.solid_floor_hold;
+            if(!actor_participating(i))continue;
             const auto& p=*config_.packages[i];
-            if(!p.push_weight)continue;
+            const bool pushes=push_pairs_&&p.push_weight&&!actor.rush_pass_bodies;
+            const bool walled=p.stage_body&&!(actor.status272&8);
+            if(!pushes&&!walled)continue;
             CharacterWorldPose pose;
-            if(!terrain->push_contact_pose(*this,i,&pose)||
-               !pass.sample(i,p,actor.position,pose,actor.status272,actor.invulnerability720))return false;
+            if(!terrain->push_contact_pose(*this,i,&pose))return false;
+            if(walled){
+                auto feet=actor.position,last=before[i];
+                feet[1]+=actor.package_floor_offset;last[1]+=prior_floor_offset[i];
+                if(!walls[i].sample(p,feet,last,pose,terrain->previous_reaction_pose(*this,i)))return false;
+            }
+            if(!pushes)continue;
+            if(!pass.sample(i,p,actor.position,pose,actor.status272,actor.invulnerability720))return false;
             const auto move=actor.package_move;
             if(move<p.moves.size()&&(p.moves[move].ground_strike()||p.moves[move].air_strike||
                                     p.moves[move].rush||p.moves[move].uses_socket_guidance(p.projectiles))){
@@ -4519,23 +4543,53 @@ private:
         }
         if(!pass.separate())return false;
         for(unsigned i=0;i<actor_count();++i){
+            if(!actor_participating(i))continue;
             auto& actor=actors_[i];
             const auto& target=targets[i];
             if(target.seat<actor_count()&&actor_generation(target.seat)==target.generation&&
                (pass.bodies[i].contacts&(1u<<target.seat)))actor.touching_target=target;
-            const auto& pushed=pass.motion.slots[i];
+            auto& pushed=pass.motion.slots[i];
+            const auto& spec=config_.packages[i]->stage_body;
+            CharacterMovementStaticGround ground;
+            if(spec&&(walls[i].count||pushed.moved1dd||actor.touching_target.generation)){
+                StageProjectileBounds bounds;
+                if(!terrain->neutral_chain_stage(&ground,&bounds)||!stage_projectile_bounds_valid(bounds)||
+                   !stage_ground_parameters_valid(ground.parameters))return false;
+                if(!pushed.active00){pushed.active00=1;pushed.position=actor.position;}
+                if(actor.touching_target.generation)pushed.moved1dd|=0x80;
+                if(!walls[i].keep(ground.grids,bounds.horizontal,spec->limit,pushed,&actor.stage_contact))return false;
+            }
             if(!pushed.moved1dd)continue;
-            // Stage acceptance remains native. Body displacement does not
-            // change the attack's scalar speed or count as a fresh landing.
+            // Native arena, partition and mixed-peer constraints still apply.
             const auto& by=pushed.accumulated1cc;
+            const auto y=pushed.position[1];
             NativeBorgContactResult contact;
-            if(!resolve_native_body_motion(i,i?0:1,{by[0],by[2]},actor.grounded,terrain,&contact,
-                                           pushed.position[1]))return false;
+            const BattlePoint travel=spec?BattlePoint{pushed.position[0]-actor.position[0],pushed.position[2]-actor.position[2]}:
+                                           BattlePoint{by[0],by[2]};
+            if(!resolve_native_body_motion(i,i?0:1,travel,actor.grounded,terrain,&contact,y))return false;
+            if(spec){
+                // 8002BDFC / Capsule BattleUnit::raise: only the occupied,
+                // displaced slot gets a floor query. Keep its movement state.
+                StagePostSolidFloorInput in;
+                in.position=pushed.position;
+                if(contact.body_hit||contact.bounds_hit||contact.terrain_blocked){
+                    in.position[0]=contact.position[0];in.position[2]=contact.position[2];
+                }
+                in.actor={true,0,y,before[i][1],actor.package_floor_offset,prior_floor_offset[i]};
+                in.query_height=spec->query_height;
+                in.solid_displacement=by;in.occupied=pushed.active00;in.moved1dd=pushed.moved1dd;
+                in.hold1df=actor.solid_floor_hold;
+                StagePostSolidFloorResult corrected;
+                if(!stage_ground_post_solid_floor(ground.grids,ground.parameters,in,&corrected,nullptr))return false;
+                actor.position=corrected.position;
+                actor.solid_floor_hold=corrected.hold1df;
+                continue;
+            }
             f32 support=0;
-            if(!floor(terrain,contact.position[0],contact.position[2],pushed.position[1]+actor.package_floor_offset,
+            if(!floor(terrain,contact.position[0],contact.position[2],y+actor.package_floor_offset,
                       &support))return false;
             actor.position=contact.position;
-            actor.position[1]=std::max(pushed.position[1],support-actor.package_floor_offset);
+            actor.position[1]=std::max(y,support-actor.package_floor_offset);
             actor.grounded=contact.grounded;
         }
         return true;
@@ -8499,6 +8553,7 @@ private:
     const IBattleMvpTerrain* pose_look_terrain_=nullptr;
     const IBattleMvpTerrain* target_terrain_=nullptr;
     const IBattleMvpTerrain* push_terrain_=nullptr;
+    bool push_pairs_=false;
     std::array<std::optional<BorgMeleeTarget>,kBattleMvpMaxActors> target_shapes_{};
     std::array<std::optional<BattlePreparedTarget>,kBattleMvpMaxActors> selected_targets_{};
     const IBattleMvpTerrain* area_reaction_terrain_=nullptr;

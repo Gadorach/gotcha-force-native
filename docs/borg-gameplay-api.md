@@ -394,6 +394,33 @@ this condition. It supplements the approach distance checks for
 `step-strike` and `air-strike` and the entry aim check for `rush-aim`.
 It does not admit an otherwise out-of-range close attack.
 
+`stage-body=sole|limit|query-height` and one to four `wall-sphere` rows
+enable static wall and ceiling contact independently of peer separation:
+
+```text
+stage-body=-5|7500|175
+wall-sphere=root|0|60|0|60
+wall-sphere=3|0|30|0|60
+```
+
+The sole is a signed offset from the feet (−500 to 500). The horizontal
+limit is exclusive on both axes (1–100000). Query height (0.01–1000)
+controls the floor search after a push. `wall-sphere=bone|x|y|z|radius`
+uses joint 0–31 and local offsets from −500 to 500. `root` takes a vertical
+offset at the feet with X and Z both zero. Radius is in world units,
+at least 0.01 and strictly below 250. A part whose bottom is below the
+sole skips this visit. Later rows are tested first.
+
+The same animated, unit-scale controller restrictions apply as for
+`push-weight`. The stage must supply the three static 500-unit grids,
+and joint spheres need consecutive poses from the same battle view.
+Each sphere sees earlier body and stage pushes. A rush with
+`rush-pass-bodies` still tests the stage. A solid correction can raise
+the actor onto a floor without starting a landing or changing velocity.
+Arena bounds, authored partitions and mixed-peer blocking still use
+native movement constraints. `--trace-package-battle` reports
+`borg-stage-contact` with the stage correction and accepted position.
+
 `ground-drive=entry|walk|dash` supplies ground-only speeds for an ordinary
 grounded controller with dash enabled. Without `ground-walk`, walking applies the entry speed on
 the first admitted visit and the sustained speed thereafter; a ground dash

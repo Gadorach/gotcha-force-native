@@ -1552,6 +1552,22 @@ class RosterFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             push_rows(bank, float("nan"))
 
+    def test_capsule_stage_spheres_require_a_foot_and_qualified_wall_roles(self):
+        from tools.analyze.retail_swing import stage_body_rows
+        bank = bytearray(7840)
+        bank[:4] = bytes((0, 1, 2, 255))
+        for index, (joint, flag, height, radius) in enumerate(((128,16,1,5),(128,8,25,22),(7,8,30,12))):
+            struct.pack_into(">BBHHhhH4f", bank, 32+80*index, 0, joint, flag, 0, 0, -1, 0, 0, height, 0, radius)
+        self.assertEqual(stage_body_rows(bank, 600, 110), ["stage-body=-4|600|110", "wall-sphere=root|0|25|0|22",
+                                                           "wall-sphere=7|0|30|0|12"])
+        with self.assertRaises(ValueError):
+            stage_body_rows(bank, 600, float("nan"))
+        for offset, value in ((33, 1), (35, 0), (112, 2), (113, 32), (115, 16), (124, 62), (136, 70), (195, 9)):
+            bad = bytearray(bank)
+            bad[offset] = value
+            with self.assertRaises(ValueError):
+                stage_body_rows(bad, 600, 110)
+
     def test_socket_swing_duration_counts_the_opening_visit(self):
         import struct
         from tools.analyze.retail_swing import swing_rows
@@ -1714,6 +1730,13 @@ class RosterFormatTests(unittest.TestCase):
         for address in (0x8002CDD0, 0x8002D530, 0x8002D548, 0x80035CA4, 0x80033494, 0x80034C44):
             with self.assertRaisesRegex(ValueError, "battle handler changed"):
                 sonic_moves.verify_dol(Changed(address))
+        for address in (0x80437034, 0x80437038, 0x80436FF8, 0x80436F70):
+            with self.assertRaisesRegex(ValueError, "stage body limits"):
+                sonic_moves.verify_dol(Changed(address))
+        for address in (0x8002E268, 0x8003618C, 0x8003676C, 0x80036C5C, 0x8003EF1C,
+                        0x8002BE08, 0x8002BEB8, 0x8003D744, 0x8003F320, 0x8003FA68):
+            with self.assertRaisesRegex(ValueError, "battle handler changed"):
+                sonic_moves.verify_dol(Changed(address))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 80148D74"):
             sonic_moves.verify_dol(Changed(0x80148F78))
         with self.assertRaisesRegex(ValueError, "battle handler changed at 8004871C"):
@@ -1740,6 +1763,9 @@ class RosterFormatTests(unittest.TestCase):
                 b"push-sphere=12|0|7|2|23", b"push-sphere=3|0|3|0|30", b"push-sphere=2|0|-25|0|30"])
             with self.assertRaisesRegex(ValueError, "push volumes already bound"):
                 sonic_moves.bind(dol, member, base+b"push-weight=80\n", clips, timing, body=body)
+            self.assertIn(b"stage-body=-5|7500|175\nwall-sphere=root|0|60|0|60\nwall-sphere=3|0|30|0|60\n", bound)
+            with self.assertRaisesRegex(ValueError, "stage body already bound"):
+                sonic_moves.bind(dol, member, base+b"stage-body=-5|7500|175\n", clips, timing, body=body)
             hits = sonic_moves.step_swing(dol, sonic_moves.verify_collision(dol, member))
             self.assertEqual([h["geometry"] for h in hits], ["10|0|0|10|0|220|30"]*2+["0|0|0|0|0|0|90"])
             self.assertIn(b"move=nitoryu-step|b|22|grounded|74|1:18\n", bound)

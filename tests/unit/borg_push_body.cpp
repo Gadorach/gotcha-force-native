@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "engine/gameplay/native_battle_mvp.hpp"
+#include "tests/unit/projectile_grid_fixture.hpp"
 
 namespace {
 using namespace gf;
@@ -88,6 +89,80 @@ void geometry(){
     p.matrices.resize(1);
     check(!pass.sample(1,*light,{},p),"missing joint is not a fabricated miss");
 }
+void stage_contacts(){
+    const std::string rules="stage-body=-5|7500|175\nwall-sphere=root|0|60|0|60\n";
+    for(const auto& bad:std::vector<std::string>{
+        "stage-body=-5|7500|175\n","wall-sphere=root|0|60|0|60\n",rules+"stage-body=-5|7500|175\n",
+        "stage-body=-5|7500|0\nwall-sphere=root|0|60|0|60\n",
+        rules+"wall-sphere=32|0|0|0|10\n",rules+"wall-sphere=root|10|0|0|10\n",
+        rules+"wall-sphere=1|0|60|0|250\n",rules+"wall-sphere=1|0|10|0|0\n"}){
+        BorgGameplayProfile p;
+        check(!borg_read_gameplay_profile(base+bad,&p,nullptr),"malformed wall sphere");
+    }
+    struct Room:Stage {
+        std::array<StihGrid,3> grids;
+        bool neutral_chain_stage(CharacterMovementStaticGround* ground,StageProjectileBounds* bounds)const override{
+            ground->grids={&grids[0],&grids[1],&grids[2]};
+            ground->parameters={-500,500,500,0,-.5f,500,-500,true};
+            *bounds={{0,499,0,499,500,true},500,true};
+            return true;
+        }
+    } room;
+    NativeBattleMvp w;BattleMvpConfig c;
+    c.packages={profile(rules),profile("")};c.spawn={BattlePoint{220,100},BattlePoint{50,100}};
+    check(!w.start(c,&room),"bounds alone do not supply stage geometry");
+    for(unsigned i=0;i<3;++i){
+        auto bytes=projectile_grid_fixture::grid(i==1?100:0,i==1);
+        if(i==2)challenge_battle_spawn_fixture::p32(bytes,44,0xffffffffu);
+        check(room.grids[i].load({bytes.data(),bytes.size()},nullptr),"room layer");
+    }
+    c.packages[0]=profile(rules+
+        "ground-drive=5|10|20\ndash-back=0:4\ndash-left=0:5\ndash-right=0:6\n"
+        "step-dash=4|400|2000|30|20|0.2\n"
+        "ground-dash-timing=forward|2|4|0,0,0\nground-dash-timing=back|2|4|0,0,0\n"
+        "ground-dash-timing=left|2|4|0,0,0\nground-dash-timing=right|2|4|0,0,0\n");
+    check(w.start(c,&room),"wall step");
+    NativeBorgMovementFrame view;
+    check(native_borg_movement_frame({-1,0},&view),"view faces the test wall");
+    GamePadState pad;pad.l=pad.dpad_up=true;
+    for(unsigned i=0;i<5;++i)check(w.step({pad,{}},false,&room,nullptr,&view),"step into wall");
+    const auto& body=w.actors()[0];
+    check(body.stage_contact.wall&&body.position[0]==160&&body.stepping(*c.packages[0])&&
+          !body.touching_target.generation,"stage wall keeps the actor out while the step clock continues");
+    for(unsigned i=0;i<12;++i)check(w.step({},false,&room),"step rest");
+    check(!body.dash_ticks&&!body.package_dash_frame,"wall contact does not stall recovery");
+    c.packages[0]=profile(rules+
+        "move=thrust|x|20|grounded|15|1:0\nfull-body-action=thrust\n"
+        "pose-segment=thrust|0|1:0|0\npose-segment=thrust|10|1:1|0\n"
+        "melee-sphere=thrust|3|6|1|0|1|25\n"
+        "swing-volume=thrust|3|6|placed-sphere|1|0|0|0|0|0|0|25\n"
+        "rush=thrust|3|4|100|3|0.5|8|0.25|3|0.9|2|15|0.95\nrush-pass-bodies=thrust\n");
+    c.spawn[0]={180,100};
+    check(w.start(c,&room),"thrust into wall");
+    check(w.step({},false,&room,nullptr,nullptr,nullptr,{BorgBattleInputs{BorgBattleInputs::x,0,0},{}},nullptr),
+          "thrust entry");
+    for(unsigned i=0;i<4;++i)check(w.step({},false,&room),"thrust travel");
+    check(body.rush_pass_bodies&&body.stage_contact.wall&&!body.stage_contact.wall_pushes&&
+          body.position[0]==160&&!body.touching_target.generation,"body pass still tests the fast wall crossing");
+    // Give the static solid pass a higher floor than the native motion
+    // adapter. With no contact it must leave the original height alone.
+    auto raised=projectile_grid_fixture::grid(55);
+    check(room.grids[0].load({raised.data(),raised.size()},nullptr),"raised floor");
+    c.packages[0]=profile(rules);c.spawn[0]={200,100};
+    check(w.start(c,&room)&&w.step({},false,&room)&&body.position[1]==0,"no solid, no post-solid lift");
+    auto low=projectile_grid_fixture::grid(110);
+    using challenge_battle_spawn_fixture::p32;
+    p32(low,56+3*4,f32_to_bits(500));p32(low,56+5*4,0);
+    p32(low,56+6*4,0);p32(low,56+8*4,f32_to_bits(500));
+    p32(low,56+10*4,f32_to_bits(-1));p32(low,56+12*4,f32_to_bits(110));
+    check(room.grids[2].load({low.data(),low.size()},nullptr),"low ceiling");
+    check(w.step({},false,&room)&&body.stage_contact.ceiling&&body.stage_contact.press==10&&
+          body.position[1]==55&&body.solid_floor_hold==2&&!body.landing_ticks&&body.vertical_speed==0,
+          "downward push uses the declared floor query height and sets hold without a landing");
+    p32(low,44,0xffffffffu);
+    check(room.grids[2].load({low.data(),low.size()},nullptr)&&w.step({},false,&room)&&body.solid_floor_hold==1&&
+          w.step({},false,&room)&&body.solid_floor_hold==0,"subsequent visits consume the hold");
+}
 void world_pairs(){
     Stage stage;
     const auto body=profile("push-weight=1\npush-sphere=1|0|0|0|50\n");
@@ -129,5 +204,5 @@ void world_pairs(){
 }
 }
 int main(){
-    geometry();world_pairs();
+    geometry();world_pairs();stage_contacts();
 }
